@@ -27,6 +27,16 @@ Với stack đang chạy, giữ đúng `DB_DATABASE`, `DB_USERNAME`, `DB_PASSWOR
 
 [Tài liệu Dockhand về Git Stack](https://dockhand.pro/manual/#git-integration)
 
+## Nếu build dừng ở bước Composer
+
+Dockerfile giữ cache các gói đã tải và thử lại tối đa hai lần khi Composer trả mã `100`. Nếu lỗi lặp lại, tìm dòng lỗi đầu tiên trong log build, phía trên `exit code: 100`. Dòng đó cho biết URL tải gói và chi tiết lỗi như DNS, timeout, chứng chỉ TLS hoặc HTTP `403`/`429`.
+
+Để lấy log đầy đủ khi build bằng CLI trên máy chủ Docker, chạy từ thư mục chứa Compose.
+
+```sh
+docker compose --env-file env.docker --progress plain build app
+```
+
 ## Chạy bằng Docker Compose CLI
 
 Dùng `env.docker` hiện có, hoặc tạo từ `env.docker.example` và điền các giá trị bắt buộc.

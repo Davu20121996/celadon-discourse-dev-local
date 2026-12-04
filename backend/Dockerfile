@@ -13,7 +13,15 @@ COPY --from=composer-bin /usr/bin/composer /usr/local/bin/composer
 WORKDIR /var/www/html
 
 COPY composer.json composer.lock ./
-RUN composer install --no-dev --no-interaction --prefer-dist --no-scripts --no-autoloader
+RUN --mount=type=cache,id=zalo-bridge-composer,target=/tmp/composer-cache,sharing=locked \
+    export COMPOSER_CACHE_DIR=/tmp/composer-cache COMPOSER_MAX_PARALLEL_HTTP=4; \
+    for attempt in 1 2 3; do \
+        composer install --no-dev --no-interaction --prefer-dist --no-scripts --no-autoloader --no-progress && break; \
+        status=$?; \
+        if [ "$status" -ne 100 ] || [ "$attempt" -eq 3 ]; then exit "$status"; fi; \
+        echo "Composer download failed, retrying (attempt $((attempt + 1)) of 3)." >&2; \
+        sleep "$((attempt * 5))"; \
+    done
 
 COPY . .
 RUN composer dump-autoload --no-dev --optimize --no-interaction \
