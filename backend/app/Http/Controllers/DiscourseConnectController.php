@@ -135,16 +135,20 @@ final class DiscourseConnectController extends Controller
         if ($request->hasAny(['sso', 'sig'])) {
             $payload = $request->query('sso');
             $signature = $request->query('sig');
-            abort_unless(is_string($payload) && strlen($payload) <= 4096
-                && is_string($signature)
-                && hash_equals(hash_hmac('sha256', $payload, $secret), $signature), 400);
+            abort_unless(is_string($payload) && $payload !== '' && strlen($payload) <= 4096
+                && is_string($signature) && $signature !== '', 400,
+                'Yêu cầu đăng nhập từ Discourse chưa đầy đủ. Hãy mở lại diễn đàn từ Mini App hoặc nút Đăng nhập của Discourse.');
+            abort_unless(hash_equals(hash_hmac('sha256', $payload, $secret), $signature), 400,
+                'Không xác thực được chữ ký DiscourseConnect. Hãy kiểm tra khóa DiscourseConnect trên Laravel và Discourse.');
 
             $decoded = base64_decode($payload, true);
-            abort_if($decoded === false, 400);
+            abort_if($decoded === false, 400, 'Dữ liệu đăng nhập từ Discourse không hợp lệ. Hãy mở lại diễn đàn.');
             parse_str($decoded, $fields);
             $nonce = $fields['nonce'] ?? null;
-            abort_unless(is_string($nonce) && $nonce !== '' && strlen($nonce) <= 256
-                && ($fields['return_sso_url'] ?? $callback) === $callback, 400);
+            abort_unless(is_string($nonce) && $nonce !== '' && strlen($nonce) <= 256, 400,
+                'Mã phiên DiscourseConnect không hợp lệ. Hãy mở lại diễn đàn.');
+            abort_unless(($fields['return_sso_url'] ?? $callback) === $callback, 400,
+                'Địa chỉ phản hồi DiscourseConnect không khớp. Hãy kiểm tra URL HTTPS của diễn đàn trong Admin Laravel.');
 
             $request->session()->put('bridge.discourse_request', [
                 'nonce' => $nonce,

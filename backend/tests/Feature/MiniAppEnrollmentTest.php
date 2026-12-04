@@ -325,7 +325,11 @@ class MiniAppEnrollmentTest extends TestCase
             'https://graph.zalo.me/v2.0/me*' => Http::response(['id' => 'web-only-zalo-id', 'name' => 'Cư dân']),
         ]);
 
-        $this->get($this->discourseRequest('web-nonce', 'https://other.example.test/session/sso_login'))->assertBadRequest();
+        $this->get('/auth/discourse?sso=missing-signature')->assertBadRequest()->assertSee('Yêu cầu đăng nhập từ Discourse chưa đầy đủ.');
+        $this->get('/auth/discourse?sso=payload&sig=wrong-key')->assertBadRequest()->assertSee('Không xác thực được chữ ký DiscourseConnect.')
+            ->assertDontSee(config('bridge.discourse.secret'));
+        $this->get($this->discourseRequest('web-nonce', 'https://other.example.test/session/sso_login'))
+            ->assertBadRequest()->assertSee('Địa chỉ phản hồi DiscourseConnect không khớp.')->assertDontSee('other.example.test');
         $this->get($this->discourseRequest('web-nonce'))
             ->assertRedirect(route('auth.zalo.redirect', ['redirect' => '/auth/discourse']));
         $url = $this->get('/auth/zalo/redirect?redirect=%2Fauth%2Fdiscourse')->assertRedirect()->headers->get('Location');
