@@ -8,17 +8,21 @@ use App\Services\DiscourseMiniAppSettings;
 use App\Services\GlpiMiniAppSettings;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Arr;
 use Illuminate\Validation\ValidationException;
 
 final class AdminMiniAppSettingsController extends Controller
 {
     public function discourse(Request $request): RedirectResponse
     {
-        $keys = DiscourseMiniAppSettings::topicKeys();
+        $categoryKeys = DiscourseMiniAppSettings::categoryKeys();
+        $bannerKeys = array_diff(DiscourseMiniAppSettings::topicKeys(), $categoryKeys);
         $data = $request->validateWithBag('discourse_miniapp', [
             'discourse_url' => ['nullable', 'string', 'max:400'],
             'discourse_secret' => ['nullable', 'string', 'max:4096', 'regex:/\A[\x21-\x7e]+\z/'],
-            'topics' => ['required', 'array:'.implode(',', $keys)],
+            'categories' => ['sometimes', 'array:'.implode(',', $categoryKeys)],
+            'categories.*' => ['nullable', 'string', 'max:512'],
+            'topics' => ['sometimes', 'array:'.implode(',', $bannerKeys)],
             'topics.*' => ['nullable', 'string', 'max:512'],
         ]);
 
@@ -35,9 +39,24 @@ final class AdminMiniAppSettingsController extends Controller
                 ->errorBag('discourse_miniapp');
         }
 
-        $topics = [];
         $errors = [];
-        foreach ($keys as $key) {
+        $categories = [];
+        foreach ($categoryKeys as $key) {
+            $value = $data['categories'][$key] ?? null;
+            if ($value === null) {
+                continue;
+            }
+
+            $path = DiscourseMiniAppSettings::categoryPath($value, $url);
+            if ($path === null) {
+                $errors['categories.'.$key] = 'Nhập link chuyên mục Discourse dạng /c/ten-chuyen-muc/12 trên đúng diễn đàn đã khai báo.';
+                continue;
+            }
+            $categories[$key] = $path;
+        }
+
+        $topics = $url === $current['base_url'] ? Arr::only($current['topics'], $categoryKeys) : [];
+        foreach ($bannerKeys as $key) {
             $value = $data['topics'][$key] ?? null;
             if ($value === null) {
                 continue;
@@ -56,7 +75,7 @@ final class AdminMiniAppSettingsController extends Controller
 
         ServiceConnection::updateOrCreate(['service' => DiscourseMiniAppSettings::CONNECTION], [
             'base_url' => $url,
-            'credentials' => ['secret' => $secret, 'topics' => $topics],
+            'credentials' => ['secret' => $secret, 'topics' => $topics, 'categories' => $categories],
         ]);
 
         return redirect()->route('admin.index')->with('discourse_saved', 'Đã lưu cấu hình Discourse cho Mini App.');

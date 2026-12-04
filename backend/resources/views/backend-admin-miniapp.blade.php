@@ -1,6 +1,6 @@
 <section class="card settings-card" aria-labelledby="discourse-miniapp-title">
     <h2 id="discourse-miniapp-title">Discourse cho Mini App</h2>
-    <p class="optional">Gắn {{ count($topicCatalog['categories']) }} chuyên mục và {{ count($topicCatalog['banners']) }} banner vào bài viết trên diễn đàn.</p>
+    <p class="optional">Chọn chuyên mục và bài viết sẽ mở từ Mini App.</p>
     @if (config('bridge.discourse.provision_via_api'))
         <p class="optional">Mini App cấp tài khoản bằng API Key và API Username trong mục kết nối Discourse ở trên.</p>
     @else
@@ -25,18 +25,24 @@
                 </div>
             @endunless
         </div>
-        <p class="optional">Dán link topic hoặc nhập ID. Mục để trống sẽ dùng đường dẫn mặc định của Mini App.</p>
         @foreach (['categories' => 'Chuyên mục', 'banners' => 'Banner trang chủ'] as $group => $groupLabel)
+            @php($isCategory = $group === 'categories')
+            @php($fieldGroup = $isCategory ? 'categories' : 'topics')
             <fieldset>
                 <legend>{{ $groupLabel }}</legend>
+                <p class="optional">{{ $isCategory
+                    ? 'Dán link chuyên mục, ví dụ https://forum.example.com/c/ban-quan-tri/12, để mở toàn bộ chủ đề trong mục đó.'
+                    : 'Dán link topic hoặc nhập ID bài viết cho từng banner.' }}</p>
                 <div class="settings-grid">
                     @foreach ($topicCatalog[$group] as $topic)
+                        @php($key = $topic['key'])
+                        @php($value = $discourse[$fieldGroup][$key] ?? '')
                         <div>
-                            <label for="topic-{{ $topic['key'] }}">{{ $topic['label'] }}</label>
-                            <input id="topic-{{ $topic['key'] }}" name="topics[{{ $topic['key'] }}]"
-                                value="{{ $textValue('topics.'.$topic['key'], $discourse['topics'][$topic['key']] ?? '') }}"
-                                placeholder="Link topic hoặc ID">
-                            @error('topics.'.$topic['key'], 'discourse_miniapp')
+                            <label for="discourse-{{ $key }}">{{ $topic['label'] }}</label>
+                            <input id="discourse-{{ $key }}" name="{{ $fieldGroup }}[{{ $key }}]"
+                                value="{{ $textValue($fieldGroup.'.'.$key, $isCategory && $value !== '' ? $discourse['base_url'].$value : $value) }}"
+                                placeholder="{{ $isCategory ? 'Link chuyên mục' : 'Link topic hoặc ID' }}">
+                            @error($fieldGroup.'.'.$key, 'discourse_miniapp')
                                 <p class="feedback error" role="alert">{{ $message }}</p>
                             @enderror
                         </div>
@@ -45,7 +51,7 @@
             </fieldset>
         @endforeach
         @foreach ($errors->getBag('discourse_miniapp')->messages() as $field => $messages)
-            @if (! str_starts_with($field, 'topics.'))
+            @if (! str_starts_with($field, 'topics.') && ! str_starts_with($field, 'categories.'))
                 @foreach ($messages as $message)
                     <p class="feedback error" role="alert">{{ $message }}</p>
                 @endforeach
@@ -54,7 +60,7 @@
         @if (session('discourse_saved'))
             <p class="feedback success" role="status">{{ session('discourse_saved') }}</p>
         @endif
-        <div class="actions"><button type="submit">Lưu Discourse và topic</button></div>
+        <div class="actions"><button type="submit">Lưu cấu hình Discourse</button></div>
     </form>
 </section>
 

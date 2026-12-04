@@ -97,8 +97,8 @@ function CommunityBanners({ onAccess }) {
   );
 }
 
-const promotedTopics = new Set(['management', 'operations', 'feedback']);
-const homeCategories = categories.filter(({ destination }) => !promotedTopics.has(destination.topicKey));
+const promotedCategories = new Set(['management', 'operations', 'feedback']);
+const homeCategories = categories.filter(({ destination }) => !promotedCategories.has(destination.categoryKey));
 
 export function CategoryGrid({ onAccess, items = categories }) {
   return (
@@ -118,8 +118,8 @@ export function CommunityHome({ member, navigate, onProfile, signingIn, onAccess
       <CommunityHero member={member} onProfile={onProfile} signingIn={signingIn} />
       <main className="home-content" id="main-content">
         <nav className="quick-nav" aria-label="Dịch vụ cư dân">
-          {shortcuts.map(({ id, icon, label, topicKey }) => (
-            <button key={id} onClick={() => onShortcut(topicKey)}>
+          {shortcuts.map(({ id, icon, label, categoryKey }) => (
+            <button key={id} onClick={() => onShortcut(categoryKey)}>
               <span className="quick-nav-icon"><Icon name={icon} /></span><span>{label}</span>
             </button>
           ))}

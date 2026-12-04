@@ -176,9 +176,9 @@ export async function refreshMiniAppMember(setMember, requestProfile = false) {
   return data;
 }
 
-export async function openMiniAppService({ discoursePath, topicKey }) {
+export async function openMiniAppService({ discoursePath, topicKey, categoryKey }) {
   const { launch_url: launchUrl, direct_launch_url: directLaunchUrl } = discoursePath
-    ? await requestIdentity('/discourse', { return_path: discoursePath, topic_key: topicKey })
+    ? await requestIdentity('/discourse', { return_path: discoursePath, topic_key: categoryKey ?? topicKey })
     : await requestIdentity('/glpi');
   const url = new URL(launchUrl);
   const service = discoursePath ? 'discourse' : 'glpi';

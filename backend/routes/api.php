@@ -14,6 +14,8 @@ Route::middleware('throttle:90,1')->prefix('v1/forum')->group(function (): void 
     Route::get('/topics', [PublicForumController::class, 'index']);
     Route::get('/topics/{selector}', [PublicForumController::class, 'show'])
         ->where('selector', '[a-z0-9-]{1,60}');
+    Route::get('/categories/{category}/topics', [PublicForumController::class, 'category'])
+        ->where('category', '[a-z0-9-]{1,60}');
 });
 
 Route::prefix('v1/auth/zalo/miniapp')->group(function (): void {

@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
-import { forumUrl } from './community';
+import { forumFeedUrl, forumTopicUrl } from './community';
 import { Icon } from './icons';
 
 function useForum(url) {
@@ -62,15 +62,28 @@ function ForumStatus({ result, message, onOpen, openLabel }) {
   );
 }
 
-export function ForumFeed({ onTopic, onCompose, onOpen }) {
-  const result = useForum(forumUrl());
+export function ForumFeed({ categoryKey, page, onPage, onTopic, onCompose, onOpen }) {
+  const heading = useRef(null);
+  const result = useForum(forumFeedUrl(page, categoryKey));
   const topics = result.data?.topics;
+  const hasNext = result.data?.has_next === true;
+  const configured = result.data?.configured !== false;
+  const openLabel = categoryKey && configured ? 'Mở chuyên mục' : 'Mở diễn đàn';
+  const emptyMessage = !configured ? 'Chuyên mục này chưa được gắn link Discourse.'
+    : result.unavailable ? 'Danh sách chủ đề có thể xem trên diễn đàn.'
+    : page > 1 ? 'Trang này không có chủ đề.' : 'Chưa có chủ đề mới.';
+
+  function changePage(next) {
+    heading.current.focus({ preventScroll: true });
+    onPage(next);
+  }
 
   return (
     <section className="surface forum-feed" aria-labelledby="forum-feed-title">
       <div className="forum-feed-header">
-        <h2 id="forum-feed-title">Chủ đề mới nhất</h2>
-        <button className="secondary-button" onClick={onCompose}><Icon name="edit" />Đăng bài</button>
+        <h2 id="forum-feed-title" ref={heading} tabIndex={-1}>{categoryKey ? 'Tất cả chủ đề' : 'Chủ đề mới nhất'}</h2>
+        {onCompose ? <button className="secondary-button" onClick={onCompose}><Icon name="edit" />Đăng bài</button>
+          : topics?.length > 0 && <button className="secondary-button" onClick={onOpen}>{openLabel}</button>}
       </div>
       {topics?.length ? (
         <ul className="forum-list">
@@ -88,15 +101,25 @@ export function ForumFeed({ onTopic, onCompose, onOpen }) {
           ))}
         </ul>
       ) : (
-        <ForumStatus result={result} onOpen={onOpen} openLabel="Mở diễn đàn"
-          message={result.unavailable ? 'Chưa có danh sách chủ đề công khai.' : 'Chưa có chủ đề mới.'} />
+        <ForumStatus result={result} onOpen={onOpen} openLabel={openLabel} message={emptyMessage} />
+      )}
+      {(page > 1 || hasNext) && (
+        <nav className="forum-pagination" aria-label="Phân trang chủ đề">
+          <button type="button" className="secondary-button" disabled={page <= 1} onClick={() => changePage(page - 1)}>
+            Trang trước
+          </button>
+          <span role="status">Trang {page}</span>
+          <button type="button" className="secondary-button" disabled={!hasNext} onClick={() => changePage(page + 1)}>
+            Trang sau
+          </button>
+        </nav>
       )}
     </section>
   );
 }
 
 export function ForumTopic({ selector, fallbackId, onOpen }) {
-  const result = useForum(forumUrl(selector, fallbackId));
+  const result = useForum(forumTopicUrl(selector, fallbackId));
   const topic = result.data?.topic;
 
   return (

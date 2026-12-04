@@ -22,9 +22,9 @@ const tabs = [
 const homeShortcuts = [
   { id: 'request', icon: 'support', label: 'Yêu cầu dịch vụ' },
   { id: 'incident', icon: 'incident', label: 'Thông báo sự cố' },
-  { id: 'operations', icon: 'report', label: 'Báo cáo vận hành', topicKey: 'operations' },
+  { id: 'operations', icon: 'report', label: 'Báo cáo vận hành', categoryKey: 'operations' },
   { id: 'feedback', icon: 'suggestion', label: 'Góp ý' },
-  { id: 'contact', icon: 'phone', label: 'Liên hệ', topicKey: 'management' },
+  { id: 'contact', icon: 'phone', label: 'Liên hệ', categoryKey: 'management' },
 ];
 
 const pages = {
@@ -39,7 +39,8 @@ const pages = {
   privacy: { title: 'Quyền riêng tư' },
 };
 
-const topicDestinations = new Map([...categories, ...banners].map(({ destination }) => [destination.topicKey, destination]));
+const topicDestinations = new Map(banners.map(({ destination }) => [destination.topicKey, destination]));
+const categoryDestinations = new Map(categories.map(({ destination }) => [destination.categoryKey, destination]));
 
 function currentRoute() {
   return window.location.hash.slice(1);
@@ -80,11 +81,22 @@ function qrHttpsUrl(content) {
 
 function App() {
   const [route, setRoute] = useState(currentRoute);
-  const selector = route.match(/^topic\/([a-z0-9-]{1,60})$/)?.[1];
-  const page = selector ? 'topic' : route !== 'topic' && Object.hasOwn(pages, route) ? route : 'home';
+  const [path, query] = route.split('?', 2);
+  const params = new URLSearchParams(query);
+  const selector = path.match(/^topic\/([a-z0-9-]{1,60})$/)?.[1];
+  const category = categoryDestinations.get(path.match(/^category\/([a-z0-9-]{1,60})$/)?.[1] ?? selector);
+  const page = category ? 'category' : selector ? 'topic' : path !== 'topic' && Object.hasOwn(pages, path) ? path : 'home';
   const mappedTopic = topicDestinations.get(selector);
-  const back = page === 'topic' && selector !== 'management' ? 'forum' : 'home';
-  const activeTab = page === 'topic' ? (selector === 'management' ? 'contact' : 'forum') : page;
+  const requestedPage = Number(params.get('page'));
+  const feedPage = Number.isInteger(requestedPage) && requestedPage > 0 && requestedPage <= 1000 ? requestedPage : 1;
+  const feedPath = category ? 'category/' + category.categoryKey : 'forum';
+  const from = params.get('from');
+  const fromFeed = /^(forum|category\/[a-z0-9-]{1,60})(\?page=[1-9][0-9]*)?$/.test(from ?? '');
+  const back = page === 'topic' ? (fromFeed ? from : 'forum')
+    : category && category.categoryKey !== 'management' ? 'forum' : 'home';
+  const backLabel = back.startsWith('category/') ? 'Về chuyên mục' : back.startsWith('forum') ? 'Về diễn đàn' : 'Về trang chủ';
+  const activeTab = category?.categoryKey === 'management' || back.startsWith('category/management') ? 'contact'
+    : category || page === 'topic' ? 'forum' : page;
   const [member, setMember] = useState(null);
   const [destination, setDestination] = useState(null);
   const [serviceError, setServiceError] = useState('');
@@ -121,19 +133,27 @@ function App() {
     }
   }
 
-  function showTopic(id) {
-    navigate('topic/' + id);
+  function feedRoute(nextPage) {
+    return feedPath + (nextPage > 1 ? '?page=' + nextPage : '');
   }
 
-  function openTopic(target) {
+  function showTopic(id, source) {
+    navigate('topic/' + id + (source ? '?' + new URLSearchParams({ from: source }) : ''));
+  }
+
+  function openDestination(target) {
+    if (target.categoryKey) {
+      navigate('category/' + target.categoryKey);
+      return;
+    }
     const id = target.topicKey || topicId(target.discoursePath);
     if (id) showTopic(id);
     else requestAccess(target);
   }
 
-  function openShortcut(topicKey) {
-    const target = topicDestinations.get(topicKey);
-    if (target) openTopic(target);
+  function openShortcut(categoryKey) {
+    const target = categoryDestinations.get(categoryKey);
+    if (target) openDestination(target);
     else void requestAccess(destinations.feedback);
   }
 
@@ -233,13 +253,13 @@ function App() {
     <div className="app-shell">
       {page === 'home' ? (
         <CommunityHome member={member} navigate={selectPage} onProfile={openAccount}
-          signingIn={signingIn} onAccess={openTopic} shortcuts={homeShortcuts} onShortcut={openShortcut} />
+          signingIn={signingIn} onAccess={openDestination} shortcuts={homeShortcuts} onShortcut={openShortcut} />
       ) : (
         <>
           <header className="inner-header">
-            <button className="icon-button" aria-label={back === 'forum' ? 'Về diễn đàn' : 'Về trang chủ'}
+            <button className="icon-button" aria-label={backLabel}
               onClick={() => navigate(back)}><Icon name="back" /></button>
-            <h1>{current.title}</h1>
+            <h1>{category?.title ?? current.title}</h1>
             <span className="header-brand">Diamond A6</span>
           </header>
           <main className="inner-content" id="main-content">
@@ -261,14 +281,19 @@ function App() {
                   <Icon name="qr" />{qrContent ? 'Quét mã khác' : 'Quét mã QR'}
                 </button>
               </section>
-            ) : page === 'forum' ? (
+            ) : page === 'forum' || page === 'category' ? (
               <>
-                <ForumFeed onTopic={showTopic} onCompose={() => requestAccess(destinations.post)}
-                  onOpen={() => requestAccess(destinations.forum)} />
-                <section className="forum-categories" aria-labelledby="forum-categories-title">
-                  <div className="section-heading"><h2 id="forum-categories-title">Chuyên mục cộng đồng</h2></div>
-                  <CategoryGrid onAccess={openTopic} />
-                </section>
+                {!category && (
+                  <section className="forum-categories" aria-labelledby="forum-categories-title">
+                    <div className="section-heading"><h2 id="forum-categories-title">Chuyên mục cộng đồng</h2></div>
+                    <CategoryGrid onAccess={openDestination} />
+                  </section>
+                )}
+                <ForumFeed key={feedPath} categoryKey={category?.categoryKey} page={feedPage}
+                  onPage={(nextPage) => navigate(feedRoute(nextPage))}
+                  onTopic={(id) => showTopic(id, feedRoute(feedPage))}
+                  onCompose={category ? undefined : () => requestAccess(destinations.post)}
+                  onOpen={() => requestAccess(category ?? destinations.forum)} />
               </>
             ) : page === 'topic' ? (
               <ForumTopic selector={selector} fallbackId={mappedTopic && topicId(mappedTopic.discoursePath)}

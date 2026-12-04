@@ -22,9 +22,12 @@ function serviceUrl(raw, path = '', query = {}) {
 }
 
 export const apiUrl = (endpoint = '') => serviceUrl(backendUrl, '/api/v1/auth/zalo/miniapp' + endpoint);
-export const forumUrl = (selector, fallbackId) => serviceUrl(backendUrl,
+export const forumTopicUrl = (selector, fallbackId) => serviceUrl(backendUrl,
   '/api/v1/forum/topics' + (selector ? '/' + encodeURIComponent(selector) : ''),
   fallbackId ? { topic_id: fallbackId } : {});
+export const forumFeedUrl = (page, categoryKey) => serviceUrl(backendUrl,
+  categoryKey ? '/api/v1/forum/categories/' + encodeURIComponent(categoryKey) + '/topics' : '/api/v1/forum/topics',
+  { page });
 export const webProfile = serviceUrl(backendUrl, '/me');
 
 const forum = (label, path, query, icon = 'chat') => ({
@@ -91,5 +94,5 @@ export function canOpenDestination(account, destination) {
 
 export const categories = topicCatalog.categories.map(({ key, label, icon, tone }) => ({
   label, icon, tone,
-  destination: { ...forum('Xem ' + label, '/search', { q: label }, icon), topicKey: key },
+  destination: { ...forum('Mở chuyên mục', '/categories', null, icon), categoryKey: key, title: label },
 }));

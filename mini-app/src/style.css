@@ -52,22 +52,31 @@ h1, h2, p { margin: 0; }
   position: relative;
   isolation: isolate;
   display: grid;
-  align-content: start;
+  align-content: space-between;
   justify-items: start;
-  gap: 5px;
+  row-gap: 14px;
   min-height: calc(var(--safe-top) + clamp(165px, 47vw, 204px));
-  padding: calc(var(--safe-top) + 16px) var(--gutter) 32px;
+  padding: calc(var(--safe-top) + 8px) var(--gutter) 46px;
   overflow: hidden;
 }
 
 .hero-photo {
   position: absolute;
   z-index: -2;
-  inset: -14% 0 auto;
-  width: 100%;
+  inset: -14% auto auto 50%;
+  width: max(100%, 425px);
   height: 114%;
   object-fit: cover;
   object-position: center bottom;
+  transform: translateX(-50%);
+}
+
+.hero-scene::after {
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  background: radial-gradient(ellipse 85% 44% at 32% 79%, #2414378c, #24143769 48%, transparent);
+  content: "";
 }
 
 .brand-logo {
@@ -75,7 +84,7 @@ h1, h2, p { margin: 0; }
   display: block;
   width: clamp(166px, 49vw, 212px);
   max-width: 100%;
-  filter: drop-shadow(0 1px 1px #2d102dd4) drop-shadow(0 0 3px #fff2d582);
+  filter: drop-shadow(0 2px 3px #29132cdb) drop-shadow(0 0 2px #fff2d563);
   --gem-width: 27%;
   --gem-scale: .7;
 }
@@ -114,7 +123,7 @@ h1, h2, p { margin: 0; }
   font-style: italic;
   font-weight: 700;
   line-height: 1.38;
-  text-shadow: 0 1px 2px #381b39, 0 0 5px #381b39b3;
+  text-shadow: 0 1px 2px #23142b, 0 0 4px #25142cbf;
 }
 
 .hero-motto span { display: block; width: fit-content; max-width: 100%; }
@@ -796,6 +805,18 @@ h1, h2, p { margin: 0; }
 .forum-list-copy { display: grid; gap: 4px; min-width: 0; overflow-wrap: anywhere; }
 .forum-list-copy strong { font-size: 14px; font-weight: 680; line-height: 1.35; }
 .forum-list-copy small { color: #6f5b79; font-size: 12px; }
+.forum-pagination {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+  color: var(--purple);
+  font-size: 13px;
+  font-weight: 700;
+}
+.forum-pagination .secondary-button { width: auto; min-height: 44px; padding-inline: 10px; }
 .forum-status { display: grid; gap: 10px; padding-block: 10px; }
 .forum-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .forum-actions .secondary-button { width: auto; }

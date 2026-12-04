@@ -21,24 +21,66 @@ final class PublicForumTest extends TestCase
         ]);
         Http::preventStrayRequests();
         Http::fake([
-            'https://forum.example.test/latest.json?per_page=20' => Http::response([
-                'topic_list' => ['topics' => [
+            'https://forum.example.test/latest.json?page=0&per_page=8' => Http::response([
+                'topic_list' => ['more_topics_url' => '/latest?page=1', 'topics' => [
                     ['id' => 15, 'title' => 'Pool &amp; garden', 'posts_count' => 4, 'posters' => ['unused']],
                     ['id' => 16, 'title' => 'Unlisted', 'visible' => false],
                     ['id' => 17, 'title' => 'Direct message', 'archetype' => 'private_message'],
                 ]],
             ]),
+            'https://forum.example.test/latest.json?page=1&per_page=8' => Http::response([
+                'topic_list' => ['topics' => [['id' => 18, 'title' => 'Page two']]],
+            ]),
         ]);
 
-        $this->getJson('/api/v1/forum/topics')->assertOk()->assertExactJson(['topics' => [
+        $this->getJson('/api/v1/forum/topics')->assertOk()->assertExactJson(['page' => 1, 'has_next' => true, 'topics' => [
             ['id' => '15', 'title' => 'Pool & garden', 'replies' => 3],
         ]]);
-        $this->getJson('/api/v1/forum/topics')->assertOk();
+        $this->getJson('/api/v1/forum/topics?page=1')->assertOk();
+        $this->getJson('/api/v1/forum/topics?page=2')->assertOk()->assertExactJson(['page' => 2, 'has_next' => false, 'topics' => [
+            ['id' => '18', 'title' => 'Page two', 'replies' => 0],
+        ]]);
+        $this->getJson('/api/v1/forum/topics?page=0')->assertUnprocessable()->assertJsonValidationErrors('page');
 
-        Http::assertSentCount(1);
+        Http::assertSentCount(2);
         Http::assertSent(fn (Request $request) => ! $request->hasHeader('Api-Key')
             && ! $request->hasHeader('Api-Username') && ! $request->hasHeader('Authorization')
             && ! $request->hasHeader('Cookie'));
+    }
+
+    public function test_category_feed_uses_its_saved_link_and_has_a_separate_public_feed(): void
+    {
+        ServiceConnection::create([
+            'service' => 'discourse_miniapp',
+            'base_url' => 'https://forum.example.test',
+            'credentials' => [
+                'secret' => 'unused',
+                'topics' => ['management' => '15'],
+                'categories' => ['management' => '/c/community/management/18', 'operations' => '/c/operations/20'],
+            ],
+        ]);
+        Http::preventStrayRequests();
+        Http::fake([
+            'https://forum.example.test/c/community/management/18/l/latest.json?page=0&per_page=8' => Http::response([
+                'topic_list' => ['more_topics_url' => '/c/community/management/18/l/latest?page=1', 'topics' => [
+                    ['id' => 15, 'title' => 'Notice'], ['id' => 42, 'title' => 'Meeting minutes', 'posts_count' => 5],
+                ]],
+            ]),
+            'https://forum.example.test/c/community/management/18/l/latest.json?page=1&per_page=8' => Http::response([
+                'topic_list' => ['topics' => [['id' => 75, 'title' => 'Repairs']]],
+            ]),
+            'https://forum.example.test/c/operations/20/l/latest.json?page=0&per_page=8' => Http::response(['secret' => 'Private report'], 403),
+        ]);
+
+        $this->getJson('/api/v1/forum/categories/management/topics')->assertOk()->assertJsonCount(2, 'topics')
+            ->assertJsonPath('topics.1.title', 'Meeting minutes')->assertJsonPath('has_next', true);
+        $this->getJson('/api/v1/forum/categories/management/topics?page=2')->assertOk()->assertJsonCount(1, 'topics')
+            ->assertJsonPath('topics.0.title', 'Repairs')->assertJsonPath('has_next', false);
+        $this->getJson('/api/v1/forum/categories/operations/topics')->assertNotFound()->assertDontSee('Private report');
+        $this->getJson('/api/v1/forum/categories/law/topics')->assertOk()->assertJsonPath('configured', false);
+        $this->getJson('/api/v1/forum/categories/banner-pool/topics')->assertNotFound();
+
+        Http::assertSentCount(3);
     }
 
     public function test_configured_banner_loads_only_the_first_post_as_text(): void

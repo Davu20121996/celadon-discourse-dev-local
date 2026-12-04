@@ -21,6 +21,11 @@ final class DiscourseMiniAppSettings
         return array_column([...$catalog['categories'], ...$catalog['banners']], 'key');
     }
 
+    public static function categoryKeys(): array
+    {
+        return array_column(self::catalog()['categories'], 'key');
+    }
+
     public static function current(): array
     {
         $saved = ServiceConnection::find(self::CONNECTION);
@@ -29,7 +34,8 @@ final class DiscourseMiniAppSettings
                 'base_url' => $saved->base_url,
                 'callback' => $saved->base_url === '' ? '' : $saved->base_url.'/session/sso_login',
                 'secret' => $saved->credentials['secret'],
-                'topics' => $saved->credentials['topics'],
+                'topics' => $saved->credentials['topics'] ?? [],
+                'categories' => $saved->credentials['categories'] ?? [],
             ];
         }
 
@@ -41,6 +47,7 @@ final class DiscourseMiniAppSettings
             'callback' => $callback,
             'secret' => (string) config('bridge.discourse.secret'),
             'topics' => [],
+            'categories' => [],
         ];
     }
 
@@ -50,20 +57,43 @@ final class DiscourseMiniAppSettings
             return $value;
         }
 
+        return preg_match('#\A/t/(?:(?![0-9]+/)[^\x00-\x20/]+/)?([1-9][0-9]{0,18})(?:/[1-9][0-9]*)?/?\z#u', self::forumPath($value, $forumUrl) ?? '', $match)
+            ? $match[1] : null;
+    }
+
+    public static function categoryPath(string $value, string $forumUrl): ?string
+    {
+        $path = str_starts_with($value, '/c/') ? parse_url($value, PHP_URL_PATH) : self::forumPath($value, $forumUrl);
+        if ($forumUrl === '' || ! is_string($path)
+            || ! preg_match('#\A/c/((?:[^/]+/)+[1-9][0-9]{0,18})(?:/l/[a-z-]+)?/?\z#', $path, $match)) {
+            return null;
+        }
+
+        $segments = array_map('rawurldecode', explode('/', $match[1]));
+        foreach ($segments as $segment) {
+            if (! preg_match('/\A[\p{L}\p{M}\p{N}_-]+\z/u', $segment)) {
+                return null;
+            }
+        }
+
+        return '/c/'.implode('/', array_map('rawurlencode', $segments));
+    }
+
+    private static function forumPath(string $value, string $forumUrl): ?string
+    {
         if ($forumUrl === '' || filter_var($value, FILTER_VALIDATE_URL) === false) {
             return null;
         }
 
-        $topic = parse_url($value);
+        $link = parse_url($value);
         $forum = parse_url($forumUrl);
-        if (! is_array($forum) || ! is_array($topic) || ($topic['scheme'] ?? null) !== 'https'
-            || strtolower($topic['host'] ?? '') !== strtolower($forum['host'] ?? '')
-            || ($topic['port'] ?? 443) !== ($forum['port'] ?? 443)
-            || isset($topic['user']) || isset($topic['pass'])) {
+        if (! is_array($forum) || ! is_array($link) || ($link['scheme'] ?? null) !== 'https'
+            || strtolower($link['host'] ?? '') !== strtolower($forum['host'] ?? '')
+            || ($link['port'] ?? 443) !== ($forum['port'] ?? 443)
+            || isset($link['user']) || isset($link['pass'])) {
             return null;
         }
 
-        return preg_match('#\A/t/(?:(?![0-9]+/)[^\x00-\x20/]+/)?([1-9][0-9]{0,18})(?:/[1-9][0-9]*)?/?\z#u', $topic['path'] ?? '', $match)
-            ? $match[1] : null;
+        return $link['path'] ?? null;
     }
 }

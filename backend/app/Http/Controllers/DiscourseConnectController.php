@@ -52,8 +52,11 @@ final class DiscourseConnectController extends Controller
             abort(401, 'Không xác minh được danh tính Zalo.');
         }
 
-        $topic = $this->settings()['topics'][$data['topic_key'] ?? ''] ?? null;
-        if ($topic !== null) {
+        $key = $data['topic_key'] ?? '';
+        if (in_array($key, DiscourseMiniAppSettings::categoryKeys(), true)) {
+            $category = $this->settings()['categories'][$key] ?? null;
+            $path = $category === null ? '/categories' : $category.'/l/latest';
+        } elseif (($topic = $this->settings()['topics'][$key] ?? null) !== null) {
             $path = '/t/'.$topic;
         }
 

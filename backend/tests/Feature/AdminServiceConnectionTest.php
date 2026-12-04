@@ -138,7 +138,7 @@ class AdminServiceConnectionTest extends TestCase
         Http::assertSentCount(4);
     }
 
-    public function test_admin_saves_topic_ids_and_the_miniapp_launches_the_matching_discourse_topic(): void
+    public function test_admin_saves_category_links_and_banner_topics_for_miniapp_launch(): void
     {
         config([
             'auth.backend_admin.enabled' => true,
@@ -147,33 +147,40 @@ class AdminServiceConnectionTest extends TestCase
         $linkForm = [
             'discourse_url' => 'https://forum.example.test',
             'discourse_secret' => 'disc-connect-test-secret',
-            'topics' => ['law' => 'https://forum.example.test/t/phap-luat/42/3', 'banner-pool' => '77'],
+            'categories' => ['management' => 'https://forum.example.test/c/cong-dong/ban-quan-tri/42/l/latest?page=2'],
+            'topics' => ['banner-pool' => '77'],
         ];
         $this->post('/admin/discourse-miniapp', $linkForm)->assertRedirect('/admin/login');
         $this->signInAsAdmin();
         $this->from('/admin')->post('/admin/discourse-miniapp', array_replace($linkForm, [
-            'topics' => ['law' => 'https://unexpected.example.test/t/phap-luat/42'],
-        ]))->assertSessionHasErrorsIn('discourse_miniapp', ['topics.law'])
+            'categories' => ['management' => 'https://unexpected.example.test/c/ban-quan-tri/42', 'law' => '/t/phap-luat/43'],
+        ]))->assertSessionHasErrorsIn('discourse_miniapp', ['categories.management', 'categories.law'])
             ->assertSessionMissing('_old_input.discourse_secret');
 
         $this->post('/admin/discourse-miniapp', $linkForm)->assertRedirect('/admin');
         $this->post('/admin/discourse-miniapp', [
             'discourse_url' => $linkForm['discourse_url'],
-            'topics' => ['law' => 'https://forum.example.test/t/42/9', 'banner-pool' => '77'],
+            'categories' => $linkForm['categories'],
+            'topics' => ['banner-pool' => 'https://forum.example.test/t/ho-boi/77/9'],
         ])->assertSessionHas('discourse_saved');
         $this->assertStringNotContainsString($linkForm['discourse_secret'],
             DB::table('service_connections')->where('service', 'discourse_miniapp')->value('credentials'));
-        $this->get('/admin')->assertOk()->assertSee('topics[law]')->assertSee('topics[banner-pool]')
-            ->assertSee('value="42"', false)->assertDontSee($linkForm['discourse_secret']);
+        $this->get('/admin')->assertOk()->assertSee('categories[management]')->assertSee('topics[banner-pool]')
+            ->assertSee('value="https://forum.example.test/c/cong-dong/ban-quan-tri/42"', false)
+            ->assertSee('value="77"', false)->assertDontSee($linkForm['discourse_secret']);
 
         Http::preventStrayRequests();
         Http::fake(['https://graph.zalo.me/v2.0/me*' => Http::response(['id' => 'test-resident', 'name' => 'Cư dân'])]);
         $endpoint = '/api/v1/auth/zalo/miniapp/discourse';
-        $request = ['access_token' => 'miniapp-test-token', 'return_path' => '/search?q=Phap+luat'];
+        $request = ['access_token' => 'miniapp-test-token', 'return_path' => '/categories'];
         $this->postJson($endpoint, $request + ['topic_key' => 'unknown'])->assertUnprocessable();
-        $launchUrl = $this->postJson($endpoint, $request + ['topic_key' => 'law'])->assertCreated()->json('launch_url');
+        $launchUrl = $this->postJson($endpoint, $request + ['topic_key' => 'management'])->assertCreated()->json('launch_url');
         $this->post('/auth/discourse/miniapp', ['ticket' => parse_url($launchUrl, PHP_URL_FRAGMENT)])
-            ->assertRedirect('https://forum.example.test/session/sso?return_path=%2Ft%2F42');
+            ->assertRedirect('https://forum.example.test/session/sso?return_path=%2Fc%2Fcong-dong%2Fban-quan-tri%2F42%2Fl%2Flatest');
+
+        $launchUrl = $this->postJson($endpoint, $request + ['topic_key' => 'banner-pool'])->assertCreated()->json('launch_url');
+        $this->post('/auth/discourse/miniapp', ['ticket' => parse_url($launchUrl, PHP_URL_FRAGMENT)])
+            ->assertRedirect('https://forum.example.test/session/sso?return_path=%2Ft%2F77');
     }
 
     public function test_provider_can_be_saved_disabled_and_laravel_uses_it_after_activation(): void

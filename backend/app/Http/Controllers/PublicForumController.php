@@ -13,13 +13,38 @@ use Illuminate\Support\Str;
 
 final class PublicForumController extends Controller
 {
-    public function index(): JsonResponse
+    private const PAGE_SIZE = 8;
+
+    private const MAX_PAGE = 1000;
+
+    public function index(Request $request): JsonResponse
     {
-        $topics = $this->fetch('/latest.json?per_page=20')['topic_list']['topics'] ?? null;
+        return $this->feed($request, '/latest.json');
+    }
+
+    public function category(Request $request, string $category): JsonResponse
+    {
+        abort_unless(in_array($category, DiscourseMiniAppSettings::categoryKeys(), true), 404);
+        $path = DiscourseMiniAppSettings::current()['categories'][$category] ?? null;
+
+        return $this->feed($request, $path === null ? null : $path.'/l/latest.json');
+    }
+
+    private function feed(Request $request, ?string $path): JsonResponse
+    {
+        $validated = $request->validate(['page' => ['sometimes', 'integer', 'min:1', 'max:'.self::MAX_PAGE]]);
+        $page = (int) ($validated['page'] ?? 1);
+        if ($path === null) {
+            return response()->json(['topics' => [], 'page' => $page, 'has_next' => false, 'configured' => false]);
+        }
+
+        $query = http_build_query(['page' => $page - 1, 'per_page' => self::PAGE_SIZE]);
+        $list = $this->fetch($path.'?'.$query)['topic_list'] ?? null;
+        $topics = $list['topics'] ?? null;
         abort_unless(is_array($topics), 503);
 
         $rows = [];
-        foreach (array_slice($topics, 0, 20) as $topic) {
+        foreach ($topics as $topic) {
             if (! is_array($topic) || ! $this->canPreview($topic)) {
                 continue;
             }
@@ -30,7 +55,13 @@ final class PublicForumController extends Controller
             ];
         }
 
-        return response()->json(['topics' => $rows]);
+        $more = $list['more_topics_url'] ?? null;
+
+        return response()->json([
+            'topics' => $rows,
+            'page' => $page,
+            'has_next' => $page < self::MAX_PAGE && is_string($more) && $more !== '',
+        ]);
     }
 
     public function show(Request $request, string $selector): JsonResponse
