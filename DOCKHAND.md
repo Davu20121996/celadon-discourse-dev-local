@@ -1,0 +1,40 @@
+# Triển khai Zalo Bridge trên Dockhand
+
+Stack chạy Laravel, Nginx, PostgreSQL và Redis. Laravel tự chạy migration và đồng bộ tài khoản admin khi khởi động. Authentik, Discourse và GLPI được kết nối qua URL của các dịch vụ đã triển khai. Mini App tiếp tục phát hành qua Zalo, với `VITE_API_BASE_URL` trỏ đến domain HTTPS của Laravel.
+
+## Tạo Git Stack
+
+1. Đưa các thay đổi lên nhánh mà Dockhand sẽ theo dõi. Trong Dockhand, tạo **Git Stack**, chọn môi trường Docker, repository và nhánh. Dùng tên `zalo-connect-bridge` nếu tiếp quản stack Compose hiện có trên cùng máy chủ. Tên stack quyết định tên các volume PostgreSQL, Redis và Laravel.
+2. Chọn **Compose file path** là `compose.yaml` nếu project ở gốc repository, hoặc `zalo-mini-discourse/compose.yaml` nếu project nằm trong thư mục đó. Để trống **Context directory** để Dockhand dùng thư mục chứa Compose và build từ `backend/`.
+3. Bật **Build images on deploy**. Để trống **Additional env file** và điền biến ở mục **Environment**. Tham khảo [`env.docker.example`](env.docker.example) và đánh dấu các giá trị bí mật bằng **Secret**.
+
+| Biến | Giá trị |
+| --- | --- |
+| `APP_KEY` | Khóa Laravel hiện có nếu chuyển dữ liệu. Với stack mới, tạo bằng `php -r "echo 'base64:'.base64_encode(random_bytes(32)).PHP_EOL;"`. |
+| `DB_PASSWORD` | Mật khẩu PostgreSQL hiện có nếu dùng lại volume. Với stack mới, tạo bằng `php -r "echo bin2hex(random_bytes(32)).PHP_EOL;"`. |
+| `APP_ENV`, `APP_URL` | Đặt `APP_ENV=production` và `APP_URL` là URL đầy đủ, ví dụ `https://bridge.example.com`. |
+| `SESSION_SECURE_COOKIE` | Đặt `true` khi truy cập qua HTTPS. |
+| `BRIDGE_HTTP_BIND`, `BRIDGE_HTTP_PORT` | Mặc định là `127.0.0.1` và `8443`. Nếu proxy nằm ngoài máy chủ Docker, chọn địa chỉ bind mà proxy truy cập được. |
+| `BACKEND_ADMIN_ENABLED`, `BACKEND_ADMIN_EMAIL`, `BACKEND_ADMIN_PASSWORD` | Để mở `/admin`, đặt `BACKEND_ADMIN_ENABLED=true` cùng email và mật khẩu từ 16 đến 72 byte. |
+
+Với stack đang chạy, giữ đúng `DB_DATABASE`, `DB_USERNAME`, `DB_PASSWORD` và `APP_KEY`. Giá trị DB trong Compose dùng để khởi tạo database mới và để Laravel kết nối. Việc sửa biến môi trường riêng lẻ sẽ không đổi thông tin đăng nhập bên trong database đã khởi tạo.
+
+## Kiểm tra sau khi deploy
+
+1. Chọn **Save and deploy**. Trong Dockhand, đợi cả `postgres`, `redis`, `app` và `nginx` báo `healthy`. Nếu `app` dừng hoặc khởi động lại liên tục, xem log `app` để kiểm tra migration, kết nối PostgreSQL và cấu hình admin.
+2. Cho reverse proxy chuyển HTTPS đến HTTP trên `BRIDGE_HTTP_BIND:BRIDGE_HTTP_PORT` và giữ header `Host` của domain. Kiểm tra `https://bridge.example.com/up` trả HTTP 200, rồi mở `/admin` nếu đã bật tài khoản quản trị.
+3. Điền các biến của luồng tích hợp đang dùng. URL callback phải khớp với domain công khai đã đăng ký. Với API server-to-server, dùng URL mà container Laravel truy cập được trên máy chủ mới. Sau khi cập nhật biến, deploy lại để tạo container với cấu hình mới.
+
+[Tài liệu Dockhand về Git Stack](https://dockhand.pro/manual/#git-integration)
+
+## Chạy bằng Docker Compose CLI
+
+Dùng `env.docker` hiện có, hoặc tạo từ `env.docker.example` và điền các giá trị bắt buộc.
+
+```sh
+docker compose --env-file env.docker config --quiet
+docker compose --env-file env.docker up -d --build --wait --wait-timeout 180
+docker compose --env-file env.docker ps
+```
+
+Với cấu hình local mặc định, kiểm tra tại `http://127.0.0.1:8443/up`.
