@@ -1,0 +1,246 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\BackendAdmin;
+use App\Models\ServiceConnection;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Client\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
+use Tests\TestCase;
+
+class AdminServiceConnectionTest extends TestCase
+{
+    use RefreshDatabase;
+
+    public function test_saved_token_is_encrypted_reused_and_never_rendered_or_sent_to_a_changed_url(): void
+    {
+        config(['auth.backend_admin.enabled' => true]);
+        $url = '/admin/connections/authentik';
+        $account = ['action' => 'save', 'base_url' => 'http://authentik:9000', 'api_token' => 'an-authentik-secret'];
+
+        $this->post($url, $account)->assertRedirect('/admin/login');
+        $this->signInAsAdmin();
+        $this->post($url, $account)->assertRedirect('/admin')->assertSessionHas('connection_feedback.success', true);
+        $this->assertStringNotContainsString($account['api_token'], DB::table('service_connections')->value('credentials'));
+        $this->assertSame($account['api_token'], ServiceConnection::settings('authentik')['credentials']['api_token']);
+        $this->get('/admin')->assertOk()->assertSee($account['base_url'])->assertDontSee($account['api_token']);
+
+        Http::preventStrayRequests();
+        Http::fake(['http://authentik:9000/api/v3/core/users/me/' => Http::response(['user' => ['pk' => 1]])]);
+        $this->post($url, ['action' => 'test', 'base_url' => $account['base_url']])
+            ->assertSessionHas('connection_feedback.success', true);
+        Http::assertSent(fn (Request $request) => $request->hasHeader('Authorization', 'Bearer '.$account['api_token']));
+
+        $this->post($url, ['action' => 'test', 'base_url' => 'https://other.example.test'])
+            ->assertSessionHasErrorsIn('authentik', ['api_token']);
+        $this->post($url, array_replace($account, ['base_url' => 'not-a-url']))
+            ->assertSessionHasErrorsIn('authentik', ['base_url'])
+            ->assertSessionMissing('_old_input.api_token');
+        Http::assertSentCount(1);
+    }
+
+    public function test_discourse_key_and_glpi_tokens_are_checked_without_saving_and_the_glpi_session_is_closed(): void
+    {
+        config(['auth.backend_admin.enabled' => true]);
+        $this->signInAsAdmin();
+        Http::preventStrayRequests();
+        Http::fake([
+            'https://forum.example.test/session/current.json' => Http::response(['current_user' => ['username' => 'forumadmin']]),
+            'https://glpi.example.test/glpi/apirest.php/initSession' => Http::response(['session_token' => 'glpi-demo-session']),
+            'https://glpi.example.test/glpi/apirest.php/killSession' => Http::response(['session_killed' => true]),
+        ]);
+
+        $this->post('/admin/connections/discourse', [
+            'action' => 'test',
+            'base_url' => 'https://forum.example.test/',
+            'api_key' => 'a-discourse-secret',
+            'api_username' => 'forumadmin',
+        ])->assertSessionHas('connection_feedback.success', true);
+        Http::assertSent(fn (Request $request) => $request->url() === 'https://forum.example.test/session/current.json'
+            && $request->hasHeader('Api-Key', 'a-discourse-secret') && $request->hasHeader('Api-Username', 'forumadmin'));
+
+        $this->post('/admin/connections/glpi', [
+            'action' => 'test',
+            'base_url' => 'https://glpi.example.test/glpi',
+            'user_token' => 'a-glpi-user-secret',
+            'app_token' => 'a-glpi-app-secret',
+        ])->assertSessionHas('connection_feedback.success', true);
+        Http::assertSent(fn (Request $request) => str_ends_with($request->url(), '/initSession')
+            && $request->hasHeader('Authorization', 'user_token a-glpi-user-secret')
+            && $request->hasHeader('App-Token', 'a-glpi-app-secret'));
+        Http::assertSent(fn (Request $request) => str_ends_with($request->url(), '/killSession')
+            && $request->hasHeader('Session-Token', 'glpi-demo-session')
+            && $request->hasHeader('App-Token', 'a-glpi-app-secret')
+            && ! $request->hasHeader('Authorization'));
+        $this->assertDatabaseCount('service_connections', 0);
+    }
+
+    public function test_authentik_forbidden_keeps_the_url_and_shows_the_token_configuration_link(): void
+    {
+        config(['auth.backend_admin.enabled' => true]);
+        $this->signInAsAdmin();
+        Http::preventStrayRequests();
+        Http::fake([
+            'http://host.docker.internal:19000/api/v3/core/users/me/' => Http::response([], 403),
+        ]);
+
+        $this->post('/admin/connections/authentik', [
+            'action' => 'test',
+            'base_url' => 'http://host.docker.internal:19000',
+            'api_token' => 'secret-authentik-token',
+        ])->assertRedirect('/admin')
+            ->assertSessionHas('connection_feedback.success', false)
+            ->assertSessionHas('connection_feedback.base_url', 'http://host.docker.internal:19000')
+            ->assertSessionMissing('_old_input.api_token');
+
+        $this->get('/admin')->assertOk()
+            ->assertSee('Authentik trả HTTP 403')
+            ->assertSee('value="http://host.docker.internal:19000"', false)
+            ->assertSee('href="http://localhost:19000/if/admin/#/core/tokens"', false)
+            ->assertDontSee('secret-authentik-token');
+        $this->assertDatabaseCount('service_connections', 0);
+    }
+
+    public function test_glpi_error_codes_distinguish_client_ip_and_tokens_without_echoing_upstream_details(): void
+    {
+        config(['auth.backend_admin.enabled' => true]);
+        $this->signInAsAdmin();
+        Http::preventStrayRequests();
+        Http::fakeSequence('https://glpi.example.test/apirest.php/initSession')
+            ->push(['ERROR_NOT_ALLOWED_IP', 'upstream-details-must-stay-private'], 400)
+            ->push(['ERROR_WRONG_APP_TOKEN_PARAMETER', 'upstream-details-must-stay-private'], 400)
+            ->push(['ERROR_GLPI_LOGIN_USER_TOKEN', 'upstream-details-must-stay-private'], 401)
+            ->push(['ERROR_UNKNOWN', 'upstream-details-must-stay-private'], 400);
+
+        $request = [
+            'action' => 'test',
+            'base_url' => 'https://glpi.example.test',
+            'user_token' => 'test-glpi-user-token',
+            'app_token' => 'test-glpi-app-token',
+        ];
+
+        $this->post('/admin/connections/glpi', $request)->assertRedirect('/admin')
+            ->assertSessionHas('connection_feedback.success', false);
+        $this->get('/admin')->assertSee('ERROR_NOT_ALLOWED_IP')->assertSee('IP nguồn')
+            ->assertDontSee('upstream-details-must-stay-private');
+
+        $this->post('/admin/connections/glpi', $request)->assertRedirect('/admin');
+        $this->get('/admin')->assertSee('ERROR_WRONG_APP_TOKEN_PARAMETER')->assertSee('App-Token không khớp');
+
+        $this->post('/admin/connections/glpi', $request)->assertRedirect('/admin');
+        $this->get('/admin')->assertSee('ERROR_GLPI_LOGIN_USER_TOKEN')->assertSee('User Token không hợp lệ');
+
+        $this->post('/admin/connections/glpi', $request)->assertRedirect('/admin');
+        $this->get('/admin')->assertSee('HTTP 400')->assertDontSee('upstream-details-must-stay-private');
+
+        Http::assertSentCount(4);
+    }
+
+    public function test_admin_saves_topic_ids_and_the_miniapp_launches_the_matching_discourse_topic(): void
+    {
+        config([
+            'auth.backend_admin.enabled' => true,
+            'bridge.discourse.require_authentik' => false,
+        ]);
+        $linkForm = [
+            'discourse_url' => 'https://forum.example.test',
+            'discourse_secret' => 'disc-connect-test-secret',
+            'topics' => ['law' => 'https://forum.example.test/t/phap-luat/42/3', 'banner-pool' => '77'],
+        ];
+        $this->post('/admin/discourse-miniapp', $linkForm)->assertRedirect('/admin/login');
+        $this->signInAsAdmin();
+        $this->from('/admin')->post('/admin/discourse-miniapp', array_replace($linkForm, [
+            'topics' => ['law' => 'https://unexpected.example.test/t/phap-luat/42'],
+        ]))->assertSessionHasErrorsIn('discourse_miniapp', ['topics.law'])
+            ->assertSessionMissing('_old_input.discourse_secret');
+
+        $this->post('/admin/discourse-miniapp', $linkForm)->assertRedirect('/admin');
+        $this->post('/admin/discourse-miniapp', [
+            'discourse_url' => $linkForm['discourse_url'],
+            'topics' => ['law' => 'https://forum.example.test/t/42/9', 'banner-pool' => '77'],
+        ])->assertSessionHas('discourse_saved');
+        $this->assertStringNotContainsString($linkForm['discourse_secret'],
+            DB::table('service_connections')->where('service', 'discourse_miniapp')->value('credentials'));
+        $this->get('/admin')->assertOk()->assertSee('topics[law]')->assertSee('topics[banner-pool]')
+            ->assertSee('value="42"', false)->assertDontSee($linkForm['discourse_secret']);
+
+        Http::preventStrayRequests();
+        Http::fake(['https://graph.zalo.me/v2.0/me*' => Http::response(['id' => 'test-resident', 'name' => 'Cư dân'])]);
+        $endpoint = '/api/v1/auth/zalo/miniapp/discourse';
+        $request = ['access_token' => 'miniapp-test-token', 'return_path' => '/search?q=Phap+luat'];
+        $this->postJson($endpoint, $request + ['topic_key' => 'unknown'])->assertUnprocessable();
+        $launchUrl = $this->postJson($endpoint, $request + ['topic_key' => 'law'])->assertCreated()->json('launch_url');
+        $this->post('/auth/discourse/miniapp', ['ticket' => parse_url($launchUrl, PHP_URL_FRAGMENT)])
+            ->assertRedirect('https://forum.example.test/session/sso?return_path=%2Ft%2F42');
+    }
+
+    public function test_provider_can_be_saved_disabled_and_laravel_uses_it_after_activation(): void
+    {
+        config(['auth.backend_admin.enabled' => true]);
+        $this->signInAsAdmin();
+
+        $opensslConfig = tempnam(sys_get_temp_dir(), 'oidc-settings-');
+        try {
+            file_put_contents($opensslConfig, "[req]\ndistinguished_name=dn\n[dn]\n");
+            $options = ['config' => $opensslConfig, 'private_key_type' => OPENSSL_KEYTYPE_RSA, 'private_key_bits' => 2048];
+            $key = openssl_pkey_new($options);
+            $this->assertNotFalse($key);
+            $publicKey = openssl_pkey_get_details($key)['key'];
+        } finally {
+            unlink($opensslConfig);
+        }
+
+        $provider = [
+            'oidc_url' => 'https://authentik.example.test',
+            'oidc_enabled' => '0',
+            'oidc_slug' => 'zalo-web',
+            'oidc_client_id' => 'zalo-bridge-test',
+            'oidc_client_secret' => 'oidc-test-client-secret',
+            'oidc_signing_key' => $publicKey,
+        ];
+        $this->from('/admin')->post('/admin/authentik-provider', array_replace($provider, [
+            'oidc_signing_key' => 'invalid-pem',
+        ]))->assertSessionHasErrorsIn('authentik_provider', ['oidc_signing_key'])
+            ->assertSessionMissing('_old_input.oidc_client_secret')
+            ->assertSessionMissing('_old_input.oidc_signing_key');
+
+        $this->post('/admin/authentik-provider', $provider)->assertSessionHas('authentik_saved');
+        $this->assertFalse((new \App\Services\AuthentikWebLogin)->enabled());
+        $this->get('/admin')->assertOk()->assertSee($provider['oidc_client_id'])->assertDontSee($provider['oidc_client_secret']);
+        $this->assertStringNotContainsString($provider['oidc_client_secret'],
+            DB::table('service_connections')->where('service', 'authentik_provider')->value('credentials'));
+
+        unset($provider['oidc_client_secret'], $provider['oidc_signing_key']);
+        $this->post('/admin/authentik-provider', array_replace($provider, ['oidc_enabled' => '1']))
+            ->assertSessionHas('authentik_saved');
+        $location = $this->get('/auth/zalo/redirect')->assertRedirect()->headers->get('Location');
+        $this->assertStringStartsWith('https://authentik.example.test/application/o/authorize/?', $location);
+        parse_str(parse_url($location, PHP_URL_QUERY), $query);
+        $this->assertSame($provider['oidc_client_id'], $query['client_id']);
+        $this->assertSame('S256', $query['code_challenge_method']);
+    }
+
+    public function test_admin_saves_glpi_saml_launch_url_independently_of_glpi_api_credentials(): void
+    {
+        config(['auth.backend_admin.enabled' => true, 'services.glpi.sso_url' => 'https://glpi.example.test']);
+        $endpoint = '/admin/glpi-miniapp';
+        $url = 'https://glpi.example.test/sso/start?id=3';
+        $this->post($endpoint, ['glpi_sso_url' => $url])->assertRedirect('/admin/login');
+        $this->signInAsAdmin();
+        $this->from('/admin')->post($endpoint, ['glpi_sso_url' => 'https://user:pass@glpi.example.test/sso'])
+            ->assertSessionHasErrorsIn('glpi_miniapp', 'glpi_sso_url');
+        $this->post($endpoint, ['glpi_sso_url' => $url])->assertSessionHas('glpi_sso_saved');
+        $this->get('/admin')->assertSee($url)->assertSee('GLPI cho Mini App');
+        $this->assertSame($url, \App\Services\GlpiMiniAppSettings::ssoUrl());
+        $this->assertDatabaseMissing('service_connections', ['service' => 'glpi']);
+    }
+
+    private function signInAsAdmin(): void
+    {
+        $admin = new BackendAdmin;
+        $admin->forceFill(['id' => 1, 'email' => 'admin@zalo-bridge.test', 'password' => 'admin-password-for-tests'])->save();
+        $this->actingAs($admin, 'backend_admin');
+    }
+}

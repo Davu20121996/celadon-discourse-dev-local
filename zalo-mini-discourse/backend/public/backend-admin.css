@@ -1,0 +1,43 @@
+:root {
+    color-scheme: light;
+    color: #172b29;
+    background: #f3f7f6;
+    font: 1rem/1.5 system-ui, sans-serif;
+}
+* { box-sizing: border-box; }
+body { margin: 0; }
+.admin { max-width: 72rem; margin: auto; padding: 2rem 1rem; }
+.admin--login { max-width: 30rem; padding-top: 10vh; }
+.page-header, .actions { display: flex; gap: .75rem; align-items: center; flex-wrap: wrap; }
+.page-header { justify-content: space-between; }
+h1, h2, p { margin: 0 0 .75rem; }
+h1 { font-size: 1.85rem; }
+h2 { font-size: 1.2rem; }
+.page-header p, .optional { color: #465d59; font-size: .9rem; }
+.connections { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr)); gap: 1rem; }
+.card { padding: 1.25rem; background: #fff; border: 1px solid #ccd9d6; border-radius: .6rem; }
+label { display: block; margin: .75rem 0 .3rem; font-weight: 600; }
+input:not([type="checkbox"]) { width: 100%; padding: .55rem .65rem; border: 1px solid #8da7a2; border-radius: .3rem; font: inherit; }
+.checkbox { font-size: .9rem; font-weight: 400; }
+.actions, .feedback { margin-top: 1rem; }
+button { padding: .5rem .85rem; border: 1px solid #126554; border-radius: .3rem; font: inherit; cursor: pointer; background: #126554; color: #fff; }
+button.secondary { background: #fff; color: #164c44; }
+:is(button, input):focus-visible { outline: 2px solid #1b7968; outline-offset: 2px; }
+.feedback { font-size: .9rem; }
+.error { color: #9a281e; }
+.success { color: #135c37; }
+.settings-card { margin-top: 1rem; }
+.settings-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); gap: .25rem 1rem; }
+.settings-card fieldset { margin: 1rem 0 0; padding: 0; border: 0; }
+.settings-card legend { padding: 0; font-weight: 700; }
+.settings-card code { white-space: normal; overflow-wrap: anywhere; }
+.settings-card textarea {
+    display: block;
+    width: 100%;
+    padding: .6rem .65rem;
+    border: 1px solid #8da7a2;
+    border-radius: .3rem;
+    font: .875rem/1.5 ui-monospace, monospace;
+    resize: vertical;
+}
+.settings-card textarea:focus-visible { outline: 2px solid #1b7968; outline-offset: 2px; }

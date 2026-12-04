@@ -1,0 +1,19 @@
+services:
+  discourse:
+    environment:
+      DISCOURSE_HOSTNAME: ${DEMO_DISCOURSE_PUBLIC_HOST:?Set DEMO_DISCOURSE_PUBLIC_HOST in local-demo/env.docker}
+      DISCOURSE_PORT: "443"
+      DISCOURSE_FORCE_HTTPS: "true"
+      DISCOURSE_ENABLE_DISCOURSE_CONNECT: "true"
+      DISCOURSE_DISCOURSE_CONNECT_URL: "${APP_URL:?Set APP_URL in the bridge env.docker}/auth/discourse"
+      DISCOURSE_DISCOURSE_CONNECT_SECRET: ${DISCOURSE_CONNECT_SECRET:?Set DISCOURSE_CONNECT_SECRET in the bridge env.docker}
+    healthcheck:
+      test:
+        - CMD
+        - curl
+        - -fsS
+        - -H
+        - "Host: ${DEMO_DISCOURSE_PUBLIC_HOST:?Set DEMO_DISCOURSE_PUBLIC_HOST in local-demo/env.docker}"
+        - -H
+        - "X-Forwarded-Proto: https"
+        - http://127.0.0.1/srv/status

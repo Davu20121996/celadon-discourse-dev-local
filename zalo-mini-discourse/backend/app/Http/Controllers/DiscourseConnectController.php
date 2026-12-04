@@ -1,0 +1,238 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Auth\Zalo\ZaloUpstreamException;
+use App\Models\ServiceConnection;
+use App\Models\User;
+
+use App\Services\AuthentikWebLogin;
+use App\Services\DiscourseAccountProvisioning;
+use App\Services\DiscourseMiniAppSettings;
+use App\Services\MiniAppSso;
+use App\Services\ZaloMiniAppService;
+use App\Support\Pkce;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
+use Illuminate\Http\Response;
+use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
+
+final class DiscourseConnectController extends Controller
+{
+    private const HANDOFF = 'bridge.discourse_miniapp';
+
+    private ?array $settings = null;
+
+    public function __construct(private readonly MiniAppSso $sso) {}
+
+    public function issue(
+        Request $request,
+        ZaloMiniAppService $miniapp,
+
+        DiscourseAccountProvisioning $discourseProvisioning,
+    ): JsonResponse {
+        $apiMode = config('bridge.discourse.provision_via_api');
+        $useZaloSession = config('bridge.discourse.use_miniapp_zalo_session');
+        $this->launchDestination();
+        $data = $request->validate([
+            'access_token' => ['required', 'string', 'min:8', 'max:2048'],
+            'return_path' => ['required', 'string', 'max:1024'],
+            'topic_key' => ['sometimes', 'string', Rule::in(DiscourseMiniAppSettings::topicKeys())],
+        ]);
+        $path = $data['return_path'];
+        $pathname = explode('?', $path, 2)[0];
+        abort_unless(preg_match('#\A/(?!/)[A-Za-z0-9/_-]*\z#', $pathname)
+            && ! preg_match('/[\x00-\x20\x7f\\\\#]/', $path), 422, 'Đường dẫn diễn đàn không hợp lệ.');
+
+        try {
+            $result = $miniapp->authenticate($data['access_token'], null);
+        } catch (ZaloUpstreamException) {
+            abort(401, 'Không xác minh được danh tính Zalo.');
+        }
+
+        $topic = $this->settings()['topics'][$data['topic_key'] ?? ''] ?? null;
+        if ($topic !== null) {
+            $path = '/t/'.$topic;
+        }
+
+        if ($apiMode) {
+            $user = $result->user;
+            abort_unless($user->email_verified_at !== null && filter_var($user->email, FILTER_VALIDATE_EMAIL)
+                && ! Str::endsWith(Str::lower($user->email), '.invalid'), 409, 'Hãy xác minh email để tạo tài khoản Discourse.');
+            $this->sso->requireProvisionedAuthentik($user);
+            abort_unless($discourseProvisioning->ensureUser($user), 503, 'Chưa cấp được tài khoản qua API Discourse.');
+        } elseif ($useZaloSession) {
+            $this->sso->requireProvisionedAuthentik($result->user);
+        } elseif (config('bridge.discourse.require_authentik')) {
+            $this->sso->requireAuthentik($result->user);
+        }
+
+        $ticket = $this->sso->issue('discourse', [
+            'identity_id' => $result->identity->id,
+            'return_path' => $path,
+            'api_mode' => $apiMode,
+            'zalo_session' => $useZaloSession,
+        ]);
+
+        return response()->json([
+            'launch_url' => route('auth.discourse.launch').'#'.$ticket,
+        ], 201);
+    }
+
+    public function launch(): Response
+    {
+        $this->launchDestination();
+        $nonce = Pkce::token();
+
+        return response()->view('miniapp-service-launch', [
+            'cspNonce' => $nonce,
+            'service' => 'Diễn đàn Diamond A6',
+            'redeemRoute' => 'auth.discourse.redeem',
+        ])->header(
+            'Content-Security-Policy',
+            "default-src 'none'; script-src 'nonce-{$nonce}'; style-src 'nonce-{$nonce}'; base-uri 'none'; frame-ancestors 'none'",
+        );
+    }
+
+    public function redeem(Request $request): RedirectResponse
+    {
+        $destination = $this->launchDestination();
+        $data = $request->validate(['ticket' => ['required', 'string', 'regex:/\A[A-Za-z0-9_-]{43}\z/']]);
+        $handoff = $this->sso->redeem('discourse', $data['ticket']);
+        $apiMode = config('bridge.discourse.provision_via_api');
+        $useZaloSession = config('bridge.discourse.use_miniapp_zalo_session');
+        abort_unless(($handoff['api_mode'] ?? false) === $apiMode && ($handoff['zalo_session'] ?? false) === $useZaloSession, 410,
+            'Cấu hình diễn đàn đã thay đổi. Hãy mở lại từ Mini App.');
+        if ($apiMode) {
+            return redirect()->away($destination.$handoff['return_path']);
+        }
+
+        $request->session()->forget('bridge.discourse_request');
+        $request->session()->put(self::HANDOFF, [
+            'identity_id' => $handoff['identity_id'],
+            'zalo_session' => $useZaloSession,
+            'expires_at' => now()->getTimestamp() + MiniAppSso::TICKET_TTL,
+        ]);
+
+        $entry = Str::beforeLast($destination, '/session/sso_login').'/session/sso';
+
+        return redirect()->away($entry.'?'.http_build_query([
+            'return_path' => $handoff['return_path'],
+        ], '', '&', PHP_QUERY_RFC3986));
+    }
+
+    public function __invoke(Request $request, AuthentikWebLogin $authentik): RedirectResponse
+    {
+        $callback = $this->callback();
+        $secret = $this->settings()['secret'];
+        $connectionBinding = hash_hmac('sha256', $callback, $secret);
+
+        if ($request->hasAny(['sso', 'sig'])) {
+            $payload = $request->query('sso');
+            $signature = $request->query('sig');
+            abort_unless(is_string($payload) && strlen($payload) <= 4096
+                && is_string($signature)
+                && hash_equals(hash_hmac('sha256', $payload, $secret), $signature), 400);
+
+            $decoded = base64_decode($payload, true);
+            abort_if($decoded === false, 400);
+            parse_str($decoded, $fields);
+            $nonce = $fields['nonce'] ?? null;
+            abort_unless(is_string($nonce) && $nonce !== '' && strlen($nonce) <= 256
+                && ($fields['return_sso_url'] ?? $callback) === $callback, 400);
+
+            $request->session()->put('bridge.discourse_request', [
+                'nonce' => $nonce,
+                'connection_binding' => $connectionBinding,
+                'expires_at' => now()->addMinutes(5)->timestamp,
+            ]);
+        }
+
+        $pending = $request->session()->get('bridge.discourse_request');
+        abort_unless(is_array($pending) && $pending['expires_at'] > now()->timestamp
+            && ($pending['connection_binding'] ?? null) === $connectionBinding, 400,
+            'Phiên DiscourseConnect đã hết hạn. Hãy đăng nhập lại từ Discourse.');
+
+        $webUser = $this->sso->currentUser($request);
+        $handoff = $request->session()->pull(self::HANDOFF);
+        $validHandoff = is_array($handoff) && $handoff['expires_at'] > now()->getTimestamp();
+        $verifiedMiniApp = $validHandoff && ($handoff['zalo_session'] ?? false)
+            && config('bridge.discourse.use_miniapp_zalo_session');
+        if ($validHandoff) {
+            $user = $this->sso->bindUser($request, $handoff['identity_id']);
+        } elseif ($webUser !== null) {
+            $user = $webUser;
+        } else {
+            return redirect()->route('auth.zalo.redirect', ['redirect' => '/auth/discourse']);
+        }
+
+        if (! $verifiedMiniApp && config('bridge.discourse.require_authentik')
+            && $request->session()->get('bridge.authentik_web_verified_user') !== $user->bridge_subject) {
+            $this->sso->requireAuthentik($user);
+
+            return redirect()->away($authentik->begin($request, $user->bridge_subject, returnTo: '/auth/discourse'));
+        }
+
+        $request->session()->forget('bridge.discourse_request');
+        $this->grantAccess($user);
+        $email = $user->email_verified_at !== null && filter_var($user->email, FILTER_VALIDATE_EMAIL)
+            ? $user->email
+            : $user->bridge_subject.'@zalo.invalid';
+
+        $payload = base64_encode(http_build_query([
+            'nonce' => $pending['nonce'],
+            'external_id' => $user->bridge_subject,
+            'email' => $email,
+            'name' => $user->name,
+            'require_activation' => 'false',
+        ], '', '&', PHP_QUERY_RFC3986));
+
+        return redirect()->away($callback.'?'.http_build_query([
+            'sso' => $payload,
+            'sig' => hash_hmac('sha256', $payload, $secret),
+        ], '', '&', PHP_QUERY_RFC3986));
+    }
+
+    private function settings(): array
+    {
+        return $this->settings ??= DiscourseMiniAppSettings::current();
+    }
+
+    private function launchDestination(): string
+    {
+        if (! config('bridge.discourse.provision_via_api')) {
+            return $this->callback();
+        }
+
+        abort_if(config('bridge.mock_mode'), 404);
+        $baseUrl = $this->settings()['base_url'];
+        abort_unless(ServiceConnection::validHttpsOrigin($baseUrl), 503, 'Chưa cấu hình địa chỉ diễn đàn.');
+
+        return $baseUrl;
+    }
+
+    private function callback(): string
+    {
+        abort_if(config('bridge.mock_mode'), 404);
+        $callback = $this->settings()['callback'];
+        abort_unless(filled($this->settings()['secret'])
+            && filter_var($callback, FILTER_VALIDATE_URL) && str_starts_with($callback, 'https://')
+            && str_ends_with($callback, '/session/sso_login') && ! strpbrk($callback, '?#')
+            && parse_url($callback, PHP_URL_USER) === null, 503, 'DiscourseConnect chưa được cấu hình.');
+
+        return $callback;
+    }
+
+    private function grantAccess(User $user): User
+    {
+        abort_if($user->bridge_subject === null, 403);
+        if ($user->forum_access_granted_at === null) {
+            $user->forceFill(['forum_access_granted_at' => now()])->save();
+        }
+
+        return $user;
+    }
+}
+

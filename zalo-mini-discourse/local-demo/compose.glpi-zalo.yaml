@@ -1,0 +1,18 @@
+services:
+  glpi:
+    environment:
+      GLPI_ZALO_BRIDGE_URL: ${APP_URL:?Set the bridge HTTPS APP_URL in ../env.docker}
+      GLPI_ZALO_HANDOFF_KEY: ${GLPI_ZALO_HANDOFF_KEY:?Set GLPI_ZALO_HANDOFF_KEY in ../env.docker}
+    volumes:
+      - ./glpi/a6a-zalo.php:/var/www/glpi/public/a6a-zalo.php:ro
+      - ./glpi/a6a-zalo-session.php:/var/www/glpi/a6a-zalo-session.php:ro
+      - ./glpi/https-proxy.conf:/etc/apache2/conf-enabled/a6a-https-proxy.conf:ro
+    healthcheck:
+      test:
+        - CMD
+        - php
+        - -r
+        - |
+          $$context = stream_context_create(['http' => ['timeout' => 3, 'follow_location' => 0]]);
+          $$headers = @get_headers('http://127.0.0.1/a6a-zalo.php', false, $$context);
+          exit(is_array($$headers) && str_contains($$headers[0], ' 405 ') && in_array('Allow: POST', $$headers, true) && in_array('X-A6A-GLPI-Session-Binding: active', $$headers, true) ? 0 : 1);

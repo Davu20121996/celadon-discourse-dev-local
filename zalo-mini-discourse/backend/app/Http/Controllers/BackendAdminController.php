@@ -1,0 +1,100 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Models\ServiceConnection;
+use App\Services\AuthentikProviderSettings;
+use App\Services\DiscourseMiniAppSettings;
+use App\Services\GlpiMiniAppSettings;
+use Illuminate\Contracts\View\View;
+use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Arr;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Str;
+
+final class BackendAdminController extends Controller
+{
+    public function form(): View|RedirectResponse
+    {
+        if (Auth::guard('backend_admin')->check()) {
+            return redirect()->route('admin.index');
+        }
+
+        return view('backend-admin', ['admin' => null]);
+    }
+
+    public function login(Request $request): RedirectResponse
+    {
+        $data = $request->validate([
+            'email' => ['required', 'email:rfc', 'max:254'],
+            'password' => ['required', 'string'],
+        ]);
+
+        if (strlen($data['password']) > 72
+            || ! Auth::guard('backend_admin')->attempt([
+                'email' => Str::lower($data['email']),
+                'password' => $data['password'],
+            ])) {
+            return back()->withErrors(['email' => 'Email hoặc mật khẩu không đúng.'])->onlyInput('email');
+        }
+
+        $request->session()->regenerate();
+
+        return redirect()->route('admin.index');
+    }
+
+    public function index(Request $request): View
+    {
+        $connections = [];
+        $feedback = $request->session()->get('connection_feedback');
+        foreach (ServiceConnection::SERVICES as $service => $label) {
+            $settings = ServiceConnection::settings($service);
+            $credentials = $settings['credentials'];
+            $tested = ($feedback['service'] ?? null) === $service ? $feedback : [];
+            $baseUrl = $tested['base_url'] ?? $settings['base_url'];
+            $username = $tested['api_username'] ?? $credentials['api_username'] ?? '';
+
+            if ($request->session()->get('errors')?->getBag($service)->any()) {
+                $oldUrl = $request->old('base_url');
+                $oldUsername = $request->old('api_username');
+                $baseUrl = is_string($oldUrl) ? $oldUrl : $baseUrl;
+                $username = is_string($oldUsername) ? $oldUsername : $username;
+            }
+
+            $usesSavedUrl = rtrim($baseUrl, '/') === $settings['base_url'];
+            $connections[$service] = [
+                'label' => $label,
+                'base_url' => $baseUrl,
+                'api_username' => $username,
+                'configuration_url' => ServiceConnection::configurationUrl($service, $baseUrl),
+                'has_token' => $usesSavedUrl && filled($credentials['api_token'] ?? $credentials['api_key'] ?? $credentials['user_token'] ?? null),
+                'has_app_token' => $usesSavedUrl && filled($credentials['app_token'] ?? null),
+            ];
+        }
+
+        $discourse = DiscourseMiniAppSettings::current();
+        $provider = AuthentikProviderSettings::current();
+
+        return view('backend-admin', [
+            'admin' => Auth::guard('backend_admin')->user(),
+            'connections' => $connections,
+            'topicCatalog' => DiscourseMiniAppSettings::catalog(),
+            'glpiSsoUrl' => GlpiMiniAppSettings::ssoUrl(),
+            'discourse' => Arr::except($discourse, ['secret']) + ['has_secret' => filled($discourse['secret'])],
+            'provider' => Arr::except($provider, ['client_secret', 'signing_key']) + [
+                'has_secret' => filled($provider['client_secret']),
+                'has_signing_key' => filled($provider['signing_key']),
+            ],
+        ]);
+    }
+
+    public function logout(Request $request): RedirectResponse
+    {
+        Auth::guard('backend_admin')->logoutCurrentDevice();
+        $request->session()->forget('password_hash_backend_admin');
+        $request->session()->regenerate(true);
+
+        return redirect()->route('admin.login');
+    }
+}

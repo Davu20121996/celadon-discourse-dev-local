@@ -1,0 +1,6 @@
+/node_modules/
+/www/
+/.env
+/.env.local
+/.env.*.local
+/.zmp/

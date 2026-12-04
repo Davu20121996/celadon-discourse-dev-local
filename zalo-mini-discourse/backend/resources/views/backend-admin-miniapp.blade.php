@@ -1,0 +1,120 @@
+<section class="card settings-card" aria-labelledby="discourse-miniapp-title">
+    <h2 id="discourse-miniapp-title">Discourse cho Mini App</h2>
+    <p class="optional">Gắn {{ count($topicCatalog['categories']) }} chuyên mục và {{ count($topicCatalog['banners']) }} banner vào bài viết trên diễn đàn.</p>
+    @if (config('bridge.discourse.provision_via_api'))
+        <p class="optional">Mini App cấp tài khoản bằng API Key và API Username trong mục kết nối Discourse ở trên.</p>
+    @else
+        @if (config('bridge.discourse.use_miniapp_zalo_session'))
+            <p class="optional">Mini App dùng danh tính Zalo đã xác minh để đăng nhập DiscourseConnect.</p>
+        @endif
+        <p class="optional">URL đăng nhập DiscourseConnect <code>{{ route('auth.discourse') }}</code></p>
+    @endif
+    <form method="post" action="{{ route('admin.discourse-miniapp', absolute: false) }}">
+        @csrf
+        <div class="settings-grid">
+            <div>
+                <label for="discourse-public-url">URL HTTPS của diễn đàn</label>
+                <input id="discourse-public-url" type="url" name="discourse_url"
+                    value="{{ $textValue('discourse_url', $discourse['base_url']) }}" placeholder="https://forum.example.com">
+            </div>
+            @unless (config('bridge.discourse.provision_via_api'))
+                <div>
+                    <label for="discourse-connect-secret">Khóa DiscourseConnect</label>
+                    <input id="discourse-connect-secret" type="password" name="discourse_secret" autocomplete="new-password"
+                        placeholder="{{ $discourse['has_secret'] ? 'Đã có khóa · để trống để giữ lại' : '' }}">
+                </div>
+            @endunless
+        </div>
+        <p class="optional">Dán link topic hoặc nhập ID. Mục để trống sẽ dùng đường dẫn mặc định của Mini App.</p>
+        @foreach (['categories' => 'Chuyên mục', 'banners' => 'Banner trang chủ'] as $group => $groupLabel)
+            <fieldset>
+                <legend>{{ $groupLabel }}</legend>
+                <div class="settings-grid">
+                    @foreach ($topicCatalog[$group] as $topic)
+                        <div>
+                            <label for="topic-{{ $topic['key'] }}">{{ $topic['label'] }}</label>
+                            <input id="topic-{{ $topic['key'] }}" name="topics[{{ $topic['key'] }}]"
+                                value="{{ $textValue('topics.'.$topic['key'], $discourse['topics'][$topic['key']] ?? '') }}"
+                                placeholder="Link topic hoặc ID">
+                            @error('topics.'.$topic['key'], 'discourse_miniapp')
+                                <p class="feedback error" role="alert">{{ $message }}</p>
+                            @enderror
+                        </div>
+                    @endforeach
+                </div>
+            </fieldset>
+        @endforeach
+        @foreach ($errors->getBag('discourse_miniapp')->messages() as $field => $messages)
+            @if (! str_starts_with($field, 'topics.'))
+                @foreach ($messages as $message)
+                    <p class="feedback error" role="alert">{{ $message }}</p>
+                @endforeach
+            @endif
+        @endforeach
+        @if (session('discourse_saved'))
+            <p class="feedback success" role="status">{{ session('discourse_saved') }}</p>
+        @endif
+        <div class="actions"><button type="submit">Lưu Discourse và topic</button></div>
+    </form>
+</section>
+
+<section class="card settings-card" aria-labelledby="glpi-miniapp-title">
+    <h2 id="glpi-miniapp-title">GLPI cho Mini App</h2>
+    @if (config('services.glpi.zalo_login_url'))
+        <p class="optional">Mini App đang dùng URL đăng nhập trực tiếp qua Zalo từ cấu hình máy chủ.</p>
+    @else
+    <p class="optional">Dán URL của nút đăng nhập SAML vào GLPI. Tài khoản được nhận diện bằng mã người dùng cố định trong Authentik.</p>
+    <form method="post" action="{{ route('admin.glpi-miniapp', absolute: false) }}">
+        @csrf
+        <label for="glpi-sso-url">URL đăng nhập SAML của GLPI</label>
+        <input id="glpi-sso-url" type="url" name="glpi_sso_url" required value="{{ $textValue('glpi_sso_url', $glpiSsoUrl) }}">
+        @error('glpi_sso_url', 'glpi_miniapp')
+            <p class="feedback error" role="alert">{{ $message }}</p>
+        @enderror
+        @if (session('glpi_sso_saved'))
+            <p class="feedback success" role="status">{{ session('glpi_sso_saved') }}</p>
+        @endif
+        <div class="actions"><button type="submit">Lưu đăng nhập GLPI</button></div>
+    </form>
+    @endif
+</section>
+
+<section class="card settings-card" aria-labelledby="authentik-provider-title">
+    <h2 id="authentik-provider-title">Provider Authentik OAuth2/OIDC</h2>
+    <p class="optional">Redirect URI (Strict) <code>{{ route('auth.authentik.callback') }}</code></p>
+    <form method="post" action="{{ route('admin.authentik-provider', absolute: false) }}">
+        @csrf
+        <div class="settings-grid">
+            <div>
+                <label for="oidc-url">URL HTTPS của Authentik</label>
+                <input id="oidc-url" type="url" name="oidc_url" required value="{{ $textValue('oidc_url', $provider['base_url']) }}"
+                    placeholder="https://authentik.example.com">
+            </div>
+            <div>
+                <label for="oidc-slug">Slug ứng dụng</label>
+                <input id="oidc-slug" name="oidc_slug" required value="{{ $textValue('oidc_slug', $provider['slug']) }}">
+            </div>
+            <div>
+                <label for="oidc-client-id">Client ID</label>
+                <input id="oidc-client-id" name="oidc_client_id" required value="{{ $textValue('oidc_client_id', $provider['client_id']) }}">
+            </div>
+            <div>
+                <label for="oidc-client-secret">Client Secret</label>
+                <input id="oidc-client-secret" type="password" name="oidc_client_secret" autocomplete="new-password"
+                    placeholder="{{ $provider['has_secret'] ? 'Đã lưu · để trống để giữ lại' : '' }}">
+            </div>
+        </div>
+        <label for="oidc-signing-key">Chứng chỉ PEM hoặc khóa công khai RSA</label>
+        <textarea id="oidc-signing-key" name="oidc_signing_key" rows="4" spellcheck="false"
+            placeholder="{{ $provider['has_signing_key'] ? 'Đã lưu · để trống để giữ lại' : '-----BEGIN CERTIFICATE-----' }}"></textarea>
+        <input type="hidden" name="oidc_enabled" value="0">
+        <label class="checkbox"><input type="checkbox" name="oidc_enabled" value="1" @checked(old('oidc_enabled', $provider['enabled']))> Bật đăng nhập Authentik</label>
+        @foreach ($errors->getBag('authentik_provider')->all() as $message)
+            <p class="feedback error" role="alert">{{ $message }}</p>
+        @endforeach
+        @if (session('authentik_saved'))
+            <p class="feedback success" role="status">{{ session('authentik_saved') }}</p>
+        @endif
+        <div class="actions"><button type="submit">Lưu Provider Authentik</button></div>
+    </form>
+</section>

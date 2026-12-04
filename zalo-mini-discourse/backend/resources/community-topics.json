@@ -1,0 +1,78 @@
+{
+  "categories": [
+    {
+      "key": "law",
+      "label": "Pháp luật",
+      "icon": "lawBook",
+      "tone": "amethyst"
+    },
+    {
+      "key": "meeting",
+      "label": "Hội nghị nhà chung cư",
+      "icon": "meeting",
+      "tone": "iris"
+    },
+    {
+      "key": "management",
+      "label": "Ban Quản trị",
+      "icon": "management",
+      "tone": "wisteria"
+    },
+    {
+      "key": "operations",
+      "label": "Báo cáo vận hành",
+      "icon": "report",
+      "tone": "iris"
+    },
+    {
+      "key": "feedback",
+      "label": "Góp ý của cư dân",
+      "icon": "suggestion",
+      "tone": "mauve"
+    },
+    {
+      "key": "events",
+      "label": "Sự kiện & hoạt động cộng đồng",
+      "icon": "eventTicket",
+      "tone": "amethyst"
+    },
+    {
+      "key": "experts",
+      "label": "Cộng đồng Chuyên gia Alnata Plus",
+      "icon": "expertBadge",
+      "tone": "wisteria"
+    },
+    {
+      "key": "clubs",
+      "label": "Câu lạc bộ theo chủ đề",
+      "icon": "club",
+      "tone": "heather"
+    },
+    {
+      "key": "kids",
+      "label": "Câu lạc bộ dành cho bé",
+      "icon": "kite",
+      "tone": "mauve"
+    },
+    {
+      "key": "market",
+      "label": "Chợ Alnata Plus",
+      "icon": "shoppingBag",
+      "tone": "heather"
+    }
+  ],
+  "banners": [
+    {
+      "key": "banner-mod",
+      "label": "Cư dân đồng hành"
+    },
+    {
+      "key": "banner-pool",
+      "label": "Tiện ích & hồ bơi"
+    },
+    {
+      "key": "banner-events",
+      "label": "Sự kiện cư dân"
+    }
+  ]
+}

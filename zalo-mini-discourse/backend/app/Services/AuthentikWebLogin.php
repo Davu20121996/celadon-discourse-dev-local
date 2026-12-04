@@ -1,0 +1,200 @@
+<?php
+
+namespace App\Services;
+
+use App\Models\User;
+use App\Support\Pkce;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Str;
+use Lcobucci\Clock\SystemClock;
+use Lcobucci\JWT\Encoding\JoseEncoder;
+use Lcobucci\JWT\Signer\Key\InMemory;
+use Lcobucci\JWT\Signer\Rsa\Sha256;
+use Lcobucci\JWT\Token\Parser;
+use Lcobucci\JWT\Validation\Constraint\IssuedBy;
+use Lcobucci\JWT\Validation\Constraint\LooseValidAt;
+use Lcobucci\JWT\Validation\Constraint\PermittedFor;
+use Lcobucci\JWT\Validation\Constraint\SignedWith;
+use Lcobucci\JWT\Validation\Validator;
+
+final class AuthentikWebLogin
+{
+    private const SESSION_KEY = 'bridge.authentik_web';
+
+    private ?array $settings = null;
+
+    public function enabled(): bool
+    {
+        return ! config('bridge.mock_mode') && $this->settings()['enabled'];
+    }
+
+    public function configured(): bool
+    {
+        return str_starts_with($this->baseUrl(), 'https://')
+            && filled($this->settings()['client_id'])
+            && filled($this->settings()['client_secret'])
+            && preg_match('/\A[a-zA-Z0-9_-]+\z/', (string) $this->settings()['slug'])
+            && $this->signingKey() !== false
+            && $this->signingKey() !== '';
+    }
+
+    public function begin(Request $request, ?string $userId, bool $checkSession = true, string $returnTo = '/me'): string
+    {
+        $state = Pkce::token();
+        $nonce = Pkce::token();
+        $verifier = Pkce::verifier();
+        $request->session()->put(self::SESSION_KEY, [
+            'state' => $state,
+            'nonce' => $nonce,
+            'verifier' => $verifier,
+            'user_id' => $userId,
+            'return_to' => $returnTo,
+            'checking_session' => $checkSession,
+            'provider_binding' => $this->providerBinding(),
+            'expires_at' => now()->addMinutes(10)->timestamp,
+        ]);
+
+        $parameters = [
+            'client_id' => $this->settings()['client_id'],
+            'redirect_uri' => route('auth.authentik.callback'),
+            'response_type' => 'code',
+            'scope' => 'openid zalo_bridge',
+            'state' => $state,
+            'nonce' => $nonce,
+            'code_challenge' => Pkce::challenge($verifier),
+            'code_challenge_method' => 'S256',
+        ];
+
+        if ($checkSession) {
+            $parameters['prompt'] = 'none';
+        }
+
+        return $this->baseUrl().'/application/o/authorize/?'.http_build_query($parameters, '', '&', PHP_QUERY_RFC3986);
+    }
+
+    public function continueInteractively(Request $request): ?string
+    {
+        $transaction = $request->session()->get(self::SESSION_KEY);
+        if (! $this->validTransaction($request, $transaction)
+            || ! ($transaction['checking_session'] ?? false)
+            || $request->query('error') !== 'login_required'
+            || $request->query->has('code')) {
+            return null;
+        }
+
+        return $this->begin($request, $transaction['user_id'], checkSession: false, returnTo: $transaction['return_to'] ?? '/me');
+    }
+
+    /** Return a safe diagnostic code on failure, or null on success. */
+    public function complete(Request $request): ?string
+    {
+        $transaction = $request->session()->pull(self::SESSION_KEY);
+        $code = $request->query('code');
+        if (! $this->validTransaction($request, $transaction)) {
+            return 'session_or_state';
+        }
+
+        if ($request->query->has('error') || ! is_string($code) || $code === '') {
+            return 'authorization_denied';
+        }
+
+        $clientId = (string) $this->settings()['client_id'];
+        $response = Http::asForm()->acceptJson()->withoutRedirecting()->connectTimeout(4)->timeout(8)
+            ->withBasicAuth($clientId, (string) $this->settings()['client_secret'])
+            ->post($this->baseUrl().'/application/o/token/', [
+                'grant_type' => 'authorization_code',
+                'code' => $code,
+                'redirect_uri' => route('auth.authentik.callback'),
+                'code_verifier' => $transaction['verifier'],
+            ]);
+        $idToken = $response->json('id_token');
+        if (! $response->successful()) {
+            return 'token_http_'.$response->status();
+        }
+        if (! is_string($idToken)) {
+            return 'missing_id_token';
+        }
+
+        $token = (new Parser(new JoseEncoder))->parse($idToken);
+        $claims = $token->claims();
+        $issuer = $this->baseUrl().'/application/o/'.$this->settings()['slug'].'/';
+        $audience = $claims->get('aud', []);
+        $authorizedParty = $claims->get('azp');
+
+        $validator = new Validator;
+        if (! $validator->validate($token, new SignedWith(new Sha256, InMemory::plainText($this->signingKey())))) {
+            return 'invalid_signature';
+        }
+        if (! $validator->validate($token, new IssuedBy($issuer), new PermittedFor($clientId))
+            || (count($audience) !== 1 && $authorizedParty !== $clientId)
+            || ($authorizedParty !== null && $authorizedParty !== $clientId)) {
+            return 'issuer_or_audience';
+        }
+        if (! $claims->has('exp') || ! $claims->has('iat') || ! filled($claims->get('sub'))
+            || $claims->get('nonce') !== $transaction['nonce']
+            || ! $validator->validate($token, new LooseValidAt(SystemClock::fromUTC()))) {
+            return 'invalid_id_token_claims';
+        }
+        if (! $claims->has('zalo_bridge_sub')) {
+            return 'missing_zalo_bridge_sub';
+        }
+
+        $subject = $claims->get('zalo_bridge_sub');
+        $expectedUser = $transaction['user_id'] ?? $request->session()->get('bridge.live_zalo_user');
+        if ($expectedUser !== null && $subject !== $expectedUser) {
+            return 'zalo_account_mismatch';
+        }
+
+        $user = is_string($subject) && Str::isUuid($subject)
+            ? User::whereHas('externalIdentities', fn ($query) => $query->where('provider', 'zalo')
+                ->whereIn('app_scope', $expectedUser === null
+                    ? [config('bridge.zalo.web_app_scope')]
+                    : [config('bridge.zalo.web_app_scope'), config('bridge.zalo.miniapp_app_scope')]))
+                ->where('bridge_subject', $subject)->first()
+            : null;
+        if ($user === null) {
+            return 'zalo_account_mismatch';
+        }
+
+        Auth::login($user);
+        $request->session()->put('bridge.live_zalo_user', $user->bridge_subject);
+        $request->session()->put('bridge.authentik_web_return_to', $transaction['return_to'] ?? '/me');
+
+        return null;
+    }
+
+    private function validTransaction(Request $request, mixed $transaction): bool
+    {
+        $state = $request->query('state');
+
+        return is_array($transaction) && $transaction['expires_at'] > now()->timestamp
+            && ($transaction['provider_binding'] ?? null) === $this->providerBinding()
+            && ($transaction['user_id'] === null || (
+                $transaction['user_id'] === $request->user()?->bridge_subject
+                && $transaction['user_id'] === $request->session()->get('bridge.live_zalo_user')
+            ))
+            && is_string($state) && hash_equals($transaction['state'], $state);
+    }
+
+    private function settings(): array
+    {
+        return $this->settings ??= AuthentikProviderSettings::current();
+    }
+
+    private function providerBinding(): string
+    {
+        return hash_hmac('sha256', serialize($this->settings()), (string) config('app.key'));
+    }
+
+    private function baseUrl(): string
+    {
+        return $this->settings()['base_url'];
+    }
+
+    private function signingKey(): string|false
+    {
+        return base64_decode((string) $this->settings()['signing_key'], true);
+    }
+}

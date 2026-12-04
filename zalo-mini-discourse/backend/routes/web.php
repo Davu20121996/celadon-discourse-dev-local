@@ -1,0 +1,58 @@
+<?php
+
+use App\Http\Controllers\AdminMiniAppSettingsController;
+use App\Http\Controllers\AdminServiceConnectionController;
+use App\Http\Controllers\AuthentikOAuthController;
+use App\Http\Controllers\BackendAdminController;
+use App\Http\Controllers\DiscourseConnectController;
+use App\Http\Controllers\GlpiSsoController;
+use App\Http\Controllers\MiniAppIdentityLinkController;
+use App\Http\Controllers\ZaloAuthController;
+use App\Http\Middleware\EnsureBackendAdminEnabled;
+use App\Models\ServiceConnection;
+use Illuminate\Support\Facades\Route;
+
+Route::view('/', 'welcome');
+Route::view('/login', 'zalo-login')->name('login');
+
+Route::prefix('admin')->name('admin.')->middleware(EnsureBackendAdminEnabled::class)->group(function (): void {
+    Route::get('/login', [BackendAdminController::class, 'form'])->name('login');
+    Route::post('/login', [BackendAdminController::class, 'login'])
+        ->middleware('throttle:5,1')->block(10, 10)->name('authenticate');
+
+    Route::middleware(['auth:backend_admin', 'auth.session'])->group(function (): void {
+        Route::get('/', [BackendAdminController::class, 'index'])->name('index');
+        Route::post('/connections/{service}', [AdminServiceConnectionController::class, 'update'])
+            ->whereIn('service', array_keys(ServiceConnection::SERVICES))
+            ->middleware('throttle:15,1')->block(20, 10)->name('connections.update');
+        Route::post('/discourse-miniapp', [AdminMiniAppSettingsController::class, 'discourse'])
+            ->middleware('throttle:15,1')->block(20, 10)->name('discourse-miniapp');
+        Route::post('/glpi-miniapp', [AdminMiniAppSettingsController::class, 'glpi'])
+            ->middleware('throttle:15,1')->block(20, 10)->name('glpi-miniapp');
+        Route::post('/authentik-provider', [AdminMiniAppSettingsController::class, 'authentik'])
+            ->middleware('throttle:15,1')->block(20, 10)->name('authentik-provider');
+        Route::post('/logout', [BackendAdminController::class, 'logout'])->block(10, 10)->name('logout');
+    });
+});
+
+Route::get('/oauth/authorize', [AuthentikOAuthController::class, 'authorize'])
+    ->middleware('throttle:60,1')->block(45, 10)->name('oauth.authorize');
+
+Route::prefix('auth')->middleware('throttle:zalo-oauth')->group(function (): void {
+    Route::get('/zalo/redirect', [ZaloAuthController::class, 'redirect'])->block(45, 10)->name('auth.zalo.redirect');
+    Route::get('/zalo/callback', [ZaloAuthController::class, 'callback'])->block(45, 10)->name('auth.zalo.callback');
+    Route::get('/authentik/callback', [ZaloAuthController::class, 'authentikCallback'])->block(45, 10)->name('auth.authentik.callback');
+    Route::get('/discourse', DiscourseConnectController::class)->block(45, 10)->name('auth.discourse');
+    Route::get('/discourse/miniapp', [DiscourseConnectController::class, 'launch'])->name('auth.discourse.launch');
+    Route::post('/discourse/miniapp', [DiscourseConnectController::class, 'redeem'])->block(45, 10)->name('auth.discourse.redeem');
+    Route::get('/glpi', GlpiSsoController::class)->block(45, 10)->name('auth.glpi');
+    Route::get('/glpi/miniapp', [GlpiSsoController::class, 'launch'])->name('auth.glpi.launch');
+    Route::post('/glpi/miniapp', [GlpiSsoController::class, 'redeem'])->block(45, 10)->name('auth.glpi.redeem');
+});
+
+Route::middleware('auth:web')->group(function (): void {
+    Route::get('/me', [ZaloAuthController::class, 'me'])->name('me');
+    Route::post('/auth/zalo/miniapp/link', [MiniAppIdentityLinkController::class, 'consume'])
+        ->middleware('throttle:miniapp-enrollment')->block(45, 10)->name('miniapp.link');
+    Route::post('/logout', [ZaloAuthController::class, 'logout'])->block(45, 10)->name('logout');
+});

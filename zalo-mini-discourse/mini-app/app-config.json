@@ -1,0 +1,16 @@
+{
+  "app": {
+    "title": "Diễn đàn Diamond A6",
+    "headerTitle": "Diamond A6",
+    "headerColor": "#eadcf1",
+    "textColor": "black",
+    "leftButton": "back",
+    "statusBar": "transparent",
+    "actionBarHidden": true,
+    "hideIOSSafeAreaBottom": true,
+    "hideAndroidBottomNavigationBar": true
+  },
+  "listCSS": [],
+  "listSyncJS": [],
+  "listAsyncJS": []
+}

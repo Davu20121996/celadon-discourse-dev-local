@@ -1,0 +1,84 @@
+<?php
+
+return [
+
+    /*
+    |--------------------------------------------------------------------------
+    | Third Party Services
+    |--------------------------------------------------------------------------
+    |
+    | This file is for storing the credentials for third party services such
+    | as Mailgun, Postmark, AWS and more. This file provides the de facto
+    | location for this type of information, allowing packages to have
+    | a conventional file to locate the various service credentials.
+    |
+    */
+
+    'postmark' => [
+        'token' => env('POSTMARK_TOKEN'),
+    ],
+
+    'ses' => [
+        'key' => env('AWS_ACCESS_KEY_ID'),
+        'secret' => env('AWS_SECRET_ACCESS_KEY'),
+        'region' => env('AWS_DEFAULT_REGION', 'us-east-1'),
+    ],
+
+    'resend' => [
+        'key' => env('RESEND_KEY'),
+    ],
+
+    'slack' => [
+        'notifications' => [
+            'bot_user_oauth_token' => env('SLACK_BOT_USER_OAUTH_TOKEN'),
+            'channel' => env('SLACK_BOT_USER_DEFAULT_CHANNEL'),
+        ],
+    ],
+
+    'zalo' => [
+        'app_id' => env('ZALO_APP_ID'),
+        'app_secret' => env('ZALO_APP_SECRET'),
+        'miniapp_app_secret' => env('ZALO_MINIAPP_APP_SECRET'),
+        'redirect_uri' => env('ZALO_REDIRECT_URI'),
+
+        'auth_url' => env('ZALO_AUTH_URL', 'https://oauth.zaloapp.com/v4/permission'),
+        'token_url' => env('ZALO_TOKEN_URL', 'https://oauth.zaloapp.com/v4/access_token'),
+        'profile_url' => env('ZALO_PROFILE_URL', 'https://graph.zalo.me/v2.0/me'),
+        'phone_url' => env('ZALO_PHONE_URL', 'https://graph.zalo.me/v2.0/me/info'),
+
+        // The verified phone is fetched separately, when the user supplies a phone token.
+        'fields' => env('ZALO_PROFILE_FIELDS', 'id,name'),
+
+        'timeout' => (int) env('ZALO_HTTP_TIMEOUT', 8),
+        'connect_timeout' => (int) env('ZALO_HTTP_CONNECT_TIMEOUT', 4),
+    ],
+
+    'discourse' => [
+        'base_url' => env('FORUM_BASE_URL'),
+        'api_key' => env('DISCOURSE_API_KEY'),
+        'api_username' => env('DISCOURSE_API_USERNAME'),
+    ],
+
+    'glpi' => [
+        'base_url' => env('GLPI_BASE_URL'),
+        'sso_url' => env('GLPI_SSO_URL'),
+        'zalo_login_url' => env('GLPI_ZALO_LOGIN_URL'),
+        'handoff_key' => env('GLPI_ZALO_HANDOFF_KEY'),
+        'user_token' => env('GLPI_USER_TOKEN'),
+        'app_token' => env('GLPI_APP_TOKEN'),
+    ],
+
+    'authentik' => [
+        'base_url' => env('AUTHENTIK_BASE_URL'),
+        'provision_users' => (bool) env('AUTHENTIK_PROVISION_USERS', false),
+        'provision_token' => env('AUTHENTIK_PROVISION_TOKEN'),
+        'web' => [
+            'enabled' => (bool) env('AUTHENTIK_WEB_ENABLED', false),
+            'slug' => env('AUTHENTIK_WEB_SLUG', 'zalo-web'),
+            'client_id' => env('AUTHENTIK_WEB_CLIENT_ID'),
+            'client_secret' => env('AUTHENTIK_WEB_CLIENT_SECRET'),
+            'signing_key' => env('AUTHENTIK_WEB_SIGNING_KEY'),
+        ],
+    ],
+
+];
