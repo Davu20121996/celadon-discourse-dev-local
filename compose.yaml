@@ -100,10 +100,16 @@ services:
       start_period: 15s
 
   nginx:
+    container_name: web
     build:
       context: ./backend
       target: nginx
     restart: unless-stopped
+    networks:
+      default: {}
+      diamonda6_net:
+        aliases:
+          - zalo-connect-bridge-web
     ports:
       - "${BRIDGE_HTTP_BIND:-127.0.0.1}:${BRIDGE_HTTP_PORT:-8443}:80"
     depends_on:
@@ -143,6 +149,10 @@ services:
       interval: 5s
       timeout: 4s
       retries: 12
+
+networks:
+  diamonda6_net:
+    external: true
 
 volumes:
   bridge_postgres:
