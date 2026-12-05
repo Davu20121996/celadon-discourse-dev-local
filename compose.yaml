@@ -99,7 +99,7 @@ services:
       retries: 15
       start_period: 15s
 
-  nginx:
+  web:
     container_name: web
     build:
       context: ./backend
