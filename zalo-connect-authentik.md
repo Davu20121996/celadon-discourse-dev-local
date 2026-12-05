@@ -2161,15 +2161,22 @@ Nếu tìm `Zalo bridge identity` trong **Available Scopes** mà danh sách tr�
 ```python
 from authentik.sources.oauth.models import UserOAuthSourceConnection
 
+user = request.user
+subject = user.attributes.get("zalo_bridge_sub")
 identifiers = list(UserOAuthSourceConnection.objects.filter(
-    user=request.user, source__slug="zalo-bridge"
+    user=user, source__slug="zalo-bridge"
 ).values_list("identifier", flat=True)[:2])
-return {"zalo_bridge_sub": identifiers[0]} if len(identifiers) == 1 else {}
+
+if len(identifiers) == 1 and (not subject or subject == identifiers[0]):
+    return {"zalo_bridge_sub": identifiers[0]}
+if not identifiers and isinstance(subject, str) and subject and user.username == f"zalo-{subject}":
+    return {"zalo_bridge_sub": subject}
+return {}
 ```
 
 Quay lại **Applications → Providers → Zalo Web → Edit** và tải lại trang nếu danh sách chưa cập nhật. Trong **Scopes**, tìm `Zalo bridge identity` ở **Available Scopes**, chọn dòng đó và bấm **`>`** để đưa sang **Selected Scopes**. Giữ `openid`, bật **Include claims in id_token** và lưu. Chỉ cấu hình claim này cho Provider của bridge.
 
-Nếu bridge báo `missing_zalo_bridge_sub`, kiểm tra mapping đã nằm trong **Selected Scopes**, **Include claims in id_token** đã bật và đúng tài khoản test có Source **Zalo** trong **User Settings → Connected services**. Sau khi sửa, thử một lượt đăng nhập mới từ trang bridge.
+Nếu bridge báo `missing_zalo_bridge_sub`, kiểm tra mapping đã nằm trong **Selected Scopes** và **Include claims in id_token** đã bật trên Provider có cùng **Client ID** với cấu hình Laravel. Với tài khoản đăng nhập bằng OAuth Source, kiểm tra liên kết **Zalo** trong **User Settings → Connected services**. Với tài khoản Laravel đã cấp qua API, kiểm tra thuộc tính `zalo_bridge_sub` trong **Directory → Users** của user `zalo-<UUID>`. Thuộc tính này do Laravel gán và chỉ quản trị viên được sửa. Sau khi lưu, thử một lượt đăng nhập mới từ trang bridge.
 
 ### Bật luồng trên bridge
 

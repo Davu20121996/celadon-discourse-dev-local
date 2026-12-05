@@ -3,11 +3,13 @@
 namespace Tests\Feature;
 
 use App\Models\User;
+use App\Services\MiniAppSso;
 use App\Support\Pkce;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Str;
 use Lcobucci\JWT\Configuration;
 use Lcobucci\JWT\Signer\Key\InMemory;
 use Lcobucci\JWT\Signer\Rsa\Sha256;
@@ -521,6 +523,51 @@ class MiniAppEnrollmentTest extends TestCase
         $this->assertArrayNotHasKey('approved', $request->data());
         $this->assertCount(1, $provisioned);
         $this->assertGuest();
+    }
+
+    public function test_discourse_miniapp_session_conflict_allows_explicit_logout_and_retry(): void
+    {
+        config([
+            'app.debug' => true,
+            'bridge.mock_mode' => false,
+            'bridge.zalo.miniapp_app_scope' => 'miniapp',
+            'bridge.discourse.secret' => str_repeat('s', 40),
+            'bridge.discourse.callback' => 'https://forum.example.test/session/sso_login',
+            'bridge.discourse.require_authentik' => false,
+            'bridge.discourse.provision_via_api' => false,
+            'bridge.discourse.use_miniapp_zalo_session' => false,
+        ]);
+
+        $previousUser = User::factory()->create(['bridge_subject' => (string) Str::uuid()]);
+        $miniAppUser = User::factory()->create(['bridge_subject' => (string) Str::uuid()]);
+        $identity = $miniAppUser->externalIdentities()->create([
+            'provider' => 'zalo',
+            'app_scope' => 'miniapp',
+            'external_subject' => 'miniapp-user',
+        ]);
+        $handoff = ['identity_id' => $identity->id, 'return_path' => '/latest'];
+        $sso = app(MiniAppSso::class);
+
+        $this->actingAs($previousUser)->withSession(['bridge.live_zalo_user' => $previousUser->bridge_subject]);
+        $ticket = $sso->issue('discourse', $handoff);
+        $this->post('/auth/discourse/miniapp', ['ticket' => $ticket])->assertRedirect();
+        $this->get($this->discourseRequest('conflict-nonce'))
+            ->assertConflict()
+            ->assertSee('Đăng xuất phiên này')
+            ->assertSee('action="/logout"', false)
+            ->assertSee('name="_token"', false)
+            ->assertDontSee('Exception trace');
+        $this->assertAuthenticatedAs($previousUser);
+        $this->assertNull($miniAppUser->fresh()->forum_access_granted_at);
+
+        $this->post('/logout')->assertRedirect('/');
+        $this->assertGuest();
+        $this->post('/auth/discourse/miniapp', ['ticket' => $ticket])->assertGone();
+
+        $this->post('/auth/discourse/miniapp', ['ticket' => $sso->issue('discourse', $handoff)])->assertRedirect();
+        $payload = $this->discoursePayload($this->discourseRequest('retry-nonce'));
+        $this->assertSame($miniAppUser->bridge_subject, $payload['external_id']);
+        $this->assertAuthenticatedAs($miniAppUser);
     }
 
     private function discoursePayload(string $request): array

@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Exceptions\MiniAppSessionConflict;
 use App\Models\ExternalIdentity;
 use App\Models\User;
 use App\Support\Pkce;
@@ -73,8 +74,9 @@ final class MiniAppSso
     {
         $user = $this->resolveUser($identityId);
         $current = $this->currentUser($request);
-        abort_if($current !== null && ! $current->is($user), 409,
-            'Trình duyệt đang dùng một tài khoản Zalo khác. Hãy đăng xuất và mở lại dịch vụ.');
+        if ($current !== null && ! $current->is($user)) {
+            throw new MiniAppSessionConflict;
+        }
 
         if ($current === null) {
             Auth::login($user);
