@@ -96,10 +96,11 @@ h1, h2, p { margin: 0; }
 }
 
 .brand-logo .brand-logo-gem { display: none; }
+.brand-logo--custom img { max-height: 65px; object-fit: contain; object-position: left center; }
 
 @supports (clip-path: inset(0)) {
   /* Use the original WebP animation for the gem and keep the wordmark at full scale. */
-  .brand-logo img:first-child {
+  .brand-logo--original img:first-child {
     clip-path: inset(0 0 0 var(--gem-width));
     transform: translateX(calc((var(--gem-scale) - 1) * var(--gem-width)));
   }
@@ -410,6 +411,7 @@ h1, h2, p { margin: 0; }
   gap: 5px;
   width: 43%;
   min-width: 0;
+  overflow-wrap: anywhere;
   padding: 9px 8px 10px clamp(9px, 3vw, 15px);
 }
 
@@ -673,6 +675,9 @@ h1, h2, p { margin: 0; }
 
 
 .inner-header {
+  position: sticky;
+  z-index: 12;
+  top: 0;
   display: flex;
   align-items: center;
   gap: 11px;
@@ -680,9 +685,11 @@ h1, h2, p { margin: 0; }
   border-bottom: 1px solid #e9deef;
   background: linear-gradient(170deg, var(--header-lilac), #f7eff9);
   color: #4b0b40;
+  box-shadow: 0 3px 12px #4b0b4010;
 }
-.inner-header h1 { font-size: 21px; }
-.header-brand { margin-left: auto; color: #675178; font-size: 13px; font-weight: 600; }
+.inner-header h1 { min-width: 0; font-size: clamp(17px, 5.3vw, 21px); line-height: 1.2; overflow-wrap: anywhere; }
+.inner-header .icon-button { flex: none; }
+.header-brand { flex: none; margin-left: auto; color: #675178; font-size: 12px; font-weight: 600; }
 .icon-button { display: grid; place-items: center; width: 40px; height: 40px; border: 1px solid #ded0e7; border-radius: 12px; background: #fff8; }
 .icon-button svg { width: 20px; height: 20px; }
 .inner-content { display: grid; gap: 12px; padding: 16px var(--gutter); }

@@ -25,6 +25,21 @@ Với stack đang chạy, giữ đúng `DB_DATABASE`, `DB_USERNAME`, `DB_PASSWOR
 2. Cho reverse proxy chuyển HTTPS đến HTTP trên `BRIDGE_HTTP_BIND:BRIDGE_HTTP_PORT` và giữ header `Host` của domain. Kiểm tra `https://bridge.example.com/up` trả HTTP 200, rồi mở `/admin` nếu đã bật tài khoản quản trị.
 3. Điền các biến của luồng tích hợp đang dùng. URL callback phải khớp với domain công khai đã đăng ký. Với API server-to-server, dùng URL mà container Laravel truy cập được trên máy chủ mới. Sau khi cập nhật biến, deploy lại để tạo container với cấu hình mới.
 
+### Nội dung Mini App trên R2
+
+Tạo một bucket riêng tư. Tạo thông tin xác thực S3 có quyền **Object Read & Write** giới hạn ở đúng bucket đó. Thêm các biến dưới đây trong **Environment** của stack Laravel. Đánh dấu hai biến chứa khóa là **Secret**.
+
+| Biến | Giá trị |
+| --- | --- |
+| `R2_ENDPOINT` | S3 API endpoint hiển thị trong Cloudflare, ví dụ `https://<account-id>.r2.cloudflarestorage.com` |
+| `R2_BUCKET` | Tên bucket |
+| `R2_ACCESS_KEY_ID` | Access Key ID của bucket |
+| `R2_SECRET_ACCESS_KEY` | Secret Access Key của bucket |
+
+Bật **Build images on deploy** và triển khai lại stack. Vào **Admin Laravel → Chỉnh giao diện Mini App** để sửa chữ, tải ảnh và lưu. Laravel ghi cấu hình và ảnh vào `miniapp/v1/` trong bucket. Sau khi phát hành bản Mini App có hỗ trợ tải nội dung từ backend, các lần sửa giao diện tiếp theo được đọc qua API mà không cần phát hành lại Mini App.
+
+Mini App dùng nội dung mặc định nếu R2 chưa được cấu hình hoặc API không phản hồi. Tài khoản và cấu hình SSO dùng PostgreSQL. Phiên và vé đăng nhập dùng Redis.
+
 [Tài liệu Dockhand về Git Stack](https://dockhand.pro/manual/#git-integration)
 
 ## Nếu build dừng ở bước Composer

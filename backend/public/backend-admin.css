@@ -41,3 +41,8 @@ button.secondary { background: #fff; color: #164c44; }
     resize: vertical;
 }
 .settings-card textarea:focus-visible { outline: 2px solid #1b7968; outline-offset: 2px; }
+.content-section { min-width: 0; margin: 1.25rem 0; padding: 1rem; border: 1px solid #ccd9d6; border-radius: .6rem; background: #fff; }
+.content-section legend { padding-inline: .4rem; font-weight: 700; }
+.content-image { display: block; width: min(100%, 20rem); height: 8rem; margin-bottom: .5rem; border-radius: .4rem; object-fit: cover; }
+.content-image--logo { object-fit: contain; background: #f3f7f6; }
+button:disabled { opacity: .55; cursor: default; }

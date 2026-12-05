@@ -6,6 +6,7 @@ use App\Http\Controllers\AuthentikOAuthController;
 use App\Http\Controllers\BackendAdminController;
 use App\Http\Controllers\DiscourseConnectController;
 use App\Http\Controllers\GlpiSsoController;
+use App\Http\Controllers\MiniAppContentController;
 use App\Http\Controllers\MiniAppIdentityLinkController;
 use App\Http\Controllers\ZaloAuthController;
 use App\Http\Middleware\EnsureBackendAdminEnabled;
@@ -22,6 +23,9 @@ Route::prefix('admin')->name('admin.')->middleware(EnsureBackendAdminEnabled::cl
 
     Route::middleware(['auth:backend_admin', 'auth.session'])->group(function (): void {
         Route::get('/', [BackendAdminController::class, 'index'])->name('index');
+        Route::get('/miniapp-content', [MiniAppContentController::class, 'edit'])->name('miniapp-content.edit');
+        Route::post('/miniapp-content', [MiniAppContentController::class, 'update'])
+            ->middleware('throttle:10,1')->name('miniapp-content.update');
         Route::post('/connections/{service}', [AdminServiceConnectionController::class, 'update'])
             ->whereIn('service', array_keys(ServiceConnection::SERVICES))
             ->middleware('throttle:15,1')->block(20, 10)->name('connections.update');

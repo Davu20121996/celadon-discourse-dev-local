@@ -29,6 +29,21 @@ export const forumFeedUrl = (page, categoryKey) => serviceUrl(backendUrl,
   categoryKey ? '/api/v1/forum/categories/' + encodeURIComponent(categoryKey) + '/topics' : '/api/v1/forum/topics',
   { page });
 export const webProfile = serviceUrl(backendUrl, '/me');
+export const miniAppContentUrl = serviceUrl(backendUrl, '/api/v1/miniapp/content');
+export const heroCopy = topicCatalog.hero;
+
+export function contentImageUrl(value) {
+  if (typeof value !== 'string' || !value || !miniAppContentUrl) return null;
+  try {
+    const base = new URL(miniAppContentUrl);
+    const image = new URL(value, base);
+    if (image.origin === base.origin && !image.username && !image.password
+      && image.pathname.startsWith(base.pathname + '/images/')) return image.href;
+  } catch {
+    return null;
+  }
+  return null;
+}
 
 const forum = (label, path, query, icon = 'chat') => ({
   label, icon, service: 'Diễn đàn',
@@ -51,8 +66,6 @@ const bannerTopic = (key, title, topicId) => ({
 const bannerDetails = {
   'banner-mod': {
     icon: 'club',
-    heading: 'Cùng xây dựng cộng đồng',
-    description: 'Tham gia điều phối các nhóm cư dân.',
     image: lobbyPhoto,
     position: 'center 52%',
     search: 'Đăng ký làm Mod',
@@ -60,8 +73,6 @@ const bannerDetails = {
   },
   'banner-pool': {
     icon: 'layers',
-    heading: 'Khám phá tiện ích',
-    description: 'Cập nhật thông tin sử dụng hồ bơi và tiện ích.',
     image: poolPhoto,
     position: 'center 64%',
     search: 'Hồ bơi',
@@ -69,8 +80,6 @@ const bannerDetails = {
   },
   'banner-events': {
     icon: 'calendar',
-    heading: 'Thông báo hoạt động cộng đồng',
-    description: 'Theo dõi các hoạt động và sự kiện mới nhất tại Diamond A6.',
     image: communityPhoto,
     position: 'center 49%',
     search: 'Sự kiện cư dân',
@@ -78,9 +87,9 @@ const bannerDetails = {
   },
 };
 
-export const banners = topicCatalog.banners.map(({ key, label: title }) => {
+export const banners = topicCatalog.banners.map(({ key, label: title, heading, description }) => {
   const { search, fallbackId, ...art } = bannerDetails[key];
-  return { title, ...art, destination: bannerTopic(key, search, fallbackId) };
+  return { title, heading, description, ...art, destination: bannerTopic(key, search, fallbackId) };
 });
 
 export function canOpenDestination(account, destination) {

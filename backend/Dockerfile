@@ -24,6 +24,7 @@ RUN --mount=type=cache,id=zalo-bridge-composer,target=/tmp/composer-cache,sharin
     done
 
 COPY . .
+COPY docker/miniapp-uploads.ini /usr/local/etc/php/conf.d/
 RUN composer dump-autoload --no-dev --optimize --no-interaction \
     && mkdir -p storage/framework/cache/data storage/framework/sessions storage/framework/views storage/logs \
     && chown -R www-data:www-data bootstrap/cache storage

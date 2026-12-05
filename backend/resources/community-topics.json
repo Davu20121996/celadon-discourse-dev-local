@@ -1,4 +1,8 @@
 {
+  "hero": {
+    "line1": "Kết nối cư dân · Chia sẻ giá trị",
+    "line2": "Cùng xây dựng cộng đồng văn minh"
+  },
   "categories": [
     {
       "key": "law",
@@ -64,15 +68,21 @@
   "banners": [
     {
       "key": "banner-mod",
-      "label": "Cư dân đồng hành"
+      "label": "Cư dân đồng hành",
+      "heading": "Cùng xây dựng cộng đồng",
+      "description": "Tham gia điều phối các nhóm cư dân."
     },
     {
       "key": "banner-pool",
-      "label": "Tiện ích & hồ bơi"
+      "label": "Tiện ích & hồ bơi",
+      "heading": "Khám phá tiện ích",
+      "description": "Cập nhật thông tin sử dụng hồ bơi và tiện ích."
     },
     {
       "key": "banner-events",
-      "label": "Sự kiện cư dân"
+      "label": "Sự kiện cư dân",
+      "heading": "Thông báo hoạt động cộng đồng",
+      "description": "Theo dõi các hoạt động và sự kiện mới nhất tại Diamond A6."
     }
   ]
 }

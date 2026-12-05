@@ -1,15 +1,25 @@
 import { useEffect, useRef, useState } from 'react';
 
-import { banners, categories } from './community';
+import { banners, categories, contentImageUrl, heroCopy, miniAppContentUrl } from './community';
 import { AccountAvatar, Icon } from './icons';
 import brandLogo from './assets/diamond-alnata-plus-miniapp-432x135.webp';
 import poolPhoto from './assets/ho-boi-diamond-alnata-plus.jpg';
 
 let heroIntroPlayed = false;
 
-export function CommunityHero({ member, onProfile, signingIn }) {
+function Artwork({ source, fallback, ...props }) {
+  const [failed, setFailed] = useState(null);
+  return <img {...props} src={source && source !== failed ? source : fallback} onError={() => setFailed(source)} />;
+}
+
+export function CommunityHero({ member, onProfile, signingIn, content }) {
   const name = member?.display_name?.trim();
   const [playIntro] = useState(() => !heroIntroPlayed);
+  const [failedLogo, setFailedLogo] = useState(null);
+  const logo = contentImageUrl(content?.logo_url);
+  const customLogo = logo && logo !== failedLogo;
+  const line1 = content?.line1 ?? heroCopy.line1;
+  const line2 = content?.line2 ?? heroCopy.line2;
 
   useEffect(() => {
     heroIntroPlayed = true;
@@ -18,14 +28,20 @@ export function CommunityHero({ member, onProfile, signingIn }) {
   return (
     <header className={playIntro ? 'community-hero hero-intro' : 'community-hero'}>
       <div className="hero-scene">
-        <img className="hero-photo" src={poolPhoto} alt="" fetchpriority="high" />
-        <span className="brand-logo">
-          <img width="432" height="135" src={brandLogo} alt="Diamond Alnata Plus" />
-          <img className="brand-logo-gem" width="432" height="135" src={brandLogo} alt="" />
-        </span>
+        <Artwork className="hero-photo" source={contentImageUrl(content?.image_url)} fallback={poolPhoto} alt="" fetchpriority="high" />
+        {customLogo ? (
+          <span className="brand-logo brand-logo--custom">
+            <img src={logo} alt="Diamond Alnata Plus" onError={() => setFailedLogo(logo)} />
+          </span>
+        ) : (
+          <span className="brand-logo brand-logo--original">
+            <img width="432" height="135" src={brandLogo} alt="Diamond Alnata Plus" />
+            <img className="brand-logo-gem" width="432" height="135" src={brandLogo} alt="" />
+          </span>
+        )}
         <p className="hero-motto">
-          <span>Kết nối cư dân · Chia sẻ giá trị</span>
-          <span>Cùng xây dựng cộng đồng văn minh</span>
+          <span>{line1}</span>
+          {line2 && <span>{line2}</span>}
         </p>
       </div>
       <div className="account-band">
@@ -47,7 +63,7 @@ const eventsBanner = banners.find(({ destination }) => destination.topicKey === 
 const featuredBanners = [eventsBanner, ...banners.filter((banner) => banner !== eventsBanner)];
 const invitationDestination = banners.find(({ destination }) => destination.topicKey === 'banner-mod').destination;
 
-function CommunityBanners({ onAccess }) {
+function CommunityBanners({ onAccess, slides }) {
   const track = useRef(null);
   const [active, setActive] = useState(0);
 
@@ -73,23 +89,28 @@ function CommunityBanners({ onAccess }) {
       </div>
       <div className="banner-frame">
         <div className="banner-track" ref={track} onScroll={updateActiveBanner}>
-          {featuredBanners.map(({ title, heading, description, icon, image, position, destination }, index) => (
-            <button className="banner-card" key={destination.topicKey} onClick={() => onAccess(destination)}>
-              <img src={image} alt="" loading={index === 0 ? 'eager' : 'lazy'} style={{ objectPosition: position }} />
-              <span className="banner-accent" aria-hidden="true" />
-              <span className="banner-copy">
-                <span className="banner-badge"><span><Icon name={icon} /></span>{title}</span>
-                <strong>{heading}</strong>
-                <span className="banner-description">{description}</span>
-                <span className="banner-link">Xem chi tiết <Icon name="arrow" /></span>
-              </span>
-            </button>
-          ))}
+          {featuredBanners.map(({ title, heading, description, icon, image, position, destination }, index) => {
+            const custom = slides?.[destination.topicKey];
+            const detail = custom?.description ?? description;
+            return (
+              <button className="banner-card" key={destination.topicKey} onClick={() => onAccess(destination)}>
+                <Artwork source={contentImageUrl(custom?.image_url)} fallback={image} alt="" loading={index === 0 ? 'eager' : 'lazy'}
+                  style={{ objectPosition: position }} />
+                <span className="banner-accent" aria-hidden="true" />
+                <span className="banner-copy">
+                  <span className="banner-badge"><span><Icon name={icon} /></span>{custom?.title ?? title}</span>
+                  <strong>{custom?.heading ?? heading}</strong>
+                  {detail && <span className="banner-description">{detail}</span>}
+                  <span className="banner-link">Xem chi tiết <Icon name="arrow" /></span>
+                </span>
+              </button>
+            );
+          })}
         </div>
       </div>
       <div className="banner-pagination" aria-label="Chọn banner">
-        {featuredBanners.map(({ title }, index) => (
-          <button key={title} aria-label={'Xem banner ' + title}
+        {featuredBanners.map(({ title, destination: { topicKey } }, index) => (
+          <button key={topicKey} aria-label={'Xem banner ' + (slides?.[topicKey]?.title ?? title)}
             aria-current={index === active ? 'true' : undefined} onClick={() => selectBanner(index)} />
         ))}
       </div>
@@ -113,9 +134,27 @@ export function CategoryGrid({ onAccess, items = categories }) {
 }
 
 export function CommunityHome({ member, navigate, onProfile, signingIn, onAccess, shortcuts, onShortcut }) {
+  const [content, setContent] = useState(null);
+
+  useEffect(() => {
+    if (!miniAppContentUrl) return undefined;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8000);
+    fetch(miniAppContentUrl, { signal: controller.signal, credentials: 'omit', headers: { Accept: 'application/json' } })
+      .then(response => response.ok ? response.json() : null)
+      .then(data => { if (!controller.signal.aborted) setContent(data); })
+      .catch(() => {})
+      .finally(() => clearTimeout(timer));
+
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, []);
+
   return (
     <>
-      <CommunityHero member={member} onProfile={onProfile} signingIn={signingIn} />
+      <CommunityHero member={member} onProfile={onProfile} signingIn={signingIn} content={content?.hero} />
       <main className="home-content" id="main-content">
         <nav className="quick-nav" aria-label="Dịch vụ cư dân">
           {shortcuts.map(({ id, icon, label, categoryKey }) => (
@@ -125,7 +164,7 @@ export function CommunityHome({ member, navigate, onProfile, signingIn, onAccess
           ))}
         </nav>
 
-        <CommunityBanners onAccess={onAccess} />
+        <CommunityBanners onAccess={onAccess} slides={content?.slides} />
 
         <section className="categories" aria-labelledby="categories-title">
           <div className="section-heading">

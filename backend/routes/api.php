@@ -3,12 +3,20 @@
 use App\Http\Controllers\DiscourseConnectController;
 use App\Http\Controllers\GlpiSsoController;
 use App\Http\Controllers\MiniAppAuthController;
+use App\Http\Controllers\MiniAppContentController;
 use App\Http\Controllers\MiniAppEnrollmentController;
 use App\Http\Controllers\MiniAppIdentityLinkController;
 use App\Http\Controllers\PublicForumController;
+use App\Services\MiniAppContent;
 use Illuminate\Support\Facades\Route;
 
 Route::post('v1/auth/glpi/handoff', [GlpiSsoController::class, 'exchange'])->middleware('throttle:60,1');
+
+Route::middleware('throttle:120,1')->prefix('v1/miniapp/content')->group(function (): void {
+    Route::get('/', [MiniAppContentController::class, 'show']);
+    Route::get('/images/{filename}', [MiniAppContentController::class, 'image'])
+        ->where('filename', MiniAppContent::IMAGE_PATTERN)->name('api.miniapp.content.image');
+});
 
 Route::middleware('throttle:90,1')->prefix('v1/forum')->group(function (): void {
     Route::get('/topics', [PublicForumController::class, 'index']);
