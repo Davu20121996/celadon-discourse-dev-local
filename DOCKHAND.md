@@ -22,7 +22,7 @@ Với stack đang chạy, giữ đúng `DB_DATABASE`, `DB_USERNAME`, `DB_PASSWOR
 ## Kiểm tra sau khi deploy
 
 1. Chọn **Save and deploy**. Trong Dockhand, đợi cả `postgres`, `redis`, `app` và `web` báo `healthy`. Nếu `app` dừng hoặc khởi động lại liên tục, xem log `app` để kiểm tra migration, kết nối PostgreSQL và cấu hình admin.
-2. Stack dùng mạng Docker có sẵn `diamonda6_net`. Reverse proxy hoặc container `cloudflared` trên cùng mạng dùng `http://mini-app-a6a-web:80` để trỏ đến container `web`. Proxy chạy ngoài Docker dùng `BRIDGE_HTTP_BIND:BRIDGE_HTTP_PORT`. Giữ header `Host` của domain và kiểm tra `/up` qua HTTPS trả HTTP 200 trước khi mở `/admin`.
+2. Stack dùng mạng Docker có sẵn `diamonda6_net`. Reverse proxy hoặc container `cloudflared` trên cùng mạng dùng `http://mini-app-a6a-web:80` để trỏ đến service `web`. Docker Compose đặt tên container theo tên stack. Proxy chạy ngoài Docker dùng `BRIDGE_HTTP_BIND:BRIDGE_HTTP_PORT`. Giữ header `Host` của domain và kiểm tra `/up` qua HTTPS trả HTTP 200 trước khi mở `/admin`.
 3. Điền các biến của luồng tích hợp đang dùng. URL callback phải khớp với domain công khai đã đăng ký. Với API server-to-server, dùng URL mà container Laravel truy cập được trên máy chủ mới. Sau khi cập nhật biến, deploy lại để tạo container với cấu hình mới.
 
 ### Nội dung Mini App trên R2

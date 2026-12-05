@@ -100,7 +100,6 @@ services:
       start_period: 15s
 
   web:
-    container_name: web
     build:
       context: ./backend
       target: nginx
