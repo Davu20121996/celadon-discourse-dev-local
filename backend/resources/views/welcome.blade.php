@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="{{ str_replace('_', '-', app()->getLocale()) }}">
     <head>
-        <meta name="zalo-platform-site-verification" content="U-Mn9OdK5pfF-90Qb_CdEsdGWZ-5hrXdDZO" />
+        <meta name="zalo-platform-site-verification" content="Oew2Sx2XDd9rihfHfyGmMqN7bt6fiaKlCp4o" />
         <meta charset="utf-8">
         <meta name="viewport" content="width=device-width, initial-scale=1">
 
