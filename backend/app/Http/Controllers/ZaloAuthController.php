@@ -135,6 +135,11 @@ class ZaloAuthController extends Controller
         }
 
         $message = match ($reason) {
+            'session_missing' => 'Không tìm thấy phiên đăng nhập Authentik. Hãy mở lại trang đăng nhập trên cùng địa chỉ và cùng trình duyệt.',
+            'state_mismatch' => 'Phản hồi Authentik không khớp phiên đăng nhập đang mở. Hãy tiếp tục từ tab vừa bắt đầu đăng nhập.',
+            'session_expired' => 'Phiên đăng nhập Authentik đã hết hạn. Hãy bắt đầu lại.',
+            'provider_changed' => 'Cấu hình Authentik đã thay đổi trong lúc đăng nhập. Hãy bắt đầu lại.',
+            'session_user_changed' => 'Tài khoản Zalo của phiên đăng nhập đã thay đổi. Hãy bắt đầu lại.',
             'missing_zalo_bridge_sub' => 'Authentik chưa trả danh tính Zalo. Kiểm tra liên kết Zalo, Scope Mapping zalo_bridge và Include claims in id_token.',
             'zalo_account_mismatch' => 'Tài khoản Authentik hiện tại liên kết với một danh tính Zalo khác. Hãy thử trong cửa sổ riêng tư.',
             'invalid_signature' => 'Chữ ký Authentik không khớp chứng chỉ công khai đã cấu hình.',

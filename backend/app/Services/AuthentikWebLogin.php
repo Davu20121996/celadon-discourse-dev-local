@@ -45,7 +45,8 @@ final class AuthentikWebLogin
         $state = Pkce::token();
         $nonce = Pkce::token();
         $verifier = Pkce::verifier();
-        $request->session()->put(self::SESSION_KEY, [
+        $transactions = array_filter($this->transactions($request), fn (array $transaction) => $transaction['expires_at'] > now()->timestamp);
+        $transactions[$state] = [
             'state' => $state,
             'nonce' => $nonce,
             'verifier' => $verifier,
@@ -54,7 +55,8 @@ final class AuthentikWebLogin
             'checking_session' => $checkSession,
             'provider_binding' => $this->providerBinding(),
             'expires_at' => now()->addMinutes(10)->timestamp,
-        ]);
+        ];
+        $request->session()->put(self::SESSION_KEY, array_slice($transactions, -4, preserve_keys: true));
 
         $parameters = [
             'client_id' => $this->settings()['client_id'],
@@ -76,13 +78,15 @@ final class AuthentikWebLogin
 
     public function continueInteractively(Request $request): ?string
     {
-        $transaction = $request->session()->get(self::SESSION_KEY);
-        if (! $this->validTransaction($request, $transaction)
+        [$state, $transaction] = $this->pendingTransaction($request);
+        if ($this->transactionFailure($request, $state, $transaction) !== null
             || ! ($transaction['checking_session'] ?? false)
             || $request->query('error') !== 'login_required'
             || $request->query->has('code')) {
             return null;
         }
+
+        $this->consumeTransaction($request, $state);
 
         return $this->begin($request, $transaction['user_id'], checkSession: false, returnTo: $transaction['return_to'] ?? '/me');
     }
@@ -90,11 +94,16 @@ final class AuthentikWebLogin
     /** Return a safe diagnostic code on failure, or null on success. */
     public function complete(Request $request): ?string
     {
-        $transaction = $request->session()->pull(self::SESSION_KEY);
-        $code = $request->query('code');
-        if (! $this->validTransaction($request, $transaction)) {
-            return 'session_or_state';
+        [$state, $transaction, $hasPending] = $this->pendingTransaction($request);
+        if (! $hasPending) {
+            return 'session_missing';
         }
+        $failure = $this->transactionFailure($request, $state, $transaction);
+        if ($failure !== null) {
+            return $failure;
+        }
+        $this->consumeTransaction($request, $state);
+        $code = $request->query('code');
 
         if ($request->query->has('error') || ! is_string($code) || $code === '') {
             return 'authorization_denied';
@@ -165,17 +174,47 @@ final class AuthentikWebLogin
         return null;
     }
 
-    private function validTransaction(Request $request, mixed $transaction): bool
+    private function pendingTransaction(Request $request): array
     {
         $state = $request->query('state');
+        $transactions = $this->transactions($request);
+        $transaction = is_string($state) ? ($transactions[$state] ?? null) : null;
 
-        return is_array($transaction) && $transaction['expires_at'] > now()->timestamp
-            && ($transaction['provider_binding'] ?? null) === $this->providerBinding()
-            && ($transaction['user_id'] === null || (
-                $transaction['user_id'] === $request->user()?->bridge_subject
-                && $transaction['user_id'] === $request->session()->get('bridge.live_zalo_user')
-            ))
-            && is_string($state) && hash_equals($transaction['state'], $state);
+        return [$state, $transaction, $transactions !== []];
+    }
+
+    private function transactions(Request $request): array
+    {
+        $stored = $request->session()->get(self::SESSION_KEY, []);
+
+        // Accept a login already in progress during a rolling upgrade.
+        return isset($stored['state']) ? [$stored['state'] => $stored] : $stored;
+    }
+
+    private function consumeTransaction(Request $request, string $state): void
+    {
+        $transactions = $this->transactions($request);
+        unset($transactions[$state]);
+        $request->session()->put(self::SESSION_KEY, $transactions);
+    }
+
+    private function transactionFailure(Request $request, mixed $state, ?array $transaction): ?string
+    {
+        if (! is_string($state) || $transaction === null || ! hash_equals($transaction['state'], $state)) {
+            return 'state_mismatch';
+        }
+        if ($transaction['expires_at'] <= now()->timestamp) {
+            return 'session_expired';
+        }
+        if (($transaction['provider_binding'] ?? null) !== $this->providerBinding()) {
+            return 'provider_changed';
+        }
+        if ($transaction['user_id'] !== null && ($transaction['user_id'] !== $request->user()?->bridge_subject
+            || $transaction['user_id'] !== $request->session()->get('bridge.live_zalo_user'))) {
+            return 'session_user_changed';
+        }
+
+        return null;
     }
 
     private function settings(): array

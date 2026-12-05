@@ -83,6 +83,38 @@ class AuthentikOAuthTest extends TestCase
         $this->get('/oauth/userinfo')->assertNotFound();
     }
 
+    public function test_authentik_callbacks_keep_independent_states_in_the_same_browser_session(): void
+    {
+        config([
+            'services.authentik.base_url' => 'https://authentik.example.test',
+            'services.authentik.provision_users' => false,
+            'services.authentik.web.enabled' => true,
+            'services.authentik.web.client_id' => 'bridge-web',
+            'services.authentik.web.client_secret' => 'bridge-web-test-secret',
+            'services.authentik.web.signing_key' => base64_encode('unused-public-key'),
+        ]);
+        Http::preventStrayRequests();
+
+        $callback = '/auth/authentik/callback?error=access_denied&state=';
+        $this->get($callback.Pkce::token())->assertRedirect('/login')
+            ->assertSessionHas('error', fn ($message) => str_contains($message, '(session_missing)'));
+
+        $states = [];
+        for ($attempt = 0; $attempt < 2; $attempt++) {
+            $location = $this->get('/auth/zalo/redirect')->assertRedirect()->headers->get('Location');
+            parse_str(parse_url($location, PHP_URL_QUERY), $query);
+            $states[] = $query['state'];
+        }
+        $this->get($callback.Pkce::token())->assertRedirect('/login')
+            ->assertSessionHas('error', fn ($message) => str_contains($message, '(state_mismatch)'));
+        $this->get($callback.$states[0])->assertRedirect('/login')
+            ->assertSessionHas('error', fn ($message) => str_contains($message, '(authorization_denied)'));
+        $this->get($callback.$states[0])->assertRedirect('/login')
+            ->assertSessionHas('error', fn ($message) => str_contains($message, '(state_mismatch)'));
+        $this->get($callback.$states[1])->assertRedirect('/login')
+            ->assertSessionHas('error', fn ($message) => str_contains($message, '(authorization_denied)'));
+    }
+
     public function test_bridge_login_returns_to_me_after_authentik_confirms_the_same_zalo_identity(): void
     {
         $pem = $this->configureSource();
