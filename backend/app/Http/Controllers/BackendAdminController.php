@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\ServiceConnection;
 use App\Services\AuthentikProviderSettings;
+use App\Services\DiscourseCategoryDirectory;
 use App\Services\DiscourseMiniAppSettings;
 use App\Services\GlpiMiniAppSettings;
 use Illuminate\Contracts\View\View;
@@ -44,7 +45,7 @@ final class BackendAdminController extends Controller
         return redirect()->route('admin.index');
     }
 
-    public function index(Request $request): View
+    public function index(Request $request, DiscourseCategoryDirectory $categoryDirectory): View
     {
         $connections = [];
         $feedback = $request->session()->get('connection_feedback');
@@ -80,6 +81,8 @@ final class BackendAdminController extends Controller
             'admin' => Auth::guard('backend_admin')->user(),
             'connections' => $connections,
             'topicCatalog' => DiscourseMiniAppSettings::catalog(),
+            'discourseCategoryDirectory' => $request->routeIs('admin.discourse-categories')
+                ? $categoryDirectory->load($discourse['base_url']) : null,
             'glpiSsoUrl' => GlpiMiniAppSettings::ssoUrl(),
             'discourse' => Arr::except($discourse, ['secret']) + ['has_secret' => filled($discourse['secret'])],
             'provider' => Arr::except($provider, ['client_secret', 'signing_key']) + [

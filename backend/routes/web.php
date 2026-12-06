@@ -23,6 +23,8 @@ Route::prefix('admin')->name('admin.')->middleware(EnsureBackendAdminEnabled::cl
 
     Route::middleware(['auth:backend_admin', 'auth.session'])->group(function (): void {
         Route::get('/', [BackendAdminController::class, 'index'])->name('index');
+        Route::get('/discourse-categories', [BackendAdminController::class, 'index'])
+            ->middleware('throttle:15,1')->name('discourse-categories');
         Route::get('/miniapp-content', [MiniAppContentController::class, 'edit'])->name('miniapp-content.edit');
         Route::post('/miniapp-content', [MiniAppContentController::class, 'update'])
             ->middleware('throttle:10,1')->name('miniapp-content.update');

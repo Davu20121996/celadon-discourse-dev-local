@@ -9,6 +9,31 @@
         @endif
         <p class="optional">URL đăng nhập DiscourseConnect <code>{{ route('auth.discourse') }}</code></p>
     @endif
+    <div id="discourse-category-directory">
+        <p><a href="{{ route('admin.discourse-categories', absolute: false) }}#discourse-category-directory">Lấy link chuyên mục từ Discourse</a></p>
+        @if ($discourseCategoryDirectory !== null)
+            @if (isset($discourseCategoryDirectory['error']))
+                <p class="feedback error" role="alert">{{ $discourseCategoryDirectory['error'] }}</p>
+            @elseif ($discourseCategoryDirectory['links'] === [])
+                <p class="feedback" role="status">API Discourse chưa trả về chuyên mục nào có link.</p>
+            @else
+                <p class="optional">Sao chép link rồi dán vào <a href="#discourse-category-fields">ô chuyên mục tương ứng</a> và lưu cấu hình.</p>
+                <div class="settings-grid">
+                    @foreach ($discourseCategoryDirectory['links'] as $categoryLink)
+                        <div>
+                            <label for="discourse-category-link-{{ $categoryLink['id'] }}">
+                                {{ $categoryLink['name'] }}
+                                @if ($categoryLink['restricted'])
+                                    <span class="optional">(Giới hạn quyền xem)</span>
+                                @endif
+                            </label>
+                            <input id="discourse-category-link-{{ $categoryLink['id'] }}" type="url" readonly value="{{ $categoryLink['url'] }}">
+                        </div>
+                    @endforeach
+                </div>
+            @endif
+        @endif
+    </div>
     <form method="post" action="{{ route('admin.discourse-miniapp', absolute: false) }}">
         @csrf
         <div class="settings-grid">
@@ -28,7 +53,7 @@
         @foreach (['categories' => 'Chuyên mục', 'banners' => 'Banner trang chủ'] as $group => $groupLabel)
             @php($isCategory = $group === 'categories')
             @php($fieldGroup = $isCategory ? 'categories' : 'topics')
-            <fieldset>
+            <fieldset @if ($isCategory) id="discourse-category-fields" @endif>
                 <legend>{{ $groupLabel }}</legend>
                 <p class="optional">{{ $isCategory
                     ? 'Dán link chuyên mục, ví dụ https://forum.example.com/c/ban-quan-tri/12, để mở toàn bộ chủ đề trong mục đó.'

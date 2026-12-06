@@ -183,6 +183,69 @@ class AdminServiceConnectionTest extends TestCase
             ->assertRedirect('https://forum.example.test/session/sso?return_path=%2Ft%2F77');
     }
 
+    public function test_admin_lists_category_links_from_the_saved_discourse_api_for_manual_mapping(): void
+    {
+        config([
+            'auth.backend_admin.enabled' => true,
+            'bridge.discourse.callback' => 'https://forum.example.test/session/sso_login',
+            'bridge.discourse.secret' => 'existing-connect-secret',
+        ]);
+        ServiceConnection::create([
+            'service' => 'discourse',
+            'base_url' => 'http://discourse:3000',
+            'credentials' => ['api_key' => 'saved-discourse-api-key', 'api_username' => 'forumadmin'],
+        ]);
+        Http::preventStrayRequests();
+        Http::fake(['http://discourse:3000/site.json' => Http::response(['categories' => [
+            [
+                'id' => 42, 'name' => 'Ban Quản trị', 'slug' => 'ban-quan-tri', 'parent_category_id' => 5,
+                'read_restricted' => true, 'topic_url' => '/t/private-topic/99',
+            ],
+            ['id' => 5, 'name' => 'Cộng đồng', 'slug' => 'cong-dong'],
+            ['id' => 10, 'name' => 'Pháp luật', 'slug' => 'phap-luat'],
+            ['id' => 33, 'name' => 'Invalid parent', 'slug' => 'test', 'parent_category_id' => 33],
+        ]])]);
+        $endpoint = '/admin/discourse-categories';
+        $this->get($endpoint)->assertRedirect('/admin/login');
+        $this->signInAsAdmin();
+        $this->get('/admin')->assertOk()->assertSee($endpoint.'#discourse-category-directory');
+        Http::assertNothingSent();
+
+        $link = 'https://forum.example.test/c/cong-dong/ban-quan-tri/42';
+        $this->get($endpoint)->assertOk()->assertHeader('Cache-Control', 'no-store, private')
+            ->assertSee('Cộng đồng / Ban Quản trị')->assertSee('Giới hạn quyền xem')
+            ->assertSee($link)->assertSee('https://forum.example.test/c/phap-luat/10')
+            ->assertDontSee('Invalid parent')->assertDontSee('/t/private-topic/99')->assertDontSee('saved-discourse-api-key');
+        Http::assertSentCount(1);
+        Http::assertSent(fn (Request $request) => $request->url() === 'http://discourse:3000/site.json'
+            && $request->hasHeader('Api-Key', 'saved-discourse-api-key') && $request->hasHeader('Api-Username', 'forumadmin'));
+        $this->assertDatabaseMissing('service_connections', ['service' => 'discourse_miniapp']);
+
+        $this->post('/admin/discourse-miniapp', [
+            'discourse_url' => 'https://forum.example.test',
+            'categories' => ['management' => $link],
+        ])->assertSessionHas('discourse_saved');
+        $this->get('/admin')->assertOk()->assertSee('name="categories[management]"', false)
+            ->assertSee('value="'.$link.'"', false);
+    }
+
+    public function test_category_directory_displays_api_errors_without_upstream_details(): void
+    {
+        config([
+            'auth.backend_admin.enabled' => true,
+            'bridge.discourse.callback' => 'https://forum.example.test/session/sso_login',
+            'services.discourse.base_url' => 'https://forum.example.test',
+            'services.discourse.api_key' => 'test-api-key',
+            'services.discourse.api_username' => 'forumadmin',
+        ]);
+        $this->signInAsAdmin();
+        Http::preventStrayRequests();
+        Http::fake(['https://forum.example.test/site.json' => Http::response(['error' => 'Internal upstream details'], 403)]);
+
+        $this->get('/admin/discourse-categories')->assertOk()
+            ->assertSee('Discourse trả HTTP 403')->assertDontSee('Internal upstream details')->assertDontSee('test-api-key');
+    }
+
     public function test_provider_can_be_saved_disabled_and_laravel_uses_it_after_activation(): void
     {
         config(['auth.backend_admin.enabled' => true]);
