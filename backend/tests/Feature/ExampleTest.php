@@ -10,10 +10,18 @@ class ExampleTest extends TestCase
     /**
      * A basic test example.
      */
-    public function test_the_application_returns_a_successful_response(): void
+    public function test_public_pages_show_the_resident_introduction(): void
     {
-        $response = $this->get('/');
+        config(['auth.backend_admin.enabled' => true]);
 
-        $response->assertStatus(200);
+        foreach (['/', '/login'] as $path) {
+            $this->get($path)->assertOk()
+                ->assertSee('Cộng đồng Diamond A6')
+                ->assertSee('href="/diamond-welcome.css"', false)
+                ->assertSee('zalo-platform-site-verification')
+                ->assertDontSee('/admin/login')
+                ->assertDontSee('/auth/zalo/redirect')
+                ->assertDontSee('Tiếp tục với Zalo');
+        }
     }
 }

@@ -24,9 +24,11 @@ return Application::configure(basePath: dirname(__DIR__))
     )
     ->withMiddleware(function (Middleware $middleware): void {
         $middleware->append(BridgeResponseHeaders::class);
-        $middleware->redirectGuestsTo(fn (Request $request) => route(
-            $request->is('admin', 'admin/*') ? 'admin.login' : 'login',
-        ));
+        $middleware->redirectGuestsTo(fn (Request $request) => route(match (true) {
+            $request->is('admin', 'admin/*') => 'admin.login',
+            $request->routeIs('me') => 'auth.zalo.redirect',
+            default => 'login',
+        }));
     })
     ->withExceptions(function (Exceptions $exceptions): void {
         $exceptions->shouldRenderJsonWhen(fn (Request $request) => $request->is('api/*', 'oauth/*') || $request->expectsJson());

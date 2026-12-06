@@ -30,7 +30,6 @@ class BackendAdminTest extends TestCase
         $this->artisan('backend:sync-admin')->assertSuccessful();
         $this->assertSame($hash, BackendAdmin::sole()->password);
 
-        $this->get('/login')->assertOk()->assertSee('href="/admin/login"', false);
         $this->get('/admin/login')->assertOk()
             ->assertSee('href="/backend-admin.css"', false)
             ->assertSee('type="password"', false);
@@ -39,7 +38,7 @@ class BackendAdminTest extends TestCase
             ->assertSessionHasErrors('email');
         $this->post('/admin/login', ['email' => $email, 'password' => $password])->assertRedirect('/admin');
         $this->get('/admin')->assertOk()->assertSee($email)->assertHeader('Cache-Control', 'no-store, private');
-        $this->get('/me')->assertRedirect('/login');
+        $this->get('/me')->assertRedirect(route('auth.zalo.redirect'));
         $this->post('/admin/logout')->assertRedirect('/admin/login');
         $this->assertGuest('backend_admin');
 

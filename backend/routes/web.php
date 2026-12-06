@@ -14,7 +14,7 @@ use App\Models\ServiceConnection;
 use Illuminate\Support\Facades\Route;
 
 Route::view('/', 'welcome');
-Route::view('/login', 'zalo-login')->name('login');
+Route::view('/login', 'welcome')->name('login');
 
 Route::prefix('admin')->name('admin.')->middleware(EnsureBackendAdminEnabled::class)->group(function (): void {
     Route::get('/login', [BackendAdminController::class, 'form'])->name('login');
