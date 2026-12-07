@@ -7,8 +7,14 @@ use App\Http\Controllers\MiniAppContentController;
 use App\Http\Controllers\MiniAppEnrollmentController;
 use App\Http\Controllers\MiniAppIdentityLinkController;
 use App\Http\Controllers\PublicForumController;
+use App\Http\Controllers\ZaloMiniAppWebhookController;
 use App\Services\MiniAppContent;
 use Illuminate\Support\Facades\Route;
+
+Route::prefix('v1/zalo/webhook')->middleware('throttle:60,1')->group(function (): void {
+    Route::get('/', [ZaloMiniAppWebhookController::class, 'status'])->name('api.miniapp.webhook');
+    Route::post('/', [ZaloMiniAppWebhookController::class, 'receive']);
+});
 
 Route::post('v1/auth/glpi/handoff', [GlpiSsoController::class, 'exchange'])->middleware('throttle:60,1');
 

@@ -15,6 +15,7 @@ use Illuminate\Support\Facades\Route;
 
 Route::view('/', 'welcome');
 Route::view('/login', 'welcome')->name('login');
+Route::view('/dieu-khoan-su-dung', 'miniapp-terms')->name('miniapp.terms');
 
 Route::prefix('admin')->name('admin.')->middleware(EnsureBackendAdminEnabled::class)->group(function (): void {
     Route::get('/login', [BackendAdminController::class, 'form'])->name('login');

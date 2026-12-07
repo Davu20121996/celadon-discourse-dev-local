@@ -38,6 +38,10 @@ class BackendAdminTest extends TestCase
             ->assertSessionHasErrors('email');
         $this->post('/admin/login', ['email' => $email, 'password' => $password])->assertRedirect('/admin');
         $this->get('/admin')->assertOk()->assertSee($email)->assertHeader('Cache-Control', 'no-store, private');
+        config(['app.url' => 'https://miniapp.example.com']);
+        $this->get('/admin')->assertOk()
+            ->assertSee('https://miniapp.example.com/api/v1/zalo/webhook')
+            ->assertSee('https://miniapp.example.com/dieu-khoan-su-dung');
         $this->get('/me')->assertRedirect(route('auth.zalo.redirect'));
         $this->post('/admin/logout')->assertRedirect('/admin/login');
         $this->assertGuest('backend_admin');

@@ -1,0 +1,40 @@
+<section class="card zalo-links" aria-labelledby="zalo-links-title">
+    <h2 id="zalo-links-title">URL công khai cho Zalo Mini App</h2>
+    <p class="optional">Sao chép hai URL để điền vào trang quản lý Zalo Mini App.</p>
+    <div class="settings-grid">
+        @foreach (['api.miniapp.webhook' => 'Webhook URL', 'miniapp.terms' => 'Điều khoản sử dụng'] as $route => $label)
+            @php($publicUrl = rtrim(config('app.url'), '/').route($route, absolute: false))
+            <div>
+                <label for="{{ $route }}">{{ $label }}</label>
+                <input id="{{ $route }}" type="url" readonly value="{{ $publicUrl }}">
+                <div class="actions">
+                    <button type="button" class="secondary" data-copy-url="{{ $route }}">Sao chép</button>
+                    @if ($route === 'miniapp.terms')
+                        <a href="{{ route($route, absolute: false) }}" target="_blank" rel="noopener">Xem điều khoản</a>
+                    @endif
+                </div>
+            </div>
+        @endforeach
+    </div>
+    <p class="feedback optional" id="zalo-links-feedback" role="status"></p>
+    @if (! ctype_digit((string) config('services.zalo.miniapp_app_id')) || blank(config('services.zalo.miniapp_webhook_key')))
+        <p class="optional">Để nhận sự kiện Zalo, cấu hình <code>ZALO_MINIAPP_APP_ID</code> và <code>ZALO_MINIAPP_WEBHOOK_KEY</code> trên máy chủ.</p>
+    @endif
+</section>
+<script>
+    document.querySelectorAll('[data-copy-url]').forEach((button) => {
+        button.addEventListener('click', async () => {
+            const field = document.getElementById(button.dataset.copyUrl);
+            const feedback = document.getElementById('zalo-links-feedback');
+
+            try {
+                await navigator.clipboard.writeText(field.value);
+                feedback.textContent = `Đã sao chép ${field.labels[0].textContent}.`;
+            } catch {
+                field.focus();
+                field.select();
+                feedback.textContent = 'Đường dẫn đã được chọn. Nhấn Ctrl+C hoặc ⌘C để sao chép.';
+            }
+        });
+    });
+</script>

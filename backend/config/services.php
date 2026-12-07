@@ -39,6 +39,8 @@ return [
         'app_id' => env('ZALO_APP_ID'),
         'app_secret' => env('ZALO_APP_SECRET'),
         'miniapp_app_secret' => env('ZALO_MINIAPP_APP_SECRET'),
+        'miniapp_app_id' => env('ZALO_MINIAPP_APP_ID'),
+        'miniapp_webhook_key' => env('ZALO_MINIAPP_WEBHOOK_KEY'),
         'redirect_uri' => env('ZALO_REDIRECT_URI'),
 
         'auth_url' => env('ZALO_AUTH_URL', 'https://oauth.zaloapp.com/v4/permission'),
