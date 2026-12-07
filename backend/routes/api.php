@@ -34,6 +34,7 @@ Route::middleware('throttle:90,1')->prefix('v1/forum')->group(function (): void 
 
 Route::prefix('v1/auth/zalo/miniapp')->group(function (): void {
     Route::post('/', [MiniAppAuthController::class, 'store'])->middleware('throttle:miniapp')->name('api.miniapp.auth');
+    Route::post('/session', [MiniAppAuthController::class, 'session'])->middleware('throttle:miniapp');
 
     Route::post('/discourse', [DiscourseConnectController::class, 'issue'])->middleware('throttle:miniapp');
     Route::post('/glpi', [GlpiSsoController::class, 'issue'])->middleware('throttle:miniapp');

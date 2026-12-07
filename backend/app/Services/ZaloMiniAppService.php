@@ -17,10 +17,10 @@ class ZaloMiniAppService
      * Validate a Mini App SDK access token (and optional phone token) against
      * Zalo's server APIs. Client-supplied user IDs are ignored entirely.
      */
-    public function authenticate(string $accessToken, ?string $phoneToken): IdentityLinkResult
+    public function authenticate(string $accessToken, ?string $phoneToken = null, bool $identityOnly = false): IdentityLinkResult
     {
-        $profile = $this->provider->fetchProfile($accessToken);
-        $hasPhoneToken = $phoneToken !== null && $phoneToken !== '';
+        $profile = $this->provider->fetchProfile($accessToken, miniApp: true, identityOnly: $identityOnly);
+        $hasPhoneToken = ! $identityOnly && $phoneToken !== null && $phoneToken !== '';
 
         $phoneVerified = false;
         if ($hasPhoneToken) {

@@ -48,29 +48,25 @@ function useForum(url) {
   };
 }
 
-function ForumStatus({ result, message, onOpen, openLabel }) {
+function ForumStatus({ result, message }) {
   if (result.loading) return <p className="forum-status" role="status">Đang tải bài viết…</p>;
 
   return (
     <div className="forum-status">
       <p role="status">{result.failed ? 'Chưa tải được diễn đàn. Bạn có thể thử lại.' : message}</p>
-      <div className="forum-actions">
-        {result.failed && <button className="secondary-button" onClick={result.retry}>Thử lại</button>}
-        <button className="secondary-button" onClick={onOpen}>{openLabel}</button>
-      </div>
+      {result.failed && <button className="secondary-button" onClick={result.retry}>Thử lại</button>}
     </div>
   );
 }
 
-export function ForumFeed({ categoryKey, page, onPage, onTopic, onCompose, onOpen }) {
+export function ForumFeed({ categoryKey, page, onPage, onTopic, headingLabel }) {
   const heading = useRef(null);
   const result = useForum(forumFeedUrl(page, categoryKey));
   const topics = result.data?.topics;
   const hasNext = result.data?.has_next === true;
   const configured = result.data?.configured !== false;
-  const openLabel = categoryKey && configured ? 'Mở chuyên mục' : 'Mở diễn đàn';
-  const emptyMessage = !configured ? 'Chuyên mục này chưa được gắn link Discourse.'
-    : result.unavailable ? 'Danh sách chủ đề có thể xem trên diễn đàn.'
+  const emptyMessage = !configured ? 'Ban Quản trị chưa cập nhật nội dung cho mục này.'
+    : result.unavailable ? 'Danh sách chủ đề hiện chưa có sẵn.'
     : page > 1 ? 'Trang này không có chủ đề.' : 'Chưa có chủ đề mới.';
 
   function changePage(next) {
@@ -80,11 +76,7 @@ export function ForumFeed({ categoryKey, page, onPage, onTopic, onCompose, onOpe
 
   return (
     <section className="surface forum-feed" aria-labelledby="forum-feed-title">
-      <div className="forum-feed-header">
-        <h2 id="forum-feed-title" ref={heading} tabIndex={-1}>{categoryKey ? 'Tất cả chủ đề' : 'Chủ đề mới nhất'}</h2>
-        {onCompose ? <button className="secondary-button" onClick={onCompose}><Icon name="edit" />Đăng bài</button>
-          : topics?.length > 0 && <button className="secondary-button" onClick={onOpen}>{openLabel}</button>}
-      </div>
+      <h2 id="forum-feed-title" ref={heading} tabIndex={-1}>{headingLabel ?? (categoryKey ? 'Tất cả chủ đề' : 'Chủ đề mới nhất')}</h2>
       {topics?.length ? (
         <ul className="forum-list">
           {topics.map((topic) => (
@@ -101,7 +93,7 @@ export function ForumFeed({ categoryKey, page, onPage, onTopic, onCompose, onOpe
           ))}
         </ul>
       ) : (
-        <ForumStatus result={result} onOpen={onOpen} openLabel={openLabel} message={emptyMessage} />
+        <ForumStatus result={result} message={emptyMessage} />
       )}
       {(page > 1 || hasNext) && (
         <nav className="forum-pagination" aria-label="Phân trang chủ đề">
@@ -118,7 +110,7 @@ export function ForumFeed({ categoryKey, page, onPage, onTopic, onCompose, onOpe
   );
 }
 
-export function ForumTopic({ selector, fallbackId, onOpen }) {
+export function ForumTopic({ selector, fallbackId }) {
   const result = useForum(forumTopicUrl(selector, fallbackId));
   const topic = result.data?.topic;
 
@@ -128,14 +120,10 @@ export function ForumTopic({ selector, fallbackId, onOpen }) {
         <>
           <h2>{topic.title}</h2>
           <p className="forum-meta">{[topic.author, topic.replies + ' phản hồi'].filter(Boolean).join(' · ')}</p>
-          {topic.body ? <p className="forum-copy">{topic.body}</p> : <p>Mở diễn đàn để xem nội dung và tệp đính kèm.</p>}
-          <button className="primary-button" onClick={onOpen}>
-            <Icon name="chat" />Thảo luận trên diễn đàn
-          </button>
+          {topic.body ? <p className="forum-copy">{topic.body}</p> : <p>Bài viết này chưa có nội dung văn bản.</p>}
         </>
       ) : (
-        <ForumStatus result={result} onOpen={onOpen} openLabel="Mở trên diễn đàn"
-          message="Bài viết này chưa có bản đọc trong Mini App." />
+        <ForumStatus result={result} message="Bài viết này chưa có bản đọc trong Mini App." />
       )}
     </article>
   );

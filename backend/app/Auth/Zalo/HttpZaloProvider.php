@@ -13,7 +13,7 @@ use Illuminate\Support\Facades\Log;
  * Endpoints and parameters follow the published Zalo OAuth v4 contract:
  *   - permission: https://oauth.zaloapp.com/v4/permission
  *   - token:      https://oauth.zaloapp.com/v4/access_token (POST, secret_key header)
- *   - profile:    https://graph.zalo.me/v2.0/me (access_token header)
+ *   - profile:    https://graph.zalo.me/v2.0/me (access_token and appsecret_proof headers)
  *   - phone:      https://graph.zalo.me/v2.0/me/info (Mini App phone token)
  *
  * Re-verify against the app console and current docs before production use.
@@ -78,15 +78,25 @@ final class HttpZaloProvider implements ZaloProvider
         );
     }
 
-    public function fetchProfile(string $accessToken): ZaloProfile
+    public function fetchProfile(string $accessToken, bool $miniApp = false, bool $identityOnly = false): ZaloProfile
     {
+        $appSecret = (string) ($miniApp ? $this->miniAppSecret() : $this->cfg('app_secret'));
+        if ($identityOnly && $appSecret === '') {
+            throw new ZaloUpstreamException('Chưa cấu hình App Secret để xác minh Mini App.');
+        }
+
+        $headers = ['access_token' => $accessToken];
+        if ($appSecret !== '') {
+            $headers['appsecret_proof'] = hash_hmac('sha256', $accessToken, $appSecret);
+        }
+
         try {
-            $response = Http::withHeaders(['access_token' => $accessToken])
+            $response = Http::withHeaders($headers)
                 ->withoutRedirecting()
                 ->timeout((int) $this->cfg('timeout', 8))
                 ->connectTimeout((int) $this->cfg('connect_timeout', 4))
                 ->get((string) $this->cfg('profile_url'), [
-                    'fields' => (string) $this->cfg('fields', 'id,name,picture'),
+                    'fields' => $identityOnly ? 'id' : (string) $this->cfg('fields', 'id,name,picture'),
                 ]);
         } catch (ConnectionException $e) {
             Log::warning('zalo.profile.connection_failed', ['reason' => class_basename($e)]);
@@ -109,6 +119,10 @@ final class HttpZaloProvider implements ZaloProvider
 
         if (! is_string($id) || $id === '') {
             throw new ZaloUpstreamException('Hồ sơ Zalo thiếu định danh.');
+        }
+
+        if ($identityOnly) {
+            return new ZaloProfile($id, '', null, null, []);
         }
 
         $picture = $data['picture']['data']['url'] ?? $data['picture'] ?? null;
@@ -135,7 +149,7 @@ final class HttpZaloProvider implements ZaloProvider
             $response = Http::withHeaders([
                 'access_token' => $accessToken,
                 'code' => $phoneToken,
-                'secret_key' => (string) ($this->cfg('miniapp_app_secret') ?: $this->cfg('app_secret')),
+                'secret_key' => $this->miniAppSecret(),
             ])
                 ->withoutRedirecting()
                 ->timeout((int) $this->cfg('timeout', 8))
@@ -188,5 +202,10 @@ final class HttpZaloProvider implements ZaloProvider
     private function cfg(string $key, mixed $default = null): mixed
     {
         return $this->config->get('services.zalo.'.$key, $default);
+    }
+
+    private function miniAppSecret(): string
+    {
+        return (string) ($this->cfg('miniapp_app_secret') ?: $this->cfg('app_secret'));
     }
 }

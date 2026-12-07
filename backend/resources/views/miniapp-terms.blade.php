@@ -16,26 +16,24 @@
 
         <article class="terms-content">
             <h1>Điều khoản sử dụng Mini App Diamond A6</h1>
-            <p>Diamond A6 phục vụ cư dân Diamond Alnata Plus. Cư dân có thể xem thông báo, theo dõi hoạt động cộng đồng, tham gia diễn đàn và gửi yêu cầu hỗ trợ.</p>
+            <p>Diamond A6 phục vụ cư dân Diamond Alnata Plus. Cư dân có thể xem thông báo, theo dõi hoạt động cộng đồng và đọc các bài viết công khai.</p>
 
             <section aria-labelledby="terms-use">
                 <h2 id="terms-use">Sử dụng dịch vụ</h2>
-                <p>Cung cấp thông tin chính xác khi đăng ký. Khi đăng nội dung hoặc gửi yêu cầu, hãy tôn trọng nội quy cộng đồng và quyền riêng tư của người khác. Chỉ cung cấp thông tin cần thiết để xử lý yêu cầu.</p>
+                <p>Khi sử dụng nội dung cộng đồng và trao đổi với Ban Quản trị, hãy tôn trọng nội quy cư dân và quyền riêng tư của người khác.</p>
             </section>
 
             <section aria-labelledby="terms-data">
                 <h2 id="terms-data">Quyền truy cập và dữ liệu cá nhân</h2>
                 <ul>
-                    <li><strong>Thông tin Zalo.</strong> Mini App dùng mã định danh Zalo để xác minh và liên kết tài khoản. Khi bạn cấp quyền thông tin cá nhân, Mini App dùng tên và ảnh đại diện để hiển thị hồ sơ.</li>
-                    <li><strong>Địa chỉ email.</strong> Khi bạn nhập email đăng ký, hệ thống dùng địa chỉ này để gửi mã xác minh và thiết lập quyền truy cập các dịch vụ cư dân.</li>
-                    <li><strong>Camera.</strong> Khi bạn chọn quét mã QR, Zalo có thể yêu cầu quyền camera. Tính năng dùng nội dung mã QR để mở đường dẫn tương ứng.</li>
-                    <li><strong>Nội dung bạn gửi.</strong> Bài viết, bình luận và yêu cầu hỗ trợ được xử lý trên dịch vụ tương ứng khi bạn sử dụng diễn đàn hoặc cổng hỗ trợ.</li>
+                    <li><strong>Mã định danh Zalo.</strong> Khi bạn mở hồ sơ cư dân, máy chủ xác thực mã truy cập của Zalo và dùng mã định danh do Zalo trả về để nhận diện hồ sơ.</li>
+                    <li><strong>Camera.</strong> Khi bạn chọn quét mã QR, Zalo có thể yêu cầu quyền camera. Mini App hiển thị nội dung đã quét dưới dạng văn bản.</li>
                 </ul>
             </section>
 
             <section aria-labelledby="terms-services">
                 <h2 id="terms-services">Dịch vụ kết nối và lưu trữ</h2>
-                <p>Hệ thống có thể chuyển thông tin tài khoản cần thiết tới Authentik để xác thực, Discourse để truy cập diễn đàn và GLPI để hỗ trợ cư dân. Thông tin được dùng để vận hành các tính năng bạn sử dụng và xử lý yêu cầu liên quan.</p>
+                <p>Hồ sơ xác thực được lưu trên máy chủ của Mini App. Máy chủ lấy các bài viết công khai từ diễn đàn cộng đồng để hiển thị trực tiếp trong ứng dụng.</p>
             </section>
 
             <section aria-labelledby="terms-rights">

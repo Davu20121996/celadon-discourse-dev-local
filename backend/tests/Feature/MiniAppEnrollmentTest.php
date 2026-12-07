@@ -19,6 +19,45 @@ class MiniAppEnrollmentTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_default_mini_app_session_uses_only_the_zalo_id_with_app_secret_proof(): void
+    {
+        $token = 'session-test-token';
+        $secret = 'miniapp-parent-app-secret';
+        config([
+            'bridge.mock_mode' => false,
+            'bridge.zalo.miniapp_app_scope' => 'miniapp',
+            'services.zalo.app_secret' => 'web-app-secret',
+            'services.zalo.miniapp_app_secret' => $secret,
+            'services.authentik.base_url' => 'https://authentik.example.test',
+            'services.authentik.provision_token' => 'test-provision-token',
+        ]);
+
+        Http::preventStrayRequests();
+        Http::fake([
+            'https://graph.zalo.me/v2.0/me?fields=id' => function (Request $request) use ($token, $secret) {
+                $this->assertTrue($request->hasHeader('access_token', $token));
+                $this->assertTrue($request->hasHeader('appsecret_proof', hash_hmac('sha256', $token, $secret)));
+
+                return Http::response(['id' => 'miniapp-subject', 'name' => 'Unrequested name', 'phone' => '0900000000']);
+            },
+        ]);
+
+        $url = '/api/v1/auth/zalo/miniapp/session';
+        $this->postJson($url, ['phone_token' => 'ignored-phone-token'])->assertUnprocessable();
+        $this->postJson($url, ['access_token' => $token, 'phone_token' => 'ignored-phone-token'])
+            ->assertOk()->assertExactJson(['verified' => true]);
+        $user = User::sole();
+        $identity = $user->externalIdentities()->sole();
+        $this->assertSame('miniapp-subject', $identity->external_subject);
+        $this->assertNull($identity->phone_encrypted);
+        $this->assertNotSame('Unrequested name', $user->name);
+
+        $user->update(['name' => 'Existing resident']);
+        $this->postJson($url, ['access_token' => $token])->assertOk();
+        $this->assertSame('Existing resident', User::sole()->name);
+        Http::assertSentCount(2);
+    }
+
     public function test_existing_zalo_identities_can_still_link_and_use_their_verified_email(): void
     {
         config([

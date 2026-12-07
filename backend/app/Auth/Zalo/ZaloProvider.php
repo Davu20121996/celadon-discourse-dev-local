@@ -21,7 +21,7 @@ interface ZaloProvider
      *
      * @throws ZaloUpstreamException
      */
-    public function fetchProfile(string $accessToken): ZaloProfile;
+    public function fetchProfile(string $accessToken, bool $miniApp = false, bool $identityOnly = false): ZaloProfile;
 
     /**
      * Exchange a Mini App phone token for a verified phone number.

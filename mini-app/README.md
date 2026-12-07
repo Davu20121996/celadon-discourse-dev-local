@@ -7,9 +7,15 @@ npm ci
 npm run start
 ```
 
-Trình duyệt dùng để xem giao diện. Để kiểm tra cấp quyền Zalo và mở diễn đàn, dùng bản Testing trên điện thoại.
+Trình duyệt dùng để xem giao diện. Dùng bản Testing trong Zalo trên điện thoại để kiểm tra hồ sơ cư dân và quét mã QR.
 
-## Kết nối Authentik
+## Luồng dành cho cư dân
+
+- Khi cư dân mở hồ sơ, Mini App tự lấy access token bằng `getAccessToken()` và gửi tới `POST /api/v1/auth/zalo/miniapp/session`. Laravel xác minh mã định danh với Zalo bằng App Secret của Zalo App cha (`ZALO_MINIAPP_APP_SECRET`, hoặc `ZALO_APP_SECRET` khi dùng chung ứng dụng cha).
+- Thông báo, chuyên mục và bài viết công khai hiển thị trực tiếp trong Mini App. Quét QR hiển thị kết quả dạng văn bản. Bản này cung cấp diễn đàn ở chế độ đọc.
+- Trước khi khôi phục các nút mở Discourse, GLPI hoặc luồng SSO, gửi Zalo phạm vi điều hướng, domain đích và luồng sử dụng để xin chấp thuận theo [chính sách kiểm duyệt](https://miniapp.zaloplatforms.com/documents/zalo-mini-app-censorship-policy/). Khai báo domain HTTPS của Laravel trong cấu hình API Domains để Mini App gọi API.
+
+## Kết nối Authentik cho luồng web
 
 1. Trong admin Laravel, lưu URL nội bộ mà máy chủ Laravel truy cập được và API token của service account Authentik có quyền global **Can view User** và **Can add User**. Với Docker local, URL API có thể dùng http://host.docker.internal:19000. Bật AUTHENTIK_PROVISION_USERS. Tài khoản được tạo với tên zalo-<UUID> và thuộc tính zalo_bridge_sub.
 2. Trong Authentik, cấu hình OAuth Source Zalo Bridge dùng các endpoint /oauth/authorize, /oauth/token và /oauth/userinfo của Laravel với PKCE S256. Đặt Source liên kết theo preferred_username khớp username zalo-<UUID> để sử dụng đúng tài khoản đã có qua API. Bật Source này trong flow đăng nhập Authentik.
@@ -23,15 +29,13 @@ Khi Laravel chạy nhiều pod, dùng `SESSION_DRIVER=redis` và `CACHE_STORE=re
 
 Trong Authentik, đặt Redirect URI của Provider Zalo Web ở chế độ Strict thành `https://<domain-Laravel>/auth/authentik/callback`. Bắt đầu đăng nhập trên chính domain đó. Nếu lỗi hiện `session_missing`, kiểm tra cookie và kho phiên dùng chung. Nếu hiện `state_mismatch` hoặc `session_expired`, khởi động lại đăng nhập từ trang `/login`.
 
-## Kết nối Discourse
+## Kết nối đăng nhập web Discourse
 
 1. Trong `zalo-mini-discourse/env.docker`, đặt `DISCOURSE_CONNECT_CALLBACK` thành URL HTTPS chính xác của diễn đàn kèm `/session/sso_login`, ví dụ `https://forum.alnataplus.com/session/sso_login`. Đặt `DISCOURSE_CONNECT_SECRET` thành khóa ngẫu nhiên dùng chung với Discourse.
 2. Trong Admin Discourse, đặt `discourse_connect_url` thành `https://<laravel>/auth/discourse`, nhập cùng giá trị `discourse_connect_secret` và bật `enable_discourse_connect`. API key đã dùng để kiểm tra REST trong admin Laravel là cấu hình riêng.
 3. Chạy lại Laravel bằng `docker compose --env-file env.docker up -d --build --wait --wait-timeout 120 app` từ `zalo-mini-discourse`. Trong Mini App, `VITE_API_BASE_URL` trỏ tới URL HTTPS của Laravel. Nếu tunnel thay đổi, cập nhật URL trong Zalo, Laravel và Discourse.
 
-## Kết nối GLPI
-
-Với local-demo, làm theo [hướng dẫn đăng nhập GLPI trực tiếp từ Mini App](../local-demo/README.md#đăng-nhập-glpi-trực-tiếp-từ-mini-app-zalo). Người dùng mở **Mở cổng hỗ trợ** bằng danh tính Zalo đã xác minh.
+## Kết nối đăng nhập web GLPI
 
 Để triển khai luồng SAML của GLPI, làm theo các bước sau.
 
@@ -40,13 +44,6 @@ Với local-demo, làm theo [hướng dẫn đăng nhập GLPI trực tiếp t�
 3. Điền GLPI_SSO_URL trong env.docker bằng liên kết khởi động SAML của nút đăng nhập Authentik trên GLPI. ACS URL chỉ dùng để nhận phản hồi SAML, còn API token GLPI dùng cho các kết nối REST đã có. Khởi động lại Laravel để tải cấu hình.
 
 [Hướng dẫn GLPI và Authentik](https://integrations.goauthentik.io/documentation/glpi/)
-
-## Luồng dành cho cư dân
-
-- Cư dân chọn **Mở diễn đàn**, bấm **Tiếp tục với Zalo** và đồng ý chia sẻ thông tin. Laravel kiểm tra token, đồng bộ tài khoản với Authentik và chờ phiên Authentik được xác minh trước khi ký đăng nhập DiscourseConnect.
-- Hồ sơ mới dùng địa chỉ nội bộ `<UUID>@zalo.invalid` chỉ để định danh tại Discourse. Laravel không xác nhận địa chỉ đó là email thật. Hồ sơ cũ giữ UUID và email đã xác minh.
-- Cư dân đã từng dùng Zalo Web ở diễn đàn có thể chọn **Đã có tài khoản diễn đàn?** để liên kết trước lần đầu vào diễn đàn bằng Mini App. Hai ứng dụng Zalo có thể trả về các ID khác nhau cho cùng một người.
-- **Mở cổng hỗ trợ** đăng nhập GLPI bằng Zalo khi local-demo đã bật cấu hình đăng nhập trực tiếp.
 
 ## Đóng gói bản Testing
 

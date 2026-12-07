@@ -16,6 +16,24 @@ class MiniAppAuthController extends Controller
         private readonly AuditLogger $audit,
     ) {}
 
+    public function session(Request $request): JsonResponse
+    {
+        abort_if(config('bridge.mock_mode'), 404);
+        $data = $request->validate([
+            'access_token' => ['required', 'string', 'min:8', 'max:2048'],
+        ]);
+
+        try {
+            $this->miniapp->authenticate($data['access_token'], identityOnly: true);
+        } catch (ZaloUpstreamException) {
+            $this->audit->log('miniapp.rejected', null, ['reason' => 'upstream']);
+
+            return response()->json(['error' => 'invalid_credentials'], 401);
+        }
+
+        return response()->json(['verified' => true]);
+    }
+
     /**
      * POST /api/v1/auth/zalo/miniapp
      *

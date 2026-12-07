@@ -12,8 +12,7 @@ function Artwork({ source, fallback, ...props }) {
   return <img {...props} src={source && source !== failed ? source : fallback} onError={() => setFailed(source)} />;
 }
 
-export function CommunityHero({ member, onProfile, signingIn, content }) {
-  const name = member?.display_name?.trim();
+export function CommunityHero({ onProfile, content }) {
   const [playIntro] = useState(() => !heroIntroPlayed);
   const [failedLogo, setFailedLogo] = useState(null);
   const logo = contentImageUrl(content?.logo_url);
@@ -45,12 +44,10 @@ export function CommunityHero({ member, onProfile, signingIn, content }) {
         </p>
       </div>
       <div className="account-band">
-        <button type="button" className="account-panel" onClick={onProfile} disabled={signingIn}
-          aria-busy={signingIn} aria-label={member ? (name ? 'Hồ sơ của ' + name : 'Hồ sơ cư dân') : 'Đăng nhập bằng Zalo'}>
-          <AccountAvatar member={member} />
+        <button type="button" className="account-panel" onClick={onProfile}>
+          <AccountAvatar />
           <span className="account-copy">
-            <span className="account-name">{name || 'Tài khoản cư dân'}</span>
-            {!member && <span className="account-hint">{signingIn ? 'Đang xác minh…' : 'Đăng nhập bằng Zalo'}</span>}
+            <span className="account-name">Hồ sơ cư dân</span>
           </span>
           <span className="account-accent" aria-hidden="true"><Icon name="chevron" /></span>
         </button>
@@ -59,11 +56,10 @@ export function CommunityHero({ member, onProfile, signingIn, content }) {
   );
 }
 
-const eventsBanner = banners.find(({ destination }) => destination.topicKey === 'banner-events');
+const eventsBanner = banners.find(({ key }) => key === 'banner-events');
 const featuredBanners = [eventsBanner, ...banners.filter((banner) => banner !== eventsBanner)];
-const invitationDestination = banners.find(({ destination }) => destination.topicKey === 'banner-mod').destination;
 
-function CommunityBanners({ onAccess, slides }) {
+function CommunityBanners({ onTopic, slides }) {
   const track = useRef(null);
   const [active, setActive] = useState(0);
 
@@ -89,11 +85,11 @@ function CommunityBanners({ onAccess, slides }) {
       </div>
       <div className="banner-frame">
         <div className="banner-track" ref={track} onScroll={updateActiveBanner}>
-          {featuredBanners.map(({ title, heading, description, icon, image, position, destination }, index) => {
-            const custom = slides?.[destination.topicKey];
+          {featuredBanners.map(({ key, title, heading, description, icon, image, position }, index) => {
+            const custom = slides?.[key];
             const detail = custom?.description ?? description;
             return (
-              <button className="banner-card" key={destination.topicKey} onClick={() => onAccess(destination)}>
+              <button className="banner-card" key={key} onClick={() => onTopic(key)}>
                 <Artwork source={contentImageUrl(custom?.image_url)} fallback={image} alt="" loading={index === 0 ? 'eager' : 'lazy'}
                   style={{ objectPosition: position }} />
                 <span className="banner-accent" aria-hidden="true" />
@@ -109,8 +105,8 @@ function CommunityBanners({ onAccess, slides }) {
         </div>
       </div>
       <div className="banner-pagination" aria-label="Chọn banner">
-        {featuredBanners.map(({ title, destination: { topicKey } }, index) => (
-          <button key={topicKey} aria-label={'Xem banner ' + (slides?.[topicKey]?.title ?? title)}
+        {featuredBanners.map(({ title, key }, index) => (
+          <button key={key} aria-label={'Xem banner ' + (slides?.[key]?.title ?? title)}
             aria-current={index === active ? 'true' : undefined} onClick={() => selectBanner(index)} />
         ))}
       </div>
@@ -119,13 +115,13 @@ function CommunityBanners({ onAccess, slides }) {
 }
 
 const promotedCategories = new Set(['management', 'operations', 'feedback']);
-const homeCategories = categories.filter(({ destination }) => !promotedCategories.has(destination.categoryKey));
+const homeCategories = categories.filter(({ key }) => !promotedCategories.has(key));
 
-export function CategoryGrid({ onAccess, items = categories }) {
+export function CategoryGrid({ onCategory, items = categories }) {
   return (
     <div className="category-grid">
-      {items.map(({ tone, label, icon, destination }) => (
-        <button className={'category-card tone-' + tone} key={label} onClick={() => onAccess(destination)}>
+      {items.map(({ key, tone, label, icon }) => (
+        <button className={'category-card tone-' + tone} key={key} onClick={() => onCategory(key)}>
           <span className="category-icon"><Icon name={icon} /></span><span>{label}</span>
         </button>
       ))}
@@ -133,7 +129,7 @@ export function CategoryGrid({ onAccess, items = categories }) {
   );
 }
 
-export function CommunityHome({ member, navigate, onProfile, signingIn, onAccess, shortcuts, onShortcut }) {
+export function CommunityHome({ navigate, onTopic, onCategory, shortcuts }) {
   const [content, setContent] = useState(null);
 
   useEffect(() => {
@@ -154,17 +150,17 @@ export function CommunityHome({ member, navigate, onProfile, signingIn, onAccess
 
   return (
     <>
-      <CommunityHero member={member} onProfile={onProfile} signingIn={signingIn} content={content?.hero} />
+      <CommunityHero onProfile={() => navigate('profile')} content={content?.hero} />
       <main className="home-content" id="main-content">
         <nav className="quick-nav" aria-label="Dịch vụ cư dân">
-          {shortcuts.map(({ id, icon, label, categoryKey }) => (
-            <button key={id} onClick={() => onShortcut(categoryKey)}>
+          {shortcuts.map(({ page, icon, label }) => (
+            <button key={page} onClick={() => navigate(page)}>
               <span className="quick-nav-icon"><Icon name={icon} /></span><span>{label}</span>
             </button>
           ))}
         </nav>
 
-        <CommunityBanners onAccess={onAccess} slides={content?.slides} />
+        <CommunityBanners onTopic={onTopic} slides={content?.slides} />
 
         <section className="categories" aria-labelledby="categories-title">
           <div className="section-heading">
@@ -173,14 +169,14 @@ export function CommunityHome({ member, navigate, onProfile, signingIn, onAccess
               Xem tất cả <Icon name="chevron" />
             </button>
           </div>
-          <CategoryGrid onAccess={onAccess} items={homeCategories} />
+          <CategoryGrid onCategory={onCategory} items={homeCategories} />
         </section>
 
-        <button className="invitation" onClick={() => onAccess(invitationDestination)}>
+        <button className="invitation" onClick={() => onTopic('banner-mod')}>
           <span className="invitation-icon"><Icon name="megaphone" /></span>
           <span className="invitation-copy">
             <strong>Lời mời từ Ban Quản trị</strong>
-            <span>Diamond A6 mời cư dân cùng phụ trách các nhóm và hoạt động cộng đồng. Hãy bình luận tên chủ đề và một ý tưởng muốn thử, hoặc nhắn riêng cho Ban Quản trị để trao đổi.</span>
+            <span>Đọc lời mời phụ trách các nhóm và hoạt động cộng đồng Diamond A6.</span>
           </span>
           <Icon name="chevron" />
         </button>
