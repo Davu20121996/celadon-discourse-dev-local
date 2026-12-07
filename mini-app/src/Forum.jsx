@@ -48,12 +48,12 @@ function OpenTopicButton({ url }) {
     <>
       <button type="button" className="secondary-button" disabled={opening} aria-haspopup="dialog"
         onClick={() => { setError(''); dialog.current.showModal(); }}>
-        <Icon name="link" />{opening ? 'Đang mở bài viết…' : 'Mở bài viết trên diễn đàn'}
+        <Icon name="link" />{opening ? 'Đang mở diễn đàn…' : 'Mở diễn đàn'}
       </button>
       <dialog ref={dialog} className="surface forum-dialog"
         aria-labelledby="forum-dialog-title" aria-describedby="forum-dialog-message">
-        <h2 id="forum-dialog-title">Mở bài viết trên Discourse?</h2>
-        <p id="forum-dialog-message">Bạn sắp mở bài viết này trên trang Diễn đàn Diamond A6 bên ngoài Mini App.</p>
+        <h2 id="forum-dialog-title">Mở diễn đàn?</h2>
+        <p id="forum-dialog-message">Bạn sắp mở bài viết này trên Diễn đàn Diamond A6 bên ngoài Mini App.</p>
         <div className="forum-dialog-actions">
           <button type="button" className="secondary-button" onClick={() => dialog.current.close()}>Ở lại</button>
           <button type="button" className="secondary-button" onClick={openTopic}>Tiếp tục</button>
