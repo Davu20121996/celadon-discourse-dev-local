@@ -14,8 +14,8 @@ Trình duyệt dùng để xem giao diện. Dùng bản Testing trong Zalo trên
 - Khi cư dân mở hồ sơ, Mini App tự lấy access token bằng `getAccessToken()` và gửi tới `POST /api/v1/auth/zalo/miniapp/session`. Laravel xác minh mã định danh với Zalo bằng App Secret của Zalo App cha (`ZALO_MINIAPP_APP_SECRET`, hoặc `ZALO_APP_SECRET` khi dùng chung ứng dụng cha).
 - Màn **Cá nhân** hiển thị tên và ảnh đại diện khi cư dân đã cấp quyền thông tin Zalo. **Đồng bộ hồ sơ** xin quyền tại chỗ nếu cần và gửi access token tới `POST /api/v1/auth/zalo/miniapp` để Laravel chuẩn bị tài khoản Authentik bằng hồ sơ đã xác minh. Tính năng đồng bộ dùng cấu hình `AUTHENTIK_PROVISION_USERS` của backend.
 - Thông báo, chuyên mục và bài viết công khai hiển thị trực tiếp trong Mini App. Quét QR hiển thị kết quả dạng văn bản. Bản này cung cấp diễn đàn ở chế độ đọc.
-- Bản chạy local có nút mở bài viết gốc kèm thông báo chuyển hướng. Với bản Testing nội bộ, đặt `VITE_ENABLE_DISCOURSE_TOPIC_LINKS=true` khi build để kiểm tra luồng này. Giữ mặc định `false` khi build bản gửi duyệt.
-- Trước khi khôi phục các nút mở Discourse, GLPI hoặc luồng SSO, gửi Zalo phạm vi điều hướng, domain đích và luồng sử dụng để xin chấp thuận theo [chính sách kiểm duyệt](https://miniapp.zaloplatforms.com/documents/zalo-mini-app-censorship-policy/). Khai báo domain HTTPS của Laravel trong cấu hình API Domains để Mini App gọi API.
+- Bài viết có liên kết gốc sẽ hiển thị nút **Mở bài viết trên diễn đàn** trong mọi bản build. Hộp thoại báo người dùng sắp mở Discourse bên ngoài Mini App và chỉ đi tiếp khi người dùng xác nhận.
+- Đối chiếu luồng mở bài viết gốc với mục 4.1 trong [chính sách kiểm duyệt Zalo](https://miniapp.zaloplatforms.com/documents/zalo-mini-app-censorship-policy/) trước khi gửi duyệt. Khai báo domain HTTPS của Laravel trong cấu hình API Domains để Mini App gọi API.
 
 ## Kết nối Authentik cho luồng web
 

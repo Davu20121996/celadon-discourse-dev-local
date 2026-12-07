@@ -4,8 +4,6 @@ import { forumFeedUrl, forumTopicUrl } from './community';
 import { Icon } from './icons';
 import { openDiscourseTopic } from './miniapp-api';
 
-const showDiscourseTopicLinks = import.meta.env.DEV || import.meta.env.VITE_ENABLE_DISCOURSE_TOPIC_LINKS === 'true';
-
 function OpenTopicButton({ url }) {
   const dialog = useRef(null);
   const request = useRef(null);
@@ -184,7 +182,7 @@ export function ForumTopic({ selector, fallbackId }) {
           <h2>{topic.title}</h2>
           <p className="forum-meta">{[topic.author, topic.replies + ' phản hồi'].filter(Boolean).join(' · ')}</p>
           {topic.body ? <p className="forum-copy">{topic.body}</p> : <p>Bài viết này chưa có nội dung văn bản.</p>}
-          {showDiscourseTopicLinks && topic.url && <OpenTopicButton key={topic.url} url={topic.url} />}
+          {topic.url && <OpenTopicButton key={topic.url} url={topic.url} />}
         </>
       ) : (
         <ForumStatus result={result} message="Bài viết này chưa có bản đọc trong Mini App." />
