@@ -12,7 +12,7 @@ function Artwork({ source, fallback, ...props }) {
   return <img {...props} src={source && source !== failed ? source : fallback} onError={() => setFailed(source)} />;
 }
 
-export function CommunityHero({ onProfile, content }) {
+export function CommunityHero({ member, onProfile, content }) {
   const [playIntro] = useState(() => !heroIntroPlayed);
   const [failedLogo, setFailedLogo] = useState(null);
   const logo = contentImageUrl(content?.logo_url);
@@ -44,10 +44,11 @@ export function CommunityHero({ onProfile, content }) {
         </p>
       </div>
       <div className="account-band">
-        <button type="button" className="account-panel" onClick={onProfile}>
-          <AccountAvatar />
+        <button type="button" className="account-panel" onClick={onProfile}
+          aria-label={member ? 'Hồ sơ của ' + member.display_name : 'Hồ sơ cư dân'}>
+          <AccountAvatar member={member} />
           <span className="account-copy">
-            <span className="account-name">Hồ sơ cư dân</span>
+            <span className="account-name">{member?.display_name ?? 'Hồ sơ cư dân'}</span>
           </span>
           <span className="account-accent" aria-hidden="true"><Icon name="chevron" /></span>
         </button>
@@ -129,7 +130,7 @@ export function CategoryGrid({ onCategory, items = categories }) {
   );
 }
 
-export function CommunityHome({ navigate, onTopic, onCategory, shortcuts }) {
+export function CommunityHome({ member, navigate, onTopic, onCategory, shortcuts }) {
   const [content, setContent] = useState(null);
 
   useEffect(() => {
@@ -150,7 +151,7 @@ export function CommunityHome({ navigate, onTopic, onCategory, shortcuts }) {
 
   return (
     <>
-      <CommunityHero onProfile={() => navigate('profile')} content={content?.hero} />
+      <CommunityHero member={member} onProfile={() => navigate('profile')} content={content?.hero} />
       <main className="home-content" id="main-content">
         <nav className="quick-nav" aria-label="Dịch vụ cư dân">
           {shortcuts.map(({ page, icon, label }) => (

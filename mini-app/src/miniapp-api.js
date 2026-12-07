@@ -1,11 +1,11 @@
-import { miniAppSessionUrl } from './community';
+import { miniAppProfileUrl, miniAppSessionUrl } from './community';
 
 export function isZaloWebView() {
   return /zalo/i.test(navigator.userAgent) && /android|iphone|ipad|ipod/i.test(navigator.userAgent);
 }
 
-export async function verifyMiniAppSession(signal) {
-  if (!miniAppSessionUrl) throw new Error('Mini App session API is unavailable.');
+async function postZaloAccessToken(url, signal) {
+  if (!url) throw new Error('Mini App identity API is unavailable.');
 
   const { getAccessToken } = await import('zmp-sdk');
   const accessToken = await getAccessToken();
@@ -13,7 +13,7 @@ export async function verifyMiniAppSession(signal) {
     throw new Error('Zalo access token is unavailable.');
   }
 
-  const response = await fetch(miniAppSessionUrl, {
+  const response = await fetch(url, {
     method: 'POST',
     headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
     body: JSON.stringify({ access_token: accessToken }),
@@ -22,9 +22,34 @@ export async function verifyMiniAppSession(signal) {
     cache: 'no-store',
     redirect: 'error',
   });
-  if (!response.ok || (await response.json()).verified !== true) {
+  if (!response.ok) throw new Error('Zalo identity verification failed.');
+  return response.json();
+}
+
+export async function verifyMiniAppSession(signal) {
+  const response = await postZaloAccessToken(miniAppSessionUrl, signal);
+  if (response?.verified !== true) {
     throw new Error('Mini App session verification failed.');
   }
+}
+
+export async function readZaloProfile(requestPermission = false) {
+  const { getUserInfo } = await import('zmp-sdk');
+  const { userInfo } = await getUserInfo({ autoRequestPermission: requestPermission, avatarType: 'normal' });
+  const displayName = typeof userInfo?.name === 'string' ? userInfo.name.trim() : '';
+  if (!displayName) return null;
+
+  const avatar = typeof userInfo.avatar === 'string' && userInfo.avatar.startsWith('https://') ? userInfo.avatar : '';
+  return { display_name: displayName, avatar };
+}
+
+export async function syncAuthentikProfile(signal) {
+  const response = await postZaloAccessToken(miniAppProfileUrl, signal);
+  const status = response?.data?.authentik_synced;
+  if (status !== true && status !== false && status !== null) {
+    throw new Error('Authentik sync status is unavailable.');
+  }
+  return status;
 }
 
 export async function scanMiniAppQr(signal) {

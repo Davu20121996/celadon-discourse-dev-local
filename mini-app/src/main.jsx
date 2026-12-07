@@ -96,6 +96,7 @@ function useResidentSession(active) {
 
 function App() {
   const [route, setRoute] = useState(currentRoute);
+  const [member, setMember] = useState(null);
   const [qrError, setQrError] = useState('');
   const [qrContent, setQrContent] = useState('');
   const qrScan = useRef(null);
@@ -188,7 +189,7 @@ function App() {
   return (
     <div className="app-shell">
       {page === 'home' ? (
-        <CommunityHome navigate={navigate} onTopic={showTopic}
+        <CommunityHome member={member} navigate={navigate} onTopic={showTopic}
           onCategory={showCategory} shortcuts={homeShortcuts} />
       ) : (
         <>
@@ -199,11 +200,12 @@ function App() {
             <span className="header-brand">Diamond A6</span>
           </header>
           <main className="inner-content" id="main-content">
-            {page === 'profile' && <Profile session={session} />}
+            {page === 'profile' && <Profile session={session} member={member} setMember={setMember} />}
             {page === 'privacy' && (
               <section className="surface flow-card">
                 <h2>Thông tin tài khoản Zalo</h2>
                 <p>Mini App dùng mã định danh Zalo để xác thực hồ sơ cư dân. Bạn có thể đọc bài viết và thông báo công khai ngay trong ứng dụng.</p>
+                <p>Khi được bạn cấp quyền, Mini App dùng tên và ảnh đại diện Zalo để hiển thị hồ sơ. Khi bạn chọn đồng bộ, hệ thống dùng tên và mã tài khoản nội bộ để chuẩn bị tài khoản Authentik.</p>
                 <p>Khi bạn chọn quét QR, Zalo có thể yêu cầu quyền camera để đọc mã.</p>
                 <button className="secondary-button" onClick={() => showCategory('management')}>
                   <Icon name="phone" />Liên hệ Ban Quản trị

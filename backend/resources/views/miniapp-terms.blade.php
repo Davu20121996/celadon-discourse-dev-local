@@ -27,13 +27,14 @@
                 <h2 id="terms-data">Quyền truy cập và dữ liệu cá nhân</h2>
                 <ul>
                     <li><strong>Mã định danh Zalo.</strong> Khi bạn mở hồ sơ cư dân, máy chủ xác thực mã truy cập của Zalo và dùng mã định danh do Zalo trả về để nhận diện hồ sơ.</li>
+                    <li><strong>Tên và ảnh đại diện Zalo.</strong> Khi bạn cấp quyền, Mini App dùng tên và ảnh đại diện để hiển thị hồ sơ. Khi bạn chọn đồng bộ, máy chủ xác minh tên với Zalo và dùng tên cùng mã tài khoản nội bộ để chuẩn bị tài khoản đăng nhập Authentik.</li>
                     <li><strong>Camera.</strong> Khi bạn chọn quét mã QR, Zalo có thể yêu cầu quyền camera. Mini App hiển thị nội dung đã quét dưới dạng văn bản.</li>
                 </ul>
             </section>
 
             <section aria-labelledby="terms-services">
                 <h2 id="terms-services">Dịch vụ kết nối và lưu trữ</h2>
-                <p>Hồ sơ xác thực được lưu trên máy chủ của Mini App. Máy chủ lấy các bài viết công khai từ diễn đàn cộng đồng để hiển thị trực tiếp trong ứng dụng.</p>
+                <p>Hồ sơ xác thực được lưu trên máy chủ của Mini App. Nếu tài khoản cư dân đã có email được xác minh, hệ thống có thể dùng email đó khi tạo tài khoản Authentik. Máy chủ lấy bài viết công khai từ diễn đàn cộng đồng để hiển thị trong ứng dụng.</p>
             </section>
 
             <section aria-labelledby="terms-rights">
