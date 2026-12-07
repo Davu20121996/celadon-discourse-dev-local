@@ -124,6 +124,7 @@ final class PublicForumTest extends TestCase
         ]);
 
         $this->getJson('/api/v1/forum/topics/banner-pool?topic_id=16')->assertOk()->assertExactJson(['topic' => [
+            'url' => 'https://forum.example.test/t/15',
             'id' => '15', 'title' => 'Pool opening hours', 'author' => 'Management',
             'body' => "Open daily.\n\nBring your ID & towel.", 'replies' => 1,
         ]]);

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 
 import { banners, categories } from './community';
-import { ForumFeed, ForumTopic, OpenForumButton } from './Forum';
+import { ForumFeed, ForumTopic } from './Forum';
 import { CategoryGrid, CommunityHome } from './CommunityHome';
 import { Icon } from './icons';
 import { isZaloWebView, scanMiniAppQr, verifyMiniAppSession } from './miniapp-api';
@@ -223,13 +223,10 @@ function App() {
             {isFeed && (
               <>
                 {page === 'forum' && (
-                  <>
-                    <OpenForumButton />
-                    <section className="forum-categories" aria-labelledby="forum-categories-title">
-                      <div className="section-heading"><h2 id="forum-categories-title">Chuyên mục cộng đồng</h2></div>
-                      <CategoryGrid onCategory={showCategory} />
-                    </section>
-                  </>
+                  <section className="forum-categories" aria-labelledby="forum-categories-title">
+                    <div className="section-heading"><h2 id="forum-categories-title">Chuyên mục cộng đồng</h2></div>
+                    <CategoryGrid onCategory={showCategory} />
+                  </section>
                 )}
                 <ForumFeed key={feedPath} categoryKey={feedCategory} page={feedPage}
                   headingLabel={page === 'notifications' ? 'Thông báo Ban Quản trị' : undefined}

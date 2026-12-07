@@ -1,30 +1,19 @@
-import { forumLinkUrl, miniAppProfileUrl, miniAppSessionUrl } from './community';
+import { miniAppProfileUrl, miniAppSessionUrl } from './community';
 
 export function isZaloWebView() {
   return /zalo/i.test(navigator.userAgent) && /android|iphone|ipad|ipod/i.test(navigator.userAgent);
 }
 
-export async function openDiscourse(signal) {
-  if (!forumLinkUrl) throw new Error('Địa chỉ API diễn đàn chưa được cấu hình.');
-
-  let payload;
+export async function openDiscourseTopic(link, signal) {
+  let url;
   try {
-    const response = await fetch(forumLinkUrl, {
-      headers: { Accept: 'application/json' },
-      credentials: 'omit',
-      signal,
-    });
-    if (!response.ok) throw new Error('Forum link unavailable');
-    payload = await response.json();
+    url = new URL(link);
   } catch {
-    throw new Error('Chưa tải được liên kết diễn đàn. Vui lòng thử lại.');
+    throw new Error('Liên kết bài viết không hợp lệ.');
   }
-
-  const link = payload?.url;
-  if (link === null) throw new Error('Ban Quản trị chưa cấu hình liên kết diễn đàn.');
-  const url = typeof link === 'string' ? parseForumUrl(link) : null;
-  if (url?.protocol !== 'https:' || url.username || url.password) {
-    throw new Error('Liên kết diễn đàn không hợp lệ.');
+  if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash
+    || !/^\/t\/[1-9]\d{0,18}$/.test(url.pathname)) {
+    throw new Error('Liên kết bài viết không hợp lệ.');
   }
 
   try {
@@ -37,15 +26,7 @@ export async function openDiscourse(signal) {
       window.location.assign(url.href);
     }
   } catch {
-    throw new Error('Chưa mở được diễn đàn. Vui lòng thử lại.');
-  }
-}
-
-function parseForumUrl(link) {
-  try {
-    return new URL(link);
-  } catch {
-    return null;
+    throw new Error('Chưa mở được bài viết trên diễn đàn. Vui lòng thử lại.');
   }
 }
 

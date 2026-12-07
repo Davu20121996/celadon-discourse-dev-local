@@ -790,6 +790,11 @@ h1, h2, p { margin: 0; }
   line-height: 1.65;
   white-space: pre-wrap;
 }
+.forum-dialog { width: min(calc(100% - 32px), 360px); margin: auto; }
+.forum-dialog[open] { display: grid; gap: 12px; }
+.forum-dialog::backdrop { background: #20132699; }
+.forum-dialog-actions { display: flex; gap: 8px; }
+.forum-dialog-actions button:last-child { background: var(--plum); color: #fff; }
 
 @media (max-width: 639px) {
   :root { --app-width: 100%; background-color: var(--footer-base); }

@@ -2,9 +2,12 @@ import { useEffect, useRef, useState } from 'react';
 
 import { forumFeedUrl, forumTopicUrl } from './community';
 import { Icon } from './icons';
-import { openDiscourse } from './miniapp-api';
+import { openDiscourseTopic } from './miniapp-api';
 
-export function OpenForumButton() {
+const showDiscourseTopicLinks = import.meta.env.DEV || import.meta.env.VITE_ENABLE_DISCOURSE_TOPIC_LINKS === 'true';
+
+function OpenTopicButton({ url }) {
+  const dialog = useRef(null);
   const request = useRef(null);
   const [opening, setOpening] = useState(false);
   const [error, setError] = useState('');
@@ -15,8 +18,9 @@ export function OpenForumButton() {
     pending?.abort();
   }, []);
 
-  async function openForum() {
+  async function openTopic() {
     if (request.current) return;
+    dialog.current.close();
     const controller = new AbortController();
     request.current = controller;
     setOpening(true);
@@ -27,10 +31,10 @@ export function OpenForumButton() {
       request.current = null;
       controller.abort();
       setOpening(false);
-      setError('Chưa mở được diễn đàn. Vui lòng thử lại.');
+      setError('Chưa mở được bài viết trên diễn đàn. Vui lòng thử lại.');
     }, 10000);
     try {
-      await openDiscourse(controller.signal);
+      await openDiscourseTopic(url, controller.signal);
     } catch (error) {
       if (request.current === controller) setError(error.message);
     } finally {
@@ -44,10 +48,20 @@ export function OpenForumButton() {
 
   return (
     <>
-      <button type="button" className="primary-button" disabled={opening} onClick={openForum}>
-        <Icon name="message" />{opening ? 'Đang mở diễn đàn…' : 'Mở diễn đàn'}
+      <button type="button" className="secondary-button" disabled={opening} aria-haspopup="dialog"
+        onClick={() => { setError(''); dialog.current.showModal(); }}>
+        <Icon name="link" />{opening ? 'Đang mở bài viết…' : 'Mở bài viết trên diễn đàn'}
       </button>
-      {error && <p className="service-notice" role="alert">{error}</p>}
+      <dialog ref={dialog} className="surface forum-dialog"
+        aria-labelledby="forum-dialog-title" aria-describedby="forum-dialog-message">
+        <h2 id="forum-dialog-title">Mở bài viết trên Discourse?</h2>
+        <p id="forum-dialog-message">Bạn sắp mở bài viết này trên trang Diễn đàn Diamond A6 bên ngoài Mini App.</p>
+        <div className="forum-dialog-actions">
+          <button type="button" className="secondary-button" onClick={() => dialog.current.close()}>Ở lại</button>
+          <button type="button" className="secondary-button" onClick={openTopic}>Tiếp tục</button>
+        </div>
+      </dialog>
+      {error && <p role="alert">{error}</p>}
     </>
   );
 }
@@ -170,6 +184,7 @@ export function ForumTopic({ selector, fallbackId }) {
           <h2>{topic.title}</h2>
           <p className="forum-meta">{[topic.author, topic.replies + ' phản hồi'].filter(Boolean).join(' · ')}</p>
           {topic.body ? <p className="forum-copy">{topic.body}</p> : <p>Bài viết này chưa có nội dung văn bản.</p>}
+          {showDiscourseTopicLinks && topic.url && <OpenTopicButton key={topic.url} url={topic.url} />}
         </>
       ) : (
         <ForumStatus result={result} message="Bài viết này chưa có bản đọc trong Mini App." />

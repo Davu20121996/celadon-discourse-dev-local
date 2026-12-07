@@ -47,7 +47,7 @@ final class PublicForumController extends Controller
         }
 
         $query = http_build_query(['page' => $page - 1, 'per_page' => self::PAGE_SIZE]);
-        $list = $this->fetch($path.'?'.$query)['topic_list'] ?? null;
+        $list = $this->fetch(DiscourseMiniAppSettings::current()['base_url'], $path.'?'.$query)['topic_list'] ?? null;
         $topics = $list['topics'] ?? null;
         abort_unless(is_array($topics), 503);
 
@@ -74,14 +74,16 @@ final class PublicForumController extends Controller
 
     public function show(Request $request, string $selector): JsonResponse
     {
+        $settings = DiscourseMiniAppSettings::current();
         $id = preg_match('/\A[1-9][0-9]{0,18}\z/', $selector) ? $selector : null;
         if ($id === null) {
             abort_unless(in_array($selector, DiscourseMiniAppSettings::topicKeys(), true), 404);
-            $id = DiscourseMiniAppSettings::current()['topics'][$selector] ?? $request->query('topic_id');
+            $id = $settings['topics'][$selector] ?? $request->query('topic_id');
         }
         abort_unless(is_string($id) && preg_match('/\A[1-9][0-9]{0,18}\z/', $id), 404);
 
-        $topic = $this->fetch('/t/'.$id.'.json');
+        $path = '/t/'.$id;
+        $topic = $this->fetch($settings['base_url'], $path.'.json');
         abort_unless($this->canPreview($topic) && (string) $topic['id'] === $id, 404);
         $posts = $topic['post_stream']['posts'] ?? [];
         $first = collect(is_array($posts) ? $posts : [])->first(fn ($post) => is_array($post)
@@ -90,6 +92,7 @@ final class PublicForumController extends Controller
 
         return response()->json(['topic' => [
             'id' => $id,
+            'url' => rtrim($settings['base_url'], '/').$path,
             'title' => $this->text($topic['title'], 240),
             'author' => $this->text(($first['name'] ?? '') ?: ($first['username'] ?? ''), 100),
             'body' => $this->text($first['cooked'], 12000),
@@ -97,9 +100,8 @@ final class PublicForumController extends Controller
         ]]);
     }
 
-    private function fetch(string $path): array
+    private function fetch(string $baseUrl, string $path): array
     {
-        $baseUrl = DiscourseMiniAppSettings::current()['base_url'];
         abort_unless(ServiceConnection::validHttpsOrigin($baseUrl), 503);
 
         return Cache::remember('forum-public:'.hash('sha256', $baseUrl.$path), 30, function () use ($baseUrl, $path): array {
