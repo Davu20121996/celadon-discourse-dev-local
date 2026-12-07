@@ -1,7 +1,52 @@
-import { miniAppProfileUrl, miniAppSessionUrl } from './community';
+import { forumLinkUrl, miniAppProfileUrl, miniAppSessionUrl } from './community';
 
 export function isZaloWebView() {
   return /zalo/i.test(navigator.userAgent) && /android|iphone|ipad|ipod/i.test(navigator.userAgent);
+}
+
+export async function openDiscourse(signal) {
+  if (!forumLinkUrl) throw new Error('Địa chỉ API diễn đàn chưa được cấu hình.');
+
+  let payload;
+  try {
+    const response = await fetch(forumLinkUrl, {
+      headers: { Accept: 'application/json' },
+      credentials: 'omit',
+      signal,
+    });
+    if (!response.ok) throw new Error('Forum link unavailable');
+    payload = await response.json();
+  } catch {
+    throw new Error('Chưa tải được liên kết diễn đàn. Vui lòng thử lại.');
+  }
+
+  const link = payload?.url;
+  if (link === null) throw new Error('Ban Quản trị chưa cấu hình liên kết diễn đàn.');
+  const url = typeof link === 'string' ? parseForumUrl(link) : null;
+  if (url?.protocol !== 'https:' || url.username || url.password) {
+    throw new Error('Liên kết diễn đàn không hợp lệ.');
+  }
+
+  try {
+    if (isZaloWebView()) {
+      const { openWebview } = await import('zmp-sdk');
+      if (!signal.aborted) {
+        await openWebview({ url: url.href, config: { style: 'bottomSheet', leftButton: 'back' } });
+      }
+    } else if (!signal.aborted) {
+      window.location.assign(url.href);
+    }
+  } catch {
+    throw new Error('Chưa mở được diễn đàn. Vui lòng thử lại.');
+  }
+}
+
+function parseForumUrl(link) {
+  try {
+    return new URL(link);
+  } catch {
+    return null;
+  }
 }
 
 async function postZaloAccessToken(url, signal) {

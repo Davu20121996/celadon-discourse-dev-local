@@ -12,6 +12,27 @@ final class PublicForumTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_link_returns_only_the_saved_public_forum_url(): void
+    {
+        config(['bridge.discourse.callback' => 'https://fallback.example.test/session/sso_login']);
+        ServiceConnection::create([
+            'service' => 'discourse_miniapp',
+            'base_url' => 'https://forum.example.test/',
+            'credentials' => ['secret' => 'unused'],
+        ]);
+
+        $this->getJson('/api/v1/forum/link')->assertOk()->assertExactJson([
+            'url' => 'https://forum.example.test/latest',
+        ]);
+    }
+
+    public function test_link_is_null_without_a_public_https_forum_origin(): void
+    {
+        config(['bridge.discourse.callback' => '', 'services.discourse.base_url' => 'http://localhost:18090']);
+
+        $this->getJson('/api/v1/forum/link')->assertOk()->assertExactJson(['url' => null]);
+    }
+
     public function test_feed_uses_guest_api_and_keeps_only_public_topic_fields(): void
     {
         config([

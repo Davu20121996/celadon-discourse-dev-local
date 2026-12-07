@@ -17,6 +17,14 @@ final class PublicForumController extends Controller
 
     private const MAX_PAGE = 1000;
 
+    public function link(): JsonResponse
+    {
+        $baseUrl = DiscourseMiniAppSettings::current()['base_url'];
+        $url = ServiceConnection::validHttpsOrigin($baseUrl) ? rtrim($baseUrl, '/').'/latest' : null;
+
+        return response()->json(['url' => $url])->header('Cache-Control', 'no-store');
+    }
+
     public function index(Request $request): JsonResponse
     {
         return $this->feed($request, '/latest.json');

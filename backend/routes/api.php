@@ -25,6 +25,7 @@ Route::middleware('throttle:120,1')->prefix('v1/miniapp/content')->group(functio
 });
 
 Route::middleware('throttle:90,1')->prefix('v1/forum')->group(function (): void {
+    Route::get('/link', [PublicForumController::class, 'link']);
     Route::get('/topics', [PublicForumController::class, 'index']);
     Route::get('/topics/{selector}', [PublicForumController::class, 'show'])
         ->where('selector', '[a-z0-9-]{1,60}');

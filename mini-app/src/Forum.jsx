@@ -2,6 +2,55 @@ import { useEffect, useRef, useState } from 'react';
 
 import { forumFeedUrl, forumTopicUrl } from './community';
 import { Icon } from './icons';
+import { openDiscourse } from './miniapp-api';
+
+export function OpenForumButton() {
+  const request = useRef(null);
+  const [opening, setOpening] = useState(false);
+  const [error, setError] = useState('');
+
+  useEffect(() => () => {
+    const pending = request.current;
+    request.current = null;
+    pending?.abort();
+  }, []);
+
+  async function openForum() {
+    if (request.current) return;
+    const controller = new AbortController();
+    request.current = controller;
+    setOpening(true);
+    setError('');
+
+    const timeout = setTimeout(() => {
+      if (request.current !== controller) return;
+      request.current = null;
+      controller.abort();
+      setOpening(false);
+      setError('Chưa mở được diễn đàn. Vui lòng thử lại.');
+    }, 10000);
+    try {
+      await openDiscourse(controller.signal);
+    } catch (error) {
+      if (request.current === controller) setError(error.message);
+    } finally {
+      clearTimeout(timeout);
+      if (request.current === controller) {
+        request.current = null;
+        setOpening(false);
+      }
+    }
+  }
+
+  return (
+    <>
+      <button type="button" className="primary-button" disabled={opening} onClick={openForum}>
+        <Icon name="message" />{opening ? 'Đang mở diễn đàn…' : 'Mở diễn đàn'}
+      </button>
+      {error && <p className="service-notice" role="alert">{error}</p>}
+    </>
+  );
+}
 
 function useForum(url) {
   const [attempt, setAttempt] = useState(0);
