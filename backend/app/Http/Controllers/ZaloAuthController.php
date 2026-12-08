@@ -159,6 +159,8 @@ class ZaloAuthController extends Controller
             'authentikWebEnabled' => $this->authentikWeb->enabled(),
             'authentikWebConfigured' => $this->authentikWeb->configured(),
             'authentikWebVerified' => $request->session()->get('bridge.authentik_web_verified_user') === $user->bridge_subject,
+            'miniAppLinked' => $user->externalIdentities()->where('provider', 'zalo')
+                ->where('app_scope', config('bridge.zalo.miniapp_app_scope'))->exists(),
         ]);
     }
 

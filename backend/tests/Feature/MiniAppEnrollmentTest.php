@@ -13,11 +13,97 @@ use Illuminate\Support\Str;
 use Lcobucci\JWT\Configuration;
 use Lcobucci\JWT\Signer\Key\InMemory;
 use Lcobucci\JWT\Signer\Rsa\Sha256;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
 class MiniAppEnrollmentTest extends TestCase
 {
     use RefreshDatabase;
+
+    public static function firstLoginChannels(): array
+    {
+        return ['Mini App first' => [true], 'Web first' => [false]];
+    }
+
+    #[DataProvider('firstLoginChannels')]
+    public function test_shared_zalo_app_reuses_one_authentik_and_discourse_identity(bool $miniAppFirst): void
+    {
+        $this->configureIdentityReuse();
+        $provisioned = [];
+        Http::fake([
+            'https://oauth.zaloapp.com/v4/access_token' => Http::response(['access_token' => 'web-test-token']),
+            'https://graph.zalo.me/v2.0/me*' => Http::response(['id' => 'same-zalo-id', 'name' => 'Test Resident']),
+            'https://authentik.example.test/api/v3/core/users/*' => function (Request $request) use (&$provisioned) {
+                if ($request->method() === 'GET') {
+                    return Http::response(['results' => array_values($provisioned)]);
+                }
+
+                $provisioned[$request['username']] = $request->data();
+
+                return Http::response(['is_active' => true], 201);
+            },
+        ]);
+
+        $miniAppLogin = fn () => $this->postJson('/api/v1/auth/zalo/miniapp/session', ['access_token' => 'miniapp-test-token'])->assertOk();
+        if ($miniAppFirst) {
+            $miniAppLogin();
+            $this->completeWebLogin();
+        } else {
+            $this->completeWebLogin();
+            $miniAppLogin();
+        }
+
+        $member = User::sole();
+        $payload = $this->discoursePayload($this->discourseRequest('shared-identity'));
+        $this->assertSame($member->bridge_subject, $payload['external_id']);
+        $this->assertSame(['miniapp', 'web'], $member->externalIdentities()->orderBy('app_scope')->pluck('app_scope')->all());
+        $this->assertSame(['zalo-'.$member->bridge_subject], array_keys($provisioned));
+        $this->assertCount(1, Http::recorded(fn (Request $request) => $request->method() === 'POST'
+            && $request->url() === 'https://authentik.example.test/api/v3/core/users/'));
+    }
+
+    public static function duplicateForumHistories(): array
+    {
+        return ['one forum profile' => [false], 'two forum profiles' => [true]];
+    }
+
+    #[DataProvider('duplicateForumHistories')]
+    public function test_existing_duplicates_preserve_established_forum_profiles(bool $bothHaveForumAccess): void
+    {
+        $this->configureIdentityReuse();
+        config(['services.zalo.miniapp_app_id' => 'independent-app', 'services.authentik.provision_users' => false]);
+        Http::fake([
+            'https://oauth.zaloapp.com/v4/access_token' => Http::response(['access_token' => 'web-test-token']),
+            'https://graph.zalo.me/v2.0/me*' => Http::response(['id' => 'same-zalo-id', 'name' => 'Test Resident']),
+        ]);
+        $path = '/api/v1/auth/zalo/miniapp';
+        $credentials = ['access_token' => 'miniapp-test-token'];
+        $miniAppSubject = $this->postJson($path, $credentials)->assertOk()->json('data.user_id');
+        $this->completeWebLogin();
+        $forumSubject = $this->discoursePayload($this->discourseRequest('establish-forum-account'))['external_id'];
+        $this->assertNotSame($forumSubject, $miniAppSubject);
+
+        $formerUser = User::where('bridge_subject', $miniAppSubject)->sole();
+        if ($bothHaveForumAccess) {
+            $formerUser->forceFill(['forum_access_granted_at' => now()])->save();
+        }
+
+        config(['services.zalo.miniapp_app_id' => 'shared-app']);
+        if ($bothHaveForumAccess) {
+            $this->postJson($path, $credentials)->assertOk()->assertJsonPath('data.user_id', $miniAppSubject);
+            $this->assertDatabaseHas('audit_events', ['event' => 'identity.link_conflict']);
+            $this->assertTrue($formerUser->externalIdentities()->exists());
+
+            return;
+        }
+
+        $this->postJson($path, $credentials)->assertOk()->assertJsonPath('data.user_id', $forumSubject)
+            ->assertJsonPath('data.created', false);
+        $this->assertDatabaseHas('audit_events', ['event' => 'identity.reconciled']);
+        $this->assertFalse($formerUser->externalIdentities()->exists());
+        $this->actingAs($formerUser)->withSession(['bridge.live_zalo_user' => $miniAppSubject]);
+        $this->get($this->discourseRequest('stale-session'))->assertRedirect('/auth/zalo/redirect?redirect=%2Fauth%2Fdiscourse');
+    }
 
     public function test_default_mini_app_session_uses_only_the_zalo_id_with_app_secret_proof(): void
     {
@@ -606,6 +692,9 @@ class MiniAppEnrollmentTest extends TestCase
         ]);
 
         $previousUser = User::factory()->create(['bridge_subject' => (string) Str::uuid()]);
+        $previousUser->externalIdentities()->create([
+            'provider' => 'zalo', 'app_scope' => 'web', 'external_subject' => 'other-user',
+        ]);
         $miniAppUser = User::factory()->create(['bridge_subject' => (string) Str::uuid()]);
         $identity = $miniAppUser->externalIdentities()->create([
             'provider' => 'zalo',
@@ -635,6 +724,36 @@ class MiniAppEnrollmentTest extends TestCase
         $payload = $this->discoursePayload($this->discourseRequest('retry-nonce'));
         $this->assertSame($miniAppUser->bridge_subject, $payload['external_id']);
         $this->assertAuthenticatedAs($miniAppUser);
+    }
+
+    private function configureIdentityReuse(): void
+    {
+        config([
+            'bridge.mock_mode' => false,
+            'bridge.zalo.web_app_scope' => 'web',
+            'bridge.zalo.miniapp_app_scope' => 'miniapp',
+            'services.zalo.app_id' => 'shared-app',
+            'services.zalo.miniapp_app_id' => 'shared-app',
+            'services.zalo.app_secret' => 'shared-app-test-secret',
+            'services.zalo.miniapp_app_secret' => null,
+            'services.zalo.redirect_uri' => 'https://bridge.example.test/auth/zalo/callback',
+            'bridge.discourse.require_authentik' => false,
+            'bridge.discourse.secret' => str_repeat('s', 40),
+            'bridge.discourse.callback' => 'https://forum.example.test/session/sso_login',
+            'services.authentik.base_url' => 'https://authentik.example.test',
+            'services.authentik.provision_users' => true,
+            'services.authentik.provision_token' => 'test-provision-token',
+            'services.authentik.web.enabled' => false,
+        ]);
+        Http::preventStrayRequests();
+    }
+
+    private function completeWebLogin(): void
+    {
+        $start = $this->get('/auth/zalo/redirect')->assertRedirect()->headers->get('Location');
+        parse_str(parse_url($start, PHP_URL_QUERY), $zalo);
+        $this->get('/auth/zalo/callback?'.http_build_query(['state' => $zalo['state'], 'code' => 'test-code']))
+            ->assertRedirect('/me');
     }
 
     private function discoursePayload(string $request): array

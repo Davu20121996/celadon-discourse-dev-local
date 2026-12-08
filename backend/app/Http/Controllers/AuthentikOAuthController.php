@@ -49,7 +49,8 @@ final class AuthentikOAuthController extends Controller
             $server = $this->authorizationServer($this->privateKey());
             $authorization = $server->validateAuthorizationRequest($this->psrRequest($request)->withQueryParams($query));
             $user = $request->user();
-            if (! $user instanceof User || $request->session()->get('bridge.live_zalo_user') !== $user->bridge_subject || $user->bridge_subject === null) {
+            if (! $user instanceof User || $request->session()->get('bridge.live_zalo_user') !== $user->bridge_subject
+                || $user->bridge_subject === null || ! $user->externalIdentities()->where('provider', 'zalo')->exists()) {
                 return redirect()->away($zalo->begin($request, authentik: $query));
             }
 
@@ -114,7 +115,9 @@ final class AuthentikOAuthController extends Controller
         }
 
         $subject = $token->getAttribute('oauth_user_id');
-        $user = is_string($subject) && $subject !== '' ? User::where('bridge_subject', $subject)->first() : null;
+        $user = is_string($subject) && $subject !== ''
+            ? User::where('bridge_subject', $subject)->whereHas('externalIdentities', fn ($query) => $query->where('provider', 'zalo'))->first()
+            : null;
         if ($token->getAttribute('oauth_client_id') !== config('bridge.authentik.client_id') || $user === null) {
             return response()->json(['error' => 'invalid_token'], 401, ['WWW-Authenticate' => 'Bearer']);
         }

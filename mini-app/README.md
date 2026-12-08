@@ -19,8 +19,10 @@ Trình duyệt dùng để xem giao diện. Dùng bản Testing trong Zalo trên
 
 ## Kết nối Authentik cho luồng web
 
+Nếu Mini App và Web Login dùng chung ứng dụng Zalo cha, đặt `ZALO_APP_ID` và `ZALO_MINIAPP_APP_ID` theo cùng App ID. Hai luồng xác minh bằng cùng App Secret và Laravel dùng chung mã tài khoản khi ID người dùng do Zalo trả về khớp. Các hồ sơ cũ đã có lịch sử diễn đàn ở cả hai phía cần được đối chiếu trước khi gộp.
+
 1. Trong admin Laravel, lưu URL nội bộ mà máy chủ Laravel truy cập được và API token của service account Authentik có quyền global **Can view User** và **Can add User**. Với Docker local, URL API có thể dùng http://host.docker.internal:19000. Bật AUTHENTIK_PROVISION_USERS. Tài khoản được tạo với tên zalo-<UUID> và thuộc tính zalo_bridge_sub.
-2. Trong Authentik, cấu hình OAuth Source Zalo Bridge dùng các endpoint /oauth/authorize, /oauth/token và /oauth/userinfo của Laravel với PKCE S256. Đặt Source liên kết theo preferred_username khớp username zalo-<UUID> để sử dụng đúng tài khoản đã có qua API. Bật Source này trong flow đăng nhập Authentik.
+2. Trong Authentik, cấu hình OAuth Source Zalo Bridge dùng các endpoint /oauth/authorize, /oauth/token và /oauth/userinfo của Laravel với PKCE S256. Với Source riêng chỉ gọi hồ sơ từ Laravel bridge, đặt **User matching mode** thành **Link to a user with identical username**. Username phải lấy từ `preferred_username` do bridge trả về theo dạng `zalo-<UUID>` để dùng lại tài khoản đã cấp qua API. Bật Source này trong flow đăng nhập Authentik.
 3. Tạo OAuth2/OIDC Provider riêng cho Laravel, dùng callback HTTPS /auth/authentik/callback, scope zalo_bridge với claim zalo_bridge_sub từ thuộc tính của user Authentik và bật đưa claim vào ID token. Đặt AUTHENTIK_BASE_URL thành URL HTTPS công khai của Authentik, điền các biến AUTHENTIK_WEB_CLIENT_ID, AUTHENTIK_WEB_CLIENT_SECRET, AUTHENTIK_WEB_SLUG, AUTHENTIK_WEB_SIGNING_KEY rồi bật AUTHENTIK_WEB_ENABLED. Khóa xác minh là khóa công khai PEM của Provider được mã hóa Base64.
 
 Laravel chỉ ký phiên DiscourseConnect sau khi Authentik xác nhận đúng danh tính Zalo. Cấu hình DiscourseConnect bên dưới dùng để giữ nguyên tài khoản diễn đàn và luồng không cần kích hoạt email.

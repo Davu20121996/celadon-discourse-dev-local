@@ -125,7 +125,17 @@ final class AdminDiscourseRoleController extends Controller
             abort_unless($this->provisioning->hasActiveUser($user), 422,
                 'Chưa xác nhận được tài khoản Authentik đang hoạt động và khớp danh tính Zalo. Kiểm tra tài khoản và quyền đọc API Authentik.');
 
-            $username = $directory->provision($user, $settings['secret']);
+            $username = DB::transaction(function () use ($user, $directory, $settings): string {
+                $lockedUser = User::query()->lockForUpdate()->findOrFail($user->id);
+                abort_unless($lockedUser->externalIdentities()->where('provider', 'zalo')->exists(), 409,
+                    'Danh tính Zalo đã được cập nhật. Hãy nhập mã của tài khoản đang liên kết.');
+                $username = $directory->provision($lockedUser, $settings['secret']);
+                if ($lockedUser->forum_access_granted_at === null) {
+                    $lockedUser->forceFill(['forum_access_granted_at' => now()])->save();
+                }
+
+                return $username;
+            }, 3);
             Log::info('discourse.account_provisioned', [
                 'backend_admin_id' => $request->user('backend_admin')->id,
                 'forum' => $forum,

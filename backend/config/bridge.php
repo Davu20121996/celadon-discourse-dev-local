@@ -16,7 +16,7 @@ return [
     'mock_mode' => (bool) env('BRIDGE_MOCK_MODE', false),
 
     'zalo' => [
-        // App scope keeps web login and Mini App identities separate.
+        // Each channel has its own scope. A shared Zalo app can use one internal account.
         'web_app_scope' => env('ZALO_WEB_APP_SCOPE', 'zalo-web'),
         'miniapp_app_scope' => env('ZALO_MINIAPP_APP_SCOPE', 'zalo-miniapp'),
     ],

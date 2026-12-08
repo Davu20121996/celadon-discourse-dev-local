@@ -55,6 +55,7 @@ final class MiniAppSso
 
         return $user instanceof User && $user->bridge_subject !== null
             && $request->session()->get('bridge.live_zalo_user') === $user->bridge_subject
+            && $user->externalIdentities()->where('provider', 'zalo')->exists()
             ? $user : null;
     }
 

@@ -18,6 +18,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 
@@ -187,7 +188,7 @@ final class DiscourseConnectController extends Controller
         }
 
         $request->session()->forget('bridge.discourse_request');
-        $this->grantAccess($user);
+        $user = $this->grantAccess($user);
         $fields = ['nonce' => $pending['nonce']] + DiscourseConnectPayload::profile($user);
         if ($adminRole !== null) {
             $fields['admin'] = $adminRole ? 'true' : 'false';
@@ -226,12 +227,16 @@ final class DiscourseConnectController extends Controller
 
     private function grantAccess(User $user): User
     {
-        abort_if($user->bridge_subject === null, 403);
-        if ($user->forum_access_granted_at === null) {
-            $user->forceFill(['forum_access_granted_at' => now()])->save();
-        }
+        return DB::transaction(function () use ($user): User {
+            $lockedUser = User::query()->lockForUpdate()->findOrFail($user->id);
+            abort_unless($lockedUser->bridge_subject !== null && $lockedUser->externalIdentities()->where('provider', 'zalo')->exists(),
+                409, 'Danh tính Zalo đã được cập nhật. Hãy đăng nhập lại từ diễn đàn.');
+            if ($lockedUser->forum_access_granted_at === null) {
+                $lockedUser->forceFill(['forum_access_granted_at' => now()])->save();
+            }
 
-        return $user;
+            return $lockedUser;
+        }, 3);
     }
 }
 

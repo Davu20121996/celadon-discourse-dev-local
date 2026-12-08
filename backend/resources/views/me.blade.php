@@ -15,7 +15,7 @@
         @if (session('status'))
             <p role="status">{{ session('status') }}</p>
         @endif
-        @if (config('bridge.zalo.web_app_scope') !== config('bridge.zalo.miniapp_app_scope') && session('bridge.live_zalo_user') === $user->bridge_subject)
+        @if (! $miniAppLinked && config('bridge.zalo.web_app_scope') !== config('bridge.zalo.miniapp_app_scope') && session('bridge.live_zalo_user') === $user->bridge_subject)
             <form method="post" action="{{ route('miniapp.link') }}">
                 @csrf
                 <label for="link_code">Mã liên kết từ Mini App của bạn</label>
