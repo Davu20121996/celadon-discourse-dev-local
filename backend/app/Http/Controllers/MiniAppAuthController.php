@@ -9,6 +9,8 @@ use App\Services\ZaloMiniAppService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
+use function Illuminate\Support\defer;
+
 class MiniAppAuthController extends Controller
 {
     public function __construct(
@@ -16,7 +18,7 @@ class MiniAppAuthController extends Controller
         private readonly AuditLogger $audit,
     ) {}
 
-    public function session(Request $request): JsonResponse
+    public function session(Request $request, AuthentikUserProvisioning $provisioning): JsonResponse
     {
         abort_if(config('bridge.mock_mode'), 404);
         $data = $request->validate([
@@ -24,14 +26,18 @@ class MiniAppAuthController extends Controller
         ]);
 
         try {
-            $this->miniapp->authenticate($data['access_token'], identityOnly: true);
+            $result = $this->miniapp->authenticate($data['access_token'], identityOnly: true);
         } catch (ZaloUpstreamException) {
             $this->audit->log('miniapp.rejected', null, ['reason' => 'upstream']);
 
             return response()->json(['error' => 'invalid_credentials'], 401);
         }
 
-        return response()->json(['verified' => true]);
+        if ($provisioning->enabled()) {
+            defer(fn () => $provisioning->ensureUser($result->user));
+        }
+
+        return response()->json(['verified' => true])->header('Cache-Control', 'no-store');
     }
 
     /**

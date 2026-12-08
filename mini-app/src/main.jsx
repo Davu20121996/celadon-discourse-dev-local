@@ -5,8 +5,9 @@ import { banners, categories } from './community';
 import { ForumFeed, ForumTopic } from './Forum';
 import { CategoryGrid, CommunityHome } from './CommunityHome';
 import { Icon } from './icons';
-import { isZaloWebView, scanMiniAppQr, verifyMiniAppSession } from './miniapp-api';
+import { isZaloWebView, scanMiniAppQr } from './miniapp-api';
 import { Profile } from './Profile';
+import { useResidentSession } from './useResidentSession';
 import diamondLogo from './assets/Diamond-Alnata-Plus.png';
 
 import './style.css';
@@ -62,41 +63,9 @@ function AppNavigation({ page, navigate, onScan }) {
   );
 }
 
-function useResidentSession(active) {
-  const inZalo = isZaloWebView();
-  const [result, setResult] = useState(null);
-  const [attempt, setAttempt] = useState(0);
-  const status = !inZalo ? 'preview' : result?.attempt === attempt ? result.status : 'loading';
-
-  useEffect(() => {
-    if (!active || status !== 'loading') return;
-
-    const controller = new AbortController();
-    const timeout = setTimeout(() => {
-      controller.abort();
-      setResult({ attempt, status: 'failed' });
-    }, 15000);
-
-    verifyMiniAppSession(controller.signal)
-      .then(() => { if (!controller.signal.aborted) setResult({ attempt, status: 'verified' }); })
-      .catch(() => { if (!controller.signal.aborted) setResult({ attempt, status: 'failed' }); })
-      .finally(() => clearTimeout(timeout));
-
-    return () => {
-      clearTimeout(timeout);
-      controller.abort();
-    };
-  }, [active, attempt, status]);
-
-  return {
-    status,
-    retry: () => setAttempt(value => value + 1),
-  };
-}
-
 function App() {
   const [route, setRoute] = useState(currentRoute);
-  const [member, setMember] = useState(null);
+  const session = useResidentSession();
   const [qrError, setQrError] = useState('');
   const [qrContent, setQrContent] = useState('');
   const qrScan = useRef(null);
@@ -105,7 +74,6 @@ function App() {
   const selector = path.match(/^topic\/([a-z0-9-]{1,60})$/)?.[1];
   const category = categoryByKey.get(path.match(/^category\/([a-z0-9-]{1,60})$/)?.[1] ?? selector);
   const page = category ? 'category' : selector ? 'topic' : path !== 'topic' && Object.hasOwn(titles, path) ? path : 'home';
-  const session = useResidentSession(page === 'profile');
   const isFeed = ['forum', 'category', 'notifications'].includes(page);
   const feedCategory = page === 'notifications' ? 'management' : category?.key;
   const feedPath = category ? 'category/' + category.key : page;
@@ -189,7 +157,7 @@ function App() {
   return (
     <div className="app-shell">
       {page === 'home' ? (
-        <CommunityHome member={member} navigate={navigate} onTopic={showTopic}
+        <CommunityHome member={session.member} navigate={navigate} onTopic={showTopic}
           onCategory={showCategory} shortcuts={homeShortcuts} />
       ) : (
         <>
@@ -200,12 +168,12 @@ function App() {
             <span className="header-brand">Diamond A6</span>
           </header>
           <main className="inner-content" id="main-content">
-            {page === 'profile' && <Profile session={session} member={member} setMember={setMember} />}
+            {page === 'profile' && <Profile session={session} />}
             {page === 'privacy' && (
               <section className="surface flow-card">
                 <h2>Thông tin tài khoản Zalo</h2>
-                <p>Mini App dùng mã định danh Zalo để xác thực hồ sơ cư dân. Bạn có thể đọc bài viết và thông báo công khai ngay trong ứng dụng.</p>
-                <p>Khi được bạn cấp quyền, Mini App dùng tên và ảnh đại diện Zalo để hiển thị hồ sơ. Khi bạn chọn đồng bộ, hệ thống dùng tên và mã tài khoản nội bộ để chuẩn bị tài khoản Authentik.</p>
+                <p>Mini App dùng mã định danh Zalo để xác thực và liên kết tài khoản cư dân. Bạn có thể đọc bài viết và thông báo công khai ngay trong ứng dụng.</p>
+                <p>Khi được bạn cấp quyền, Mini App dùng tên và ảnh đại diện Zalo để hiển thị hồ sơ.</p>
                 <p>Khi bạn chọn quét QR, Zalo có thể yêu cầu quyền camera để đọc mã.</p>
                 <button className="secondary-button" onClick={() => showCategory('management')}>
                   <Icon name="phone" />Liên hệ Ban Quản trị
@@ -242,6 +210,10 @@ function App() {
       <AppNavigation page={activeTab} navigate={navigate} onScan={scan} />
     </div>
   );
+}
+
+if (isZaloWebView() && currentRoute().split('?')[0] === 'profile') {
+  window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search);
 }
 
 createRoot(document.getElementById('app')).render(<App />);

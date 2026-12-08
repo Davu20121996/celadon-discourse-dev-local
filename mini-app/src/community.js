@@ -22,7 +22,6 @@ function serviceUrl(raw, path = '', query = {}) {
 }
 
 export const miniAppSessionUrl = serviceUrl(backendUrl, '/api/v1/auth/zalo/miniapp/session');
-export const miniAppProfileUrl = serviceUrl(backendUrl, '/api/v1/auth/zalo/miniapp');
 export const forumTopicUrl = (selector, fallbackId) => serviceUrl(backendUrl,
   '/api/v1/forum/topics' + (selector ? '/' + encodeURIComponent(selector) : ''),
   fallbackId ? { topic_id: fallbackId } : {});

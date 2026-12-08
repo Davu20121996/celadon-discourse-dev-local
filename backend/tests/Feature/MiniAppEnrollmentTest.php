@@ -28,6 +28,7 @@ class MiniAppEnrollmentTest extends TestCase
             'bridge.zalo.miniapp_app_scope' => 'miniapp',
             'services.zalo.app_secret' => 'web-app-secret',
             'services.zalo.miniapp_app_secret' => $secret,
+            'services.authentik.provision_users' => false,
             'services.authentik.base_url' => 'https://authentik.example.test',
             'services.authentik.provision_token' => 'test-provision-token',
         ]);
@@ -431,6 +432,7 @@ class MiniAppEnrollmentTest extends TestCase
     public function test_miniapp_uses_stable_zalo_identity_for_discourse_even_after_a_name_change(): void
     {
         config([
+            'services.zalo.miniapp_app_secret' => 'test-miniapp-app-secret',
             'bridge.discourse.secret' => str_repeat('s', 40),
             'bridge.discourse.callback' => 'https://forum.example.test/session/sso_login',
             'bridge.discourse.require_authentik' => true,
@@ -443,12 +445,19 @@ class MiniAppEnrollmentTest extends TestCase
 
         $displayName = 'Tên Zalo ban đầu';
         $provisioned = [];
+        $authentikAvailable = false;
         Http::preventStrayRequests();
         Http::fake([
-            'https://graph.zalo.me/v2.0/me*' => function () use (&$displayName) {
-                return Http::response(['id' => 'resident-stable-zalo-id', 'name' => $displayName]);
+            'https://graph.zalo.me/v2.0/me*' => function (Request $request) use (&$displayName) {
+                return $request->hasHeader('access_token', 'miniapp-token-same-resident')
+                    ? Http::response(['id' => 'resident-stable-zalo-id', 'name' => $displayName])
+                    : Http::response(['error' => -1]);
             },
-            'https://authentik.example.test/api/v3/core/users/*' => function (Request $request) use (&$provisioned) {
+            'https://authentik.example.test/api/v3/core/users/*' => function (Request $request) use (&$provisioned, &$authentikAvailable) {
+                if (! $authentikAvailable) {
+                    return Http::response([], 503);
+                }
+
                 if ($request->method() === 'GET') {
                     return Http::response(['results' => array_values($provisioned)]);
                 }
@@ -461,10 +470,27 @@ class MiniAppEnrollmentTest extends TestCase
 
         $api = '/api/v1/auth/zalo/miniapp';
         $member = ['access_token' => 'miniapp-token-same-resident'];
-        $initial = $this->postJson($api, $member)->assertOk()
+        $this->postJson($api.'/session', ['access_token' => 'invalid-zalo-token'])->assertUnauthorized();
+        Http::assertNotSent(fn (Request $request) => str_starts_with($request->url(), 'https://authentik.example.test/'));
+
+        $this->postJson($api.'/session', $member)
+            ->assertOk()->assertExactJson(['verified' => true]);
+        $this->assertSame([], $provisioned);
+
+        $authentikAvailable = true;
+        $this->postJson($api.'/session', $member)
+            ->assertOk()->assertExactJson(['verified' => true]);
+        $initial = User::sole()->bridge_subject;
+        $this->assertArrayHasKey('zalo-'.$initial, $provisioned);
+
+        $this->postJson($api, $member)->assertOk()
+            ->assertJsonPath('data.user_id', $initial)
             ->assertJsonPath('data.authentik_synced', true)
             ->assertJsonPath('data.discourse_provision_via_api', false)
-            ->assertJsonPath('data.forum_email_verified', false)->json('data.user_id');
+            ->assertJsonPath('data.forum_email_verified', false);
+
+        $this->postJson($api.'/session', $member)
+            ->assertOk()->assertExactJson(['verified' => true]);
 
         $displayName = 'Tên Zalo mới';
         $this->postJson($api, $member)->assertOk()
@@ -481,6 +507,8 @@ class MiniAppEnrollmentTest extends TestCase
         $this->assertSame($initial, $payload['external_id']);
         $this->assertSame($displayName, $payload['name']);
         $this->assertSame($initial.'@zalo.invalid', $payload['email']);
+        $this->assertCount(1, Http::recorded(fn (Request $request) => $request->method() === 'POST'
+            && str_starts_with($request->url(), 'https://authentik.example.test/api/v3/core/users/')));
         $this->assertCount(1, $provisioned);
         $this->assertDatabaseCount('users', 1);
         $this->get($this->discourseRequest('web-without-miniapp-handoff'))->assertServiceUnavailable();

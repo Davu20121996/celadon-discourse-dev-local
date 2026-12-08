@@ -1,4 +1,4 @@
-import { miniAppProfileUrl, miniAppSessionUrl } from './community';
+import { miniAppSessionUrl } from './community';
 
 export function isZaloWebView() {
   return /zalo/i.test(navigator.userAgent) && /android|iphone|ipad|ipod/i.test(navigator.userAgent);
@@ -59,23 +59,14 @@ export async function verifyMiniAppSession(signal) {
   }
 }
 
-export async function readZaloProfile(requestPermission = false) {
+export async function readZaloProfile() {
   const { getUserInfo } = await import('zmp-sdk');
-  const { userInfo } = await getUserInfo({ autoRequestPermission: requestPermission, avatarType: 'normal' });
+  const { userInfo } = await getUserInfo({ autoRequestPermission: false, avatarType: 'normal' });
   const displayName = typeof userInfo?.name === 'string' ? userInfo.name.trim() : '';
   if (!displayName) return null;
 
   const avatar = typeof userInfo.avatar === 'string' && userInfo.avatar.startsWith('https://') ? userInfo.avatar : '';
   return { display_name: displayName, avatar };
-}
-
-export async function syncAuthentikProfile(signal) {
-  const response = await postZaloAccessToken(miniAppProfileUrl, signal);
-  const status = response?.data?.authentik_synced;
-  if (status !== true && status !== false && status !== null) {
-    throw new Error('Authentik sync status is unavailable.');
-  }
-  return status;
 }
 
 export async function scanMiniAppQr(signal) {
