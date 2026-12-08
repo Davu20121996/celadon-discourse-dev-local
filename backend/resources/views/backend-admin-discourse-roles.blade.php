@@ -18,6 +18,7 @@
     @foreach ($errors->all() as $error)
         <p class="feedback error" role="alert">{{ $error }}</p>
     @endforeach
+    @include('backend-admin-discourse-directory')
     @if ($callback === null)
         <p>Hãy cấu hình địa chỉ và khóa DiscourseConnect trong trang Admin.</p>
     @else

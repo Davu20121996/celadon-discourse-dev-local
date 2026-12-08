@@ -49,3 +49,22 @@ button.secondary { background: #fff; color: #164c44; }
 .content-image { display: block; width: min(100%, 20rem); height: 8rem; margin-bottom: .5rem; border-radius: .4rem; object-fit: cover; }
 .content-image--logo { object-fit: contain; padding: .75rem; background: #361443; }
 button:disabled { opacity: .55; cursor: default; }
+.directory-search { display: flex; gap: .75rem; align-items: center; }
+.directory-search input { min-width: 0; }
+.directory-search button, .directory-search a { flex: none; }
+.directory-accounts { list-style: none; padding: 0; margin: 1rem 0 0; }
+.directory-account {
+    display: grid;
+    grid-template-columns: minmax(9rem, 1fr) minmax(9rem, auto) minmax(12rem, 1fr);
+    align-items: start;
+    gap: .75rem 1rem;
+    padding: .8rem 0;
+    border-top: 1px solid #ccd9d6;
+    overflow-wrap: anywhere;
+}
+.directory-account summary { cursor: pointer; }
+.directory-account details .optional { margin-top: .35rem; }
+@media (max-width: 39rem) {
+    .directory-account { grid-template-columns: minmax(0, 1fr) auto; }
+    .directory-account details { grid-column: 1 / -1; }
+}

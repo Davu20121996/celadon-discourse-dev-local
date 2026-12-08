@@ -32,6 +32,10 @@ Route::prefix('admin')->name('admin.')->middleware(EnsureBackendAdminEnabled::cl
             ->middleware('throttle:20,1')->name('discourse-admins.find');
         Route::post('/discourse-admins', [AdminDiscourseRoleController::class, 'update'])
             ->middleware('throttle:10,1')->block(20, 10)->name('discourse-admins.update');
+        Route::post('/discourse-admins/users/{user}/grant', [AdminDiscourseRoleController::class, 'grantDirectoryUser'])
+            ->where('user', '[1-9][0-9]{0,18}')->middleware('throttle:10,1')->block(25, 10)->name('discourse-admins.users.grant');
+        Route::post('/discourse-admins/users/{user}/phone', [AdminDiscourseRoleController::class, 'saveDirectoryPhone'])
+            ->where('user', '[1-9][0-9]{0,18}')->middleware('throttle:20,1')->name('discourse-admins.users.phone');
         Route::get('/miniapp-content', [MiniAppContentController::class, 'edit'])->name('miniapp-content.edit');
         Route::post('/miniapp-content', [MiniAppContentController::class, 'update'])
             ->middleware('throttle:10,1')->name('miniapp-content.update');

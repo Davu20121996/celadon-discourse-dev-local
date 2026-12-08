@@ -3,31 +3,57 @@
 namespace App\Http\Controllers;
 
 use App\Models\DiscourseAdminRole;
+use App\Models\DiscourseUserContact;
 use App\Models\ExternalIdentity;
 use App\Models\User;
 use App\Services\AuditLogger;
 use App\Services\AuthentikUserProvisioning;
 use App\Services\AuthentikWebLogin;
 use App\Services\DiscourseMiniAppSettings;
+use App\Services\DiscourseUserDirectory;
 use Illuminate\Contracts\View\View;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
+use Symfony\Component\HttpKernel\Exception\HttpException;
 
 final class AdminDiscourseRoleController extends Controller
 {
-    public function index(Request $request): View
+    public function __construct(
+        private readonly AuditLogger $audit,
+        private readonly AuthentikWebLogin $authentik,
+        private readonly AuthentikUserProvisioning $provisioning,
+    ) {}
+
+    public function index(Request $request, DiscourseUserDirectory $directory): View
     {
         $callback = $this->callback();
         $subject = $request->session()->get('discourse_role_subject');
+        $filters = $this->directoryFilters($request);
+        $forumUrl = $directory->baseUrl();
+        $forumKey = $forumUrl === null ? null : hash('sha256', $forumUrl);
+
+        try {
+            $accounts = $directory->page($filters['users_page'], $filters['users_query']);
+        } catch (HttpException $exception) {
+            $accounts = ['error' => $exception->getMessage(), 'users' => [], 'has_next' => false];
+        }
+        $phones = DiscourseUserContact::query()->where('forum_key', $forumKey)
+            ->whereIn('discourse_user_id', array_column($accounts['users'], 'id'))->pluck('phone', 'discourse_user_id');
 
         return view('backend-admin-discourse-roles', [
             'callback' => $callback,
             'candidate' => is_string($subject) ? $this->zaloWebUsers()->where('bridge_subject', $subject)->first() : null,
             'roles' => DiscourseAdminRole::query()->where('forum_callback', $callback)->where('enabled', true)
                 ->with('user:id,name,bridge_subject')->latest('updated_at')->simplePaginate(20),
+            'directoryAccounts' => $accounts,
+            'directoryFilters' => $filters,
+            'directoryUrl' => $forumUrl,
+            'directoryKey' => $forumKey,
+            'contactPhones' => $phones,
         ]);
     }
 
@@ -64,7 +90,7 @@ final class AdminDiscourseRoleController extends Controller
         return redirect()->route('admin.discourse-admins')->with('discourse_role_subject', $user->bridge_subject);
     }
 
-    public function update(Request $request, AuditLogger $audit, AuthentikWebLogin $authentik, AuthentikUserProvisioning $provisioning): RedirectResponse
+    public function update(Request $request): RedirectResponse
     {
         $data = $request->validate([
             'forum_callback' => ['required', 'string', 'max:512'],
@@ -75,14 +101,112 @@ final class AdminDiscourseRoleController extends Controller
         abort_if($callback === null || ! hash_equals($callback, $data['forum_callback']), 409,
             'Cấu hình diễn đàn đã thay đổi. Hãy mở lại trang quản lý quyền.');
         $user = $this->zaloWebUsers()->where('bridge_subject', $data['subject'])->firstOrFail();
-        $enabled = $request->boolean('enabled');
-        if ($enabled && ! ($authentik->enabled() && $authentik->configured() && $provisioning->enabled())) {
-            return back()->withErrors(['discourse_role_lookup' => 'Hãy bật và hoàn tất cấu hình đăng nhập Authentik trước khi cấp quyền.'])
+
+        return $this->saveRole($request, $user, $callback, $request->boolean('enabled'), redirect()->route('admin.discourse-admins'));
+    }
+
+    public function grantDirectoryUser(Request $request, string $user, DiscourseUserDirectory $directory): RedirectResponse
+    {
+        $return = redirect()->route('admin.discourse-admins', $this->directoryFilters($request));
+
+        try {
+            $account = $this->directoryUser($request, $directory, $user);
+            $callback = $this->callback();
+            if ($callback === $account['forum_url'].'/session/sso_login' && is_string($account['external_id'])) {
+                $linked = User::query()->where('bridge_subject', $account['external_id'])->first();
+                if ($linked !== null) {
+                    if (! $this->zaloWebUsers()->whereKey($linked->id)->exists()) {
+                        return $return->withErrors(['directory_user' => 'Tài khoản này cần liên kết Zalo Web trước khi cấp quyền qua Authentik.']);
+                    }
+
+                    return $this->saveRole($request, $linked, $callback, true, $return);
+                }
+            }
+
+            if ($account['admin']) {
+                return $return->with('status', 'Tài khoản đã là Quản trị viên Discourse.');
+            }
+            if ($account['can_grant_admin'] === false) {
+                abort(403, 'API Username hiện tại chưa được phép cấp quyền cho tài khoản này.');
+            }
+
+            $result = $directory->requestAdmin($user);
+            Log::info('discourse.admin_grant_request', [
+                'backend_admin_id' => $request->user('backend_admin')->id,
+                'forum' => $account['forum_url'],
+                'discourse_user_id' => $user,
+                'result' => $result,
+            ]);
+
+            $message = match ($result) {
+                'email' => 'Discourse yêu cầu quản trị viên xác nhận qua email trước khi cấp quyền.',
+                'second_factor' => 'Discourse yêu cầu xác minh hai bước. Mở hồ sơ quản trị tài khoản trên diễn đàn để hoàn tất.',
+                default => $directory->user($user)['admin'] ? 'Đã cấp quyền Quản trị viên trên Discourse.'
+                    : 'Discourse đã nhận yêu cầu. Quyền Quản trị viên chưa được xác nhận.',
+            };
+
+            return $return->with('status', $message);
+        } catch (HttpException $exception) {
+            return $return->withErrors(['directory_user' => $exception->getMessage()]);
+        }
+    }
+
+    public function saveDirectoryPhone(Request $request, string $user, DiscourseUserDirectory $directory): RedirectResponse
+    {
+        $data = $request->validate(['discourse_contact_phone' => ['present', 'nullable', 'string', 'max:32']]);
+        $phone = preg_replace('/[\s().-]/', '', (string) $data['discourse_contact_phone']);
+        $return = redirect()->route('admin.discourse-admins', $this->directoryFilters($request));
+        if ($phone !== '' && ! preg_match('/\A\+?[0-9]{8,15}\z/', $phone)) {
+            return $return->withErrors(['discourse_contact_phone' => 'Hãy nhập số điện thoại hợp lệ hoặc để trống để xóa.']);
+        }
+
+        try {
+            $account = $this->directoryUser($request, $directory, $user);
+        } catch (HttpException $exception) {
+            return $return->withErrors(['directory_user' => $exception->getMessage()]);
+        }
+
+        $key = ['forum_key' => $account['forum_key'], 'discourse_user_id' => $user];
+        if ($phone === '') {
+            DiscourseUserContact::query()->where($key)->delete();
+        } else {
+            DiscourseUserContact::query()->updateOrCreate($key, ['phone' => $phone]);
+        }
+
+        return $return->with('status', $phone === '' ? 'Đã xóa số điện thoại liên hệ.' : 'Đã lưu số điện thoại liên hệ.');
+    }
+
+    private function directoryUser(Request $request, DiscourseUserDirectory $directory, string $id): array
+    {
+        $data = $request->validate(['forum_key' => ['required', 'string', 'size:64'], 'username' => ['required', 'string', 'max:255']]);
+        $forumUrl = $directory->baseUrl();
+        $forumKey = $forumUrl === null ? '' : hash('sha256', $forumUrl);
+        abort_unless(hash_equals($forumKey, $data['forum_key']), 409, 'Kết nối API diễn đàn đã thay đổi. Hãy tải lại danh sách.');
+        $account = $directory->user($id);
+        abort_unless($account['username'] === $data['username'], 409, 'Tên đăng nhập đã thay đổi. Hãy tải lại danh sách.');
+
+        return $account + ['forum_key' => $forumKey, 'forum_url' => $forumUrl];
+    }
+
+    private function directoryFilters(Request $request): array
+    {
+        $search = $request->query('users_query', '');
+
+        return [
+            'users_page' => min(100000, max(1, $request->integer('users_page', 1))),
+            'users_query' => is_string($search) ? Str::limit(trim($search), 80, '') : '',
+        ];
+    }
+
+    private function saveRole(Request $request, User $user, string $callback, bool $enabled, RedirectResponse $return): RedirectResponse
+    {
+        if ($enabled && ! ($this->authentik->enabled() && $this->authentik->configured() && $this->provisioning->enabled())) {
+            return $return->withErrors(['discourse_role_lookup' => 'Hãy bật và hoàn tất cấu hình đăng nhập Authentik trước khi cấp quyền.'])
                 ->with('discourse_role_subject', $user->bridge_subject);
         }
 
         $adminId = $request->user('backend_admin')->id;
-        $updated = DB::transaction(function () use ($audit, $callback, $enabled, $user, $adminId): bool {
+        $updated = DB::transaction(function () use ($callback, $enabled, $user, $adminId): bool {
             if ($enabled) {
                 DiscourseAdminRole::query()->upsert([
                     ['forum_callback' => $callback, 'user_id' => $user->id, 'enabled' => true],
@@ -94,7 +218,7 @@ final class AdminDiscourseRoleController extends Controller
                     return false;
                 }
             }
-            $audit->log($enabled ? 'discourse.admin_granted' : 'discourse.admin_revoked', $user, [
+            $this->audit->log($enabled ? 'discourse.admin_granted' : 'discourse.admin_revoked', $user, [
                 'forum' => $callback,
                 'backend_admin_id' => $adminId,
             ]);
@@ -102,7 +226,7 @@ final class AdminDiscourseRoleController extends Controller
             return true;
         }, 3);
 
-        return redirect()->route('admin.discourse-admins')->with('status', match (true) {
+        return $return->with('status', match (true) {
             ! $updated => 'Tài khoản không còn quyền Quản trị viên do Laravel quản lý.',
             $enabled => 'Đã lưu quyền Quản trị viên. Quyền áp dụng ở lần đăng nhập diễn đàn tiếp theo.',
             default => 'Đã lưu yêu cầu thu hồi. Discourse áp dụng khi tài khoản đăng nhập lại.',

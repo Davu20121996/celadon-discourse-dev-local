@@ -33,6 +33,6 @@ return Application::configure(basePath: dirname(__DIR__))
     ->withExceptions(function (Exceptions $exceptions): void {
         $exceptions->shouldRenderJsonWhen(fn (Request $request) => $request->is('api/*', 'oauth/*') || $request->expectsJson());
         $exceptions->dontFlash(['current_password', 'password', 'password_confirmation', 'access_token', 'phone_token', 'verification_code', 'link_code', 'ticket', 'api_token', 'api_key', 'user_token', 'app_token',
-            'discourse_secret', 'discourse_role_lookup', 'oidc_client_secret', 'oidc_signing_key']);
+            'discourse_secret', 'discourse_role_lookup', 'discourse_contact_phone', 'oidc_client_secret', 'oidc_signing_key']);
         $exceptions->respond(fn (Response $response) => BridgeResponseHeaders::apply(request(), $response));
     })->create();
