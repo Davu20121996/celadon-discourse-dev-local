@@ -2,8 +2,9 @@ import { useEffect, useRef, useState } from 'react';
 
 import { banners, categories, contentImageUrl, heroCopy, miniAppContentUrl } from './community';
 import { AccountAvatar, Icon } from './icons';
-import brandLogo from './assets/Logo A6a wide trans.png';
 import poolPhoto from './assets/ho-boi-diamond-alnata-plus.jpg';
+import diamondIcon from './assets/miniapp-diamond-icon.webp';
+import diamondWordmark from './assets/miniapp-diamond-wordmark.webp';
 
 let heroIntroPlayed = false;
 const isIOS = /iPhone|iPad|iPod/i.test(navigator.userAgent)
@@ -36,10 +37,8 @@ export function CommunityHero({ member, onProfile, content }) {
           </span>
         ) : (
           <span className="brand-logo brand-logo--original">
-            <img className="brand-logo-wordmark" width="2172" height="724" src={brandLogo} alt="Diamond Alnata Plus" />
-            <span className="brand-logo-gem" aria-hidden="true">
-              <img width="2172" height="724" src={brandLogo} alt="" />
-            </span>
+            <img className="brand-logo-gem" width="115" height="135" src={diamondIcon} alt="" />
+            <img className="brand-logo-wordmark" width="308" height="110" src={diamondWordmark} alt="Diamond Alnata Plus" />
           </span>
         )}
         <p className="hero-motto">

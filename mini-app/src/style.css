@@ -60,7 +60,7 @@ h1, h2, p { margin: 0; }
   overflow: hidden;
 }
 
-.hero-scene--ios { padding-top: max(2px, calc(var(--safe-top) - 8px)); }
+.hero-scene--ios { padding-top: max(0px, calc(var(--safe-top) - 16px)); }
 
 .hero-photo {
   position: absolute;
@@ -83,35 +83,30 @@ h1, h2, p { margin: 0; }
 
 .brand-logo img {
   display: block;
-  width: 100%;
   height: auto;
 }
 
-.brand-logo--custom img { max-height: 65px; object-fit: contain; object-position: left center; }
+.brand-logo--custom img { width: 100%; max-height: 65px; object-fit: contain; object-position: left center; }
 
 .brand-logo--original {
+  display: flex;
+  align-items: center;
+  gap: 3%;
   width: clamp(186px, 53vw, 230px);
-  --gem-width: 31%;
-  --gem-scale: .7;
+  aspect-ratio: 3;
 }
 
-.brand-logo-wordmark {
-  clip-path: inset(0 0 0 var(--gem-width));
-  filter: brightness(0) invert(1);
-  transform: translateX(calc((var(--gem-scale) - 1) * var(--gem-width)));
-}
+/* The artwork is vertically centered within the logo row. */
+.hero-scene--ios .brand-logo--original { top: min(-4px, calc(var(--safe-top) - 10px)); }
+
+.brand-logo-wordmark { width: 63%; }
 
 .brand-logo-gem {
-  position: absolute;
-  top: 50%;
-  left: 0;
-  width: calc(100% * var(--gem-scale));
-  transform: translateY(-50%);
+  width: 17%;
+  margin-inline-start: 4%;
   filter: drop-shadow(0 0 4px #ffcf70);
   animation: diamond-gold-glow 3.6s ease-in-out infinite;
 }
-
-.brand-logo-gem img { clip-path: inset(0 calc(100% - var(--gem-width)) 0 0); }
 
 @keyframes diamond-gold-glow {
   0%, 100% { filter: drop-shadow(0 0 3px #ffcc68b3); }
