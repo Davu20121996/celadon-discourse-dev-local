@@ -19,15 +19,15 @@ final class MiniAppContentController extends Controller
 
     public function edit(): View
     {
-        $ready = $this->content->enabled();
-        $message = $ready ? null : 'Điền các biến kết nối R2 trong Dockhand rồi triển khai lại backend để lưu nội dung.';
+        $ready = true;
+        $message = null;
         try {
             $content = $this->content->current();
         } catch (ConnectionException|RuntimeException $error) {
             $this->reportStorageFailure($error);
             $content = $this->content->defaults();
             $ready = false;
-            $message = 'Chưa đọc được nội dung từ R2. Kiểm tra endpoint, bucket và quyền đọc của khóa.';
+            $message = 'Chưa tải được giao diện đã lưu. Vui lòng thử lại.';
         }
 
         return view('admin-miniapp-content', ['content' => $content, 'ready' => $ready, 'message' => $message, 'media' => $this->content]);
@@ -35,10 +35,6 @@ final class MiniAppContentController extends Controller
 
     public function update(Request $request): RedirectResponse
     {
-        if (! $this->content->enabled()) {
-            return $this->editor()->withErrors(['r2' => 'Chưa cấu hình kết nối R2.']);
-        }
-
         $keys = array_keys($this->content->defaults()['slides']);
         $image = ['nullable', 'file', 'image', 'mimes:jpg,jpeg,png,webp,gif', 'max:3072', 'dimensions:max_width=5000,max_height=5000'];
         $data = $request->validate([
@@ -62,14 +58,14 @@ final class MiniAppContentController extends Controller
         try {
             $this->content->save($data);
         } catch (LockTimeoutException) {
-            return $this->editor()->withErrors(['r2' => 'Đang có phiên lưu nội dung. Hãy thử lại sau ít giây.'])->withInput();
+            return $this->editor()->withErrors(['storage' => 'Đang có phiên lưu nội dung. Hãy thử lại sau ít giây.'])->withInput();
         } catch (ConnectionException|RuntimeException $error) {
             $this->reportStorageFailure($error);
 
-            return $this->editor()->withErrors(['r2' => 'Chưa xác nhận được thao tác lưu vào R2. Hãy kiểm tra quyền ghi rồi tải lại trang.'])->withInput();
+            return $this->editor()->withErrors(['storage' => 'Chưa lưu được giao diện Mini App. Vui lòng tải lại trang và thử lại.'])->withInput();
         }
 
-        return $this->editor()->with('miniapp_content_saved', 'Đã lưu nội dung Mini App lên R2.');
+        return $this->editor()->with('miniapp_content_saved', 'Đã lưu giao diện Mini App.');
     }
 
     public function show(): JsonResponse
@@ -124,6 +120,6 @@ final class MiniAppContentController extends Controller
 
     private function reportStorageFailure(ConnectionException|RuntimeException $error): void
     {
-        Log::warning('miniapp.r2.request_failed', ['type' => $error::class]);
+        Log::warning('miniapp.content.storage_failed', ['type' => $error::class]);
     }
 }

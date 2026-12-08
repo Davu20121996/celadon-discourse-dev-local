@@ -25,7 +25,7 @@
                 @endforeach
             </div>
         @endif
-        <p class="optional">Ảnh JPG, PNG, WebP hoặc GIF, tối đa 3 MB mỗi ảnh. Chọn ảnh mới để thay ảnh đang dùng.</p>
+        <p class="optional">Nội dung và ảnh được lưu vào {{ $media->storageLabel() }}. Ảnh JPG, PNG, WebP hoặc GIF, tối đa 3 MB mỗi ảnh.</p>
         <form method="post" enctype="multipart/form-data" action="{{ route('admin.miniapp-content.update', absolute: false) }}">
             @csrf
             <input type="hidden" name="revision" value="{{ $content['revision'] }}">
@@ -47,15 +47,17 @@
                         <label for="hero-line2">Chữ vàng dòng 2</label>
                         <input id="hero-line2" name="hero[line2]" maxlength="65" value="{{ $textValue('hero.line2', $content['hero']['line2']) }}">
                     </div>
-                    @foreach (['logo' => 'Logo', 'image' => 'Ảnh nền header'] as $field => $label)
+                    @foreach (['logo' => 'Logo tùy chỉnh', 'image' => 'Ảnh nền header'] as $field => $label)
                         <div>
                             <label for="hero-{{ $field }}">{{ $label }}</label>
                             @if ($preview = $media->imageUrl($content['hero'][$field]))
                                 <img class="content-image {{ $field === 'logo' ? 'content-image--logo' : '' }}" src="{{ $preview }}" alt="{{ $label }} đang dùng">
+                            @elseif ($field === 'logo')
+                                <p class="optional">Đang dùng logo Diamond Alnata Plus chữ trắng với hiệu ứng sáng vàng.</p>
                             @endif
                             <input id="hero-{{ $field }}" type="file" name="hero[{{ $field }}]" accept="image/jpeg,image/png,image/webp,image/gif">
                             @if ($preview)
-                                <label class="checkbox"><input type="checkbox" name="hero[reset_{{ $field }}]" value="1"> Dùng {{ mb_strtolower($label) }} mặc định</label>
+                                <label class="checkbox"><input type="checkbox" name="hero[reset_{{ $field }}]" value="1"> Dùng {{ $field === 'logo' ? 'logo' : 'ảnh nền' }} mặc định</label>
                             @endif
                         </div>
                     @endforeach

@@ -25,9 +25,11 @@ Với stack đang chạy, giữ đúng `DB_DATABASE`, `DB_USERNAME`, `DB_PASSWOR
 2. Stack dùng mạng Docker có sẵn `diamonda6_net`. Reverse proxy hoặc container `cloudflared` trên cùng mạng dùng `http://mini-app-a6a-web:80` để trỏ đến service `web`. Docker Compose đặt tên container theo tên stack. Proxy chạy ngoài Docker dùng `BRIDGE_HTTP_BIND:BRIDGE_HTTP_PORT`. Giữ header `Host` của domain và kiểm tra `/up` qua HTTPS trả HTTP 200 trước khi mở `/admin`.
 3. Điền các biến của luồng tích hợp đang dùng. URL callback phải khớp với domain công khai đã đăng ký. Với API server-to-server, dùng URL mà container Laravel truy cập được trên máy chủ mới. Sau khi cập nhật biến, deploy lại để tạo container với cấu hình mới.
 
-### Nội dung Mini App trên R2
+### Lưu nội dung Mini App
 
-Tạo một bucket riêng tư. Tạo thông tin xác thực S3 có quyền **Object Read & Write** giới hạn ở đúng bucket đó. Thêm các biến dưới đây trong **Environment** của stack Laravel. Đánh dấu hai biến chứa khóa là **Secret**.
+Khi chưa cấu hình R2, **Admin Laravel → Chỉnh giao diện Mini App** lưu chữ, logo, ảnh nền và ảnh slide vào cơ sở dữ liệu. Bản triển khai chạy migration để tạo bảng lưu nội dung. Mini App đọc các thay đổi qua API khi tải trang chủ.
+
+Khi dùng R2, tạo một bucket riêng tư và thông tin xác thực S3 có quyền **Object Read & Write** giới hạn ở bucket đó. Thêm các biến dưới đây trong **Environment** của stack Laravel. Đánh dấu hai biến chứa khóa là **Secret**.
 
 | Biến | Giá trị |
 | --- | --- |
@@ -36,9 +38,9 @@ Tạo một bucket riêng tư. Tạo thông tin xác thực S3 có quyền **Obj
 | `R2_ACCESS_KEY_ID` | Access Key ID của bucket |
 | `R2_SECRET_ACCESS_KEY` | Secret Access Key của bucket |
 
-Bật **Build images on deploy** và triển khai lại stack. Vào **Admin Laravel → Chỉnh giao diện Mini App** để sửa chữ, tải ảnh và lưu. Laravel ghi cấu hình và ảnh vào `miniapp/v1/` trong bucket. Sau khi phát hành bản Mini App có hỗ trợ tải nội dung từ backend, các lần sửa giao diện tiếp theo được đọc qua API mà không cần phát hành lại Mini App.
+Bật **Build images on deploy** và triển khai lại stack. Laravel ghi các lần lưu mới vào `miniapp/v1/` trong bucket. Với bucket mới, cấu hình và ảnh đã lưu trong cơ sở dữ liệu vẫn hiển thị. Ảnh cũ tiếp tục được đọc từ cơ sở dữ liệu khi chưa có bản sao trong bucket.
 
-Mini App dùng nội dung mặc định nếu R2 chưa được cấu hình hoặc API không phản hồi. Tài khoản và cấu hình SSO dùng PostgreSQL. Phiên và vé đăng nhập dùng Redis.
+Mini App dùng nội dung mặc định nếu chưa có bản lưu hoặc API không phản hồi. Tài khoản và cấu hình SSO dùng PostgreSQL. Phiên và vé đăng nhập dùng Redis.
 
 [Tài liệu Dockhand về Git Stack](https://dockhand.pro/manual/#git-integration)
 

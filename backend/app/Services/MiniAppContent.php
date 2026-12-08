@@ -14,6 +14,9 @@ final class MiniAppContent
 
     private const ROOT = 'miniapp/v1/';
 
+    private const MANIFEST = self::ROOT.'content.json';
+
+
     private const MIME_TYPES = [
         'jpg' => 'image/jpeg',
         'png' => 'image/png',
@@ -21,11 +24,14 @@ final class MiniAppContent
         'gif' => 'image/gif',
     ];
 
-    public function __construct(private readonly MiniAppR2 $storage) {}
+    public function __construct(
+        private readonly MiniAppR2 $r2,
+        private readonly MiniAppDatabase $database,
+    ) {}
 
-    public function enabled(): bool
+    public function storageLabel(): string
     {
-        return $this->storage->configured();
+        return $this->r2->configured() ? 'R2' : 'cơ sở dữ liệu';
     }
 
     public function defaults(): array
@@ -47,7 +53,7 @@ final class MiniAppContent
     public function current(): array
     {
         $defaults = $this->defaults();
-        $stored = $this->enabled() ? $this->storage->read(self::ROOT.'content.json') : null;
+        $stored = $this->read(self::MANIFEST);
         if ($stored === null) {
             return $defaults;
         }
@@ -55,7 +61,7 @@ final class MiniAppContent
         $content = json_decode($stored, true);
         if (! is_array($content) || ! is_string($content['revision'] ?? null)
             || ! is_array($content['hero'] ?? null) || ! is_array($content['slides'] ?? null)) {
-            throw new RuntimeException('Invalid Mini App content on R2.');
+            throw new RuntimeException('Invalid stored Mini App content.');
         }
 
         return array_replace_recursive($defaults, $content);
@@ -63,7 +69,7 @@ final class MiniAppContent
 
     public function save(array $data): void
     {
-        Cache::lock('miniapp-content-r2-write', 120)->block(5, function () use ($data): void {
+        $save = function () use ($data): void {
             $current = $this->current();
             if ($current['revision'] !== ($data['revision'] ?? null)) {
                 throw ValidationException::withMessages([
@@ -92,8 +98,14 @@ final class MiniAppContent
             }
 
             // Publish once all new images exist. The previous revision is readable if any upload fails.
-            $this->storage->write(self::ROOT.'content.json', json_encode($next, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE), 'application/json');
-        });
+            $this->write(self::MANIFEST, json_encode($next, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE), 'application/json');
+        };
+
+        if ($this->r2->configured()) {
+            Cache::lock('miniapp-content-r2-write', 120)->block(5, $save);
+        } else {
+            $this->database->publish(self::MANIFEST, $save);
+        }
     }
 
     public function imageUrl(?string $name): ?string
@@ -104,7 +116,7 @@ final class MiniAppContent
 
     public function image(string $name): ?string
     {
-        return $this->enabled() ? $this->storage->read(self::ROOT.'images/'.$name) : null;
+        return $this->read(self::ROOT.'images/'.$name);
     }
 
     public function imageType(string $name): string
@@ -122,8 +134,24 @@ final class MiniAppContent
         $extension = array_search($upload->getMimeType(), self::MIME_TYPES, true);
         abort_unless(is_string($extension), 422);
         $name = Str::uuid().'.'.$extension;
-        $this->storage->write(self::ROOT.'images/'.$name, $upload->get(), self::MIME_TYPES[$extension]);
+        $this->write(self::ROOT.'images/'.$name, $upload->get(), self::MIME_TYPES[$extension]);
 
         return $name;
+    }
+
+    private function read(string $object): ?string
+    {
+        $remote = $this->r2->configured() ? $this->r2->read($object) : null;
+
+        return $remote ?? $this->database->read($object);
+    }
+
+    private function write(string $object, string $contents, string $type): void
+    {
+        if ($this->r2->configured()) {
+            $this->r2->write($object, $contents, $type);
+        } else {
+            $this->database->write($object, $contents);
+        }
     }
 }

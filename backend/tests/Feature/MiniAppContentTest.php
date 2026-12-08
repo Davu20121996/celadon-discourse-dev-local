@@ -89,7 +89,7 @@ final class MiniAppContentTest extends TestCase
         $next['hero']['line1'] = 'Nội dung thử cập nhật';
         $next['hero']['reset_logo'] = true;
         $rejectManifestWrite = true;
-        $this->post($path, $next)->assertSessionHasErrors('r2');
+        $this->post($path, $next)->assertSessionHasErrors('storage');
         $this->assertSame($stored, json_decode($objects['content.json'], true, flags: JSON_THROW_ON_ERROR));
 
         $rejectManifestWrite = false;
@@ -108,5 +108,47 @@ final class MiniAppContentTest extends TestCase
             ->assertJsonPath('hero.logo_url', null)
             ->assertJsonPath('slides.banner-events.title', 'Sự kiện cư dân');
         Http::assertNothingSent();
+    }
+
+    public function test_admin_publishes_content_and_images_without_r2(): void
+    {
+        config(['auth.backend_admin.enabled' => true, 'miniapp.r2.endpoint' => '']);
+        Http::preventStrayRequests();
+        $admin = new BackendAdmin;
+        $admin->forceFill(['id' => 1, 'email' => 'content@example.test', 'password' => 'test-password-content'])->save();
+        $this->actingAs($admin, 'backend_admin');
+
+        $path = '/admin/miniapp-content';
+        $this->get($path)->assertOk()->assertSee('lưu vào cơ sở dữ liệu')->assertSee('hiệu ứng sáng vàng')
+            ->assertDontSee('disabled');
+
+        $data = app(MiniAppContent::class)->defaults();
+        $data['hero']['logo'] = UploadedFile::fake()->image('brand.png', 400, 120);
+        $data['hero']['line1'] = 'Chào mừng cư dân';
+        $data['slides']['banner-events']['image'] = UploadedFile::fake()->image('events.jpg', 180, 100);
+        $logo = $data['hero']['logo']->get();
+        $banner = $data['slides']['banner-events']['image']->get();
+        $this->post($path, $data)->assertRedirect($path)->assertSessionHas('miniapp_content_saved');
+
+        $public = $this->getJson('/api/v1/miniapp/content')->assertOk()
+            ->assertJsonPath('hero.line1', 'Chào mừng cư dân')->assertJsonMissingPath('revision');
+        $logoPath = parse_url($public->json('hero.logo_url'), PHP_URL_PATH);
+        $bannerPath = parse_url($public->json('slides.banner-events.image_url'), PHP_URL_PATH);
+        $this->get($logoPath)->assertOk()->assertHeader('Content-Type', 'image/png')->assertContent($logo);
+        $this->get($bannerPath)->assertOk()->assertHeader('Content-Type', 'image/jpeg')->assertContent($banner);
+        $this->from($path)->post($path, $data)->assertSessionHasErrors('revision');
+        $this->assertDatabaseCount('miniapp_content_objects', 3);
+        Http::assertNothingSent();
+
+        // Keep the published layout and its images readable when a new R2 bucket is configured.
+        config(['miniapp.r2' => [
+            'endpoint' => 'https://testacct.r2.cloudflarestorage.com',
+            'bucket' => 'miniapp-test',
+            'key' => 'testaccess',
+            'secret' => 'fake-test-secret',
+        ]]);
+        Http::fake([self::BASE.'*' => Http::response('<Error><Code>NoSuchKey</Code></Error>', 404)]);
+        $this->getJson('/api/v1/miniapp/content')->assertOk()->assertJsonPath('hero.logo_url', $public->json('hero.logo_url'));
+        $this->get($logoPath)->assertOk()->assertContent($logo);
     }
 }

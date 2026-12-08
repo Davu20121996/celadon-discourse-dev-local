@@ -75,7 +75,9 @@ h1, h2, p { margin: 0; }
   position: absolute;
   z-index: -1;
   inset: 0;
-  background: radial-gradient(ellipse 85% 44% at 32% 79%, #2414378c, #24143769 48%, transparent);
+  background:
+    radial-gradient(ellipse 76% 56% at 18% 23%, #21132c9c, transparent),
+    radial-gradient(ellipse 85% 44% at 32% 79%, #2414378c, #24143769 48%, transparent);
   content: "";
 }
 
@@ -85,8 +87,6 @@ h1, h2, p { margin: 0; }
   width: clamp(166px, 49vw, 212px);
   max-width: 100%;
   filter: drop-shadow(0 2px 3px #29132cdb) drop-shadow(0 0 2px #fff2d563);
-  --gem-width: 27%;
-  --gem-scale: .7;
 }
 
 .brand-logo img {
@@ -95,25 +95,35 @@ h1, h2, p { margin: 0; }
   height: auto;
 }
 
-.brand-logo .brand-logo-gem { display: none; }
 .brand-logo--custom img { max-height: 65px; object-fit: contain; object-position: left center; }
 
-@supports (clip-path: inset(0)) {
-  /* Use the original WebP animation for the gem and keep the wordmark at full scale. */
-  .brand-logo--original img:first-child {
-    clip-path: inset(0 0 0 var(--gem-width));
-    transform: translateX(calc((var(--gem-scale) - 1) * var(--gem-width)));
-  }
+.brand-logo--original {
+  width: clamp(186px, 53vw, 230px);
+  --gem-width: 31%;
+  --gem-scale: .7;
+}
 
-  .brand-logo .brand-logo-gem {
-    position: absolute;
-    top: 50%;
-    left: 0;
-    display: block;
-    width: calc(100% * var(--gem-scale));
-    transform: translateY(-50%);
-    clip-path: inset(0 calc(100% - var(--gem-width)) 0 0);
-  }
+.brand-logo-wordmark {
+  clip-path: inset(0 0 0 var(--gem-width));
+  filter: brightness(0) invert(1);
+  transform: translateX(calc((var(--gem-scale) - 1) * var(--gem-width)));
+}
+
+.brand-logo-gem {
+  position: absolute;
+  top: 50%;
+  left: 0;
+  width: calc(100% * var(--gem-scale));
+  transform: translateY(-50%);
+  filter: drop-shadow(0 0 4px #ffcf70);
+  animation: diamond-gold-glow 3.6s ease-in-out infinite;
+}
+
+.brand-logo-gem img { clip-path: inset(0 calc(100% - var(--gem-width)) 0 0); }
+
+@keyframes diamond-gold-glow {
+  0%, 100% { filter: drop-shadow(0 0 3px #ffcc68b3); }
+  50% { filter: drop-shadow(0 0 6px #ffe8a6) drop-shadow(0 0 9px #ffc348ae); }
 }
 
 .hero-motto {

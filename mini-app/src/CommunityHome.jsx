@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 
 import { banners, categories, contentImageUrl, heroCopy, miniAppContentUrl } from './community';
 import { AccountAvatar, Icon } from './icons';
-import brandLogo from './assets/diamond-alnata-plus-miniapp-432x135.webp';
+import brandLogo from './assets/Logo A6a wide trans.png';
 import poolPhoto from './assets/ho-boi-diamond-alnata-plus.jpg';
 
 let heroIntroPlayed = false;
@@ -34,8 +34,10 @@ export function CommunityHero({ member, onProfile, content }) {
           </span>
         ) : (
           <span className="brand-logo brand-logo--original">
-            <img width="432" height="135" src={brandLogo} alt="Diamond Alnata Plus" />
-            <img className="brand-logo-gem" width="432" height="135" src={brandLogo} alt="" />
+            <img className="brand-logo-wordmark" width="2172" height="724" src={brandLogo} alt="Diamond Alnata Plus" />
+            <span className="brand-logo-gem" aria-hidden="true">
+              <img width="2172" height="724" src={brandLogo} alt="" />
+            </span>
           </span>
         )}
         <p className="hero-motto">
