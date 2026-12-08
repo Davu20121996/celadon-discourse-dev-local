@@ -6,6 +6,8 @@ import brandLogo from './assets/Logo A6a wide trans.png';
 import poolPhoto from './assets/ho-boi-diamond-alnata-plus.jpg';
 
 let heroIntroPlayed = false;
+const isIOS = /iPhone|iPad|iPod/i.test(navigator.userAgent)
+  || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 
 function Artwork({ source, fallback, ...props }) {
   const [failed, setFailed] = useState(null);
@@ -26,7 +28,7 @@ export function CommunityHero({ member, onProfile, content }) {
 
   return (
     <header className={playIntro ? 'community-hero hero-intro' : 'community-hero'}>
-      <div className="hero-scene">
+      <div className={isIOS ? 'hero-scene hero-scene--ios' : 'hero-scene'}>
         <Artwork className="hero-photo" source={contentImageUrl(content?.image_url)} fallback={poolPhoto} alt="" fetchpriority="high" />
         {customLogo ? (
           <span className="brand-logo brand-logo--custom">

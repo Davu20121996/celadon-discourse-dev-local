@@ -7,10 +7,10 @@
   --ink: #30243e;
   --plum: #4b0b40;
   --purple: #672459;
-  --brand-purple: #772084;
+  --brand-purple: #591368;
   --brand-purple-deep: #3d0d4a;
   --footer-height: 82px;
-  --footer-base: #361043;
+  --footer-base: #260731;
   --line: #eae1f0;
   --header-lilac: #eadcf1;
   --app-width: 480px;
@@ -60,25 +60,17 @@ h1, h2, p { margin: 0; }
   overflow: hidden;
 }
 
+.hero-scene--ios { padding-top: max(2px, calc(var(--safe-top) - 8px)); }
+
 .hero-photo {
   position: absolute;
-  z-index: -2;
+  z-index: -1;
   inset: -14% auto auto 50%;
   width: max(100%, 425px);
   height: 114%;
   object-fit: cover;
   object-position: center bottom;
   transform: translateX(-50%);
-}
-
-.hero-scene::after {
-  position: absolute;
-  z-index: -1;
-  inset: 0;
-  background:
-    radial-gradient(ellipse 76% 56% at 18% 23%, #21132c9c, transparent),
-    radial-gradient(ellipse 85% 44% at 32% 79%, #2414378c, #24143769 48%, transparent);
-  content: "";
 }
 
 .brand-logo {
@@ -216,8 +208,8 @@ h1, h2, p { margin: 0; }
 .account-band::after {
   clip-path: var(--purple-edge);
   background:
-    radial-gradient(ellipse at 22% -28%, #bc3bbd82, transparent 62%),
-    linear-gradient(112deg, #531354, var(--brand-purple) 49%, var(--brand-purple-deep));
+    radial-gradient(ellipse at 22% -28%, #9827ad4d, transparent 62%),
+    linear-gradient(112deg, #43104f, var(--brand-purple) 49%, #310a41);
 }
 
 
@@ -612,8 +604,8 @@ h1, h2, p { margin: 0; }
   z-index: -1;
   top: 4px;
   background:
-    radial-gradient(ellipse at 33% 0%, #a632b375, transparent 65%),
-    linear-gradient(110deg, #5b1665, var(--brand-purple-deep) 58%, var(--footer-base));
+    radial-gradient(ellipse at 33% 0%, #9627aa4d, transparent 65%),
+    linear-gradient(110deg, #450f56, #300a40 58%, var(--footer-base));
 }
 
 .tab-bar button {
