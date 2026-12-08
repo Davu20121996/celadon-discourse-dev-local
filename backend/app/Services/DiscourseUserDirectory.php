@@ -3,13 +3,18 @@
 namespace App\Services;
 
 use App\Models\ServiceConnection;
+use App\Models\User;
+use App\Support\DiscourseConnectPayload;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Str;
 
 final class DiscourseUserDirectory
 {
-    private const PAGE_SIZE = 100;
+    private const API_PAGE_SIZE = 100;
+
+    private const DISPLAY_PAGE_SIZE = 25;
 
     private readonly array $connection;
 
@@ -29,16 +34,50 @@ final class DiscourseUserDirectory
 
     public function page(int $page, string $search): array
     {
-        $response = $this->send('GET', '/admin/users.json', ['query' => array_filter([
-            'page' => $page, 'filter' => $search, 'order' => 'username', 'asc' => 'true', 'show_emails' => 'false',
-        ], static fn ($value) => $value !== '')]);
-        $this->ensureOk($response);
-        $rows = $response->json();
-        abort_unless(is_array($rows) && array_is_list($rows), 502, 'Discourse trả danh sách tài khoản không hợp lệ.');
+        $users = [];
+        for ($apiPage = 1; ; $apiPage++) {
+            $response = $this->send('GET', '/admin/users/list/all.json', ['query' => [
+                'page' => $apiPage, 'order' => 'username', 'asc' => 'true', 'show_emails' => 'false',
+            ]]);
+            $this->ensureOk($response);
+            $rows = $response->json();
+            abort_unless(is_array($rows) && array_is_list($rows), 502, 'Discourse trả danh sách tài khoản không hợp lệ.');
+
+            $previousCount = count($users);
+            foreach ($rows as $row) {
+                $user = $this->parseUser($row);
+                if ($user !== null) {
+                    $users[$user['id']] = $user;
+                }
+            }
+
+            if (count($rows) < self::API_PAGE_SIZE) {
+                break;
+            }
+
+            abort_if(count($users) === $previousCount, 502, 'Discourse không trả thêm tài khoản khi chuyển trang. Hãy thử tải lại danh sách.');
+        }
+
+        $search = Str::squish(ltrim(trim($search), '@'));
+        if ($search !== '') {
+            $foldedSearch = Str::ascii($search, 'vi');
+            $users = array_filter($users, static function (array $user) use ($search, $foldedSearch): bool {
+                $label = Str::squish($user['name'].' '.$user['username']);
+
+                return Str::contains($label, $search, ignoreCase: true)
+                    || Str::contains(Str::ascii($label, 'vi'), $foldedSearch, ignoreCase: true);
+            });
+        }
+
+        $total = count($users);
+        $lastPage = max(1, (int) ceil($total / self::DISPLAY_PAGE_SIZE));
+        $page = min($page, $lastPage);
 
         return [
-            'users' => array_values(array_filter(array_map($this->parseUser(...), $rows))),
-            'has_next' => count($rows) >= self::PAGE_SIZE,
+            'users' => array_slice($users, ($page - 1) * self::DISPLAY_PAGE_SIZE, self::DISPLAY_PAGE_SIZE),
+            'total' => $total,
+            'page' => $page,
+            'last_page' => $lastPage,
         ];
     }
 
@@ -54,6 +93,37 @@ final class DiscourseUserDirectory
             'external_id' => data_get($data, 'single_sign_on_record.external_id'),
             'can_grant_admin' => $data['can_grant_admin'] ?? null,
         ];
+    }
+
+    public function provision(User $user, string $secret): string
+    {
+        $profile = DiscourseConnectPayload::profile($user);
+        $existing = $this->send('GET', '/u/by-external/'.rawurlencode($profile['external_id']).'.json');
+
+        if ($existing->status() === 404) {
+            $emailLookup = $this->send('GET', '/admin/users/list/all.json', ['query' => [
+                'email' => $profile['email'], 'show_emails' => 'false',
+            ]]);
+            $this->ensureOk($emailLookup);
+            $rows = $emailLookup->json();
+            abort_unless(is_array($rows) && array_is_list($rows), 502, 'Discourse trả kết quả kiểm tra email không hợp lệ.');
+            abort_if($rows !== [], 409, 'Email đã thuộc về một tài khoản diễn đàn. Hãy đăng nhập qua DiscourseConnect để liên kết tài khoản hiện có.');
+
+            $profile['username'] = 'zalo_'.substr(hash('sha256', $profile['external_id']), 0, 14);
+            $response = $this->send('POST', '/admin/users/sync_sso', [
+                'json' => DiscourseConnectPayload::sign($profile, $secret),
+            ]);
+            abort_if($response->status() === 404, 502, 'Discourse chưa cho phép đồng bộ tài khoản. Kiểm tra DiscourseConnect và quyền API Username.');
+            $this->ensureOk($response);
+            $username = $response->json('username');
+        } else {
+            $this->ensureOk($existing);
+            $username = $existing->json('user.username');
+        }
+
+        abort_unless(is_string($username) && $username !== '', 502, 'Discourse chưa xác nhận được tên đăng nhập đã đồng bộ.');
+
+        return $username;
     }
 
     public function requestAdmin(string $id): string
@@ -72,7 +142,7 @@ final class DiscourseUserDirectory
     private function parseUser(mixed $data): ?array
     {
         if (! is_array($data) || ! (is_int($data['id'] ?? null) || is_string($data['id'] ?? null))
-            || ! preg_match('/\A[1-9][0-9]{0,18}\z/', (string) $data['id'])
+            || ! preg_match('/\A-?[1-9][0-9]{0,18}\z/', (string) $data['id'])
             || ! is_string($data['username'] ?? null) || $data['username'] === ''
             || ! is_bool($data['admin'] ?? null)) {
             return null;
@@ -83,6 +153,8 @@ final class DiscourseUserDirectory
             'username' => $data['username'],
             'name' => is_string($data['name'] ?? null) ? $data['name'] : '',
             'admin' => $data['admin'],
+            'active' => ($data['active'] ?? true) !== false,
+            'system' => str_starts_with((string) $data['id'], '-'),
         ];
     }
 

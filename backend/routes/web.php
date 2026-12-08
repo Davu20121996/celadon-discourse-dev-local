@@ -30,6 +30,8 @@ Route::prefix('admin')->name('admin.')->middleware(EnsureBackendAdminEnabled::cl
         Route::get('/discourse-admins', [AdminDiscourseRoleController::class, 'index'])->name('discourse-admins');
         Route::post('/discourse-admins/find', [AdminDiscourseRoleController::class, 'find'])
             ->middleware('throttle:20,1')->name('discourse-admins.find');
+        Route::post('/discourse-admins/provision', [AdminDiscourseRoleController::class, 'provisionDirectoryUser'])
+            ->middleware('throttle:10,1')->block(35, 10)->name('discourse-admins.provision');
         Route::post('/discourse-admins', [AdminDiscourseRoleController::class, 'update'])
             ->middleware('throttle:10,1')->block(20, 10)->name('discourse-admins.update');
         Route::post('/discourse-admins/users/{user}/grant', [AdminDiscourseRoleController::class, 'grantDirectoryUser'])

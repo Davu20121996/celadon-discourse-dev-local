@@ -38,8 +38,9 @@ final class AdminDiscourseRoleController extends Controller
 
         try {
             $accounts = $directory->page($filters['users_page'], $filters['users_query']);
+            $filters['users_page'] = $accounts['page'];
         } catch (HttpException $exception) {
-            $accounts = ['error' => $exception->getMessage(), 'users' => [], 'has_next' => false];
+            $accounts = ['error' => $exception->getMessage(), 'users' => []];
         }
         $phones = DiscourseUserContact::query()->where('forum_key', $forumKey)
             ->whereIn('discourse_user_id', array_column($accounts['users'], 'id'))->pluck('phone', 'discourse_user_id');
@@ -103,6 +104,39 @@ final class AdminDiscourseRoleController extends Controller
         $user = $this->zaloWebUsers()->where('bridge_subject', $data['subject'])->firstOrFail();
 
         return $this->saveRole($request, $user, $callback, $request->boolean('enabled'), redirect()->route('admin.discourse-admins'));
+    }
+
+    public function provisionDirectoryUser(Request $request, DiscourseUserDirectory $directory): RedirectResponse
+    {
+        $data = $request->validate(['authentik_account' => ['required', 'string', 'max:41']]);
+        $subject = Str::chopStart(Str::lower($data['authentik_account']), 'zalo-');
+        $return = redirect()->route('admin.discourse-admins', $this->directoryFilters($request));
+
+        try {
+            abort_unless(Str::isUuid($subject), 422, 'Nhập username Authentik dạng zalo-UUID hoặc mã UUID của tài khoản.');
+            $settings = DiscourseMiniAppSettings::current();
+            $forum = $directory->baseUrl();
+            abort_unless($forum !== null && DiscourseMiniAppSettings::connectCallback($settings) === $forum.'/session/sso_login',
+                409, 'URL gốc API Discourse và diễn đàn DiscourseConnect phải trùng nhau trước khi tạo tài khoản.');
+
+            $user = User::query()->where('bridge_subject', $subject)->whereHas('externalIdentities', fn (Builder $query) => $query
+                ->where('provider', 'zalo')->whereIn('app_scope', [config('bridge.zalo.web_app_scope'), config('bridge.zalo.miniapp_app_scope')]))->first();
+            abort_if($user === null, 404, 'Chưa tìm thấy hồ sơ Zalo đã xác minh tương ứng trong Laravel.');
+            abort_unless($this->provisioning->hasActiveUser($user), 422,
+                'Chưa xác nhận được tài khoản Authentik đang hoạt động và khớp danh tính Zalo. Kiểm tra tài khoản và quyền đọc API Authentik.');
+
+            $username = $directory->provision($user, $settings['secret']);
+            Log::info('discourse.account_provisioned', [
+                'backend_admin_id' => $request->user('backend_admin')->id,
+                'forum' => $forum,
+                'bridge_subject' => $user->bridge_subject,
+            ]);
+
+            return redirect()->route('admin.discourse-admins', ['users_query' => '@'.$username])
+                ->with('status', 'Tài khoản diễn đàn đã sẵn sàng.');
+        } catch (HttpException $exception) {
+            return $return->withErrors(['authentik_account' => $exception->getMessage()])->withInput($data);
+        }
     }
 
     public function grantDirectoryUser(Request $request, string $user, DiscourseUserDirectory $directory): RedirectResponse

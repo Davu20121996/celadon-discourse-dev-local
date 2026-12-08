@@ -40,17 +40,28 @@ final class DiscourseUserDirectoryTest extends TestCase
     public function test_directory_reads_all_user_pages_with_search_and_uses_saved_api_credentials(): void
     {
         $users = array_map(fn (int $id) => ['id' => $id, 'username' => 'resident-'.$id, 'admin' => $id === 1], range(1, 100));
-        Http::fake([self::FORUM.'/admin/users.json*' => Http::sequence()
-            ->push($users)->push([['id' => 101, 'username' => 'another-resident', 'admin' => false, 'email' => 'private@example.test']])]);
+        $laterUsers = [
+            ['id' => 101, 'username' => 'another-resident', 'name' => 'Hiếu Trần', 'admin' => false, 'email' => 'private@example.test', 'active' => false],
+            ['id' => -1, 'username' => 'system', 'admin' => true],
+        ];
+        Http::fake([self::FORUM.'/admin/users/list/all.json*' => fn (Request $request) => Http::response(
+            $request['page'] === 1 ? $users : $laterUsers,
+        )]);
 
         $this->get('/admin/discourse-admins')->assertRedirect('/admin/login');
         Http::assertNothingSent();
         $this->actingAs(BackendAdmin::sole(), 'backend_admin');
-        $this->get('/admin/discourse-admins')->assertOk()->assertSee('Trang sau')->assertSee('@resident-100');
-        $this->get('/admin/discourse-admins?users_page=2&users_query=another')->assertOk()
-            ->assertSee('Cấp quyền Admin cho another-resident')->assertSee('Trang trước')->assertDontSee('private@example.test');
+        $this->get('/admin/discourse-admins')->assertOk()->assertSee('102 tài khoản')->assertSee('Trang sau')
+            ->assertSee('@resident-25')->assertDontSee('@resident-26');
+        $this->get('/admin/discourse-admins?users_page=5')->assertOk()
+            ->assertSee('Cấp quyền Admin cho another-resident')->assertSee('Trang trước')->assertDontSee('private@example.test')
+            ->assertSee('@system')->assertSee('Chỉ xem')->assertDontSee('contact-phone--1');
+        $this->get('/admin/discourse-admins?users_query=Hieu%20Tran')->assertOk()
+            ->assertSee('1 tài khoản')->assertSee('Hiếu Trần')->assertSee('@another-resident')->assertSee('Chưa kích hoạt')
+            ->assertDontSee('@resident-1')->assertDontSee('private@example.test');
+        $this->get('/admin/discourse-admins?users_query=%40another-resident')->assertOk()->assertSee('Hiếu Trần');
 
-        Http::assertSent(fn (Request $request) => $request['page'] === 2 && $request['filter'] === 'another'
+        Http::assertSent(fn (Request $request) => $request['page'] === 2 && ! isset($request['filter'])
             && $request['show_emails'] === 'false' && $request->hasHeader('Api-Key', 'test-api-key')
             && $request->hasHeader('Api-Username', 'test-api-user'));
     }
@@ -59,7 +70,7 @@ final class DiscourseUserDirectoryTest extends TestCase
     {
         Http::fake([
             self::FORUM.'/admin/users/42.json' => Http::response($this->resident(true)),
-            self::FORUM.'/admin/users.json*' => Http::response([$this->resident(true)]),
+            self::FORUM.'/admin/users/list/all.json*' => Http::response([$this->resident(true)]),
         ]);
         $route = '/admin/discourse-admins/users/42/phone';
         $data = $this->target() + ['discourse_contact_phone' => '+84 900 000 123'];
@@ -124,6 +135,55 @@ final class DiscourseUserDirectoryTest extends TestCase
             'user_id' => $member->id, 'forum_callback' => self::FORUM.'/session/sso_login', 'enabled' => true,
         ]);
         Http::assertSentCount(1);
+    }
+
+    public function test_admin_provisions_an_existing_authentik_zalo_identity_once_without_granting_admin(): void
+    {
+        config([
+            'services.authentik.base_url' => 'https://authentik.example.test',
+            'services.authentik.provision_token' => 'authentik-api-token',
+        ]);
+        $subject = (string) Str::uuid();
+        $username = 'zalo_'.substr(hash('sha256', $subject), 0, 14);
+        $member = User::factory()->unverified()->create(['bridge_subject' => $subject, 'name' => 'Hiếu Trần']);
+        $member->externalIdentities()->create([
+            'provider' => 'zalo', 'app_scope' => config('bridge.zalo.miniapp_app_scope'), 'external_subject' => 'miniapp-resident',
+        ]);
+        $authentikAccount = [
+            'username' => 'zalo-'.$subject, 'is_active' => true, 'attributes' => ['zalo_bridge_sub' => $subject],
+        ];
+        Http::fake([
+            'https://authentik.example.test/api/v3/core/users/*' => Http::sequence()
+                ->push(['results' => [['is_active' => false] + $authentikAccount]])
+                ->push(['results' => [$authentikAccount]])->push(['results' => [$authentikAccount]]),
+            self::FORUM.'/u/by-external/'.$subject.'.json' => Http::sequence()
+                ->push([], 404)->push(['user' => ['username' => $username]]),
+            self::FORUM.'/admin/users/list/all.json*' => Http::response([]),
+            self::FORUM.'/admin/users/sync_sso' => Http::response(['id' => 101, 'username' => $username]),
+        ]);
+        $route = '/admin/discourse-admins/provision';
+        $input = ['authentik_account' => $authentikAccount['username']];
+
+        $this->post($route, $input)->assertRedirect('/admin/login');
+        Http::assertNothingSent();
+        $this->actingAs(BackendAdmin::sole(), 'backend_admin');
+        $this->post($route, $input)->assertSessionHasErrors('authentik_account');
+        Http::assertSentCount(1);
+
+        for ($attempt = 0; $attempt < 2; $attempt++) {
+            $this->post($route, $input)->assertRedirect(route('admin.discourse-admins', ['users_query' => '@'.$username]))
+                ->assertSessionHas('status', 'Tài khoản diễn đàn đã sẵn sàng.');
+        }
+
+        $sync = Http::recorded(fn (Request $request) => $request->url() === self::FORUM.'/admin/users/sync_sso')->sole()[0];
+        $this->assertTrue($sync->hasHeader('Api-Key', 'test-api-key'));
+        $this->assertSame(hash_hmac('sha256', $sync['sso'], str_repeat('s', 40)), $sync['sig']);
+        parse_str(base64_decode($sync['sso'], true), $profile);
+        $this->assertSame([
+            'external_id' => $subject, 'email' => $subject.'@zalo.invalid', 'name' => 'Hiếu Trần',
+            'require_activation' => 'false', 'username' => $username,
+        ], $profile);
+        $this->assertDatabaseEmpty('discourse_admin_roles');
     }
 
     private function target(): array

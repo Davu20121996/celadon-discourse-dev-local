@@ -18,6 +18,16 @@ final class AuthentikUserProvisioning
 
     public function ensureUser(User $user, bool $requireActive = false): bool
     {
+        return $this->resolveUser($user, $requireActive, create: true);
+    }
+
+    public function hasActiveUser(User $user): bool
+    {
+        return $this->resolveUser($user, requireActive: true, create: false);
+    }
+
+    private function resolveUser(User $user, bool $requireActive, bool $create): bool
+    {
         $settings = ServiceConnection::settings('authentik');
         $baseUrl = $settings['base_url'];
         $token = $settings['credentials']['api_token'] ?? '';
@@ -33,7 +43,7 @@ final class AuthentikUserProvisioning
 
         try {
             $existing = $this->findUser($client, $endpoint, $username, $requireActive);
-            if ($existing !== false) {
+            if ($existing !== false || ! $create) {
                 return $existing === true;
             }
 

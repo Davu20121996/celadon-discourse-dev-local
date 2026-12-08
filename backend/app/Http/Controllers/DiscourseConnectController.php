@@ -12,6 +12,7 @@ use App\Services\DiscourseAccountProvisioning;
 use App\Services\DiscourseMiniAppSettings;
 use App\Services\MiniAppSso;
 use App\Services\ZaloMiniAppService;
+use App\Support\DiscourseConnectPayload;
 use App\Support\Pkce;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
@@ -187,26 +188,13 @@ final class DiscourseConnectController extends Controller
 
         $request->session()->forget('bridge.discourse_request');
         $this->grantAccess($user);
-        $email = $user->email_verified_at !== null && filter_var($user->email, FILTER_VALIDATE_EMAIL)
-            ? $user->email
-            : $user->bridge_subject.'@zalo.invalid';
-
-        $fields = [
-            'nonce' => $pending['nonce'],
-            'external_id' => $user->bridge_subject,
-            'email' => $email,
-            'name' => $user->name,
-            'require_activation' => 'false',
-        ];
+        $fields = ['nonce' => $pending['nonce']] + DiscourseConnectPayload::profile($user);
         if ($adminRole !== null) {
             $fields['admin'] = $adminRole ? 'true' : 'false';
         }
-        $payload = base64_encode(http_build_query($fields, '', '&', PHP_QUERY_RFC3986));
-
-        return redirect()->away($callback.'?'.http_build_query([
-            'sso' => $payload,
-            'sig' => hash_hmac('sha256', $payload, $secret),
-        ], '', '&', PHP_QUERY_RFC3986));
+        return redirect()->away($callback.'?'.http_build_query(
+            DiscourseConnectPayload::sign($fields, $secret), '', '&', PHP_QUERY_RFC3986,
+        ));
     }
 
     private function settings(): array
