@@ -51,6 +51,16 @@ final class DiscourseMiniAppSettings
         ];
     }
 
+    public static function connectCallback(array $settings): ?string
+    {
+        $callback = $settings['callback'];
+
+        return filled($settings['secret'])
+            && filter_var($callback, FILTER_VALIDATE_URL) && str_starts_with($callback, 'https://')
+            && str_ends_with($callback, '/session/sso_login') && ! strpbrk($callback, '?#')
+            && parse_url($callback, PHP_URL_USER) === null ? $callback : null;
+    }
+
     public static function topicId(string $value, string $forumUrl): ?string
     {
         if (preg_match('/\A[1-9][0-9]{0,18}\z/', $value)) {

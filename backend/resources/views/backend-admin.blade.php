@@ -25,6 +25,7 @@
         @if ($admin)
             @include('backend-admin-zalo-links')
             <p><a href="{{ route('admin.miniapp-content.edit', absolute: false) }}">Chỉnh giao diện Mini App</a></p>
+            <p><a href="{{ route('admin.discourse-admins', absolute: false) }}">Quản trị viên Discourse</a></p>
             <p>Nhập URL gốc mà backend có thể truy cập. Nút Kiểm tra thử thông tin đang nhập mà chưa lưu.</p>
             <div class="connections">
                 @foreach ($connections as $service => $connection)

@@ -6,6 +6,9 @@
         <h1>{{ $user->name }}</h1>
         @if ($authentikWebVerified)
             <p>Đã xác nhận đăng nhập qua Authentik.</p>
+            @if ($user->bridge_subject !== null)
+                <p>Mã tài khoản diễn đàn <code>{{ $user->bridge_subject }}</code></p>
+            @endif
         @else
             <p>Phiên này chưa được xác nhận qua Authentik.</p>
         @endif

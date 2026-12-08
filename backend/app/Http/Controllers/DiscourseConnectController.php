@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Auth\Zalo\ZaloUpstreamException;
+use App\Models\DiscourseAdminRole;
 use App\Models\ServiceConnection;
 use App\Models\User;
 
@@ -175,7 +176,9 @@ final class DiscourseConnectController extends Controller
             return redirect()->route('auth.zalo.redirect', ['redirect' => '/auth/discourse']);
         }
 
-        if (! $verifiedMiniApp && config('bridge.discourse.require_authentik')
+        $adminRole = DiscourseAdminRole::query()->where('forum_callback', $callback)
+            ->where('user_id', $user->id)->value('enabled');
+        if (($adminRole === true || (! $verifiedMiniApp && config('bridge.discourse.require_authentik')))
             && $request->session()->get('bridge.authentik_web_verified_user') !== $user->bridge_subject) {
             $this->sso->requireAuthentik($user);
 
@@ -188,13 +191,17 @@ final class DiscourseConnectController extends Controller
             ? $user->email
             : $user->bridge_subject.'@zalo.invalid';
 
-        $payload = base64_encode(http_build_query([
+        $fields = [
             'nonce' => $pending['nonce'],
             'external_id' => $user->bridge_subject,
             'email' => $email,
             'name' => $user->name,
             'require_activation' => 'false',
-        ], '', '&', PHP_QUERY_RFC3986));
+        ];
+        if ($adminRole !== null) {
+            $fields['admin'] = $adminRole ? 'true' : 'false';
+        }
+        $payload = base64_encode(http_build_query($fields, '', '&', PHP_QUERY_RFC3986));
 
         return redirect()->away($callback.'?'.http_build_query([
             'sso' => $payload,
@@ -223,11 +230,8 @@ final class DiscourseConnectController extends Controller
     private function callback(): string
     {
         abort_if(config('bridge.mock_mode'), 404);
-        $callback = $this->settings()['callback'];
-        abort_unless(filled($this->settings()['secret'])
-            && filter_var($callback, FILTER_VALIDATE_URL) && str_starts_with($callback, 'https://')
-            && str_ends_with($callback, '/session/sso_login') && ! strpbrk($callback, '?#')
-            && parse_url($callback, PHP_URL_USER) === null, 503, 'DiscourseConnect chưa được cấu hình.');
+        $callback = DiscourseMiniAppSettings::connectCallback($this->settings());
+        abort_if($callback === null, 503, 'DiscourseConnect chưa được cấu hình.');
 
         return $callback;
     }
