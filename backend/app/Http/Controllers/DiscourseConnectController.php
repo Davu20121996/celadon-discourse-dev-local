@@ -127,6 +127,8 @@ final class DiscourseConnectController extends Controller
         $forum = Str::beforeLast($destination, '/session/sso_login');
         $entry = $forum.'/session/sso';
         if ($this->forumEndpointStatus($entry) === 404) {
+            abort_if($useZaloSession, 503, 'Diễn đàn chưa bật DiscourseConnect. Vui lòng liên hệ Ban Quản trị.');
+
             return $this->nativeLogin($request, $forum, $handoff);
         }
 

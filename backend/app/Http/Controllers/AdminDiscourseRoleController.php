@@ -42,8 +42,8 @@ final class AdminDiscourseRoleController extends Controller
         } catch (HttpException $exception) {
             $accounts = ['error' => $exception->getMessage(), 'users' => []];
         }
-        $phones = DiscourseUserContact::query()->where('forum_key', $forumKey)
-            ->whereIn('discourse_user_id', array_column($accounts['users'], 'id'))->pluck('phone', 'discourse_user_id');
+        $contacts = DiscourseUserContact::query()->where('forum_key', $forumKey)->with('zaloIdentity')
+            ->whereIn('discourse_user_id', array_column($accounts['users'], 'id'))->get()->keyBy('discourse_user_id');
 
         return view('backend-admin-discourse-roles', [
             'callback' => $callback,
@@ -54,7 +54,7 @@ final class AdminDiscourseRoleController extends Controller
             'directoryFilters' => $filters,
             'directoryUrl' => $forumUrl,
             'directoryKey' => $forumKey,
-            'contactPhones' => $phones,
+            'directoryContacts' => $contacts,
         ]);
     }
 
@@ -212,7 +212,12 @@ final class AdminDiscourseRoleController extends Controller
 
         $key = ['forum_key' => $account['forum_key'], 'discourse_user_id' => $user];
         if ($phone === '') {
-            DiscourseUserContact::query()->where($key)->delete();
+            $contact = DiscourseUserContact::query()->where($key)->first();
+            if ($contact?->zalo_identity_id !== null) {
+                $contact->update(['phone' => null]);
+            } else {
+                $contact?->delete();
+            }
         } else {
             DiscourseUserContact::query()->updateOrCreate($key, ['phone' => $phone]);
         }

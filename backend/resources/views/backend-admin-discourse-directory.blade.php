@@ -56,13 +56,21 @@
                             @php
                                 $displayName = $account['name'] ?: $account['username'];
                                 $accountParams = ['user' => $account['id']] + $directoryFilters;
-                                $phone = $contactPhones->get($account['id']);
+                                $contact = $directoryContacts->get($account['id']);
+                                $phone = $contact?->phone;
+                                $zalo = $contact?->zaloIdentity;
                                 $phoneId = 'contact-phone-'.$account['id'];
                             @endphp
                             <tr role="row">
                                 <td role="cell">
                                     <div class="directory-identity">
-                                        <span class="directory-avatar" aria-hidden="true">{{ \Illuminate\Support\Str::upper(\Illuminate\Support\Str::substr($displayName, 0, 1)) }}</span>
+                                        <span class="directory-avatar" aria-hidden="true">
+                                            @if ($zalo?->avatar_url)
+                                                <img src="{{ $zalo->avatar_url }}" alt="" width="32" height="32" loading="lazy" referrerpolicy="no-referrer" style="width:100%;height:100%;border-radius:50%;object-fit:cover">
+                                            @else
+                                                {{ \Illuminate\Support\Str::upper(\Illuminate\Support\Str::substr($displayName, 0, 1)) }}
+                                            @endif
+                                        </span>
                                         <div>
                                             @if ($account['system'])
                                                 <strong>{{ $displayName }}</strong>
@@ -70,6 +78,9 @@
                                                 <a href="{{ $directoryUrl.'/admin/users/'.$account['id'].'/'.rawurlencode($account['username']) }}" target="_blank" rel="noopener noreferrer">{{ $displayName }}</a>
                                             @endif
                                             <span class="directory-username">{{ '@'.$account['username'] }}</span>
+                                            @if ($zalo?->phone_verified_at && $zalo->phone_encrypted)
+                                                <span class="directory-username">Zalo · {{ $zalo->phone_encrypted }}</span>
+                                            @endif
                                         </div>
                                     </div>
                                 </td>

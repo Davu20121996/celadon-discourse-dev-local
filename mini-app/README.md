@@ -12,10 +12,10 @@ Trình duyệt dùng để xem giao diện. Dùng bản Testing trong Zalo trên
 ## Luồng dành cho cư dân
 
 - Khi mở trong Zalo, Mini App lấy access token bằng `getAccessToken()` và gửi tới `POST /api/v1/auth/zalo/miniapp/session` ngay tại màn hình đang mở. Laravel xác minh mã định danh bằng App Secret của Zalo App cha (`ZALO_MINIAPP_APP_SECRET`, hoặc `ZALO_APP_SECRET` khi dùng chung ứng dụng cha).
-- Sau khi xác minh phiên, Laravel dùng mã tài khoản đã liên kết với danh tính Zalo để tự tạo hoặc dùng lại tài khoản Authentik nếu bật `AUTHENTIK_PROVISION_USERS`. Màn **Cá nhân** hiển thị hồ sơ và trạng thái xác minh Zalo.
+- Sau khi xác minh phiên, Laravel dùng mã tài khoản đã liên kết với danh tính Zalo để tạo hoặc dùng lại tài khoản Authentik nếu bật `AUTHENTIK_PROVISION_USERS`. Từ **Hồ sơ cư dân → Xác thực hồ sơ**, Mini App giải thích mục đích và chỉ mở hộp xin quyền của Zalo khi cư dân bấm tiếp tục. Số điện thoại là tùy chọn.
 - Thông báo, chuyên mục và bài viết công khai hiển thị trực tiếp trong Mini App. Quét QR hiển thị kết quả dạng văn bản. Bản này cung cấp diễn đàn ở chế độ đọc.
-- Bài viết có liên kết gốc sẽ hiển thị nút **Mở diễn đàn**. Khi người dùng xác nhận trong Zalo, Mini App gửi access token tới Laravel để tạo vé đăng nhập dùng một lần và lưu đường dẫn bài viết. Bản xem trước trên trình duyệt mở liên kết bài viết công khai.
-- Đối chiếu luồng mở bài viết gốc với mục 4.1 trong [chính sách kiểm duyệt Zalo](https://miniapp.zaloplatforms.com/documents/zalo-mini-app-censorship-policy/) trước khi gửi duyệt. Khai báo domain HTTPS của Laravel trong cấu hình API Domains để Mini App gọi API.
+- Trong bản Testing có bật mở diễn đàn, bài viết có liên kết gốc sẽ hiển thị nút **Mở diễn đàn** sau khi hồ sơ được xác thực. Khi người dùng xác nhận trong Zalo, Mini App gửi access token tới Laravel để tạo vé đăng nhập dùng một lần và lưu đường dẫn bài viết.
+- Bản gửi duyệt để `VITE_ENABLE_FORUM_WEBVIEW=false` và hiển thị nội dung công khai trong Mini App. Đặt `VITE_ENABLE_FORUM_WEBVIEW=true` khi cần thử luồng mở diễn đàn trong bản Testing nội bộ. Khai báo domain HTTPS của Laravel trong API Domains và đăng ký quyền số điện thoại `getPhoneNumber` trong mục Cấp quyền trên Zalo Developer Console. Xem mục 4 và mục 6 trong [chính sách kiểm duyệt Zalo](https://miniapp.zaloplatforms.com/documents/zalo-mini-app-censorship-policy/).
 
 ## Kết nối Authentik cho luồng web
 
@@ -39,9 +39,11 @@ Trong Authentik, đặt Redirect URI của Provider Zalo Web ở chế độ Str
 
 Nếu diễn đàn đang dùng OpenID Connect của Authentik như `forum.alnataplus.com`, đặt `DISCOURSE_MINIAPP_MODE=oidc` cho Laravel và lưu đúng URL công khai của diễn đàn. Mini App dùng `/auth/oidc` của Discourse và gửi đích quay về là bài viết vừa chọn. Discourse có thể yêu cầu bấm **Tiếp tục** trước khi chuyển sang Authentik. Khi người dùng chọn Zalo ở Authentik, Laravel dùng lại danh tính đã xác minh trong phiên mở từ Mini App. Luồng đăng nhập trực tiếp và luồng Mini App dùng chung OpenID Provider của diễn đàn.
 
-Nếu đang triển khai cấu hình DiscourseConnect cũ và `/session/sso` trả 404, Laravel thử đường OpenID gốc. Nếu cả hai điểm đăng nhập trả 404, Laravel mở URL bài viết trên diễn đàn để Discourse áp dụng quyền xem hiện hành.
+Ở chế độ `sso`, Laravel thử đường OpenID gốc nếu `/session/sso` trả 404. Nếu cả hai điểm đăng nhập trả 404, Laravel mở URL bài viết để Discourse áp dụng quyền xem hiện hành. Ở chế độ `zalo`, Laravel báo rõ khi diễn đàn chưa bật DiscourseConnect.
 
 ### Diễn đàn dùng DiscourseConnect
+
+Với `DISCOURSE_MINIAPP_MODE=zalo`, tạo nhóm Discourse có tên hệ thống `visitor`. Giữ `discourse_connect_overrides_groups` tắt để nhóm Cư dân do admin gán được giữ qua các lượt đăng nhập. Bật `discourse_connect_overrides_avatar` để hiển thị avatar Zalo và giữ `discourse_connect_overrides_name` tắt để người dùng có thể chỉnh tên hiển thị sau này. Laravel dùng Discourse API Key có quyền gọi `/admin/users/sync_sso` với URL gốc trùng diễn đàn DiscourseConnect. Sau lần xác thực hồ sơ đầu, Laravel tự tạo tài khoản trong `visitor`. Admin vào **Quản trị viên Discourse** trong Laravel để xem ảnh và số điện thoại Zalo đã xác minh.
 
 1. Trong môi trường Laravel, đặt `DISCOURSE_CONNECT_CALLBACK` thành URL HTTPS của diễn đàn kèm `/session/sso_login`, ví dụ `https://forum.alnataplus.com/session/sso_login`, và điền `DISCOURSE_CONNECT_SECRET` dùng chung với Discourse. Với luồng tự đăng nhập từ Mini App, đặt `DISCOURSE_MINIAPP_MODE=zalo` và `AUTHENTIK_PROVISION_USERS=true`. Với nút đăng nhập trên web, bật `DISCOURSE_CONNECT_REQUIRE_AUTHENTIK=true` và hoàn tất cấu hình Provider Zalo Web ở phần trên.
 2. Trong Admin Discourse, đặt `discourse_connect_url` thành `https://<laravel>/auth/discourse`, nhập cùng giá trị `discourse_connect_secret` và bật `enable_discourse_connect`. Cả hai luồng DiscourseConnect dùng cùng `external_id` là UUID tài khoản Laravel.

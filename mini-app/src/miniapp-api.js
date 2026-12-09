@@ -1,4 +1,4 @@
-import { discourseLaunchUrl, miniAppDiscourseUrl, miniAppSessionUrl } from './community';
+import { discourseLaunchUrl, miniAppDiscourseUrl, miniAppProfileUrl, miniAppSessionUrl } from './community';
 
 export function isZaloWebView() {
   return /zalo/i.test(navigator.userAgent) && /android|iphone|ipad|ipod/i.test(navigator.userAgent);
@@ -60,20 +60,52 @@ async function postZaloAccessToken(url, signal, data = {}) {
 }
 
 export async function verifyMiniAppSession(signal) {
-  const response = await postZaloAccessToken(miniAppSessionUrl, signal);
+  const response = await postZaloAccessToken(miniAppSessionUrl, signal, { include_forum_profile: true });
   if (response?.verified !== true) {
     throw new Error('Mini App session verification failed.');
   }
+  return {
+    member: response.forum_profile ?? null,
+    forumProfileAvailable: response.forum_profile_available === true,
+  };
 }
 
-export async function readZaloProfile() {
-  const { getUserInfo } = await import('zmp-sdk');
-  const { userInfo } = await getUserInfo({ autoRequestPermission: false, avatarType: 'normal' });
-  const displayName = typeof userInfo?.name === 'string' ? userInfo.name.trim() : '';
-  if (!displayName) return null;
+export async function syncForumProfile(includePhone, signal) {
+  const { getPhoneNumber, getSetting, getUserInfo } = await import('zmp-sdk');
+  const { authSetting } = await getSetting().catch(() => ({}));
+  if (signal.aborted) return null;
+  if (authSetting?.['scope.userInfo'] === false) {
+    throw new Error('Hãy bật quyền tên và ảnh đại diện trong Cài đặt quyền Zalo để xác thực hồ sơ.');
+  }
+  try {
+    await getUserInfo({ autoRequestPermission: true, avatarType: 'normal' });
+  } catch {
+    throw new Error('Chưa được cấp quyền tên và ảnh đại diện. Bạn vẫn có thể đọc bài viết trong Mini App.');
+  }
 
-  const avatar = typeof userInfo.avatar === 'string' && userInfo.avatar.startsWith('https://') ? userInfo.avatar : '';
-  return { display_name: displayName, avatar };
+  let phoneToken;
+  if (includePhone && !signal.aborted && authSetting?.['scope.userPhonenumber'] !== false) {
+    const phone = await getPhoneNumber().catch(() => null);
+    phoneToken = phone?.token;
+  }
+
+  try {
+    const response = await postZaloAccessToken(miniAppProfileUrl, signal, {
+      forum_profile: true,
+      phone_token: typeof phoneToken === 'string' && phoneToken ? phoneToken : undefined,
+    });
+    if (response?.data?.forum_profile_synced !== true) throw new Error('Missing forum profile');
+
+    const { display_name, avatar, phone_verified } = response.data;
+    return { display_name, avatar, phone_verified };
+  } catch {
+    throw new Error('Chưa đồng bộ được hồ sơ diễn đàn. Vui lòng thử lại.');
+  }
+}
+
+export async function openZaloPermissionSettings() {
+  const { openPermissionSetting } = await import('zmp-sdk');
+  await openPermissionSetting();
 }
 
 export async function scanMiniAppQr(signal) {

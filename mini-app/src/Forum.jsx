@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 
 import { forumFeedUrl, forumTopicUrl } from './community';
 import { Icon } from './icons';
-import { openDiscourseTopic } from './miniapp-api';
+import { isZaloWebView, openDiscourseTopic } from './miniapp-api';
 
 function OpenTopicButton({ url }) {
   const dialog = useRef(null);
@@ -171,7 +171,7 @@ export function ForumFeed({ categoryKey, page, onPage, onTopic, headingLabel }) 
   );
 }
 
-export function ForumTopic({ selector, fallbackId }) {
+export function ForumTopic({ selector, fallbackId, member, onVerify }) {
   const result = useForum(forumTopicUrl(selector, fallbackId));
   const topic = result.data?.topic;
 
@@ -182,7 +182,11 @@ export function ForumTopic({ selector, fallbackId }) {
           <h2>{topic.title}</h2>
           <p className="forum-meta">{[topic.author, topic.replies + ' phản hồi'].filter(Boolean).join(' · ')}</p>
           {topic.body ? <p className="forum-copy">{topic.body}</p> : <p>Bài viết này chưa có nội dung văn bản.</p>}
-          {topic.url && <OpenTopicButton key={topic.url} url={topic.url} />}
+          {topic.url && import.meta.env.VITE_ENABLE_FORUM_WEBVIEW === 'true' && (
+            isZaloWebView() && !member ? (
+              <button type="button" className="secondary-button" onClick={onVerify}>Xác thực hồ sơ để mở diễn đàn</button>
+            ) : <OpenTopicButton key={topic.url} url={topic.url} />
+          )}
         </>
       ) : (
         <ForumStatus result={result} message="Bài viết này chưa có bản đọc trong Mini App." />

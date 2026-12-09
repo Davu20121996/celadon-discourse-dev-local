@@ -78,10 +78,10 @@ final class HttpZaloProvider implements ZaloProvider
         );
     }
 
-    public function fetchProfile(string $accessToken, bool $miniApp = false, bool $identityOnly = false): ZaloProfile
+    public function fetchProfile(string $accessToken, bool $miniApp = false, bool $identityOnly = false, bool $includePicture = false): ZaloProfile
     {
         $appSecret = (string) ($miniApp ? $this->miniAppSecret() : $this->cfg('app_secret'));
-        if ($identityOnly && $appSecret === '') {
+        if (($identityOnly || $includePicture) && $appSecret === '') {
             throw new ZaloUpstreamException('Chưa cấu hình App Secret để xác minh Mini App.');
         }
 
@@ -96,7 +96,7 @@ final class HttpZaloProvider implements ZaloProvider
                 ->timeout((int) $this->cfg('timeout', 8))
                 ->connectTimeout((int) $this->cfg('connect_timeout', 4))
                 ->get((string) $this->cfg('profile_url'), [
-                    'fields' => $identityOnly ? 'id' : (string) $this->cfg('fields', 'id,name,picture'),
+                    'fields' => $identityOnly ? 'id' : ($includePicture ? 'id,name,picture' : (string) $this->cfg('fields', 'id,name')),
                 ]);
         } catch (ConnectionException $e) {
             Log::warning('zalo.profile.connection_failed', ['reason' => class_basename($e)]);
@@ -125,6 +125,9 @@ final class HttpZaloProvider implements ZaloProvider
             return new ZaloProfile($id, '', null, null, []);
         }
 
+        if ($includePicture && (! is_string($data['name'] ?? null) || trim($data['name']) === '')) {
+            throw new ZaloUpstreamException('Zalo chưa trả tên đã được cấp quyền.');
+        }
         $picture = $data['picture']['data']['url'] ?? $data['picture'] ?? null;
 
         $phone = $data['phone'] ?? null;

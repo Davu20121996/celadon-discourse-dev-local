@@ -316,7 +316,7 @@ h1, h2, p { margin: 0; }
 
 .quick-nav {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: clamp(2px, 1vw, 6px);
   margin-bottom: 16px;
 }
@@ -754,6 +754,19 @@ h1, h2, p { margin: 0; }
 .surface p { color: #55475b; font-size: 14px; line-height: 1.45; overflow-wrap: anywhere; }
 .profile-summary { display: flex; align-items: center; gap: 13px; }
 .profile-summary p { margin-top: 4px; }
+.profile-sheet {
+  width: min(100%, 510px);
+  max-height: calc(100dvh - 40px);
+  margin: auto auto 0;
+  overflow: auto;
+  padding: 20px 20px calc(20px + env(safe-area-inset-bottom));
+  border-radius: 22px 22px 0 0;
+}
+.profile-sheet::backdrop { background: #20132699; }
+.profile-sheet form, .profile-sheet fieldset { display: grid; gap: 12px; }
+.profile-sheet fieldset { border: 0; padding: 0; margin: 0; }
+.profile-sheet-phone { display: flex; align-items: flex-start; gap: 10px; }
+.profile-sheet-phone input { accent-color: var(--plum); margin-top: 4px; }
 .flow-card { display: grid; gap: 10px; }
 .request-list { display: grid; gap: 8px; list-style: none; margin: 2px 0 0; padding: 0; }
 .request-list li { display: grid; gap: 4px; padding: 11px 12px; border-radius: 10px; background: #f8f3fb; }

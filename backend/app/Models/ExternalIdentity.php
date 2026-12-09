@@ -10,6 +10,8 @@ class ExternalIdentity extends Model
 {
     use HasUuids;
 
+    protected $hidden = ['avatar_url', 'phone_encrypted', 'phone_lookup_hash'];
+
     protected $fillable = [
     'user_id',
     'provider',
@@ -23,6 +25,7 @@ class ExternalIdentity extends Model
     protected function casts(): array
     {
         return [
+            'avatar_url' => 'encrypted',
             'phone_encrypted' => 'encrypted',
             'phone_verified_at' => 'datetime',
         ];

@@ -27,7 +27,8 @@
                 <h2 id="terms-data">Quyền truy cập và dữ liệu cá nhân</h2>
                 <ul>
                     <li><strong>Mã định danh Zalo.</strong> Khi bạn mở hồ sơ cư dân, máy chủ xác thực mã truy cập của Zalo và dùng mã định danh do Zalo trả về để nhận diện hồ sơ.</li>
-                    <li><strong>Tên và ảnh đại diện Zalo.</strong> Khi bạn cấp quyền, Mini App dùng tên và ảnh đại diện để hiển thị hồ sơ. Khi bạn chọn đồng bộ, máy chủ xác minh tên với Zalo và dùng tên cùng mã tài khoản nội bộ để chuẩn bị tài khoản đăng nhập Authentik.</li>
+                    <li><strong>Tên và ảnh đại diện Zalo.</strong> Khi bạn đồng ý đồng bộ, Mini App gửi tên và ảnh sang Diễn đàn Diamond A6 để hiển thị hồ sơ Visitor. Máy chủ dùng mã tài khoản nội bộ để nhận diện hồ sơ đăng nhập.</li>
+                    <li><strong>Số điện thoại Zalo.</strong> Bạn có thể chọn chia sẻ để Ban Quản trị đối chiếu hồ sơ. Máy chủ lưu số đã xác minh dưới dạng mã hóa và chỉ hiển thị trong trang quản trị.</li>
                     <li><strong>Camera.</strong> Khi bạn chọn quét mã QR, Zalo có thể yêu cầu quyền camera. Mini App hiển thị nội dung đã quét dưới dạng văn bản.</li>
                 </ul>
             </section>

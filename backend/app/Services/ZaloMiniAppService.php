@@ -17,9 +17,9 @@ class ZaloMiniAppService
      * Validate a Mini App SDK access token (and optional phone token) against
      * Zalo's server APIs. Client-supplied user IDs are ignored entirely.
      */
-    public function authenticate(string $accessToken, ?string $phoneToken = null, bool $identityOnly = false): IdentityLinkResult
+    public function authenticate(string $accessToken, ?string $phoneToken = null, bool $identityOnly = false, bool $includePicture = false): IdentityLinkResult
     {
-        $profile = $this->provider->fetchProfile($accessToken, miniApp: true, identityOnly: $identityOnly);
+        $profile = $this->provider->fetchProfile($accessToken, miniApp: true, identityOnly: $identityOnly, includePicture: $includePicture);
         $hasPhoneToken = ! $identityOnly && $phoneToken !== null && $phoneToken !== '';
 
         $phoneVerified = false;
@@ -43,11 +43,28 @@ class ZaloMiniAppService
             (string) config('bridge.zalo.miniapp_app_scope'),
             phoneVerified: $phoneVerified,
         );
+        if ($includePicture && ($avatar = $this->avatarUrl($profile->pictureUrl)) !== null) {
+            $result->identity->forceFill(['avatar_url' => $avatar])->save();
+        }
 
         $this->audit->log('miniapp.authenticated', $result->user, [
             'phone_verified' => $result->identity->phone_verified_at !== null,
         ], (string) config('bridge.zalo.miniapp_app_scope'));
 
         return $result;
+    }
+
+    private function avatarUrl(?string $avatar): ?string
+    {
+        if ($avatar === null || strlen($avatar) > 2048 || filter_var($avatar, FILTER_VALIDATE_URL) === false) {
+            return null;
+        }
+
+        $url = parse_url($avatar);
+        $host = strtolower($url['host'] ?? '');
+
+        return ($url['scheme'] ?? '') === 'https' && ($url['port'] ?? 443) === 443
+            && ! isset($url['user']) && ! isset($url['pass']) && ! isset($url['fragment'])
+            && (str_ends_with($host, '.zadn.vn') || str_ends_with($host, '.zalo.me')) ? $avatar : null;
     }
 }

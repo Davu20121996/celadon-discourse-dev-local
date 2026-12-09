@@ -60,7 +60,7 @@ export function CommunityHero({ member, onProfile, onContact, content }) {
         </button>
         {onContact && (
           <button type="button" className="account-contact" onClick={onContact}
-            aria-label="Lịch Bảo trì / Diễn tập">
+            aria-label="Liên hệ Ban Quản trị">
             <Icon name="phone" />
           </button>
         )}
@@ -127,7 +127,7 @@ function CommunityBanners({ onTopic, slides }) {
   );
 }
 
-const promotedCategories = new Set(['management', 'operations', 'feedback']);
+const promotedCategories = new Set(['management', 'operations', 'feedback', 'maintenance']);
 const homeCategories = categories.filter(({ key }) => !promotedCategories.has(key));
 
 export function CategoryGrid({ onCategory, items = categories }) {

@@ -37,6 +37,75 @@ final class DiscourseUserDirectoryTest extends TestCase
         Http::preventStrayRequests();
     }
 
+    public function test_miniapp_consent_creates_one_visitor_and_keeps_verified_phone_in_admin_only(): void
+    {
+        config([
+            'bridge.discourse.use_miniapp_zalo_session' => true,
+            'services.authentik.provision_users' => false,
+            'services.zalo.app_id' => 'test-shared-app',
+            'services.zalo.app_secret' => 'test-shared-secret',
+        ]);
+        $phone = '84901234567';
+        $avatar = 'https://s120-ava-talk.zadn.vn/test-avatar.jpg';
+        $account = null;
+        $profiles = [];
+        Http::fake([
+            'https://graph.zalo.me/v2.0/me?fields=id' => Http::response(['id' => 'verified-zalo-user']),
+            'https://graph.zalo.me/v2.0/me?fields=id%2Cname%2Cpicture' => Http::response([
+                'id' => 'verified-zalo-user', 'name' => 'Tên cư dân', 'picture' => ['data' => ['url' => $avatar]],
+            ]),
+            'https://graph.zalo.me/v2.0/me/info' => Http::response(['data' => ['number' => $phone]]),
+            self::FORUM.'/u/by-external/*' => function () use (&$account) {
+                return $account === null ? Http::response([], 404) : Http::response(['user' => $account]);
+            },
+            self::FORUM.'/groups/visitor.json' => Http::response(['group' => ['id' => 9, 'name' => 'Visitor']]),
+            self::FORUM.'/admin/users/list/all.json*' => function () use (&$account) {
+                return Http::response($account === null ? [] : [$account]);
+            },
+            self::FORUM.'/admin/users/sync_sso' => function (Request $request) use (&$profiles, &$account) {
+                $this->assertSame(hash_hmac('sha256', $request['sso'], config('bridge.discourse.secret')), $request['sig']);
+                parse_str(base64_decode($request['sso'], true), $profile);
+                $profiles[] = $profile;
+                $account ??= ['id' => 42, 'username' => $profile['username'], 'name' => $profile['name'], 'admin' => false];
+
+                return Http::response($account);
+            },
+        ]);
+
+        $api = '/api/v1/auth/zalo/miniapp';
+        $credentials = ['access_token' => 'miniapp-test-token'];
+        $this->postJson($api.'/session', $credentials + ['include_forum_profile' => true])
+            ->assertOk()->assertExactJson(['verified' => true, 'forum_profile_available' => true, 'forum_profile' => null]);
+        Http::assertNotSent(fn (Request $request) => str_starts_with($request->url(), self::FORUM));
+
+        $this->postJson($api, $credentials + [
+            'forum_profile' => true, 'phone_token' => 'verified-phone-token', 'avatar' => 'https://untrusted.test/avatar.jpg',
+        ])->assertOk()->assertJsonPath('data.forum_profile_synced', true)->assertJsonPath('data.avatar', $avatar)
+            ->assertJsonPath('data.phone_verified', true)->assertDontSee($phone);
+        $this->assertSame(User::sole()->bridge_subject, $profiles[0]['external_id']);
+        $this->assertSame('visitor', $profiles[0]['add_groups']);
+        $this->assertSame('Tên cư dân', $profiles[0]['name']);
+        $this->assertSame($avatar, $profiles[0]['avatar_url']);
+        $this->assertStringNotContainsString($phone, json_encode($profiles[0]));
+
+        $this->postJson($api, $credentials + ['forum_profile' => true])->assertOk()->assertJsonPath('data.phone_verified', true);
+        $this->assertSame($profiles[0]['external_id'], $profiles[1]['external_id']);
+        $this->assertArrayNotHasKey('add_groups', $profiles[1]);
+        $this->assertArrayNotHasKey('groups', $profiles[1]);
+        $this->assertArrayNotHasKey('username', $profiles[1]);
+        $this->assertDatabaseCount('users', 1);
+
+        $contact = DiscourseUserContact::sole();
+        $this->assertSame($phone, $contact->zaloIdentity->phone_encrypted);
+        $this->assertStringNotContainsString($phone, $contact->zaloIdentity->getRawOriginal('phone_encrypted'));
+        $this->get('/admin/discourse-admins')->assertRedirect('/admin/login')->assertDontSee($phone);
+        $this->actingAs(BackendAdmin::sole(), 'backend_admin')->get('/admin/discourse-admins')->assertOk()
+            ->assertSee($phone)->assertSee($avatar);
+
+        $contact->zaloIdentity->delete();
+        $this->get('/admin/discourse-admins')->assertOk()->assertDontSee($phone)->assertDontSee($avatar);
+    }
+
     public function test_directory_reads_all_user_pages_with_search_and_uses_saved_api_credentials(): void
     {
         $users = array_map(fn (int $id) => ['id' => $id, 'username' => 'resident-'.$id, 'admin' => $id === 1], range(1, 100));

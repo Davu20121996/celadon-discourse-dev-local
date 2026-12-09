@@ -41,6 +41,12 @@
       "tone": "iris"
     },
     {
+      "key": "maintenance",
+      "label": "Lịch Bảo trì/Diễn tập",
+      "icon": "calendar",
+      "tone": "iris"
+    },
+    {
       "key": "feedback",
       "label": "Góp ý của cư dân",
       "icon": "suggestion",

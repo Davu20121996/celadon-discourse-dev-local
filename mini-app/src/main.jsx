@@ -33,6 +33,7 @@ const homeShortcuts = [
   { page: 'category/events', icon: 'eventTicket', label: 'Hoạt động cộng đồng' },
   { page: 'category/operations', icon: 'report', label: 'Báo cáo vận hành' },
   { page: 'category/feedback', icon: 'suggestion', label: 'Góp ý cư dân' },
+  { page: 'category/maintenance', icon: 'calendar', label: 'Lịch Bảo trì/Diễn tập' },
 ];
 
 const titles = {
@@ -112,10 +113,12 @@ function App() {
   const from = params.get('from') ?? '';
   const fromFeed = /^(forum|notifications|category\/[a-z0-9-]{1,60})(\?page=[1-9][0-9]*)?$/.test(from);
   const back = page === 'topic' ? (fromFeed ? from : 'forum')
-    : category && category.key !== 'management' ? 'forum' : 'home';
+    : page === 'profile' && /^topic\/[a-z0-9-]{1,60}(\?.*)?$/.test(from) ? from
+      : category && category.key !== 'management' ? 'forum' : 'home';
   const backLabel = back.startsWith('category/') ? 'Về chuyên mục'
     : back.startsWith('forum') ? 'Về diễn đàn'
-      : back.startsWith('notifications') ? 'Về thông báo' : 'Về trang chủ';
+      : back.startsWith('notifications') ? 'Về thông báo'
+        : back.startsWith('topic/') ? 'Về bài viết' : 'Về trang chủ';
   const section = (page === 'topic' ? back : feedPath).split('?')[0];
   const activeTab = section.startsWith('category/') && section !== 'category/management' ? 'forum' : section;
   const fallbackId = bannerByKey.get(selector)?.fallbackId;
@@ -205,11 +208,8 @@ function App() {
               <section className="surface flow-card">
                 <h2>Thông tin tài khoản Zalo</h2>
                 <p>Mini App dùng mã định danh Zalo để xác thực và liên kết tài khoản cư dân. Bạn có thể đọc bài viết và thông báo công khai ngay trong ứng dụng.</p>
-                <p>Khi được bạn cấp quyền, Mini App dùng tên và ảnh đại diện Zalo để hiển thị hồ sơ.</p>
+                <p>Khi bạn xác thực hồ sơ diễn đàn, tên và ảnh đại diện Zalo sẽ hiển thị trên diễn đàn. Bạn có thể chọn cung cấp số điện thoại để Ban Quản trị đối chiếu hồ sơ. Số điện thoại chỉ hiển thị cho Ban Quản trị.</p>
                 <p>Khi bạn chọn quét QR, Zalo có thể yêu cầu quyền camera để đọc mã.</p>
-                <button className="secondary-button" onClick={() => showCategory('management')}>
-                  <Icon name="phone" />Lịch Bảo trì / Diễn tập
-                </button>
               </section>
             )}
             {page === 'qr' && (
@@ -234,7 +234,10 @@ function App() {
                   onTopic={id => showTopic(id, feedRoute(feedPage))} />
               </>
             )}
-            {page === 'topic' && <ForumTopic selector={selector} fallbackId={/^[1-9]\d{0,18}$/.test(fallbackId ?? '') ? fallbackId : undefined} />}
+            {page === 'topic' && (
+              <ForumTopic selector={selector} fallbackId={/^[1-9]\d{0,18}$/.test(fallbackId ?? '') ? fallbackId : undefined}
+                member={session.member} onVerify={() => navigate('profile?' + new URLSearchParams({ from: route }))} />
+            )}
           </main>
         </>
       )}

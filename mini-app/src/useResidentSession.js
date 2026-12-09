@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 
-import { isZaloWebView, readZaloProfile, verifyMiniAppSession } from './miniapp-api';
+import { isZaloWebView, verifyMiniAppSession } from './miniapp-api';
 
 export function useResidentSession() {
   const inZalo = isZaloWebView();
@@ -12,22 +12,15 @@ export function useResidentSession() {
 
     const controller = new AbortController();
     const { signal } = controller;
-    let verified = false;
     const timeout = setTimeout(() => {
       controller.abort();
-      if (!verified) setSession({ status: 'failed' });
+      setSession({ status: 'failed' });
     }, 15000);
 
     async function loadSession() {
       try {
-        await verifyMiniAppSession(signal);
-        if (signal.aborted) return;
-
-        verified = true;
-        setSession({ status: 'verified' });
-
-        const member = await readZaloProfile().catch(() => null);
-        if (member && !signal.aborted) setSession({ status: 'verified', member });
+        const profile = await verifyMiniAppSession(signal);
+        if (!signal.aborted) setSession({ status: 'verified', ...profile });
       } catch {
         if (!signal.aborted) setSession({ status: 'failed' });
       } finally {
@@ -44,6 +37,7 @@ export function useResidentSession() {
 
   return {
     ...session,
+    updateMember: (member) => setSession(current => ({ ...current, member })),
     retry: () => {
       setSession({ status: 'loading' });
       setAttempt(value => value + 1);
