@@ -10,7 +10,7 @@ const sessionMessages = {
 };
 
 export function Profile({ session }) {
-  const { saving, message, error, cancelProfileSync, syncProfile } = session;
+  const { saving, message, error, phoneNotice, cancelProfileSync, syncProfile } = session;
   const [settingsError, setSettingsError] = useState('');
 
   useEffect(() => cancelProfileSync, [cancelProfileSync]);
@@ -39,26 +39,32 @@ export function Profile({ session }) {
             onClick={() => syncProfile(session.member ? 'profile' : 'initial')}>
             {session.member ? 'Cập nhật tên và ảnh Zalo' : 'Xác thực hồ sơ với Zalo'}
           </button>
-          {session.member && (
-            session.member.phone_verified ? <p>Số điện thoại đã xác minh với Ban Quản trị.</p> : (
-              <>
-                <p>Bạn có thể chia sẻ số điện thoại để Ban Quản trị đối chiếu hồ sơ cư dân.</p>
-                <button type="button" className="secondary-button" disabled={saving} onClick={() => syncProfile('phone')}>
-                  Chia sẻ số điện thoại qua Zalo
-                </button>
-              </>
-            )
+        </section>
+      )}
+      {session.member && (
+        <section className="surface flow-card" aria-labelledby="zalo-phone-heading" aria-busy={saving}>
+          <h2 id="zalo-phone-heading">Số điện thoại Zalo</h2>
+          {session.member.phone_verified ? (
+            <p>Số điện thoại {session.member.phone_masked} đã xác minh với Ban Quản trị.</p>
+          ) : (
+            <>
+              <p>Chưa xác minh. Bạn có thể chia sẻ số điện thoại để Ban Quản trị đối chiếu hồ sơ cư dân.</p>
+              <button type="button" className="secondary-button" disabled={saving} onClick={() => syncProfile('phone')}>
+                Chia sẻ số điện thoại qua Zalo
+              </button>
+            </>
           )}
+          {phoneNotice && <p role="status">{phoneNotice}</p>}
         </section>
       )}
       {message && <p role="status">{message}</p>}
       {saving && <p role="status">Đang xác thực hồ sơ với Zalo…</p>}
       {error && <p role="alert">{error}</p>}
-      {error && <button type="button" className="text-button" onClick={() => {
+      {(error || phoneNotice) && <button type="button" className="text-button" onClick={() => {
         setSettingsError('');
         openZaloPermissionSettings().catch(() => setSettingsError('Chưa mở được Cài đặt quyền Zalo.'));
       }}>Cài đặt quyền Zalo</button>}
-      {error && settingsError && <p role="alert">{settingsError}</p>}
+      {(error || phoneNotice) && settingsError && <p role="alert">{settingsError}</p>}
     </>
   );
 }

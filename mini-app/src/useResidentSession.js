@@ -8,6 +8,7 @@ export function useResidentSession() {
   const [attempt, setAttempt] = useState(0);
   const [profileAction, setProfileAction] = useState({});
   const profileRequest = useRef(null);
+  const phoneRequested = useRef(false);
 
   const cancelProfileSync = useCallback(() => {
     const pending = profileRequest.current;
@@ -46,6 +47,7 @@ export function useResidentSession() {
 
   async function syncProfile(mode) {
     if (!inZalo || profileRequest.current) return;
+    if (mode === 'phone' || mode === 'initial') phoneRequested.current = true;
     const controller = new AbortController();
     const { signal } = controller;
     profileRequest.current = controller;
@@ -58,10 +60,15 @@ export function useResidentSession() {
     }, 60000);
 
     try {
-      const member = await syncForumProfile(mode, signal);
-      if (member && !signal.aborted) {
-        setSession(current => ({ status: 'verified', forumProfileAvailable: true, member: { ...current.member, ...member } }));
-        setProfileAction({ message: mode === 'phone' ? '' : 'Đã đồng bộ hồ sơ diễn đàn.' });
+      const result = await syncForumProfile(mode, signal);
+      if (result && !signal.aborted) {
+        const { member, phoneNotice } = result;
+        setSession(current => ({
+          status: 'verified',
+          forumProfileAvailable: mode === 'phone' ? current.forumProfileAvailable : true,
+          member: { ...current.member, ...member },
+        }));
+        setProfileAction({ message: mode === 'phone' ? '' : 'Đã đồng bộ hồ sơ diễn đàn.', phoneNotice });
       }
     } catch (error) {
       if (!signal.aborted) setProfileAction({ error: error.message });
@@ -71,10 +78,19 @@ export function useResidentSession() {
     }
   }
 
+  function syncProfileOnOpen() {
+    if (!session.member) {
+      if (session.forumProfileAvailable !== false) syncProfile('initial');
+    } else if (!session.member.phone_verified && !phoneRequested.current) {
+      syncProfile('phone');
+    }
+  }
+
   return {
     ...session,
     ...profileAction,
     syncProfile,
+    syncProfileOnOpen,
     cancelProfileSync,
     retry: () => {
       setSession({ status: 'loading' });

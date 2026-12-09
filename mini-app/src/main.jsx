@@ -164,9 +164,7 @@ function App() {
 
   function openProfile(next = 'profile') {
     navigate(next);
-    if (!session.member && session.forumProfileAvailable !== false) {
-      session.syncProfile('initial');
-    }
+    session.syncProfileOnOpen();
   }
 
   async function scan() {

@@ -37,19 +37,23 @@ export async function openDiscourseTopic(link, signal) {
   }
 }
 
-async function postZaloAccessToken(url, signal, data = {}) {
-  if (!url) throw new Error('Mini App identity API is unavailable.');
-
+async function getMiniAppAccessToken(signal) {
   const { getAccessToken } = await import('zmp-sdk');
   const accessToken = await getAccessToken();
   if (signal.aborted || typeof accessToken !== 'string' || !accessToken) {
     throw new Error('Zalo access token is unavailable.');
   }
+  return accessToken;
+}
+
+async function postZaloAccessToken(url, signal, data = {}, accessToken) {
+  if (!url) throw new Error('Mini App identity API is unavailable.');
+  const token = accessToken ?? await getMiniAppAccessToken(signal);
 
   const response = await fetch(url, {
     method: 'POST',
     headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
-    body: JSON.stringify({ ...data, access_token: accessToken }),
+    body: JSON.stringify({ ...data, access_token: token }),
     signal,
     credentials: 'omit',
     cache: 'no-store',
@@ -72,20 +76,16 @@ export async function verifyMiniAppSession(signal) {
 
 export async function syncForumProfile(mode, signal) {
   const { authorize, getPhoneNumber, getSetting, getUserInfo } = await import('zmp-sdk');
-  const { authSetting } = await getSetting().catch(() => {
-    throw new Error('Chưa đọc được quyền hiện tại của Zalo. Vui lòng thử lại.');
-  });
-  if (signal.aborted) return null;
   const phoneOnly = mode === 'phone';
-  const scope = phoneOnly ? 'scope.userPhonenumber' : 'scope.userInfo';
-  const permissionName = phoneOnly ? 'số điện thoại' : 'tên và ảnh đại diện';
-  const granted = authSetting?.[scope];
-  const permissionError = granted === false
-    ? `Hãy bật quyền ${permissionName} trong Cài đặt quyền Zalo.`
-    : `Chưa được cấp quyền ${permissionName} từ Zalo.`;
-
-  try {
-    if (!phoneOnly) {
+  if (signal.aborted) return null;
+  if (!phoneOnly) {
+    const scope = 'scope.userInfo';
+    const { authSetting } = await getSetting().catch(() => {
+      throw new Error('Chưa đọc được quyền hiện tại của Zalo. Vui lòng thử lại.');
+    });
+    if (signal.aborted) return null;
+    const granted = authSetting?.[scope];
+    try {
       if (granted !== true) {
         const permissions = await authorize({ scopes: [scope] });
         if (permissions?.[scope] !== true) throw new Error('Profile permission was not granted');
@@ -93,37 +93,63 @@ export async function syncForumProfile(mode, signal) {
       if (signal.aborted) return null;
       const { userInfo } = await getUserInfo({ autoRequestPermission: false, avatarType: 'normal' });
       if (typeof userInfo?.name !== 'string' || !userInfo.name.trim()) throw new Error('Missing approved Zalo profile');
+    } catch {
+      throw new Error(granted === false ? 'Hãy bật quyền tên và ảnh đại diện trong Cài đặt quyền Zalo.'
+        : 'Chưa được cấp quyền tên và ảnh đại diện từ Zalo.');
     }
-  } catch {
-    throw new Error(permissionError);
   }
 
   if (signal.aborted) return null;
+  let accessToken;
   let phoneToken;
+  let phoneNotice;
   if (phoneOnly || mode === 'initial') {
-    // getPhoneNumber opens Zalo's own phone-sharing sheet when permission is needed.
-    const phone = await getPhoneNumber().catch(() => null);
-    const token = phone?.token;
-    phoneToken = typeof token === 'string' && token.trim() ? token : undefined;
-    if (phoneOnly && !phoneToken) throw new Error(permissionError);
+    try {
+      accessToken = await getMiniAppAccessToken(signal);
+      // Zalo opens its own phone-sharing sheet when permission is needed.
+      const { token } = await getPhoneNumber();
+      if (typeof token !== 'string' || !token.trim()) throw new Error('Missing Zalo phone token');
+      phoneToken = token;
+    } catch (error) {
+      if (signal.aborted) return null;
+      phoneNotice = zaloPhoneNotice(error?.code);
+      if (phoneOnly) throw new Error(phoneNotice);
+    }
   }
 
   if (signal.aborted) return null;
   try {
     const { data } = await postZaloAccessToken(miniAppProfileUrl, signal, phoneOnly
       ? { phone_only: true, phone_token: phoneToken }
-      : { forum_profile: true, phone_token: phoneToken });
+      : { forum_profile: true, phone_token: phoneToken }, accessToken);
     if (phoneOnly) {
       if (data?.phone_verified !== true) throw new Error('Phone verification is incomplete');
-      return { phone_verified: true };
+      return { member: { phone_verified: true, phone_masked: data.phone_masked } };
     }
 
     if (data?.forum_profile_synced !== true) throw new Error('Forum profile verification is incomplete');
-    const { display_name, avatar, phone_verified } = data;
-    return { display_name, avatar, phone_verified };
+    const { display_name, avatar, phone_verified, phone_masked } = data;
+    if (phoneToken && !phone_verified) phoneNotice = 'Zalo chưa xác minh được số điện thoại. Bạn có thể thử chia sẻ lại.';
+    return { member: { display_name, avatar, phone_verified, phone_masked }, phoneNotice: phone_verified ? null : phoneNotice };
   } catch {
     throw new Error(phoneOnly ? 'Chưa đồng bộ được số điện thoại. Vui lòng thử lại.'
       : 'Chưa đồng bộ được hồ sơ diễn đàn. Vui lòng thử lại.');
+  }
+}
+
+function zaloPhoneNotice(code) {
+  switch (Number(code)) {
+    case -1403:
+      return 'Zalo chưa cấp quyền lấy số điện thoại cho Mini App này. Vui lòng báo Ban Quản trị.';
+    case -1404:
+      return 'Hãy cập nhật ứng dụng Zalo để chia sẻ số điện thoại.';
+    case -202:
+    case -2002:
+      return 'Hãy bật quyền số điện thoại trong Cài đặt quyền Zalo rồi chia sẻ lại.';
+    case -201:
+      return 'Bạn chưa chia sẻ số điện thoại với Ban Quản trị.';
+    default:
+      return 'Chưa lấy được số điện thoại từ Zalo. Bạn có thể thử chia sẻ lại.';
   }
 }
 

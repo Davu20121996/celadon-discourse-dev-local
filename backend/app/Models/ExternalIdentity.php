@@ -32,6 +32,13 @@ class ExternalIdentity extends Model
         ];
     }
 
+    public function maskedPhone(): ?string
+    {
+        $phone = $this->phone_encrypted;
+
+        return $phone === null ? null : '••••••'.substr($phone, -3);
+    }
+
     /**
      * @return BelongsTo<User, $this>
      */

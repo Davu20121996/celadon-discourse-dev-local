@@ -48,6 +48,7 @@ class MiniAppAuthController extends Controller
                 'display_name' => $result->user->name,
                 'avatar' => $result->identity->avatar_url,
                 'phone_verified' => $result->identity->phone_verified_at !== null,
+                'phone_masked' => $result->identity->phone_verified_at !== null ? $result->identity->maskedPhone() : null,
             ] : null;
         }
 
@@ -93,7 +94,7 @@ class MiniAppAuthController extends Controller
 
         if ($phoneOnly) {
             return response()->json([
-                'data' => ['phone_verified' => $result->identity->phone_verified_at !== null],
+                'data' => ['phone_verified' => true, 'phone_masked' => $result->identity->maskedPhone()],
             ])->header('Cache-Control', 'no-store');
         }
 
@@ -120,9 +121,7 @@ class MiniAppAuthController extends Controller
                 'app_scope' => $result->identity->app_scope,
                 'external_subject' => $result->identity->external_subject,
                 'phone_verified' => $result->identity->phone_verified_at !== null,
-                'phone_masked' => $result->identity->phone_encrypted !== null
-                    ? '••••••'.substr((string) $result->identity->phone_encrypted, -3)
-                    : null,
+                'phone_masked' => $result->identity->maskedPhone(),
                 'created' => $result->created,
                 ...($forumProfile ? ['forum_profile_synced' => true, 'avatar' => $result->identity->avatar_url] : []),
                 'registration_complete' => true,

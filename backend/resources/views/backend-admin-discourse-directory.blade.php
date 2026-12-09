@@ -79,7 +79,9 @@
                                             @endif
                                             <span class="directory-username">{{ '@'.$account['username'] }}</span>
                                             @if ($zalo?->phone_verified_at && $zalo->phone_encrypted)
-                                                <span class="directory-username">Zalo · {{ $zalo->phone_encrypted }}</span>
+                                                <span class="directory-username">Số Zalo đã xác minh · {{ $zalo->phone_encrypted }}</span>
+                                            @elseif ($zalo)
+                                                <span class="directory-username">Chưa xác minh số Zalo</span>
                                             @endif
                                         </div>
                                     </div>

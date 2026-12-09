@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Auth\Zalo\ZaloProfile;
 use App\Auth\Zalo\ZaloProvider;
+use App\Auth\Zalo\ZaloUpstreamException;
 
 class ZaloMiniAppService
 {
@@ -22,7 +23,15 @@ class ZaloMiniAppService
         $profile = $this->provider->fetchProfile($accessToken, miniApp: true, identityOnly: $identityOnly, includePicture: $includePicture);
         $phoneVerified = false;
         if ($phoneToken !== null && $phoneToken !== '') {
-            $phone = $this->provider->exchangePhoneToken($accessToken, $phoneToken);
+            try {
+                $phone = $this->provider->exchangePhoneToken($accessToken, $phoneToken);
+            } catch (ZaloUpstreamException $exception) {
+                if (! $includePicture || $identityOnly) {
+                    throw $exception;
+                }
+                // A failed optional phone exchange must not block forum profile enrollment.
+                $phone = null;
+            }
             $phoneVerified = $phone !== null && preg_match('/[0-9]/', $phone) === 1;
             if ($identityOnly && ! $phoneVerified) {
                 throw new ZaloUpstreamException('Zalo chưa trả về số điện thoại đã xác minh.');
