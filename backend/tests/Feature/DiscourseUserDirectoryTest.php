@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\BackendAdmin;
 use App\Models\DiscourseUserContact;
 use App\Models\User;
+use App\Support\DiscourseConnectPayload;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\DB;
@@ -37,7 +38,7 @@ final class DiscourseUserDirectoryTest extends TestCase
         Http::preventStrayRequests();
     }
 
-    public function test_miniapp_consent_creates_authentik_account_and_first_forum_launch_creates_visitor(): void
+    public function test_miniapp_consent_prepares_visitor_and_confirmed_open_signs_in_to_the_topic(): void
     {
         config([
             'bridge.discourse.use_miniapp_zalo_session' => true,
@@ -67,12 +68,13 @@ final class DiscourseUserDirectoryTest extends TestCase
                 'id' => 'verified-zalo-user', 'name' => 'Tên cư dân', 'picture' => ['data' => ['url' => $avatar]],
             ]),
             'https://graph.zalo.me/v2.0/me/info' => function (Request $request) use ($phone) {
-                $this->assertTrue($request->hasHeader('code', 'verified-phone-token'));
+                $this->assertTrue($request->hasHeader('code', 'onboarding-phone-token') || $request->hasHeader('code', 'verified-phone-token'));
                 $this->assertTrue($request->hasHeader('access_token', 'miniapp-test-token'));
                 $this->assertTrue($request->hasHeader('secret_key', 'test-shared-secret'));
 
                 return Http::response(['data' => ['number' => $phone]]);
             },
+            self::FORUM.'/session/sso' => Http::response('', 302),
             self::FORUM.'/u/by-external/*' => function () use (&$account) {
                 return $account === null ? Http::response([], 404) : Http::response(['user' => $account]);
             },
@@ -100,13 +102,19 @@ final class DiscourseUserDirectoryTest extends TestCase
         Http::assertNotSent(fn (Request $request) => str_starts_with($request->url(), 'https://authentik.example.test'));
 
         $this->postJson($api, $credentials + [
-            'forum_profile' => true, 'avatar' => 'https://untrusted.test/avatar.jpg',
+            'forum_profile' => true, 'phone_token' => 'onboarding-phone-token', 'avatar' => 'https://untrusted.test/avatar.jpg',
         ])->assertOk()->assertJsonPath('data.forum_profile_synced', true)->assertJsonPath('data.avatar', $avatar)
-            ->assertJsonPath('data.authentik_synced', true)->assertJsonPath('data.phone_verified', false)->assertDontSee($phone);
+            ->assertJsonPath('data.authentik_synced', true)->assertJsonPath('data.phone_verified', true)->assertDontSee($phone);
         $this->assertSame('zalo-'.User::sole()->bridge_subject, $authentik[0]['username']);
         $this->postJson($api.'/session', $credentials + ['include_forum_profile' => true])->assertOk()
             ->assertJsonPath('forum_profile.display_name', 'Tên cư dân')->assertJsonPath('forum_profile.avatar', $avatar);
-        $this->assertDatabaseCount('discourse_user_contacts', 0);
+        $this->assertDatabaseCount('discourse_user_contacts', 1);
+        $this->assertCount(1, $profiles);
+        $this->assertSame(User::sole()->bridge_subject, $profiles[0]['external_id']);
+        $this->assertSame('visitor', $profiles[0]['add_groups']);
+        $this->assertSame('Tên cư dân', $profiles[0]['name']);
+        $this->assertSame($avatar, $profiles[0]['avatar_url']);
+        $this->assertStringNotContainsString($phone, json_encode($profiles[0]));
 
         $callsBeforePhoneConsent = Http::recorded()->count();
         $this->postJson($api, $credentials + ['phone_only' => true])->assertUnprocessable()->assertJsonValidationErrors('phone_token');
@@ -122,20 +130,22 @@ final class DiscourseUserDirectoryTest extends TestCase
 
         $this->postJson($api, $credentials + ['forum_profile' => true])->assertOk()->assertJsonPath('data.phone_verified', true);
         $this->assertCount(1, $authentik);
-        Http::assertNotSent(fn (Request $request) => str_starts_with($request->url(), self::FORUM));
-
-        $this->postJson($api.'/discourse', $forumLaunch)->assertCreated();
-        $this->assertSame(User::sole()->bridge_subject, $profiles[0]['external_id']);
-        $this->assertSame('visitor', $profiles[0]['add_groups']);
-        $this->assertSame('Tên cư dân', $profiles[0]['name']);
-        $this->assertSame($avatar, $profiles[0]['avatar_url']);
-        $this->assertStringNotContainsString($phone, json_encode($profiles[0]));
-        $this->postJson($api.'/discourse', $forumLaunch)->assertCreated();
         $this->assertSame($profiles[0]['external_id'], $profiles[1]['external_id']);
         $this->assertArrayNotHasKey('add_groups', $profiles[1]);
         $this->assertArrayNotHasKey('groups', $profiles[1]);
         $this->assertArrayNotHasKey('username', $profiles[1]);
         $this->assertDatabaseCount('users', 1);
+
+        $this->assertGuest();
+        $launchUrl = $this->postJson($api.'/discourse', $forumLaunch)->assertCreated()->json('launch_url');
+        $this->assertCount(2, $profiles);
+        $this->post('/auth/discourse/miniapp', ['ticket' => parse_url($launchUrl, PHP_URL_FRAGMENT)])
+            ->assertRedirect(self::FORUM.'/session/sso?return_path=%2Ft%2F42');
+        $callback = self::FORUM.'/session/sso_login';
+        $query = DiscourseConnectPayload::sign(['nonce' => 'topic-nonce', 'return_sso_url' => $callback], config('bridge.discourse.secret'));
+        $response = $this->get('/auth/discourse?'.http_build_query($query))->assertRedirect();
+        $this->assertStringStartsWith($callback.'?', $response->headers->get('Location'));
+        $this->assertAuthenticatedAs(User::sole());
 
         $contact = DiscourseUserContact::sole();
         $this->assertSame($phone, $contact->zaloIdentity->phone_encrypted);

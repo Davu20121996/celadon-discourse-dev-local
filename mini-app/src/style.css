@@ -248,6 +248,7 @@ h1, h2, p { margin: 0; }
 .account-panel:disabled { opacity: 1; }
 .account-copy { display: grid; gap: 3px; min-width: 0; overflow-wrap: anywhere; }
 .account-name { font-size: clamp(15px, 4.2vw, 17px); font-weight: 720; line-height: 1.2; }
+.account-hint { color: #fff3e3; font-size: 12px; line-height: 1.25; }
 .account-accent { display: grid; place-items: center; flex: none; color: #f6d99c; }
 .account-accent svg { width: 16px; height: 16px; }
 
@@ -836,6 +837,7 @@ h1, h2, p { margin: 0; }
 .forum-dialog { width: min(calc(100% - 32px), 360px); margin: auto; }
 .forum-dialog[open] { display: grid; gap: 12px; }
 .forum-dialog::backdrop { background: #20132699; }
+.forum-dialog strong { overflow-wrap: anywhere; }
 .forum-dialog-actions { display: flex; gap: 8px; }
 .forum-dialog-actions button:last-child { background: var(--plum); color: #fff; }
 

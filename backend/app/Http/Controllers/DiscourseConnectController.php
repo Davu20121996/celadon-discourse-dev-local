@@ -4,15 +4,12 @@ namespace App\Http\Controllers;
 
 use App\Auth\Zalo\ZaloUpstreamException;
 use App\Models\DiscourseAdminRole;
-use App\Models\DiscourseUserContact;
-use App\Models\ExternalIdentity;
 use App\Models\ServiceConnection;
 use App\Models\User;
 use App\Services\AuthentikWebLogin;
 use App\Services\DiscourseAccountProvisioning;
 use App\Services\DiscourseMiniAppSettings;
-use App\Services\DiscourseUserDirectory;
-use App\Services\IdentityLinkResult;
+use App\Services\DiscourseVisitorProvisioning;
 use App\Services\MiniAppSso;
 use App\Services\ZaloMiniAppService;
 use App\Support\DiscourseConnectPayload;
@@ -40,7 +37,7 @@ final class DiscourseConnectController extends Controller
         Request $request,
         ZaloMiniAppService $miniapp,
         DiscourseAccountProvisioning $discourseProvisioning,
-        DiscourseUserDirectory $directory,
+        DiscourseVisitorProvisioning $visitors,
     ): JsonResponse {
         $apiMode = config('bridge.discourse.provision_via_api');
         $nativeOidc = config('bridge.discourse.use_native_oidc');
@@ -80,7 +77,7 @@ final class DiscourseConnectController extends Controller
             abort_unless($result->identity->forum_profile_synced_at !== null, 409,
                 'Hãy xác thực hồ sơ Zalo trong Mini App trước khi mở diễn đàn.');
             $this->sso->requireProvisionedAuthentik($result->user, requireActive: true);
-            $this->provisionForumVisitor($result, $directory);
+            $visitors->ensureVisitor($result);
         } elseif (! $nativeOidc && config('bridge.discourse.require_authentik')) {
             $this->sso->requireAuthentik($result->user);
         }
@@ -226,26 +223,6 @@ final class DiscourseConnectController extends Controller
     private function settings(): array
     {
         return $this->settings ??= DiscourseMiniAppSettings::current();
-    }
-
-    private function provisionForumVisitor(IdentityLinkResult $result, DiscourseUserDirectory $directory): void
-    {
-        $forum = $directory->baseUrl();
-        abort_unless($forum !== null && $this->callback() === $forum.'/session/sso_login', 503,
-            'URL gốc API Discourse và diễn đàn DiscourseConnect phải trùng nhau.');
-        $secret = $this->settings()['secret'];
-
-        DB::transaction(function () use ($result, $directory, $forum, $secret): void {
-            $identity = ExternalIdentity::query()->lockForUpdate()->find($result->identity->id);
-            abort_unless($identity !== null && $identity->user_id === $result->user->id
-                && $identity->forum_profile_synced_at !== null, 409, 'Danh tính Zalo đã thay đổi. Hãy xác minh hồ sơ lại.');
-            $user = User::query()->lockForUpdate()->findOrFail($identity->user_id);
-            $discourseId = $directory->provisionVisitor($user, $secret, $identity->avatar_url);
-            DiscourseUserContact::query()->updateOrCreate([
-                'forum_key' => hash('sha256', $forum),
-                'discourse_user_id' => $discourseId,
-            ], ['zalo_identity_id' => $identity->id]);
-        }, 3);
     }
 
     private function nativeLogin(Request $request, string $forum, array $handoff): RedirectResponse

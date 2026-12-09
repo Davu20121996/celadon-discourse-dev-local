@@ -162,6 +162,13 @@ function App() {
     navigate('category/' + key);
   }
 
+  function openProfile(next = 'profile') {
+    navigate(next);
+    if (!session.member && session.forumProfileAvailable !== false) {
+      session.syncProfile('initial');
+    }
+  }
+
   async function scan() {
     const previous = qrScan.current;
     const startedAt = performance.now();
@@ -190,7 +197,7 @@ function App() {
   return (
     <div className="app-shell">
       {page === 'home' ? (
-        <CommunityHome member={session.member} navigate={navigate} onTopic={showTopic}
+        <CommunityHome member={session.member} navigate={navigate} onProfile={() => openProfile()} onTopic={showTopic}
           onCategory={showCategory} shortcuts={homeShortcuts} />
       ) : (
         <>
@@ -235,7 +242,7 @@ function App() {
             )}
             {page === 'topic' && (
               <ForumTopic selector={selector} fallbackId={/^[1-9]\d{0,18}$/.test(fallbackId ?? '') ? fallbackId : undefined}
-                member={session.member} onVerify={() => navigate('profile?' + new URLSearchParams({ from: route }))} />
+                member={session.member} onVerify={() => openProfile('profile?' + new URLSearchParams({ from: route }))} />
             )}
           </main>
         </>

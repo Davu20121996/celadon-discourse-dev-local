@@ -5,7 +5,8 @@
   "type": "module",
   "scripts": {
     "start": "vite",
-    "build": "vite build"
+    "build": "vite build",
+    "build:testing": "vite build --mode testing"
   },
   "dependencies": {
     "@fontsource/great-vibes": "5.3.1",

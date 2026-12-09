@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { AccountAvatar } from './icons';
-import { openZaloPermissionSettings, syncForumProfile } from './miniapp-api';
+import { openZaloPermissionSettings } from './miniapp-api';
 
 const sessionMessages = {
   loading: 'Đang xác minh tài khoản cư dân.',
@@ -10,48 +10,10 @@ const sessionMessages = {
 };
 
 export function Profile({ session }) {
-  const request = useRef(null);
-  const [saving, setSaving] = useState(false);
-  const [message, setMessage] = useState('');
-  const [error, setError] = useState('');
+  const { saving, message, error, cancelProfileSync, syncProfile } = session;
+  const [settingsError, setSettingsError] = useState('');
 
-  useEffect(() => () => {
-    const pending = request.current;
-    request.current = null;
-    pending?.abort();
-  }, []);
-
-  async function syncProfile(includePhone) {
-    if (request.current) return;
-    const controller = new AbortController();
-    request.current = controller;
-    setSaving(true);
-    setError('');
-    setMessage('');
-    const timeout = window.setTimeout(() => {
-      if (request.current !== controller) return;
-      controller.abort();
-      request.current = null;
-      setSaving(false);
-      setError('Đồng bộ hồ sơ mất nhiều thời gian. Vui lòng thử lại.');
-    }, 60000);
-
-    try {
-      const member = await syncForumProfile(includePhone, controller.signal);
-      if (member && !controller.signal.aborted) {
-        session.updateMember(member);
-        if (!includePhone) setMessage('Đã đồng bộ hồ sơ diễn đàn.');
-      }
-    } catch (failure) {
-      if (!controller.signal.aborted) setError(failure.message);
-    } finally {
-      window.clearTimeout(timeout);
-      if (request.current === controller) {
-        request.current = null;
-        setSaving(false);
-      }
-    }
-  }
+  useEffect(() => cancelProfileSync, [cancelProfileSync]);
 
   return (
     <>
@@ -62,7 +24,7 @@ export function Profile({ session }) {
           <p role="status">{sessionMessages[session.status]}</p>
         </div>
       </section>
-      {session.status === 'failed' && (
+      {session.status === 'failed' && !saving && (
         <button type="button" className="secondary-button" onClick={session.retry}>Thử lại</button>
       )}
       {session.status === 'verified' && !session.forumProfileAvailable && (
@@ -71,29 +33,32 @@ export function Profile({ session }) {
       {session.status === 'verified' && session.forumProfileAvailable && (
         <section className="surface flow-card" aria-labelledby="forum-profile-heading" aria-busy={saving}>
           <h2 id="forum-profile-heading">Hồ sơ diễn đàn</h2>
-          <p>{session.member ? 'Hồ sơ đã liên kết với Zalo.' : 'Xác thực hồ sơ bằng Zalo. Tài khoản Visitor được tạo khi bạn mở diễn đàn lần đầu.'}</p>
+          <p>{session.member ? 'Hồ sơ đã liên kết với Zalo.' : 'Xác thực hồ sơ bằng Zalo để tạo tài khoản Visitor trên diễn đàn.'}</p>
           <p>Tên và ảnh đại diện Zalo sẽ hiển thị trên hồ sơ diễn đàn Diamond A6.</p>
-          <button type="button" className="secondary-button" disabled={saving} onClick={() => syncProfile(false)}>
+          <button type="button" className="secondary-button" disabled={saving}
+            onClick={() => syncProfile(session.member ? 'profile' : 'initial')}>
             {session.member ? 'Cập nhật tên và ảnh Zalo' : 'Xác thực hồ sơ với Zalo'}
           </button>
           {session.member && (
             session.member.phone_verified ? <p>Số điện thoại đã xác minh với Ban Quản trị.</p> : (
               <>
                 <p>Bạn có thể chia sẻ số điện thoại để Ban Quản trị đối chiếu hồ sơ cư dân.</p>
-                <button type="button" className="secondary-button" disabled={saving} onClick={() => syncProfile(true)}>
+                <button type="button" className="secondary-button" disabled={saving} onClick={() => syncProfile('phone')}>
                   Chia sẻ số điện thoại qua Zalo
                 </button>
               </>
             )
           )}
-          {message && <p role="status">{message}</p>}
-          {saving && <p role="status">Đang đồng bộ hồ sơ…</p>}
-          {error && <p role="alert">{error}</p>}
-          {error && <button type="button" className="text-button" onClick={() => {
-            openZaloPermissionSettings().catch(() => setError('Chưa mở được Cài đặt quyền Zalo.'));
-          }}>Cài đặt quyền Zalo</button>}
         </section>
       )}
+      {message && <p role="status">{message}</p>}
+      {saving && <p role="status">Đang xác thực hồ sơ với Zalo…</p>}
+      {error && <p role="alert">{error}</p>}
+      {error && <button type="button" className="text-button" onClick={() => {
+        setSettingsError('');
+        openZaloPermissionSettings().catch(() => setSettingsError('Chưa mở được Cài đặt quyền Zalo.'));
+      }}>Cài đặt quyền Zalo</button>}
+      {error && settingsError && <p role="alert">{settingsError}</p>}
     </>
   );
 }

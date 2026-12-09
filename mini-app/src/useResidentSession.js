@@ -1,11 +1,20 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
-import { isZaloWebView, verifyMiniAppSession } from './miniapp-api';
+import { isZaloWebView, syncForumProfile, verifyMiniAppSession } from './miniapp-api';
 
 export function useResidentSession() {
   const inZalo = isZaloWebView();
   const [session, setSession] = useState(() => ({ status: inZalo ? 'loading' : 'preview' }));
   const [attempt, setAttempt] = useState(0);
+  const [profileAction, setProfileAction] = useState({});
+  const profileRequest = useRef(null);
+
+  const cancelProfileSync = useCallback(() => {
+    const pending = profileRequest.current;
+    profileRequest.current = null;
+    pending?.abort();
+    if (pending) setProfileAction({});
+  }, []);
 
   useEffect(() => {
     if (!inZalo) return;
@@ -14,15 +23,15 @@ export function useResidentSession() {
     const { signal } = controller;
     const timeout = setTimeout(() => {
       controller.abort();
-      setSession({ status: 'failed' });
+      setSession(current => current.status === 'loading' ? { status: 'failed' } : current);
     }, 15000);
 
     async function loadSession() {
       try {
         const profile = await verifyMiniAppSession(signal);
-        if (!signal.aborted) setSession({ status: 'verified', ...profile });
+        if (!signal.aborted) setSession(current => current.member ? current : { status: 'verified', ...profile });
       } catch {
-        if (!signal.aborted) setSession({ status: 'failed' });
+        if (!signal.aborted) setSession(current => current.status === 'loading' ? { status: 'failed' } : current);
       } finally {
         clearTimeout(timeout);
       }
@@ -35,9 +44,38 @@ export function useResidentSession() {
     };
   }, [inZalo, attempt]);
 
+  async function syncProfile(mode) {
+    if (!inZalo || profileRequest.current) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    profileRequest.current = controller;
+    setProfileAction({ saving: true });
+    const timeout = window.setTimeout(() => {
+      if (profileRequest.current !== controller) return;
+      profileRequest.current = null;
+      controller.abort();
+      setProfileAction({ error: 'Đồng bộ hồ sơ mất nhiều thời gian. Vui lòng thử lại.' });
+    }, 60000);
+
+    try {
+      const member = await syncForumProfile(mode, signal);
+      if (member && !signal.aborted) {
+        setSession(current => ({ status: 'verified', forumProfileAvailable: true, member: { ...current.member, ...member } }));
+        setProfileAction({ message: mode === 'phone' ? '' : 'Đã đồng bộ hồ sơ diễn đàn.' });
+      }
+    } catch (error) {
+      if (!signal.aborted) setProfileAction({ error: error.message });
+    } finally {
+      window.clearTimeout(timeout);
+      if (profileRequest.current === controller) profileRequest.current = null;
+    }
+  }
+
   return {
     ...session,
-    updateMember: (member) => setSession(current => ({ ...current, member: { ...current.member, ...member } })),
+    ...profileAction,
+    syncProfile,
+    cancelProfileSync,
     retry: () => {
       setSession({ status: 'loading' });
       setAttempt(value => value + 1);

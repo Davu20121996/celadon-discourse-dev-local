@@ -51,10 +51,14 @@ export function CommunityHero({ member, onProfile, content }) {
       </div>
       <div className="account-band">
         <button type="button" className="account-panel" onClick={onProfile}
-          aria-label={member ? 'Hồ sơ của ' + member.display_name : 'Hồ sơ cư dân'}>
+          aria-label={member ? 'Hồ sơ của ' + member.display_name : 'Hồ sơ cư dân'}
+          aria-describedby={member ? undefined : 'resident-profile-hint'}>
           <AccountAvatar member={member} />
           <span className="account-copy">
             <span className="account-name">{member?.display_name ?? 'Hồ sơ cư dân'}</span>
+            {!member && <span className="account-hint" id="resident-profile-hint">
+              Dùng tên và ảnh Zalo cho hồ sơ diễn đàn. Số điện thoại tùy chọn để Ban Quản trị đối chiếu.
+            </span>}
           </span>
           <span className="account-accent" aria-hidden="true"><Icon name="chevron" /></span>
         </button>
@@ -136,7 +140,7 @@ export function CategoryGrid({ onCategory, items = categories }) {
   );
 }
 
-export function CommunityHome({ member, navigate, onTopic, onCategory, shortcuts }) {
+export function CommunityHome({ member, navigate, onProfile, onTopic, onCategory, shortcuts }) {
   const [content, setContent] = useState(null);
 
   useEffect(() => {
@@ -157,7 +161,7 @@ export function CommunityHome({ member, navigate, onTopic, onCategory, shortcuts
 
   return (
     <>
-      <CommunityHero member={member} onProfile={() => navigate('profile')} content={content?.hero} />
+      <CommunityHero member={member} onProfile={onProfile} content={content?.hero} />
       <main className="home-content" id="main-content">
         <nav className="quick-nav" aria-label="Dịch vụ cư dân">
           {shortcuts.map(({ page, icon, label }) => (

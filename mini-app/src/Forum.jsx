@@ -53,10 +53,12 @@ function OpenTopicButton({ url }) {
       <dialog ref={dialog} className="surface forum-dialog"
         aria-labelledby="forum-dialog-title" aria-describedby="forum-dialog-message">
         <h2 id="forum-dialog-title">Mở diễn đàn?</h2>
-        <p id="forum-dialog-message">Bạn sắp mở bài viết này trên Diễn đàn Diamond A6 bên ngoài Mini App.</p>
+        <p id="forum-dialog-message">Bạn sắp mở bài viết này bên ngoài Mini App tại <strong>{url}</strong>.</p>
         <div className="forum-dialog-actions">
           <button type="button" className="secondary-button" onClick={() => dialog.current.close()}>Ở lại</button>
-          <button type="button" className="secondary-button" onClick={openTopic}>Tiếp tục</button>
+          <button type="button" className="secondary-button" onClick={openTopic}>
+            {isZaloWebView() ? 'Mở và đăng nhập' : 'Mở diễn đàn'}
+          </button>
         </div>
       </dialog>
       {error && <p role="alert">{error}</p>}

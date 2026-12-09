@@ -3,9 +3,12 @@
 namespace App\Http\Controllers;
 
 use App\Auth\Zalo\ZaloUpstreamException;
+use App\Models\DiscourseUserContact;
 use App\Models\ExternalIdentity;
 use App\Services\AuditLogger;
 use App\Services\AuthentikUserProvisioning;
+use App\Services\DiscourseMiniAppSettings;
+use App\Services\DiscourseVisitorProvisioning;
 use App\Services\ZaloMiniAppService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -37,7 +40,11 @@ class MiniAppAuthController extends Controller
         $state = ['verified' => true];
         if ($request->boolean('include_forum_profile')) {
             $state['forum_profile_available'] = config('bridge.discourse.use_miniapp_zalo_session') && $provisioning->enabled();
-            $state['forum_profile'] = $result->identity->forum_profile_synced_at !== null ? [
+            $hasForumProfile = $result->identity->forum_profile_synced_at !== null && DiscourseUserContact::query()
+                ->where('forum_key', hash('sha256', DiscourseMiniAppSettings::current()['base_url']))
+                ->where('zalo_identity_id', $result->identity->id)
+                ->exists();
+            $state['forum_profile'] = $hasForumProfile ? [
                 'display_name' => $result->user->name,
                 'avatar' => $result->identity->avatar_url,
                 'phone_verified' => $result->identity->phone_verified_at !== null,
@@ -53,7 +60,7 @@ class MiniAppAuthController extends Controller
      * Only server-verified identity is trusted. Any client-supplied user id,
      * name or phone is ignored.
      */
-    public function store(Request $request, AuthentikUserProvisioning $provisioning): JsonResponse
+    public function store(Request $request, AuthentikUserProvisioning $provisioning, DiscourseVisitorProvisioning $visitors): JsonResponse
     {
         abort_if(config('bridge.mock_mode'), 404);
         $data = $request->validate([
@@ -100,6 +107,7 @@ class MiniAppAuthController extends Controller
                 abort_if($identity === null, 409, 'Danh tính Zalo đã thay đổi. Hãy xác minh hồ sơ lại.');
                 $identity->forceFill(['forum_profile_synced_at' => now()])->save();
             }, 3);
+            $visitors->ensureVisitor($result, refreshAvatar: true);
             $authentikSynced = true;
         } elseif (! $useZaloSession && $provisioning->enabled()) {
             $authentikSynced = $provisioning->ensureUser($result->user);

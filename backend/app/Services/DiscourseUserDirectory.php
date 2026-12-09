@@ -100,16 +100,21 @@ final class DiscourseUserDirectory
         return $this->provisionProfile($user, $secret)['username'];
     }
 
-    public function provisionVisitor(User $user, string $secret, ?string $avatar): string
+    public function provisionVisitor(User $user, string $secret, ?string $avatar, bool $refreshAvatar): string
     {
-        $account = $this->provisionProfile($user, $secret, visitor: true, avatar: $avatar);
+        $account = $this->provisionProfile($user, $secret, visitor: true, avatar: $avatar, refreshAvatar: $refreshAvatar);
         abort_unless(preg_match('/\A[1-9][0-9]{0,18}\z/', $account['id']), 502, 'Discourse chưa trả mã tài khoản đã đồng bộ.');
 
         return $account['id'];
     }
 
-    private function provisionProfile(User $user, string $secret, bool $visitor = false, ?string $avatar = null): array
-    {
+    private function provisionProfile(
+        User $user,
+        string $secret,
+        bool $visitor = false,
+        ?string $avatar = null,
+        bool $refreshAvatar = false,
+    ): array {
         $profile = DiscourseConnectPayload::profile($user);
         $existing = $this->send('GET', '/u/by-external/'.rawurlencode($profile['external_id']).'.json');
         $newAccount = $existing->notFound();
@@ -134,7 +139,7 @@ final class DiscourseUserDirectory
         } else {
             $this->ensureOk($existing);
             $account = $existing->json('user');
-            if ($visitor && $avatar !== null) {
+            if ($refreshAvatar && $avatar !== null) {
                 $this->syncProfile($profile, $secret, $avatar);
             }
         }

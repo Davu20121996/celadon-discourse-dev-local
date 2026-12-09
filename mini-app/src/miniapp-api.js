@@ -70,25 +70,22 @@ export async function verifyMiniAppSession(signal) {
   };
 }
 
-export async function syncForumProfile(includePhone, signal) {
+export async function syncForumProfile(mode, signal) {
   const { authorize, getPhoneNumber, getSetting, getUserInfo } = await import('zmp-sdk');
   const { authSetting } = await getSetting().catch(() => {
     throw new Error('Chưa đọc được quyền hiện tại của Zalo. Vui lòng thử lại.');
   });
   if (signal.aborted) return null;
-  const scope = includePhone ? 'scope.userPhonenumber' : 'scope.userInfo';
-  const permissionName = includePhone ? 'số điện thoại' : 'tên và ảnh đại diện';
+  const phoneOnly = mode === 'phone';
+  const scope = phoneOnly ? 'scope.userPhonenumber' : 'scope.userInfo';
+  const permissionName = phoneOnly ? 'số điện thoại' : 'tên và ảnh đại diện';
   const granted = authSetting?.[scope];
-  if (granted === false) throw new Error(`Hãy bật quyền ${permissionName} trong Cài đặt quyền Zalo.`);
+  const permissionError = granted === false
+    ? `Hãy bật quyền ${permissionName} trong Cài đặt quyền Zalo.`
+    : `Chưa được cấp quyền ${permissionName} từ Zalo.`;
 
-  let phoneToken;
   try {
-    if (includePhone) {
-      // getPhoneNumber opens Zalo's own phone-sharing sheet when permission is needed.
-      const { token } = await getPhoneNumber();
-      phoneToken = typeof token === 'string' && token.trim() ? token : undefined;
-      if (!phoneToken) throw new Error('Missing Zalo phone token');
-    } else {
+    if (!phoneOnly) {
       if (granted !== true) {
         const permissions = await authorize({ scopes: [scope] });
         if (permissions?.[scope] !== true) throw new Error('Profile permission was not granted');
@@ -98,15 +95,25 @@ export async function syncForumProfile(includePhone, signal) {
       if (typeof userInfo?.name !== 'string' || !userInfo.name.trim()) throw new Error('Missing approved Zalo profile');
     }
   } catch {
-    throw new Error(`Chưa được cấp quyền ${permissionName} từ Zalo.`);
+    throw new Error(permissionError);
+  }
+
+  if (signal.aborted) return null;
+  let phoneToken;
+  if (phoneOnly || mode === 'initial') {
+    // getPhoneNumber opens Zalo's own phone-sharing sheet when permission is needed.
+    const phone = await getPhoneNumber().catch(() => null);
+    const token = phone?.token;
+    phoneToken = typeof token === 'string' && token.trim() ? token : undefined;
+    if (phoneOnly && !phoneToken) throw new Error(permissionError);
   }
 
   if (signal.aborted) return null;
   try {
-    const { data } = await postZaloAccessToken(miniAppProfileUrl, signal, includePhone
+    const { data } = await postZaloAccessToken(miniAppProfileUrl, signal, phoneOnly
       ? { phone_only: true, phone_token: phoneToken }
-      : { forum_profile: true });
-    if (includePhone) {
+      : { forum_profile: true, phone_token: phoneToken });
+    if (phoneOnly) {
       if (data?.phone_verified !== true) throw new Error('Phone verification is incomplete');
       return { phone_verified: true };
     }
@@ -115,7 +122,7 @@ export async function syncForumProfile(includePhone, signal) {
     const { display_name, avatar, phone_verified } = data;
     return { display_name, avatar, phone_verified };
   } catch {
-    throw new Error(includePhone ? 'Chưa đồng bộ được số điện thoại. Vui lòng thử lại.'
+    throw new Error(phoneOnly ? 'Chưa đồng bộ được số điện thoại. Vui lòng thử lại.'
       : 'Chưa đồng bộ được hồ sơ diễn đàn. Vui lòng thử lại.');
   }
 }
