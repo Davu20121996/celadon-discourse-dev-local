@@ -6,7 +6,8 @@
   "scripts": {
     "start": "vite",
     "build": "vite build",
-    "build:testing": "vite build --mode testing"
+    "build:testing": "vite build --mode testing",
+    "deploy:testing": "npm run build:testing && zmp deploy --existing --testing"
   },
   "dependencies": {
     "@fontsource/great-vibes": "5.3.1",

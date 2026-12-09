@@ -27,10 +27,10 @@ export function Profile({ session }) {
       {session.status === 'failed' && !saving && (
         <button type="button" className="secondary-button" onClick={session.retry}>Thử lại</button>
       )}
-      {session.status === 'verified' && !session.forumProfileAvailable && (
+      {session.status === 'verified' && session.forumProfileAvailable === false && (
         <p role="status">Tính năng đồng bộ hồ sơ diễn đàn hiện chưa sẵn sàng.</p>
       )}
-      {session.status === 'verified' && session.forumProfileAvailable && (
+      {session.status === 'verified' && session.forumProfileAvailable !== false && (
         <section className="surface flow-card" aria-labelledby="forum-profile-heading" aria-busy={saving}>
           <h2 id="forum-profile-heading">Hồ sơ diễn đàn</h2>
           {member?.forum_profile_synced ? <p>Hồ sơ đã đồng bộ với diễn đàn.</p> : (
@@ -45,7 +45,7 @@ export function Profile({ session }) {
           </button>
         </section>
       )}
-      {session.status === 'verified' && (
+      {session.status !== 'preview' && (
         <section className="surface flow-card" aria-labelledby="zalo-phone-heading" aria-busy={saving}>
           <h2 id="zalo-phone-heading">Số điện thoại Zalo</h2>
           {member?.phone_verified ? (
@@ -54,7 +54,7 @@ export function Profile({ session }) {
             <>
               <p>Chưa xác minh. Bạn có thể chia sẻ số điện thoại để Ban Quản trị đối chiếu hồ sơ cư dân.</p>
               <button type="button" className="secondary-button" disabled={saving} onClick={() => syncProfile('phone')}>
-                Chia sẻ số điện thoại qua Zalo
+                  Cho phép chia sẻ số điện thoại
               </button>
             </>
           )}

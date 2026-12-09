@@ -39,9 +39,7 @@ final class DiscourseUserDirectory
             $response = $this->send('GET', '/admin/users/list/all.json', ['query' => [
                 'page' => $apiPage, 'order' => 'username', 'asc' => 'true', 'show_emails' => 'false',
             ]]);
-            $this->ensureOk($response);
-            $rows = $response->json();
-            abort_unless(is_array($rows) && array_is_list($rows), 502, 'Discourse trả danh sách tài khoản không hợp lệ.');
+            $rows = $this->userList($response);
 
             $previousCount = count($users);
             foreach ($rows as $row) {
@@ -123,9 +121,7 @@ final class DiscourseUserDirectory
             $emailLookup = $this->send('GET', '/admin/users/list/all.json', ['query' => [
                 'email' => $profile['email'], 'show_emails' => 'false',
             ]]);
-            $this->ensureOk($emailLookup);
-            $rows = $emailLookup->json();
-            abort_unless(is_array($rows) && array_is_list($rows), 502, 'Discourse trả kết quả kiểm tra email không hợp lệ.');
+            $rows = $this->userList($emailLookup);
             abort_if($rows !== [], 409, 'Email đã thuộc về một tài khoản diễn đàn. Hãy đăng nhập qua DiscourseConnect để liên kết tài khoản hiện có.');
 
             $profile['username'] = 'zalo_'.substr(hash('sha256', $profile['external_id']), 0, 14);
@@ -169,6 +165,16 @@ final class DiscourseUserDirectory
         abort_unless(is_array($account), 502, 'Discourse trả hồ sơ đồng bộ không hợp lệ.');
 
         return $account;
+    }
+
+    private function userList(Response $response): array
+    {
+        $this->ensureOk($response);
+        $data = $response->json();
+        $users = $data['users'] ?? $data;
+        abort_unless(is_array($users) && array_is_list($users), 502, 'Discourse trả danh sách tài khoản không hợp lệ.');
+
+        return $users;
     }
 
     public function requestAdmin(string $id): string

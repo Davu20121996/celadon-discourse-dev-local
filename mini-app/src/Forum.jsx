@@ -4,7 +4,7 @@ import { forumFeedUrl, forumTopicUrl } from './community';
 import { Icon } from './icons';
 import { isZaloWebView, openDiscourseTopic } from './miniapp-api';
 
-function OpenTopicButton({ url }) {
+function OpenTopicButton({ url, needsProfile, onVerify }) {
   const dialog = useRef(null);
   const request = useRef(null);
   const [opening, setOpening] = useState(false);
@@ -53,12 +53,20 @@ function OpenTopicButton({ url }) {
       <dialog ref={dialog} className="surface forum-dialog"
         aria-labelledby="forum-dialog-title" aria-describedby="forum-dialog-message">
         <h2 id="forum-dialog-title">Mở diễn đàn?</h2>
-        <p id="forum-dialog-message">Bạn sắp mở bài viết này bên ngoài Mini App tại <strong>{url}</strong>.</p>
+        <p id="forum-dialog-message">Bạn sắp mở bài viết này bên ngoài Mini App tại <strong>{url}</strong>.
+          {needsProfile && ' Hãy xác thực và đồng bộ hồ sơ trước, sau đó quay lại bài viết để mở diễn đàn.'}</p>
         <div className="forum-dialog-actions">
           <button type="button" className="secondary-button" onClick={() => dialog.current.close()}>Ở lại</button>
-          <button type="button" className="secondary-button" onClick={openTopic}>
-            {isZaloWebView() ? 'Mở và đăng nhập' : 'Mở diễn đàn'}
-          </button>
+          {needsProfile ? (
+            <button type="button" className="secondary-button" onClick={() => {
+              dialog.current.close();
+              onVerify();
+            }}>Xác thực hồ sơ</button>
+          ) : (
+            <button type="button" className="secondary-button" onClick={openTopic}>
+              {isZaloWebView() ? 'Mở và đăng nhập' : 'Mở diễn đàn'}
+            </button>
+          )}
         </div>
       </dialog>
       {error && <p role="alert">{error}</p>}
@@ -185,9 +193,7 @@ export function ForumTopic({ selector, fallbackId, member, onVerify }) {
           <p className="forum-meta">{[topic.author, topic.replies + ' phản hồi'].filter(Boolean).join(' · ')}</p>
           {topic.body ? <p className="forum-copy">{topic.body}</p> : <p>Bài viết này chưa có nội dung văn bản.</p>}
           {topic.url && import.meta.env.VITE_ENABLE_FORUM_WEBVIEW === 'true' && (
-            isZaloWebView() && !member ? (
-              <button type="button" className="secondary-button" onClick={onVerify}>Xác thực hồ sơ để mở diễn đàn</button>
-            ) : <OpenTopicButton key={topic.url} url={topic.url} />
+            <OpenTopicButton key={topic.url} url={topic.url} needsProfile={isZaloWebView() && !member} onVerify={onVerify} />
           )}
         </>
       ) : (

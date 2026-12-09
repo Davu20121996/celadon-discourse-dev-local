@@ -95,8 +95,10 @@ final class DiscourseUserDirectoryTest extends TestCase
                 return $account === null ? Http::response([], 404) : Http::response(['user' => $account]);
             },
             self::FORUM.'/groups/visitor.json' => Http::response(['group' => ['id' => 9, 'name' => 'Visitor']]),
-            self::FORUM.'/admin/users/list/all.json*' => function () use (&$account) {
-                return Http::response($account === null ? [] : [$account]);
+            self::FORUM.'/admin/users/list/all.json*' => function () use (&$account, $phoneOnEnrollment) {
+                $users = $account === null ? [] : [$account];
+
+                return Http::response($phoneOnEnrollment ? ['users' => $users] : $users);
             },
             self::FORUM.'/admin/users/sync_sso' => function (Request $request) use (&$profiles, &$account) {
                 $this->assertSame(hash_hmac('sha256', $request['sso'], config('bridge.discourse.secret')), $request['sig']);

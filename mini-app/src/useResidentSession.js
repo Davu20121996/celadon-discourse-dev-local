@@ -30,7 +30,12 @@ export function useResidentSession() {
     async function loadSession() {
       try {
         const profile = await verifyMiniAppSession(signal);
-        if (!signal.aborted) setSession(current => current.member ? current : { status: 'verified', ...profile });
+        if (!signal.aborted) setSession(current => ({
+          ...current,
+          status: 'verified',
+          forumProfileAvailable: current.forumProfileAvailable ?? profile.forumProfileAvailable,
+          member: current.member ? { ...profile.member, ...current.member } : profile.member,
+        }));
       } catch {
         if (! signal.aborted) setSession(current => current.status === 'loading' ? { status: 'failed' } : current);
       } finally {
@@ -62,14 +67,17 @@ export function useResidentSession() {
     try {
       const result = await syncForumProfile(mode, signal);
       if (result && !signal.aborted) {
-        const { member, phoneNotice, forumError } = result;
-        setSession(current => ({
-          status: 'verified',
-          forumProfileAvailable: mode === 'phone' ? current.forumProfileAvailable : true,
-          forumError: mode === 'phone' ? current.forumError : forumError,
-          member: { ...current.member, ...member },
-        }));
-        setProfileAction({ phoneNotice });
+        const { member, phoneNotice, profileNotice, forumError } = result;
+        if (member) {
+          const savedForumProfile = typeof member.forum_profile_synced === 'boolean';
+          setSession(current => ({
+            status: 'verified',
+            forumProfileAvailable: savedForumProfile ? true : current.forumProfileAvailable,
+            forumError: savedForumProfile ? forumError : current.forumError,
+            member: { ...current.member, ...member },
+          }));
+        }
+        setProfileAction({ phoneNotice, error: profileNotice });
       }
     } catch (error) {
       if (!signal.aborted) setProfileAction({ error: error.message });
@@ -82,7 +90,7 @@ export function useResidentSession() {
   function syncProfileOnOpen() {
     if (session.forumProfileAvailable !== false && (!session.member?.display_name || !session.member?.avatar)) {
       syncProfile(session.member?.phone_verified ? 'profile' : 'initial');
-    } else if (session.member && !session.member.phone_verified && !phoneRequested.current) {
+    } else if (!session.member?.phone_verified && !phoneRequested.current) {
       syncProfile('phone');
     }
   }

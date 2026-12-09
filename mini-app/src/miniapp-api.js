@@ -82,6 +82,7 @@ export async function syncForumProfile(mode, signal) {
   const { getPhoneNumber, getUserInfo } = await import('zmp-sdk');
   const phoneOnly = mode === 'phone';
   let zaloAvatar;
+  let profileNotice;
   if (signal.aborted) return null;
   if (!phoneOnly) {
     try {
@@ -91,9 +92,10 @@ export async function syncForumProfile(mode, signal) {
         zaloAvatar = userInfo.avatar;
       }
     } catch (error) {
-      throw new Error(Number(error?.code) === -1403
+      profileNotice = Number(error?.code) === -1403
         ? 'Zalo chưa cấp quyền lấy tên và ảnh cho Mini App này. Vui lòng báo Ban Quản trị.'
-        : 'Chưa lấy được tên và ảnh từ Zalo. Bạn có thể kiểm tra Cài đặt quyền Zalo rồi thử lại.');
+        : 'Chưa lấy được tên và ảnh từ Zalo. Bạn có thể kiểm tra Cài đặt quyền Zalo rồi thử lại.';
+      if (mode !== 'initial') return { profileNotice };
     }
   }
 
@@ -111,18 +113,19 @@ export async function syncForumProfile(mode, signal) {
     } catch (error) {
       if (signal.aborted) return null;
       phoneNotice = zaloPhoneNotice(error?.code);
-      if (phoneOnly) throw new Error(phoneNotice);
     }
   }
 
   if (signal.aborted) return null;
+  const savePhoneOnly = phoneOnly || Boolean(profileNotice);
+  if (savePhoneOnly && !phoneToken) return { profileNotice, phoneNotice };
   try {
-    const { data } = await postZaloAccessToken(miniAppProfileUrl, signal, phoneOnly
+    const { data } = await postZaloAccessToken(miniAppProfileUrl, signal, savePhoneOnly
       ? { phone_only: true, phone_token: phoneToken }
-      : { forum_profile: true, phone_token: phoneToken }, { accessToken, acceptPendingProfile: !phoneOnly });
-    if (phoneOnly) {
+      : { forum_profile: true, phone_token: phoneToken }, { accessToken, acceptPendingProfile: !savePhoneOnly });
+    if (savePhoneOnly) {
       if (data?.phone_verified !== true) throw new Error('Phone verification is incomplete');
-      return { member: { phone_verified: true, phone_masked: data.phone_masked } };
+      return { member: { phone_verified: true, phone_masked: data.phone_masked }, profileNotice };
     }
 
     if (typeof data?.forum_profile_synced !== 'boolean') throw new Error('Forum profile verification is incomplete');
@@ -134,8 +137,10 @@ export async function syncForumProfile(mode, signal) {
       forumError: forum_profile_error,
     };
   } catch {
-    throw new Error(phoneOnly ? 'Chưa đồng bộ được số điện thoại. Vui lòng thử lại.'
-      : 'Chưa đồng bộ được hồ sơ diễn đàn. Vui lòng thử lại.');
+    if (savePhoneOnly) {
+      return { profileNotice, phoneNotice: 'Chưa xác minh được số điện thoại đã chia sẻ. Vui lòng thử lại.' };
+    }
+    return { phoneNotice, profileNotice: 'Chưa đồng bộ được hồ sơ diễn đàn. Vui lòng thử lại.' };
   }
 }
 

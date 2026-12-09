@@ -62,9 +62,8 @@ Với `DISCOURSE_MINIAPP_MODE=zalo`, sau khi cư dân đồng ý xác thực h�
 ## Đóng gói bản Testing
 
 ```powershell
-npm run build:testing
-zmp deploy --existing --testing
+npm run deploy:testing
 ```
 
-Dùng tài khoản Zalo có quyền trên Mini App Diamond A6 và quét QR của bản Testing trên điện thoại. Thư mục build là `www/`. Các biến `VITE_*` chỉ chứa địa chỉ công khai.
+Lệnh đóng gói lại `www/` ở chế độ Testing trước khi đưa lên Zalo. Dùng tài khoản Zalo có quyền trên Mini App Diamond A6 và quét QR của bản Testing trên điện thoại. Dùng `npm run build` để đóng gói bản gửi duyệt. Các biến `VITE_*` chỉ chứa địa chỉ công khai.
 
