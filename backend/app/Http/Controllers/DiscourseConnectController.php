@@ -205,17 +205,19 @@ final class DiscourseConnectController extends Controller
         $webUser = $this->sso->currentUser($request);
         $handoff = $request->session()->pull(self::HANDOFF);
         $validHandoff = is_array($handoff) && $handoff['expires_at'] > now()->getTimestamp();
-        $verifiedMiniApp = $validHandoff && ($handoff['zalo_session'] ?? false)
-            && config('bridge.discourse.use_miniapp_zalo_session');
+        $useZaloSession = config('bridge.discourse.use_miniapp_zalo_session');
+
+        // verifiedMiniApp = true khi có handoff hợp lệ TỪ Mini App,
+        // HOẶC khi mode=zalo và user đã có session Mini App hợp lệ (handoff hết hạn nhưng session còn).
+        $verifiedMiniApp = $useZaloSession && (
+            ($validHandoff && ($handoff['zalo_session'] ?? false))
+            || ($webUser !== null)
+        );
+
         if ($validHandoff) {
             $user = $this->sso->bindUser($request, $handoff['identity_id']);
         } elseif ($webUser !== null) {
             $user = $webUser;
-            // Khi DISCOURSE_MINIAPP_MODE=zalo và user đã xác minh qua Mini App session,
-            // coi như đã verified — không yêu cầu Authentik web login.
-            if (config('bridge.discourse.use_miniapp_zalo_session')) {
-                $verifiedMiniApp = true;
-            }
         } elseif (config('bridge.discourse.require_authentik') && $authentik->enabled() && $authentik->configured()) {
             return redirect()->away($authentik->begin($request, null, checkSession: false, returnTo: '/auth/discourse'));
         } else {
@@ -234,8 +236,12 @@ final class DiscourseConnectController extends Controller
         $request->session()->forget('bridge.discourse_request');
         $miniAppFields = [];
         if ($verifiedMiniApp) {
-            $identity = ExternalIdentity::query()->where('user_id', $user->id)->whereNotNull('forum_profile_synced_at')
-                ->find($handoff['identity_id']);
+            // Lấy identity: ưu tiên từ handoff, fallback lấy identity mới nhất của user
+            $identityId = $validHandoff ? ($handoff['identity_id'] ?? null) : null;
+            $identity = $identityId
+                ? ExternalIdentity::query()->where('user_id', $user->id)->whereNotNull('forum_profile_synced_at')->find($identityId)
+                : ExternalIdentity::query()->where('user_id', $user->id)->where('app_scope', config('bridge.zalo.miniapp_app_scope'))
+                    ->whereNotNull('forum_profile_synced_at')->latest('forum_profile_synced_at')->first();
             abort_if($identity === null, 410, 'Hãy xác thực lại hồ sơ Zalo trong Mini App.');
             $visitors->guardBrowserLogin($user);
 
