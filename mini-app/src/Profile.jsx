@@ -10,7 +10,6 @@ const sessionMessages = {
 };
 
 export function Profile({ session }) {
-  const sheet = useRef(null);
   const request = useRef(null);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState('');
@@ -22,10 +21,8 @@ export function Profile({ session }) {
     pending?.abort();
   }, []);
 
-  async function confirm(event) {
-    event.preventDefault();
+  async function syncProfile(includePhone) {
     if (request.current) return;
-    const includePhone = new FormData(event.currentTarget).has('phone');
     const controller = new AbortController();
     request.current = controller;
     setSaving(true);
@@ -43,10 +40,7 @@ export function Profile({ session }) {
       const member = await syncForumProfile(includePhone, controller.signal);
       if (member && !controller.signal.aborted) {
         session.updateMember(member);
-        setMessage(includePhone && !member.phone_verified
-          ? 'Đã đồng bộ tên và ảnh. Số điện thoại chưa được chia sẻ.'
-          : 'Đã đồng bộ hồ sơ diễn đàn.');
-        sheet.current.close();
+        if (!includePhone) setMessage('Đã đồng bộ hồ sơ diễn đàn.');
       }
     } catch (failure) {
       if (!controller.signal.aborted) setError(failure.message);
@@ -75,41 +69,29 @@ export function Profile({ session }) {
         <p role="status">Tính năng đồng bộ hồ sơ diễn đàn hiện chưa sẵn sàng.</p>
       )}
       {session.status === 'verified' && session.forumProfileAvailable && (
-        <section className="surface flow-card" aria-labelledby="forum-profile-heading">
+        <section className="surface flow-card" aria-labelledby="forum-profile-heading" aria-busy={saving}>
           <h2 id="forum-profile-heading">Hồ sơ diễn đàn</h2>
           <p>{session.member ? 'Hồ sơ đã liên kết với Zalo.' : 'Xác thực bằng Zalo để tạo tài khoản Visitor trên diễn đàn.'}</p>
-          {session.member?.phone_verified && <p>Số điện thoại đã xác minh với Ban Quản trị.</p>}
+          <p>Tên và ảnh đại diện Zalo sẽ hiển thị trên hồ sơ diễn đàn Diamond A6.</p>
+          <button type="button" className="secondary-button" disabled={saving} onClick={() => syncProfile(false)}>
+            {session.member ? 'Cập nhật tên và ảnh Zalo' : 'Xác thực hồ sơ với Zalo'}
+          </button>
+          {session.member && (
+            session.member.phone_verified ? <p>Số điện thoại đã xác minh với Ban Quản trị.</p> : (
+              <>
+                <p>Bạn có thể chia sẻ số điện thoại để Ban Quản trị đối chiếu hồ sơ cư dân.</p>
+                <button type="button" className="secondary-button" disabled={saving} onClick={() => syncProfile(true)}>
+                  Chia sẻ số điện thoại qua Zalo
+                </button>
+              </>
+            )
+          )}
           {message && <p role="status">{message}</p>}
-          {message && !session.member?.phone_verified && <button type="button" className="text-button" onClick={() => {
-            openZaloPermissionSettings().catch(() => setMessage('Chưa mở được Cài đặt quyền Zalo.'));
+          {saving && <p role="status">Đang đồng bộ hồ sơ…</p>}
+          {error && <p role="alert">{error}</p>}
+          {error && <button type="button" className="text-button" onClick={() => {
+            openZaloPermissionSettings().catch(() => setError('Chưa mở được Cài đặt quyền Zalo.'));
           }}>Cài đặt quyền Zalo</button>}
-          <button type="button" className="secondary-button" aria-haspopup="dialog" onClick={() => {
-            setError('');
-            sheet.current.showModal();
-          }}>{session.member ? 'Cập nhật thông tin Zalo' : 'Xác thực hồ sơ'}</button>
-          <dialog ref={sheet} className="surface profile-sheet" aria-labelledby="profile-sheet-title"
-            onClose={(event) => event.currentTarget.querySelector('form').reset()}
-            onCancel={(event) => { if (request.current) event.preventDefault(); }}>
-            <form onSubmit={confirm} aria-busy={saving}>
-              <h2 id="profile-sheet-title">Xác thực hồ sơ diễn đàn</h2>
-              <p>Tên và ảnh đại diện Zalo sẽ hiển thị trên hồ sơ diễn đàn Diamond A6.</p>
-              <fieldset disabled={saving}>
-                <label className="profile-sheet-phone">
-                  <input type="checkbox" name="phone" />
-                  <span>Chia sẻ số điện thoại Zalo để Ban Quản trị đối chiếu hồ sơ cư dân. Mục này không bắt buộc.</span>
-                </label>
-                {error && <p role="alert">{error}</p>}
-                {error && <button className="text-button" type="button" onClick={() => {
-                  openZaloPermissionSettings().catch(() => setError('Chưa mở được Cài đặt quyền Zalo.'));
-                }}>Cài đặt quyền Zalo</button>}
-                <div className="forum-dialog-actions">
-                  <button className="secondary-button" type="button" onClick={() => sheet.current.close()}>Để sau</button>
-                  <button className="secondary-button" type="submit">Tiếp tục với Zalo</button>
-                </div>
-              </fieldset>
-              {saving && <p role="status">Đang đồng bộ hồ sơ…</p>}
-            </form>
-          </dialog>
         </section>
       )}
     </>

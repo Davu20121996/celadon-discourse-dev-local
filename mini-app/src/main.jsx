@@ -191,8 +191,7 @@ function App() {
     <div className="app-shell">
       {page === 'home' ? (
         <CommunityHome member={session.member} navigate={navigate} onTopic={showTopic}
-          onCategory={showCategory} shortcuts={homeShortcuts}
-          onContact={() => showCategory('management')} />
+          onCategory={showCategory} shortcuts={homeShortcuts} />
       ) : (
         <>
           <header className="inner-header">

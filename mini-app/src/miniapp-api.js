@@ -71,35 +71,47 @@ export async function verifyMiniAppSession(signal) {
 }
 
 export async function syncForumProfile(includePhone, signal) {
-  const { getPhoneNumber, getSetting, getUserInfo } = await import('zmp-sdk');
+  const { authorize, getPhoneNumber, getSetting, getUserInfo } = await import('zmp-sdk');
   const { authSetting } = await getSetting().catch(() => ({}));
   if (signal.aborted) return null;
-  if (authSetting?.['scope.userInfo'] === false) {
-    throw new Error('Hãy bật quyền tên và ảnh đại diện trong Cài đặt quyền Zalo để xác thực hồ sơ.');
-  }
-  try {
-    await getUserInfo({ autoRequestPermission: true, avatarType: 'normal' });
-  } catch {
-    throw new Error('Chưa được cấp quyền tên và ảnh đại diện. Bạn vẫn có thể đọc bài viết trong Mini App.');
-  }
+  const scope = includePhone ? 'scope.userPhonenumber' : 'scope.userInfo';
+  const permissionName = includePhone ? 'số điện thoại' : 'tên và ảnh đại diện';
+  const granted = authSetting?.[scope];
+  if (granted === false) throw new Error(`Hãy bật quyền ${permissionName} trong Cài đặt quyền Zalo.`);
 
   let phoneToken;
-  if (includePhone && !signal.aborted && authSetting?.['scope.userPhonenumber'] !== false) {
-    const phone = await getPhoneNumber().catch(() => null);
-    phoneToken = phone?.token;
+  try {
+    if (includePhone) {
+      if (granted !== true) {
+        const permissions = await authorize({ scopes: [scope] });
+        if (permissions?.[scope] !== true) throw new Error('Phone permission was not granted');
+      }
+      if (signal.aborted) return null;
+      const { token } = await getPhoneNumber();
+      phoneToken = typeof token === 'string' && token ? token : undefined;
+      if (!phoneToken) throw new Error('Missing Zalo phone token');
+    } else {
+      await getUserInfo({ autoRequestPermission: true, avatarType: 'normal' });
+    }
+  } catch {
+    throw new Error(`Chưa được cấp quyền ${permissionName} từ Zalo.`);
   }
 
+  if (signal.aborted) return null;
   try {
     const response = await postZaloAccessToken(miniAppProfileUrl, signal, {
       forum_profile: true,
-      phone_token: typeof phoneToken === 'string' && phoneToken ? phoneToken : undefined,
+      phone_token: phoneToken,
     });
-    if (response?.data?.forum_profile_synced !== true) throw new Error('Missing forum profile');
+    if (response?.data?.forum_profile_synced !== true || (includePhone && response.data.phone_verified !== true)) {
+      throw new Error('Forum profile verification is incomplete');
+    }
 
     const { display_name, avatar, phone_verified } = response.data;
     return { display_name, avatar, phone_verified };
   } catch {
-    throw new Error('Chưa đồng bộ được hồ sơ diễn đàn. Vui lòng thử lại.');
+    throw new Error(includePhone ? 'Chưa đồng bộ được số điện thoại. Vui lòng thử lại.'
+      : 'Chưa đồng bộ được hồ sơ diễn đàn. Vui lòng thử lại.');
   }
 }
 
