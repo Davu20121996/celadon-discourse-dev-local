@@ -17,7 +17,7 @@ function Artwork({ source, fallback, className, fallbackClassName, ...props }) {
   return <img {...props} className={imageClassName} src={showSource ? source : fallback} onError={() => setFailed(source)} />;
 }
 
-export function CommunityHero({ member, onProfile, content }) {
+export function CommunityHero({ member, onProfile, onContact, content }) {
   const [playIntro] = useState(() => !heroIntroPlayed);
   const [failedLogo, setFailedLogo] = useState(null);
   const logo = contentImageUrl(content?.logo_url);
@@ -58,6 +58,12 @@ export function CommunityHero({ member, onProfile, content }) {
           </span>
           <span className="account-accent" aria-hidden="true"><Icon name="chevron" /></span>
         </button>
+        {onContact && (
+          <button type="button" className="account-contact" onClick={onContact}
+            aria-label="Lịch Bảo trì / Diễn tập">
+            <Icon name="phone" />
+          </button>
+        )}
       </div>
     </header>
   );
@@ -136,7 +142,7 @@ export function CategoryGrid({ onCategory, items = categories }) {
   );
 }
 
-export function CommunityHome({ member, navigate, onTopic, onCategory, shortcuts }) {
+export function CommunityHome({ member, navigate, onTopic, onCategory, shortcuts, onContact }) {
   const [content, setContent] = useState(null);
 
   useEffect(() => {
@@ -157,7 +163,7 @@ export function CommunityHome({ member, navigate, onTopic, onCategory, shortcuts
 
   return (
     <>
-      <CommunityHero member={member} onProfile={() => navigate('profile')} content={content?.hero} />
+      <CommunityHero member={member} onProfile={() => navigate('profile')} onContact={onContact} content={content?.hero} />
       <main className="home-content" id="main-content">
         <nav className="quick-nav" aria-label="Dịch vụ cư dân">
           {shortcuts.map(({ page, icon, label }) => (

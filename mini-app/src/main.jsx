@@ -33,7 +33,6 @@ const homeShortcuts = [
   { page: 'category/events', icon: 'eventTicket', label: 'Hoạt động cộng đồng' },
   { page: 'category/operations', icon: 'report', label: 'Báo cáo vận hành' },
   { page: 'category/feedback', icon: 'suggestion', label: 'Góp ý cư dân' },
-  { page: 'category/management', icon: 'phone', label: 'Liên hệ' },
 ];
 
 const titles = {
@@ -189,7 +188,8 @@ function App() {
     <div className="app-shell">
       {page === 'home' ? (
         <CommunityHome member={session.member} navigate={navigate} onTopic={showTopic}
-          onCategory={showCategory} shortcuts={homeShortcuts} />
+          onCategory={showCategory} shortcuts={homeShortcuts}
+          onContact={() => showCategory('management')} />
       ) : (
         <>
           <header className="inner-header">
@@ -208,7 +208,7 @@ function App() {
                 <p>Khi được bạn cấp quyền, Mini App dùng tên và ảnh đại diện Zalo để hiển thị hồ sơ.</p>
                 <p>Khi bạn chọn quét QR, Zalo có thể yêu cầu quyền camera để đọc mã.</p>
                 <button className="secondary-button" onClick={() => showCategory('management')}>
-                  <Icon name="phone" />Liên hệ Ban Quản trị
+                  <Icon name="phone" />Lịch Bảo trì / Diễn tập
                 </button>
               </section>
             )}
