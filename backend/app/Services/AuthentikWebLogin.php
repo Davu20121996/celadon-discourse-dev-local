@@ -62,7 +62,7 @@ final class AuthentikWebLogin
             'client_id' => $this->settings()['client_id'],
             'redirect_uri' => route('auth.authentik.callback'),
             'response_type' => 'code',
-            'scope' => 'openid zalo_bridge',
+            'scope' => 'openid profile zalo_bridge',
             'state' => $state,
             'nonce' => $nonce,
             'code_challenge' => Pkce::challenge($verifier),
@@ -146,17 +146,36 @@ final class AuthentikWebLogin
             || ! $validator->validate($token, new LooseValidAt(SystemClock::fromUTC()))) {
             return 'invalid_id_token_claims';
         }
-        if (! $claims->has('zalo_bridge_sub')) {
-            return 'missing_zalo_bridge_sub';
+
+        $expectedUser = $transaction['user_id'] ?? $request->session()->get('bridge.live_zalo_user');
+        $subject = $this->subjectFromProfile($claims->all());
+
+        if ($subject === null) {
+            // Authentik only fills zalo_bridge_sub for users linked through the bridge
+            // source. A user enrolled by the source itself is still named
+            // zalo-<subject>, so the signed preferred_username claim can identify it.
+            $accessToken = $response->json('access_token');
+            if (is_string($accessToken) && $accessToken !== '') {
+                $profile = Http::withToken($accessToken)->acceptJson()->withoutRedirecting()
+                    ->connectTimeout(4)->timeout(8)
+                    ->get($this->baseUrl().'/application/o/userinfo/');
+                $profileClaims = $profile->json();
+                // OIDC requires the userinfo subject to match the ID token subject.
+                if ($profile->successful() && is_array($profileClaims)
+                    && ($profileClaims['sub'] ?? null) === $claims->get('sub')) {
+                    $subject = $this->subjectFromProfile($profileClaims);
+                }
+            }
         }
 
-        $subject = $claims->get('zalo_bridge_sub');
-        $expectedUser = $transaction['user_id'] ?? $request->session()->get('bridge.live_zalo_user');
+        if ($subject === null) {
+            return 'missing_zalo_bridge_sub';
+        }
         if ($expectedUser !== null && $subject !== $expectedUser) {
             return 'zalo_account_mismatch';
         }
 
-        $user = is_string($subject) && Str::isUuid($subject)
+        $user = Str::isUuid($subject)
             ? User::whereHas('externalIdentities', fn ($query) => $query->where('provider', 'zalo')
                 ->whereIn('app_scope', $expectedUser === null
                     ? [config('bridge.zalo.web_app_scope')]
@@ -170,6 +189,29 @@ final class AuthentikWebLogin
         Auth::login($user);
         $request->session()->put('bridge.live_zalo_user', $user->bridge_subject);
         $request->session()->put('bridge.authentik_web_return_to', $transaction['return_to'] ?? '/me');
+
+        return null;
+    }
+
+    /** @param array<string, mixed> $profile */
+    private function subjectFromProfile(array $profile): ?string
+    {
+        $subject = $profile['zalo_bridge_sub'] ?? null;
+        if (is_string($subject)) {
+            // Some source mappings store the prefixed username as the claim.
+            $subject = str_starts_with($subject, 'zalo-') ? substr($subject, strlen('zalo-')) : $subject;
+            if (Str::isUuid($subject)) {
+                return $subject;
+            }
+        }
+
+        $username = $profile['preferred_username'] ?? null;
+        if (is_string($username) && str_starts_with($username, 'zalo-')) {
+            $candidate = substr($username, strlen('zalo-'));
+            if (Str::isUuid($candidate)) {
+                return $candidate;
+            }
+        }
 
         return null;
     }

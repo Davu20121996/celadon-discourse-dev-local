@@ -2174,9 +2174,11 @@ if not identifiers and isinstance(subject, str) and subject and user.username ==
 return {}
 ```
 
-Quay lại **Applications → Providers → Zalo Web → Edit** và tải lại trang nếu danh sách chưa cập nhật. Trong **Scopes**, tìm `Zalo bridge identity` ở **Available Scopes**, chọn dòng đó và bấm **`>`** để đưa sang **Selected Scopes**. Giữ `openid`, bật **Include claims in id_token** và lưu. Chỉ cấu hình claim này cho Provider của bridge.
+Quay lại **Applications → Providers → Zalo Web → Edit** và tải lại trang nếu danh sách chưa cập nhật. Trong **Scopes**, tìm `Zalo bridge identity` ở **Available Scopes**, chọn dòng đó và bấm **`>`** để đưa sang **Selected Scopes**. Giữ `openid`, thêm `profile` (bridge dùng `preferred_username` dự phòng khi claim `zalo_bridge_sub` rỗng), bật **Include claims in id_token** và lưu. Chỉ cấu hình claim này cho Provider của bridge.
 
 Nếu bridge báo `missing_zalo_bridge_sub`, kiểm tra mapping đã nằm trong **Selected Scopes** và **Include claims in id_token** đã bật trên Provider có cùng **Client ID** với cấu hình Laravel. Với tài khoản đăng nhập bằng OAuth Source, kiểm tra liên kết **Zalo** trong **User Settings → Connected services**. Với tài khoản Laravel đã cấp qua API, kiểm tra thuộc tính `zalo_bridge_sub` trong **Directory → Users** của user `zalo-<UUID>`. Thuộc tính này do Laravel gán và chỉ quản trị viên được sửa. Sau khi lưu, thử một lượt đăng nhập mới từ trang bridge.
+
+Trong **Sources → Zalo Bridge → Edit**, đặt **User matching mode** thành **Link to a user with identical username**. Nếu để chế độ mặc định theo identifier, lần đăng nhập đầu tiên sẽ tạo thêm một user Authentik mới thay vì dùng lại user `zalo-<UUID>` do Laravel cấp; user mới này không có thuộc tính `zalo_bridge_sub` và claim sẽ rỗng. Bridge hiện gửi thêm scope `profile` và, khi ID token thiếu claim, đọc `preferred_username` dạng `zalo-<UUID>` từ ID token hoặc `/application/o/userinfo/` để đối chiếu với phiên Zalo. Cơ chế dự phòng chỉ nhận UUID trùng với tài khoản Laravel đã xác minh, nhưng không thay thế việc đặt đúng matching mode: chỉ `username_link` mới giữ một user Authentik duy nhất cho mỗi tài khoản Zalo. Laravel cũng tự PATCH thuộc tính `zalo_bridge_sub` còn thiếu trên user Authentik đã tồn tại.
 
 ### Bật luồng trên bridge
 
@@ -2274,7 +2276,7 @@ final class AuthentikWebLogin
             'client_id' => config('services.authentik.web.client_id'),
             'redirect_uri' => route('auth.authentik.callback'),
             'response_type' => 'code',
-            'scope' => 'openid zalo_bridge',
+            'scope' => 'openid profile zalo_bridge',
             'state' => $state,
             'nonce' => $nonce,
             'code_challenge' => Pkce::challenge($verifier),

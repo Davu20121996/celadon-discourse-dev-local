@@ -15,7 +15,7 @@ import './style.css';
 const tabs = [
   { page: 'category/management', label: 'Liên hệ', icon: 'phone' },
   { page: 'forum', label: 'Diễn đàn', icon: 'message' },
-  { page: 'qr', label: 'Quét mã QR' },
+  { page: 'home', label: 'Trang chủ', icon: 'home' },
   { page: 'notifications', label: 'Thông báo', icon: 'bell' },
   { page: 'privacy', label: 'Quyền riêng tư', icon: 'shield' },
 ];
@@ -44,11 +44,12 @@ function currentRoute() {
   return window.location.hash.slice(1);
 }
 
-function AppNavigation({ page, navigate, onScan }) {
+function AppNavigation({ page, navigate }) {
   return (
     <nav className="tab-bar" aria-label="Điều hướng chính">
-      {tabs.map(({ page: tab, label, icon }) => tab === 'qr' ? (
-        <button key={tab} className="qr-toggle" aria-label={label} onClick={onScan}>
+      {tabs.map(({ page: tab, label, icon }) => tab === 'home' ? (
+        <button key={tab} className="home-toggle" aria-label={label}
+          aria-current={page === 'home' ? 'page' : undefined} onClick={() => navigate('home')}>
           <span className="tab-diamond" aria-hidden="true">
             <img src={diamondLogo} alt="" />
           </span>
@@ -207,7 +208,7 @@ function App() {
         </>
       )}
       {qrError && <p className="service-notice" role="alert">{qrError}</p>}
-      <AppNavigation page={activeTab} navigate={navigate} onScan={scan} />
+      <AppNavigation page={activeTab} navigate={navigate} />
     </div>
   );
 }

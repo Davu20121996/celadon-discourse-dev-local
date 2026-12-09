@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 
 import { banners, categories, contentImageUrl, heroCopy, miniAppContentUrl } from './community';
 import { AccountAvatar, Icon } from './icons';
-import poolPhoto from './assets/ho-boi-diamond-alnata-plus.jpg';
+import heroPhoto from './assets/ho-boi-diamond-alnata-plus-blue-sky.jpg';
 import diamondIcon from './assets/miniapp-diamond-icon.webp';
 import diamondWordmark from './assets/miniapp-diamond-wordmark.webp';
 
@@ -10,9 +10,11 @@ let heroIntroPlayed = false;
 const isIOS = /iPhone|iPad|iPod/i.test(navigator.userAgent)
   || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 
-function Artwork({ source, fallback, ...props }) {
+function Artwork({ source, fallback, className, fallbackClassName, ...props }) {
   const [failed, setFailed] = useState(null);
-  return <img {...props} src={source && source !== failed ? source : fallback} onError={() => setFailed(source)} />;
+  const showSource = source && source !== failed;
+  const imageClassName = !showSource && fallbackClassName ? `${className} ${fallbackClassName}` : className;
+  return <img {...props} className={imageClassName} src={showSource ? source : fallback} onError={() => setFailed(source)} />;
 }
 
 export function CommunityHero({ member, onProfile, content }) {
@@ -30,7 +32,8 @@ export function CommunityHero({ member, onProfile, content }) {
   return (
     <header className={playIntro ? 'community-hero hero-intro' : 'community-hero'}>
       <div className={isIOS ? 'hero-scene hero-scene--ios' : 'hero-scene'}>
-        <Artwork className="hero-photo" source={contentImageUrl(content?.image_url)} fallback={poolPhoto} alt="" fetchpriority="high" />
+        <Artwork className="hero-photo" fallbackClassName="hero-photo--pool"
+          source={contentImageUrl(content?.image_url)} fallback={heroPhoto} alt="" fetchpriority="high" />
         {customLogo ? (
           <span className="brand-logo brand-logo--custom">
             <img src={logo} alt="Diamond Alnata Plus" onError={() => setFailedLogo(logo)} />

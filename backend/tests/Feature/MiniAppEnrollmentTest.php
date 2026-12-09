@@ -149,6 +149,7 @@ class MiniAppEnrollmentTest extends TestCase
     {
         config([
             'services.zalo.app_id' => 'test-web',
+            'services.zalo.miniapp_app_id' => 'test-miniapp',
             'services.zalo.app_secret' => 'test-zalo-secret',
             'services.zalo.redirect_uri' => 'https://bridge.example.test/auth/zalo/callback',
             'bridge.zalo.web_app_scope' => 'web',
@@ -733,7 +734,6 @@ class MiniAppEnrollmentTest extends TestCase
             'bridge.zalo.web_app_scope' => 'web',
             'bridge.zalo.miniapp_app_scope' => 'miniapp',
             'services.zalo.app_id' => 'shared-app',
-            'services.zalo.miniapp_app_id' => 'shared-app',
             'services.zalo.app_secret' => 'shared-app-test-secret',
             'services.zalo.miniapp_app_secret' => null,
             'services.zalo.redirect_uri' => 'https://bridge.example.test/auth/zalo/callback',

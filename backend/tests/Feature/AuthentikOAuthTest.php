@@ -7,9 +7,11 @@ use App\Support\Pkce;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Str;
 use Lcobucci\JWT\Configuration;
 use Lcobucci\JWT\Signer\Key\InMemory;
 use Lcobucci\JWT\Signer\Rsa\Sha256;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
 class AuthentikOAuthTest extends TestCase
@@ -169,6 +171,101 @@ class AuthentikOAuthTest extends TestCase
             $this->get($callback)->assertRedirect($sameSubject ? '/me' : '/login');
             $this->get($callback)->assertRedirect('/login');
         }
+    }
+
+    public static function signedUsernameScenarios(): array
+    {
+        return [
+            'bridge scope claim' => [true, null, false, true, null],
+            'preferred username' => [false, 'match', false, true, null],
+            'userinfo profile' => [false, null, true, true, null],
+            'different zalo subject' => [false, 'mismatch', false, false, 'zalo_account_mismatch'],
+            'unrelated username' => [false, 'invalid', false, false, 'missing_zalo_bridge_sub'],
+        ];
+    }
+
+    #[DataProvider('signedUsernameScenarios')]
+    public function test_authentik_login_accepts_a_signed_zalo_username_when_the_scope_claim_is_absent(
+        bool $withBridgeClaim,
+        ?string $preferred,
+        bool $useUserinfo,
+        bool $succeeds,
+        ?string $reason,
+    ): void {
+        $pem = $this->configureSource();
+        $baseUrl = 'https://authentik.example.test';
+        $publicKey = openssl_pkey_get_details(openssl_pkey_get_private($pem))['key'];
+        config([
+            'services.authentik.base_url' => $baseUrl,
+            'services.authentik.provision_users' => true,
+            'services.authentik.provision_token' => 'test-provision-token',
+            'services.authentik.web.enabled' => true,
+            'services.authentik.web.slug' => 'zalo-web',
+            'services.authentik.web.client_id' => 'bridge-web',
+            'services.authentik.web.client_secret' => 'bridge-web-test-secret',
+            'services.authentik.web.signing_key' => base64_encode($publicKey),
+        ]);
+        $jwt = Configuration::forAsymmetricSigner(new Sha256, InMemory::plainText($pem), InMemory::plainText($publicKey));
+        $nonce = null;
+        $subject = null;
+        $preferredUsername = null;
+        Http::preventStrayRequests();
+        Http::fake([
+            'https://oauth.zaloapp.com/v4/access_token' => Http::response(['access_token' => 'zalo-web-token']),
+            'https://graph.zalo.me/v2.0/me*' => Http::response(['id' => 'web-zalo-id', 'name' => 'Zalo Web User']),
+            'https://authentik.example.test/api/v3/core/users/*' => fn (Request $request) => $request->method() === 'GET'
+                ? Http::response(['results' => []])
+                : Http::response(['pk' => 1, 'is_active' => true], 201),
+            $baseUrl.'/application/o/token/' => function () use ($jwt, $baseUrl, &$nonce, &$subject, &$preferredUsername, $withBridgeClaim) {
+                $builder = $jwt->builder()->issuedBy($baseUrl.'/application/o/zalo-web/')->permittedFor('bridge-web')
+                    ->relatedTo('authentik-sub')->issuedAt(now()->subSecond()->toDateTimeImmutable())
+                    ->expiresAt(now()->addMinute()->toDateTimeImmutable())->withClaim('nonce', $nonce);
+                if ($withBridgeClaim) {
+                    $builder = $builder->withClaim('zalo_bridge_sub', $subject);
+                }
+                if ($preferredUsername !== null) {
+                    $builder = $builder->withClaim('preferred_username', $preferredUsername);
+                }
+
+                return Http::response([
+                    'id_token' => $builder->getToken($jwt->signer(), $jwt->signingKey())->toString(),
+                    'access_token' => 'authentik-access-token',
+                ]);
+            },
+            $baseUrl.'/application/o/userinfo/' => function () use (&$subject, $useUserinfo) {
+                return Http::response([
+                    'sub' => 'authentik-sub',
+                    'preferred_username' => $useUserinfo ? 'zalo-'.$subject : 'zalo-admin',
+                ]);
+            },
+        ]);
+
+        $start = $this->get('/auth/zalo/redirect')->assertRedirect()->headers->get('Location');
+        parse_str(parse_url($start, PHP_URL_QUERY), $zalo);
+        $authentik = $this->get('/auth/zalo/callback?'.http_build_query(['state' => $zalo['state'], 'code' => 'test-code']))
+            ->assertRedirect()->headers->get('Location');
+        $this->assertStringStartsWith($baseUrl.'/application/o/authorize/?', $authentik);
+        parse_str(parse_url($authentik, PHP_URL_QUERY), $query);
+        $nonce = $query['nonce'];
+        $subject = User::sole()->bridge_subject;
+        $preferredUsername = match ($preferred) {
+            'match' => 'zalo-'.$subject,
+            'mismatch' => 'zalo-'.Str::uuid(),
+            'invalid' => 'zalo-admin',
+            default => null,
+        };
+
+        $callback = '/auth/authentik/callback?'.http_build_query([
+            'state' => $query['state'], 'code' => 'oidc-code',
+        ]);
+        if ($succeeds) {
+            $this->get($callback)->assertRedirect('/me');
+
+            return;
+        }
+
+        $this->get($callback)->assertRedirect('/login')
+            ->assertSessionHas('error', fn (string $message) => str_contains($message, '('.$reason.')'));
     }
 
     private function configureSource(): string

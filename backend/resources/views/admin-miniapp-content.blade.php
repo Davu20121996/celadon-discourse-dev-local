@@ -3,93 +3,123 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Chỉnh giao diện Mini App</title>
-    <link rel="stylesheet" href="/backend-admin.css">
+    <title>Chỉnh giao diện Mini App · Celadon Admin</title>
+    <link rel="stylesheet" href="/backend-admin.css?v={{ filemtime(public_path('backend-admin.css')) }}">
 </head>
-<body>
-    <main class="admin">
-        <header class="page-header">
-            <h1>Chỉnh giao diện Mini App</h1>
-            <a href="{{ route('admin.index', absolute: false) }}">Về quản trị backend</a>
-        </header>
-        @if ($message)
-            <p class="feedback error" role="alert">{{ $message }}</p>
-        @endif
-        @if (session('miniapp_content_saved'))
-            <p class="feedback success" role="status">{{ session('miniapp_content_saved') }}</p>
-        @endif
-        @if ($errors->any())
-            <div class="feedback error" role="alert">
-                @foreach ($errors->all() as $error)
-                    <p>{{ $error }}</p>
-                @endforeach
-            </div>
-        @endif
-        <p class="optional">Nội dung và ảnh được lưu vào {{ $media->storageLabel() }}. Ảnh JPG, PNG, WebP hoặc GIF, tối đa 3 MB mỗi ảnh.</p>
-        <form method="post" enctype="multipart/form-data" action="{{ route('admin.miniapp-content.update', absolute: false) }}">
-            @csrf
-            <input type="hidden" name="revision" value="{{ $content['revision'] }}">
-            @php
-                $textValue = static function (string $key, string $default): string {
-                    $value = old($key, $default);
+<body class="admin-body">
+    <div class="admin-shell">
+        @include('backend-admin-nav')
 
-                    return is_string($value) ? $value : '';
-                };
-            @endphp
-            <fieldset class="content-section" @disabled(! $ready)>
-                <legend>Đầu trang chủ</legend>
-                <div class="settings-grid">
-                    <div>
-                        <label for="hero-line1">Chữ vàng dòng 1</label>
-                        <input id="hero-line1" name="hero[line1]" maxlength="65" required value="{{ $textValue('hero.line1', $content['hero']['line1']) }}">
-                    </div>
-                    <div>
-                        <label for="hero-line2">Chữ vàng dòng 2</label>
-                        <input id="hero-line2" name="hero[line2]" maxlength="65" value="{{ $textValue('hero.line2', $content['hero']['line2']) }}">
-                    </div>
-                    @foreach (['logo' => 'Logo tùy chỉnh', 'image' => 'Ảnh nền header'] as $field => $label)
-                        <div>
-                            <label for="hero-{{ $field }}">{{ $label }}</label>
-                            @if ($preview = $media->imageUrl($content['hero'][$field]))
-                                <img class="content-image {{ $field === 'logo' ? 'content-image--logo' : '' }}" src="{{ $preview }}" alt="{{ $label }} đang dùng">
-                            @elseif ($field === 'logo')
-                                <p class="optional">Đang dùng logo Diamond Alnata Plus chữ trắng với hiệu ứng sáng vàng.</p>
-                            @endif
-                            <input id="hero-{{ $field }}" type="file" name="hero[{{ $field }}]" accept="image/jpeg,image/png,image/webp,image/gif">
-                            @if ($preview)
-                                <label class="checkbox"><input type="checkbox" name="hero[reset_{{ $field }}]" value="1"> Dùng {{ $field === 'logo' ? 'logo' : 'ảnh nền' }} mặc định</label>
-                            @endif
-                        </div>
-                    @endforeach
+        <div class="admin-main">
+            <header class="topbar">
+                <div class="topbar-heading">
+                    <p class="eyebrow"><span class="eyebrow-dot"></span> Quản trị nội dung</p>
+                    <h1>Chỉnh giao diện Mini App</h1>
+                    <p class="topbar-subtitle">Cập nhật nội dung đầu trang, logo và hình ảnh cho từng slide.</p>
                 </div>
-            </fieldset>
-            @foreach ($content['slides'] as $key => $slide)
-                <fieldset class="content-section" @disabled(! $ready)>
-                    <legend>Slide {{ $slide['title'] }}</legend>
-                    <div class="settings-grid">
+                <div class="topbar-actions">
+                    <a class="admin-return" href="{{ route('admin.index', absolute: false) }}">Về quản trị backend</a>
+                </div>
+            </header>
+
+            <main class="admin-content">
+                @if ($message)
+                    <p class="feedback error" role="alert">{{ $message }}</p>
+                @endif
+                @if (session('miniapp_content_saved'))
+                    <p class="feedback success" role="status">{{ session('miniapp_content_saved') }}</p>
+                @endif
+                @if ($errors->any())
+                    <div class="feedback error" role="alert">
                         <div>
-                            <label for="{{ $key }}-title">Nhãn</label>
-                            <input id="{{ $key }}-title" name="slides[{{ $key }}][title]" maxlength="32" required value="{{ $textValue('slides.'.$key.'.title', $slide['title']) }}">
-                            <label for="{{ $key }}-heading">Tiêu đề</label>
-                            <input id="{{ $key }}-heading" name="slides[{{ $key }}][heading]" maxlength="72" required value="{{ $textValue('slides.'.$key.'.heading', $slide['heading']) }}">
-                            <label for="{{ $key }}-description">Mô tả</label>
-                            <input id="{{ $key }}-description" name="slides[{{ $key }}][description]" maxlength="120" value="{{ $textValue('slides.'.$key.'.description', $slide['description']) }}">
-                        </div>
-                        <div>
-                            <label for="{{ $key }}-image">Ảnh slide</label>
-                            @if ($preview = $media->imageUrl($slide['image']))
-                                <img class="content-image" src="{{ $preview }}" alt="Ảnh đang dùng cho slide {{ $slide['title'] }}" loading="lazy">
-                            @endif
-                            <input id="{{ $key }}-image" type="file" name="slides[{{ $key }}][image]" accept="image/jpeg,image/png,image/webp,image/gif">
-                            @if ($preview)
-                                <label class="checkbox"><input type="checkbox" name="slides[{{ $key }}][reset_image]" value="1"> Dùng ảnh slide mặc định</label>
-                            @endif
+                            @foreach ($errors->all() as $error)
+                                <p>{{ $error }}</p>
+                            @endforeach
                         </div>
                     </div>
-                </fieldset>
-            @endforeach
-            <div class="actions"><button type="submit" @disabled(! $ready)>Lưu giao diện Mini App</button></div>
-        </form>
-    </main>
+                @endif
+
+                <div class="editor-note">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16h.01"/></svg>
+                    <p>Nội dung và ảnh được lưu vào {{ $media->storageLabel() }}. Ảnh JPG, PNG, WebP hoặc GIF, tối đa 3 MB mỗi ảnh.</p>
+                </div>
+
+                <form method="post" enctype="multipart/form-data" action="{{ route('admin.miniapp-content.update', absolute: false) }}">
+                    @csrf
+                    <input type="hidden" name="revision" value="{{ $content['revision'] }}">
+                    @php
+                        $textValue = static function (string $key, string $default): string {
+                            $value = old($key, $default);
+
+                            return is_string($value) ? $value : '';
+                        };
+                    @endphp
+
+                    <fieldset class="content-section" @disabled(! $ready)>
+                        <legend>Đầu trang chủ</legend>
+                        <div class="settings-grid">
+                            <div class="field">
+                                <label for="hero-line1">Chữ vàng dòng 1</label>
+                                <input id="hero-line1" name="hero[line1]" maxlength="65" required value="{{ $textValue('hero.line1', $content['hero']['line1']) }}">
+                            </div>
+                            <div class="field">
+                                <label for="hero-line2">Chữ vàng dòng 2</label>
+                                <input id="hero-line2" name="hero[line2]" maxlength="65" value="{{ $textValue('hero.line2', $content['hero']['line2']) }}">
+                            </div>
+                            @foreach (['logo' => 'Logo tùy chỉnh', 'image' => 'Ảnh nền header'] as $field => $label)
+                                <div class="field">
+                                    <label for="hero-{{ $field }}">{{ $label }}</label>
+                                    @if ($preview = $media->imageUrl($content['hero'][$field]))
+                                        <img class="content-image {{ $field === 'logo' ? 'content-image--logo' : '' }}" src="{{ $preview }}" alt="{{ $label }} đang dùng">
+                                    @elseif ($field === 'logo')
+                                        <p class="optional">Đang dùng logo Diamond Alnata Plus chữ trắng với hiệu ứng sáng vàng.</p>
+                                    @endif
+                                    <input id="hero-{{ $field }}" type="file" name="hero[{{ $field }}]" accept="image/jpeg,image/png,image/webp,image/gif">
+                                    @if ($preview)
+                                        <label class="checkbox"><input type="checkbox" name="hero[reset_{{ $field }}]" value="1"> Dùng {{ $field === 'logo' ? 'logo' : 'ảnh nền' }} mặc định</label>
+                                    @endif
+                                </div>
+                            @endforeach
+                        </div>
+                    </fieldset>
+
+                    @foreach ($content['slides'] as $key => $slide)
+                        <fieldset class="content-section" @disabled(! $ready)>
+                            <legend>Slide {{ $slide['title'] }}</legend>
+                            <div class="settings-grid">
+                                <div class="field">
+                                    <label for="{{ $key }}-title">Nhãn</label>
+                                    <input id="{{ $key }}-title" name="slides[{{ $key }}][title]" maxlength="32" required value="{{ $textValue('slides.'.$key.'.title', $slide['title']) }}">
+                                    <label for="{{ $key }}-heading">Tiêu đề</label>
+                                    <input id="{{ $key }}-heading" name="slides[{{ $key }}][heading]" maxlength="72" required value="{{ $textValue('slides.'.$key.'.heading', $slide['heading']) }}">
+                                    <label for="{{ $key }}-description">Mô tả</label>
+                                    <input id="{{ $key }}-description" name="slides[{{ $key }}][description]" maxlength="120" value="{{ $textValue('slides.'.$key.'.description', $slide['description']) }}">
+                                </div>
+                                <div class="field">
+                                    <label for="{{ $key }}-image">Ảnh slide</label>
+                                    @if ($preview = $media->imageUrl($slide['image']))
+                                        <img class="content-image" src="{{ $preview }}" alt="Ảnh đang dùng cho slide {{ $slide['title'] }}" loading="lazy">
+                                    @endif
+                                    <input id="{{ $key }}-image" type="file" name="slides[{{ $key }}][image]" accept="image/jpeg,image/png,image/webp,image/gif">
+                                    @if ($preview)
+                                        <label class="checkbox"><input type="checkbox" name="slides[{{ $key }}][reset_image]" value="1"> Dùng ảnh slide mặc định</label>
+                                    @endif
+                                </div>
+                            </div>
+                        </fieldset>
+                    @endforeach
+
+                    <div class="sticky-save">
+                        <button type="submit" @disabled(! $ready)>Lưu giao diện Mini App</button>
+                    </div>
+                </form>
+
+                <footer class="admin-footer">
+                    <span>Celadon Admin Console · Giao diện Mini App</span>
+                    <span>{{ auth('backend_admin')->user()?->email }}</span>
+                </footer>
+            </main>
+        </div>
+    </div>
 </body>
 </html>

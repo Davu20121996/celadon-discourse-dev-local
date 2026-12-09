@@ -85,12 +85,34 @@ final class AuthentikUserProvisioning
             return null;
         }
 
+        $expectedSubject = substr($username, strlen('zalo-'));
         foreach ($results as $record) {
-            if (($record['username'] ?? null) === $username) {
-                $matchesIdentity = ($record['attributes']['zalo_bridge_sub'] ?? null) === substr($username, strlen('zalo-'));
-
-                return $matchesIdentity && (! $requireActive || ($record['is_active'] ?? null) === true) ? true : null;
+            if (($record['username'] ?? null) !== $username) {
+                continue;
             }
+
+            $attributes = is_array($record['attributes'] ?? null) ? $record['attributes'] : [];
+            $storedSubject = $attributes['zalo_bridge_sub'] ?? null;
+            if (is_string($storedSubject) && $storedSubject !== '' && $storedSubject !== $expectedSubject) {
+                // A different identity already owns this username; never overwrite it.
+                return null;
+            }
+
+            if ($storedSubject !== $expectedSubject) {
+                $attributes['zalo_bridge_sub'] = $expectedSubject;
+                $pk = $record['pk'] ?? null;
+                $hasPk = is_int($pk) || (is_string($pk) && $pk !== '');
+                $repaired = $hasPk
+                    ? $client->patch($endpoint.$pk.'/', ['attributes' => $attributes])
+                    : null;
+                if ($repaired === null || ! $repaired->successful()) {
+                    Log::warning('authentik.provisioning.attributes_repair_failed', [
+                        'status' => $repaired?->status(),
+                    ]);
+                }
+            }
+
+            return ! $requireActive || ($record['is_active'] ?? null) === true ? true : null;
         }
 
         return false;

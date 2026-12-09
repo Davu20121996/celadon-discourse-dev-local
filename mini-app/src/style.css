@@ -73,6 +73,10 @@ h1, h2, p { margin: 0; }
   transform: translateX(-50%);
 }
 
+.hero-photo--pool {
+  object-position: center 56%;
+}
+
 .brand-logo {
   position: relative;
   display: block;
@@ -628,14 +632,14 @@ h1, h2, p { margin: 0; }
 .tab-icon svg { width: 22px; height: 22px; }
 .tab-label { max-width: 68px; text-wrap: balance; }
 
-.tab-bar .qr-toggle {
+.tab-bar .home-toggle {
   position: relative;
   isolation: isolate;
   justify-content: center;
   padding: 0 0 4px;
 }
 
-.qr-toggle::before {
+.home-toggle::before {
   position: absolute;
   z-index: -1;
   right: -14%;
@@ -664,6 +668,10 @@ h1, h2, p { margin: 0; }
   height: auto;
   transform: translateX(-50%);
   filter: brightness(0) invert(1);
+}
+
+.home-toggle[aria-current="page"] .tab-diamond {
+  filter: drop-shadow(0 0 7px #ffe7a3d9);
 }
 
 

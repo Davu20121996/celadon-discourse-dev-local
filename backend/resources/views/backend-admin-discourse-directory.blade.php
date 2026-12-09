@@ -12,7 +12,7 @@
     </div>
 
     @if (isset($directoryAccounts['error']))
-        <p class="directory-empty error" role="alert">{{ $directoryAccounts['error'] }}</p>
+        <p class="directory-empty feedback error" role="alert">{{ $directoryAccounts['error'] }}</p>
     @else
         <form class="directory-toolbar" action="{{ route('admin.discourse-admins', absolute: false) }}#discourse-users" method="get" role="search">
             <label for="users-query">Tìm theo tên hoặc tên đăng nhập</label>
@@ -42,78 +42,80 @@
         @if ($directoryAccounts['users'] === [])
             <p class="directory-empty" role="status">Không tìm thấy tài khoản phù hợp.</p>
         @else
-            <table class="directory-table" role="table" aria-labelledby="directory-heading">
-                <thead role="rowgroup">
-                    <tr role="row">
-                        <th scope="col" role="columnheader">Tài khoản</th>
-                        <th scope="col" role="columnheader">Quyền</th>
-                        <th scope="col" role="columnheader">Thao tác</th>
-                    </tr>
-                </thead>
-                <tbody role="rowgroup">
-                    @foreach ($directoryAccounts['users'] as $account)
-                        @php
-                            $displayName = $account['name'] ?: $account['username'];
-                            $accountParams = ['user' => $account['id']] + $directoryFilters;
-                            $phone = $contactPhones->get($account['id']);
-                            $phoneId = 'contact-phone-'.$account['id'];
-                        @endphp
+            <div class="directory-table-wrap">
+                <table class="directory-table" role="table" aria-labelledby="directory-heading">
+                    <thead role="rowgroup">
                         <tr role="row">
-                            <td role="cell">
-                                <div class="directory-identity">
-                                    <span class="directory-avatar" aria-hidden="true">{{ \Illuminate\Support\Str::upper(\Illuminate\Support\Str::substr($displayName, 0, 1)) }}</span>
-                                    <div>
-                                        @if ($account['system'])
-                                            <strong>{{ $displayName }}</strong>
-                                        @else
-                                            <a href="{{ $directoryUrl.'/admin/users/'.$account['id'].'/'.rawurlencode($account['username']) }}" target="_blank" rel="noopener noreferrer">{{ $displayName }}</a>
-                                        @endif
-                                        <span class="directory-username">{{ '@'.$account['username'] }}</span>
-                                    </div>
-                                </div>
-                            </td>
-                            <td role="cell">
-                                @if ($account['system'])
-                                    <span class="directory-role">Hệ thống</span>
-                                @elseif ($account['admin'])
-                                    <span class="directory-role directory-role--admin">Quản trị viên</span>
-                                @else
-                                    <span class="directory-role">Thành viên</span>
-                                @endif
-                                @unless ($account['active'])
-                                    <span class="directory-inactive">Chưa kích hoạt</span>
-                                @endunless
-                            </td>
-                            <td role="cell" @class(['directory-controls', 'directory-controls--system' => $account['system']])>
-                                @if ($account['system'])
-                                    <span>Chỉ xem</span>
-                                @else
-                                    @unless ($account['admin'])
-                                        <form method="post" action="{{ route('admin.discourse-admins.users.grant', $accountParams, absolute: false) }}">
-                                            @csrf
-                                            <input type="hidden" name="forum_key" value="{{ $directoryKey }}">
-                                            <input type="hidden" name="username" value="{{ $account['username'] }}">
-                                            <button type="submit" class="secondary" aria-label="Cấp quyền Admin cho {{ $account['username'] }}">Cấp quyền Admin</button>
-                                        </form>
-                                    @endunless
-                                    <details class="directory-phone">
-                                        <summary>{{ $phone ? 'Sửa số điện thoại' : 'Thêm số điện thoại' }}</summary>
-                                        <form method="post" action="{{ route('admin.discourse-admins.users.phone', $accountParams, absolute: false) }}">
-                                            @csrf
-                                            <input type="hidden" name="forum_key" value="{{ $directoryKey }}">
-                                            <input type="hidden" name="username" value="{{ $account['username'] }}">
-                                            <label for="{{ $phoneId }}">Số điện thoại liên hệ</label>
-                                            <input id="{{ $phoneId }}" type="tel" name="discourse_contact_phone" value="{{ $phone }}" maxlength="32" autocomplete="off">
-                                            <p class="optional">Để trống để xóa số đã lưu.</p>
-                                            <button type="submit">Lưu số điện thoại</button>
-                                        </form>
-                                    </details>
-                                @endif
-                            </td>
+                            <th scope="col" role="columnheader">Tài khoản</th>
+                            <th scope="col" role="columnheader">Quyền</th>
+                            <th scope="col" role="columnheader">Thao tác</th>
                         </tr>
-                    @endforeach
-                </tbody>
-            </table>
+                    </thead>
+                    <tbody role="rowgroup">
+                        @foreach ($directoryAccounts['users'] as $account)
+                            @php
+                                $displayName = $account['name'] ?: $account['username'];
+                                $accountParams = ['user' => $account['id']] + $directoryFilters;
+                                $phone = $contactPhones->get($account['id']);
+                                $phoneId = 'contact-phone-'.$account['id'];
+                            @endphp
+                            <tr role="row">
+                                <td role="cell">
+                                    <div class="directory-identity">
+                                        <span class="directory-avatar" aria-hidden="true">{{ \Illuminate\Support\Str::upper(\Illuminate\Support\Str::substr($displayName, 0, 1)) }}</span>
+                                        <div>
+                                            @if ($account['system'])
+                                                <strong>{{ $displayName }}</strong>
+                                            @else
+                                                <a href="{{ $directoryUrl.'/admin/users/'.$account['id'].'/'.rawurlencode($account['username']) }}" target="_blank" rel="noopener noreferrer">{{ $displayName }}</a>
+                                            @endif
+                                            <span class="directory-username">{{ '@'.$account['username'] }}</span>
+                                        </div>
+                                    </div>
+                                </td>
+                                <td role="cell">
+                                    @if ($account['system'])
+                                        <span class="directory-role">Hệ thống</span>
+                                    @elseif ($account['admin'])
+                                        <span class="directory-role directory-role--admin">Quản trị viên</span>
+                                    @else
+                                        <span class="directory-role">Thành viên</span>
+                                    @endif
+                                    @unless ($account['active'])
+                                        <span class="directory-inactive">Chưa kích hoạt</span>
+                                    @endunless
+                                </td>
+                                <td role="cell" @class(['directory-controls', 'directory-controls--system' => $account['system']])>
+                                    @if ($account['system'])
+                                        <span>Chỉ xem</span>
+                                    @else
+                                        @unless ($account['admin'])
+                                            <form method="post" action="{{ route('admin.discourse-admins.users.grant', $accountParams, absolute: false) }}">
+                                                @csrf
+                                                <input type="hidden" name="forum_key" value="{{ $directoryKey }}">
+                                                <input type="hidden" name="username" value="{{ $account['username'] }}">
+                                                <button type="submit" class="secondary" aria-label="Cấp quyền Admin cho {{ $account['username'] }}">Cấp quyền Admin</button>
+                                            </form>
+                                        @endunless
+                                        <details class="directory-phone">
+                                            <summary>{{ $phone ? 'Sửa số điện thoại' : 'Thêm số điện thoại' }}</summary>
+                                            <form method="post" action="{{ route('admin.discourse-admins.users.phone', $accountParams, absolute: false) }}">
+                                                @csrf
+                                                <input type="hidden" name="forum_key" value="{{ $directoryKey }}">
+                                                <input type="hidden" name="username" value="{{ $account['username'] }}">
+                                                <label for="{{ $phoneId }}">Số điện thoại liên hệ</label>
+                                                <input id="{{ $phoneId }}" type="tel" name="discourse_contact_phone" value="{{ $phone }}" maxlength="32" autocomplete="off">
+                                                <p class="optional">Để trống để xóa số đã lưu.</p>
+                                                <button type="submit">Lưu số điện thoại</button>
+                                            </form>
+                                        </details>
+                                    @endif
+                                </td>
+                            </tr>
+                        @endforeach
+                    </tbody>
+                </table>
+            </div>
         @endif
 
         @if ($directoryAccounts['last_page'] > 1)

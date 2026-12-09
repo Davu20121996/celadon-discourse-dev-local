@@ -89,10 +89,13 @@ class IdentityLinkService
         ]));
         $webAppId = (string) config('services.zalo.app_id');
         $webSecret = (string) config('services.zalo.app_secret');
+        // The Mini App SDK token is verified with the web app secret when a separate
+        // Mini App secret is not configured, so the same fallback applies to its app id.
+        $miniAppId = (string) (config('services.zalo.miniapp_app_id') ?: $webAppId);
         $miniAppSecret = (string) (config('services.zalo.miniapp_app_secret') ?: $webSecret);
 
         if (config('bridge.mock_mode') || ! in_array($appScope, $scopes, true) || in_array('', $scopes, true)
-            || $webAppId === '' || $webAppId !== (string) config('services.zalo.miniapp_app_id')
+            || $webAppId === '' || $webAppId !== $miniAppId
             || $webSecret === '' || ! hash_equals($webSecret, $miniAppSecret)) {
             return [$appScope];
         }
