@@ -31,8 +31,13 @@ export function useResidentSession() {
       try {
         const profile = await verifyMiniAppSession(signal);
         if (!signal.aborted) setSession(current => current.member ? current : { status: 'verified', ...profile });
+        // Khi vào Mini App (đã xác thực) mà hồ sơ chưa được đồng bộ, tự động xin quyền
+        // avatar + số điện thoại từ Zalo (sheet quyền) rồi đồng bộ sang Authentik/Discourse.
+        if (! signal.aborted && profile.forumProfileAvailable && ! profile.member?.display_name) {
+          syncProfile('initial');
+        }
       } catch {
-        if (!signal.aborted) setSession(current => current.status === 'loading' ? { status: 'failed' } : current);
+        if (! signal.aborted) setSession(current => current.status === 'loading' ? { status: 'failed' } : current);
       } finally {
         clearTimeout(timeout);
       }
