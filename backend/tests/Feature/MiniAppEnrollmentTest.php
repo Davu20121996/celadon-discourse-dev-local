@@ -538,13 +538,18 @@ class MiniAppEnrollmentTest extends TestCase
         $displayName = 'Tên Zalo ban đầu';
         $provisioned = [];
         $authentikAvailable = false;
+        $forumAvailable = false;
+        $avatar = 'https://s120-ava-talk.zadn.vn/avatar.jpg';
         Http::preventStrayRequests();
         Http::fake([
             'https://forum.example.test/session/sso' => Http::response('', 302),
-            'https://forum.example.test/u/by-external/*' => Http::response(['user' => ['id' => 42, 'username' => 'zalo-resident']]),
-            'https://graph.zalo.me/v2.0/me*' => function (Request $request) use (&$displayName) {
+            'https://forum.example.test/u/by-external/*' => function () use (&$forumAvailable) {
+                return $forumAvailable ? Http::response(['user' => ['id' => 42, 'username' => 'zalo-resident']]) : Http::response([], 403);
+            },
+            'https://forum.example.test/admin/users/sync_sso' => Http::response(['id' => 42, 'username' => 'zalo-resident']),
+            'https://graph.zalo.me/v2.0/me*' => function (Request $request) use (&$displayName, $avatar) {
                 return $request->hasHeader('access_token', 'miniapp-token-same-resident')
-                    ? Http::response(['id' => 'resident-stable-zalo-id', 'name' => $displayName])
+                    ? Http::response(['id' => 'resident-stable-zalo-id', 'name' => $displayName, 'avatar' => $avatar, 'phone' => '84900000000'])
                     : Http::response(['error' => -1]);
             },
             'https://authentik.example.test/api/v3/core/users/*' => function (Request $request) use (&$provisioned, &$authentikAvailable) {
@@ -571,11 +576,20 @@ class MiniAppEnrollmentTest extends TestCase
             ->assertOk()->assertExactJson(['verified' => true]);
         $this->assertSame([], $provisioned);
         $profile = $member + ['forum_profile' => true];
-        $this->postJson($api, $profile)->assertServiceUnavailable();
+        $this->postJson($api, $profile)->assertServiceUnavailable()
+            ->assertJsonPath('data.forum_profile_synced', false)->assertJsonPath('data.avatar', $avatar)
+            ->assertJsonPath('data.phone_masked', null);
         $this->assertNull(User::sole()->externalIdentities()->where('app_scope', config('bridge.zalo.miniapp_app_scope'))->sole()->forum_profile_synced_at);
+        $this->postJson($api.'/session', $member + ['include_forum_profile' => true])->assertOk()
+            ->assertJsonPath('forum_profile', null)->assertJsonPath('zalo_profile.avatar', $avatar);
 
         $authentikAvailable = true;
         $initial = User::sole()->bridge_subject;
+        $this->postJson($api, $profile)->assertStatus(502)->assertJsonPath('data.authentik_synced', true)
+            ->assertJsonPath('data.forum_profile_synced', false)->assertJsonPath('data.avatar', $avatar);
+        $this->postJson($api.'/session', $member + ['include_forum_profile' => true])->assertOk()
+            ->assertJsonPath('forum_profile', null)->assertJsonPath('zalo_profile.avatar', $avatar);
+        $forumAvailable = true;
 
         $this->postJson($api, $profile)->assertOk()
             ->assertJsonPath('data.user_id', $initial)

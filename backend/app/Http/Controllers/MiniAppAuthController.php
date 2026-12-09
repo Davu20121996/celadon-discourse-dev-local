@@ -13,6 +13,7 @@ use App\Services\ZaloMiniAppService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 
 class MiniAppAuthController extends Controller
 {
@@ -21,7 +22,7 @@ class MiniAppAuthController extends Controller
         private readonly AuditLogger $audit,
     ) {}
 
-    public function session(Request $request, AuthentikUserProvisioning $provisioning): JsonResponse
+    public function session(Request $request): JsonResponse
     {
         abort_if(config('bridge.mock_mode'), 404);
         $data = $request->validate([
@@ -39,17 +40,22 @@ class MiniAppAuthController extends Controller
 
         $state = ['verified' => true];
         if ($request->boolean('include_forum_profile')) {
-            $state['forum_profile_available'] = config('bridge.discourse.use_miniapp_zalo_session') && $provisioning->enabled();
+            $state['forum_profile_available'] = config('bridge.discourse.use_miniapp_zalo_session');
             $hasForumProfile = $result->identity->forum_profile_synced_at !== null && DiscourseUserContact::query()
                 ->where('forum_key', hash('sha256', DiscourseMiniAppSettings::current()['base_url']))
                 ->where('zalo_identity_id', $result->identity->id)
                 ->exists();
-            $state['forum_profile'] = $hasForumProfile ? [
-                'display_name' => $result->user->name,
+            $hasZaloProfile = $result->identity->forum_profile_synced_at !== null || $result->identity->avatar_url !== null;
+            $profile = [
+                'display_name' => $hasZaloProfile ? $result->user->name : null,
                 'avatar' => $result->identity->avatar_url,
                 'phone_verified' => $result->identity->phone_verified_at !== null,
                 'phone_masked' => $result->identity->phone_verified_at !== null ? $result->identity->maskedPhone() : null,
-            ] : null;
+            ];
+            $state['forum_profile'] = $hasForumProfile ? $profile : null;
+            if (! $hasForumProfile && ($hasZaloProfile || $profile['phone_verified'])) {
+                $state['zalo_profile'] = $profile;
+            }
         }
 
         return response()->json($state)->header('Cache-Control', 'no-store');
@@ -73,8 +79,7 @@ class MiniAppAuthController extends Controller
         $phoneOnly = $request->boolean('phone_only');
         $forumProfile = $request->boolean('forum_profile');
         $useZaloSession = config('bridge.discourse.use_miniapp_zalo_session');
-        abort_if($forumProfile && (! $useZaloSession || ! $provisioning->enabled()), 503,
-            'Chưa cấu hình đồng bộ hồ sơ Zalo với Authentik.');
+        abort_if($forumProfile && ! $useZaloSession, 503, 'Chưa bật đồng bộ hồ sơ Zalo với diễn đàn.');
 
         try {
             $result = $this->miniapp->authenticate(
@@ -99,17 +104,23 @@ class MiniAppAuthController extends Controller
         }
 
         $authentikSynced = null;
+        $forumError = null;
+        $status = 200;
         if ($forumProfile) {
-            abort_unless($provisioning->ensureUser($result->user, requireActive: true), 503,
-                'Chưa đồng bộ được tài khoản đang hoạt động với Authentik.');
-            DB::transaction(function () use ($result): void {
-                $identity = ExternalIdentity::query()->where('user_id', $result->user->id)
-                    ->lockForUpdate()->find($result->identity->id);
-                abort_if($identity === null, 409, 'Danh tính Zalo đã thay đổi. Hãy xác minh hồ sơ lại.');
-                $identity->forceFill(['forum_profile_synced_at' => now()])->save();
-            }, 3);
-            $visitors->ensureVisitor($result, refreshAvatar: true);
-            $authentikSynced = true;
+            try {
+                $authentikSynced = $provisioning->enabled() && $provisioning->ensureUser($result->user, requireActive: true);
+                abort_unless($authentikSynced, 503, 'Chưa đồng bộ được tài khoản với Authentik.');
+                DB::transaction(function () use ($result): void {
+                    $identity = ExternalIdentity::query()->where('user_id', $result->user->id)
+                        ->lockForUpdate()->find($result->identity->id);
+                    abort_if($identity === null, 409, 'Danh tính Zalo đã thay đổi. Hãy xác minh hồ sơ lại.');
+                    $identity->forceFill(['forum_profile_synced_at' => now()])->save();
+                }, 3);
+                $visitors->ensureVisitor($result, refreshAvatar: true);
+            } catch (HttpExceptionInterface $exception) {
+                $status = $exception->getStatusCode();
+                $forumError = $exception->getMessage();
+            }
         } elseif (! $useZaloSession && $provisioning->enabled()) {
             $authentikSynced = $provisioning->ensureUser($result->user);
         }
@@ -123,7 +134,11 @@ class MiniAppAuthController extends Controller
                 'phone_verified' => $result->identity->phone_verified_at !== null,
                 'phone_masked' => $result->identity->maskedPhone(),
                 'created' => $result->created,
-                ...($forumProfile ? ['forum_profile_synced' => true, 'avatar' => $result->identity->avatar_url] : []),
+                ...($forumProfile ? [
+                    'forum_profile_synced' => $forumError === null,
+                    'forum_profile_error' => $forumError,
+                    'avatar' => $result->identity->avatar_url,
+                ] : []),
                 'registration_complete' => true,
                 'discourse_requires_authentik' => config('bridge.discourse.provision_via_api')
                     || config('bridge.discourse.use_native_oidc') || config('bridge.discourse.use_miniapp_zalo_session')
@@ -132,6 +147,6 @@ class MiniAppAuthController extends Controller
                 'forum_email_verified' => $result->user->email_verified_at !== null,
                 'authentik_synced' => $authentikSynced,
             ],
-        ])->header('Cache-Control', 'no-store');
+        ], $status)->header('Cache-Control', 'no-store');
     }
 }

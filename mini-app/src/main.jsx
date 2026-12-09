@@ -240,7 +240,8 @@ function App() {
             )}
             {page === 'topic' && (
               <ForumTopic selector={selector} fallbackId={/^[1-9]\d{0,18}$/.test(fallbackId ?? '') ? fallbackId : undefined}
-                member={session.member} onVerify={() => openProfile('profile?' + new URLSearchParams({ from: route }))} />
+                member={session.member?.forum_profile_synced ? session.member : null}
+                onVerify={() => openProfile('profile?' + new URLSearchParams({ from: route }))} />
             )}
           </main>
         </>

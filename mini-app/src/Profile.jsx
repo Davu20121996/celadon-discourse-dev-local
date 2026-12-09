@@ -10,7 +10,7 @@ const sessionMessages = {
 };
 
 export function Profile({ session }) {
-  const { saving, message, error, phoneNotice, cancelProfileSync, syncProfile } = session;
+  const { saving, error, phoneNotice, forumError, member, cancelProfileSync, syncProfile } = session;
   const [settingsError, setSettingsError] = useState('');
 
   useEffect(() => cancelProfileSync, [cancelProfileSync]);
@@ -33,19 +33,23 @@ export function Profile({ session }) {
       {session.status === 'verified' && session.forumProfileAvailable && (
         <section className="surface flow-card" aria-labelledby="forum-profile-heading" aria-busy={saving}>
           <h2 id="forum-profile-heading">Hồ sơ diễn đàn</h2>
-          <p>{session.member ? 'Hồ sơ đã liên kết với Zalo.' : 'Xác thực hồ sơ bằng Zalo để tạo tài khoản Visitor trên diễn đàn.'}</p>
-          <p>Tên và ảnh đại diện Zalo sẽ hiển thị trên hồ sơ diễn đàn Diamond A6.</p>
+          {member?.forum_profile_synced ? <p>Hồ sơ đã đồng bộ với diễn đàn.</p> : (
+            <p role="status">{forumError || (member?.display_name ? 'Hồ sơ Zalo đã lưu. Tài khoản diễn đàn chưa đồng bộ.'
+              : 'Chia sẻ tên và ảnh Zalo để tạo hồ sơ diễn đàn. Số điện thoại dùng để Ban Quản trị đối chiếu và là tùy chọn.')}</p>
+          )}
+          {member?.display_name && !member.avatar && <p>Zalo chưa trả ảnh đại diện. Bạn có thể thử cập nhật lại.</p>}
           <button type="button" className="secondary-button" disabled={saving}
-            onClick={() => syncProfile(session.member ? 'profile' : 'initial')}>
-            {session.member ? 'Cập nhật tên và ảnh Zalo' : 'Xác thực hồ sơ với Zalo'}
+            onClick={() => syncProfile(member?.display_name || member?.phone_verified ? 'profile' : 'initial')}>
+            {member?.forum_profile_synced ? (member.avatar ? 'Cập nhật tên và ảnh Zalo' : 'Lấy ảnh đại diện từ Zalo')
+              : member?.display_name ? 'Thử đồng bộ hồ sơ diễn đàn' : 'Xác thực hồ sơ với Zalo'}
           </button>
         </section>
       )}
-      {session.member && (
+      {session.status === 'verified' && (
         <section className="surface flow-card" aria-labelledby="zalo-phone-heading" aria-busy={saving}>
           <h2 id="zalo-phone-heading">Số điện thoại Zalo</h2>
-          {session.member.phone_verified ? (
-            <p>Số điện thoại {session.member.phone_masked} đã xác minh với Ban Quản trị.</p>
+          {member?.phone_verified ? (
+            <p>Số điện thoại {member.phone_masked} đã xác minh với Ban Quản trị.</p>
           ) : (
             <>
               <p>Chưa xác minh. Bạn có thể chia sẻ số điện thoại để Ban Quản trị đối chiếu hồ sơ cư dân.</p>
@@ -57,14 +61,13 @@ export function Profile({ session }) {
           {phoneNotice && <p role="status">{phoneNotice}</p>}
         </section>
       )}
-      {message && <p role="status">{message}</p>}
       {saving && <p role="status">Đang xác thực hồ sơ với Zalo…</p>}
       {error && <p role="alert">{error}</p>}
-      {(error || phoneNotice) && <button type="button" className="text-button" onClick={() => {
+      {session.status !== 'preview' && <button type="button" className="text-button" disabled={saving} onClick={() => {
         setSettingsError('');
         openZaloPermissionSettings().catch(() => setSettingsError('Chưa mở được Cài đặt quyền Zalo.'));
       }}>Cài đặt quyền Zalo</button>}
-      {(error || phoneNotice) && settingsError && <p role="alert">{settingsError}</p>}
+      {settingsError && <p role="alert">{settingsError}</p>}
     </>
   );
 }

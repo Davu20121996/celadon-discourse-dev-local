@@ -46,7 +46,7 @@ async function getMiniAppAccessToken(signal) {
   return accessToken;
 }
 
-async function postZaloAccessToken(url, signal, data = {}, accessToken) {
+async function postZaloAccessToken(url, signal, data = {}, { accessToken, acceptPendingProfile = false } = {}) {
   if (!url) throw new Error('Mini App identity API is unavailable.');
   const token = accessToken ?? await getMiniAppAccessToken(signal);
 
@@ -59,8 +59,11 @@ async function postZaloAccessToken(url, signal, data = {}, accessToken) {
     cache: 'no-store',
     redirect: 'error',
   });
-  if (!response.ok) throw new Error('Zalo identity verification failed.');
-  return response.json();
+  const body = await response.json();
+  if (!response.ok && !(acceptPendingProfile && body?.data?.forum_profile_synced === false)) {
+    throw new Error('Zalo identity verification failed.');
+  }
+  return body;
 }
 
 export async function verifyMiniAppSession(signal) {
@@ -69,33 +72,28 @@ export async function verifyMiniAppSession(signal) {
     throw new Error('Mini App session verification failed.');
   }
   return {
-    member: response.forum_profile ?? null,
+    member: response.forum_profile ? { ...response.forum_profile, forum_profile_synced: true }
+      : response.zalo_profile ? { ...response.zalo_profile, forum_profile_synced: false } : null,
     forumProfileAvailable: response.forum_profile_available === true,
   };
 }
 
 export async function syncForumProfile(mode, signal) {
-  const { authorize, getPhoneNumber, getSetting, getUserInfo } = await import('zmp-sdk');
+  const { getPhoneNumber, getUserInfo } = await import('zmp-sdk');
   const phoneOnly = mode === 'phone';
+  let zaloAvatar;
   if (signal.aborted) return null;
   if (!phoneOnly) {
-    const scope = 'scope.userInfo';
-    const { authSetting } = await getSetting().catch(() => {
-      throw new Error('Chưa đọc được quyền hiện tại của Zalo. Vui lòng thử lại.');
-    });
-    if (signal.aborted) return null;
-    const granted = authSetting?.[scope];
     try {
-      if (granted !== true) {
-        const permissions = await authorize({ scopes: [scope] });
-        if (permissions?.[scope] !== true) throw new Error('Profile permission was not granted');
-      }
-      if (signal.aborted) return null;
-      const { userInfo } = await getUserInfo({ autoRequestPermission: false, avatarType: 'normal' });
+      const { userInfo } = await getUserInfo({ autoRequestPermission: true, avatarType: 'normal' });
       if (typeof userInfo?.name !== 'string' || !userInfo.name.trim()) throw new Error('Missing approved Zalo profile');
-    } catch {
-      throw new Error(granted === false ? 'Hãy bật quyền tên và ảnh đại diện trong Cài đặt quyền Zalo.'
-        : 'Chưa được cấp quyền tên và ảnh đại diện từ Zalo.');
+      if (typeof userInfo.avatar === 'string' && /^https:\/\/(?:[\w-]+\.)+(?:zadn\.vn|zalo\.me)\//i.test(userInfo.avatar)) {
+        zaloAvatar = userInfo.avatar;
+      }
+    } catch (error) {
+      throw new Error(Number(error?.code) === -1403
+        ? 'Zalo chưa cấp quyền lấy tên và ảnh cho Mini App này. Vui lòng báo Ban Quản trị.'
+        : 'Chưa lấy được tên và ảnh từ Zalo. Bạn có thể kiểm tra Cài đặt quyền Zalo rồi thử lại.');
     }
   }
 
@@ -121,16 +119,20 @@ export async function syncForumProfile(mode, signal) {
   try {
     const { data } = await postZaloAccessToken(miniAppProfileUrl, signal, phoneOnly
       ? { phone_only: true, phone_token: phoneToken }
-      : { forum_profile: true, phone_token: phoneToken }, accessToken);
+      : { forum_profile: true, phone_token: phoneToken }, { accessToken, acceptPendingProfile: !phoneOnly });
     if (phoneOnly) {
       if (data?.phone_verified !== true) throw new Error('Phone verification is incomplete');
       return { member: { phone_verified: true, phone_masked: data.phone_masked } };
     }
 
-    if (data?.forum_profile_synced !== true) throw new Error('Forum profile verification is incomplete');
-    const { display_name, avatar, phone_verified, phone_masked } = data;
+    if (typeof data?.forum_profile_synced !== 'boolean') throw new Error('Forum profile verification is incomplete');
+    const { display_name, avatar, phone_verified, phone_masked, forum_profile_synced, forum_profile_error } = data;
     if (phoneToken && !phone_verified) phoneNotice = 'Zalo chưa xác minh được số điện thoại. Bạn có thể thử chia sẻ lại.';
-    return { member: { display_name, avatar, phone_verified, phone_masked }, phoneNotice: phone_verified ? null : phoneNotice };
+    return {
+      member: { display_name, avatar: avatar ?? zaloAvatar, phone_verified, phone_masked, forum_profile_synced },
+      phoneNotice: phone_verified ? null : phoneNotice,
+      forumError: forum_profile_error,
+    };
   } catch {
     throw new Error(phoneOnly ? 'Chưa đồng bộ được số điện thoại. Vui lòng thử lại.'
       : 'Chưa đồng bộ được hồ sơ diễn đàn. Vui lòng thử lại.');

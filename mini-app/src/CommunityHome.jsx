@@ -51,12 +51,12 @@ export function CommunityHero({ member, onProfile, content }) {
       </div>
       <div className="account-band">
         <button type="button" className="account-panel" onClick={onProfile}
-          aria-label={member ? 'Hồ sơ của ' + member.display_name : 'Hồ sơ cư dân'}
-          aria-describedby={member ? undefined : 'resident-profile-hint'}>
+          aria-label={member?.display_name ? 'Hồ sơ của ' + member.display_name : 'Hồ sơ cư dân'}
+          aria-describedby={member?.display_name ? undefined : 'resident-profile-hint'}>
           <AccountAvatar member={member} />
           <span className="account-copy">
             <span className="account-name">{member?.display_name ?? 'Hồ sơ cư dân'}</span>
-            {!member && <span className="account-hint" id="resident-profile-hint">
+            {!member?.display_name && <span className="account-hint" id="resident-profile-hint">
               Dùng tên và ảnh Zalo cho hồ sơ diễn đàn. Số điện thoại tùy chọn để Ban Quản trị đối chiếu.
             </span>}
           </span>

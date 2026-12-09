@@ -31,11 +31,6 @@ export function useResidentSession() {
       try {
         const profile = await verifyMiniAppSession(signal);
         if (!signal.aborted) setSession(current => current.member ? current : { status: 'verified', ...profile });
-        // Khi vào Mini App (đã xác thực) mà hồ sơ chưa được đồng bộ, tự động xin quyền
-        // avatar + số điện thoại từ Zalo (sheet quyền) rồi đồng bộ sang Authentik/Discourse.
-        if (! signal.aborted && profile.forumProfileAvailable && ! profile.member?.display_name) {
-          syncProfile('initial');
-        }
       } catch {
         if (! signal.aborted) setSession(current => current.status === 'loading' ? { status: 'failed' } : current);
       } finally {
@@ -67,13 +62,14 @@ export function useResidentSession() {
     try {
       const result = await syncForumProfile(mode, signal);
       if (result && !signal.aborted) {
-        const { member, phoneNotice } = result;
+        const { member, phoneNotice, forumError } = result;
         setSession(current => ({
           status: 'verified',
           forumProfileAvailable: mode === 'phone' ? current.forumProfileAvailable : true,
+          forumError: mode === 'phone' ? current.forumError : forumError,
           member: { ...current.member, ...member },
         }));
-        setProfileAction({ message: mode === 'phone' ? '' : 'Đã đồng bộ hồ sơ diễn đàn.', phoneNotice });
+        setProfileAction({ phoneNotice });
       }
     } catch (error) {
       if (!signal.aborted) setProfileAction({ error: error.message });
@@ -84,9 +80,9 @@ export function useResidentSession() {
   }
 
   function syncProfileOnOpen() {
-    if (!session.member) {
-      if (session.forumProfileAvailable !== false) syncProfile('initial');
-    } else if (!session.member.phone_verified && !phoneRequested.current) {
+    if (session.forumProfileAvailable !== false && (!session.member?.display_name || !session.member?.avatar)) {
+      syncProfile(session.member?.phone_verified ? 'profile' : 'initial');
+    } else if (session.member && !session.member.phone_verified && !phoneRequested.current) {
       syncProfile('phone');
     }
   }

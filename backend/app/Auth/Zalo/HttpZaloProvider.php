@@ -128,9 +128,12 @@ final class HttpZaloProvider implements ZaloProvider
         if ($includePicture && (! is_string($data['name'] ?? null) || trim($data['name']) === '')) {
             throw new ZaloUpstreamException('Zalo chưa trả tên đã được cấp quyền.');
         }
-        $picture = $data['picture']['data']['url'] ?? $data['picture'] ?? null;
+        $picture = $data['picture']['data']['url'] ?? $data['picture']['url'] ?? $data['picture'] ?? null;
+        if ($miniApp && $includePicture && ! is_string($picture)) {
+            $picture = $data['avatar'] ?? null;
+        }
 
-        $phone = $data['phone'] ?? null;
+        $phone = $miniApp && $includePicture ? null : ($data['phone'] ?? null);
         if (is_array($phone)) {
             $phone = $phone['number'] ?? null;
         }
