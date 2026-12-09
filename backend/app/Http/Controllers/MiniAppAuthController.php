@@ -81,7 +81,8 @@ class MiniAppAuthController extends Controller
                 'created' => $result->created,
                 'registration_complete' => true,
                 'discourse_requires_authentik' => config('bridge.discourse.provision_via_api')
-                    || config('bridge.discourse.use_miniapp_zalo_session') || config('bridge.discourse.require_authentik'),
+                    || config('bridge.discourse.use_native_oidc') || config('bridge.discourse.use_miniapp_zalo_session')
+                    || config('bridge.discourse.require_authentik'),
                 'discourse_provision_via_api' => config('bridge.discourse.provision_via_api'),
                 'forum_email_verified' => $result->user->email_verified_at !== null,
                 'authentik_synced' => $provisioning->enabled()

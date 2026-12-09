@@ -33,6 +33,7 @@ return [
         'callback' => env('DISCOURSE_CONNECT_CALLBACK'),
         'require_authentik' => (bool) env('DISCOURSE_CONNECT_REQUIRE_AUTHENTIK', true),
         'provision_via_api' => env('DISCOURSE_MINIAPP_MODE', 'sso') === 'api',
+        'use_native_oidc' => env('DISCOURSE_MINIAPP_MODE', 'sso') === 'oidc',
         'use_miniapp_zalo_session' => env('DISCOURSE_MINIAPP_MODE', 'sso') === 'zalo',
     ],
 

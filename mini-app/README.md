@@ -14,7 +14,7 @@ Trình duyệt dùng để xem giao diện. Dùng bản Testing trong Zalo trên
 - Khi mở trong Zalo, Mini App lấy access token bằng `getAccessToken()` và gửi tới `POST /api/v1/auth/zalo/miniapp/session` ngay tại màn hình đang mở. Laravel xác minh mã định danh bằng App Secret của Zalo App cha (`ZALO_MINIAPP_APP_SECRET`, hoặc `ZALO_APP_SECRET` khi dùng chung ứng dụng cha).
 - Sau khi xác minh phiên, Laravel dùng mã tài khoản đã liên kết với danh tính Zalo để tự tạo hoặc dùng lại tài khoản Authentik nếu bật `AUTHENTIK_PROVISION_USERS`. Màn **Cá nhân** hiển thị hồ sơ và trạng thái xác minh Zalo.
 - Thông báo, chuyên mục và bài viết công khai hiển thị trực tiếp trong Mini App. Quét QR hiển thị kết quả dạng văn bản. Bản này cung cấp diễn đàn ở chế độ đọc.
-- Bài viết có liên kết gốc sẽ hiển thị nút **Mở diễn đàn**. Khi người dùng xác nhận trong Zalo, Mini App gửi access token tới Laravel để tạo vé đăng nhập dùng một lần rồi mở đúng bài viết qua DiscourseConnect. Bản xem trước trên trình duyệt mở liên kết bài viết công khai.
+- Bài viết có liên kết gốc sẽ hiển thị nút **Mở diễn đàn**. Khi người dùng xác nhận trong Zalo, Mini App gửi access token tới Laravel để tạo vé đăng nhập dùng một lần và lưu đường dẫn bài viết. Bản xem trước trên trình duyệt mở liên kết bài viết công khai.
 - Đối chiếu luồng mở bài viết gốc với mục 4.1 trong [chính sách kiểm duyệt Zalo](https://miniapp.zaloplatforms.com/documents/zalo-mini-app-censorship-policy/) trước khi gửi duyệt. Khai báo domain HTTPS của Laravel trong cấu hình API Domains để Mini App gọi API.
 
 ## Kết nối Authentik cho luồng web
@@ -34,6 +34,14 @@ Khi Laravel chạy nhiều pod, dùng `SESSION_DRIVER=redis` và `CACHE_STORE=re
 Trong Authentik, đặt Redirect URI của Provider Zalo Web ở chế độ Strict thành `https://<domain-Laravel>/auth/authentik/callback`. Bắt đầu đăng nhập trên chính domain đó. Nếu lỗi hiện `session_missing`, kiểm tra cookie và kho phiên dùng chung. Nếu hiện `state_mismatch` hoặc `session_expired`, khởi động lại đăng nhập từ trang `/login`.
 
 ## Kết nối đăng nhập web Discourse
+
+### Diễn đàn dùng OpenID Connect
+
+Nếu diễn đàn đang dùng OpenID Connect của Authentik như `forum.alnataplus.com`, đặt `DISCOURSE_MINIAPP_MODE=oidc` cho Laravel và lưu đúng URL công khai của diễn đàn. Mini App dùng `/auth/oidc` của Discourse và gửi đích quay về là bài viết vừa chọn. Discourse có thể yêu cầu bấm **Tiếp tục** trước khi chuyển sang Authentik. Khi người dùng chọn Zalo ở Authentik, Laravel dùng lại danh tính đã xác minh trong phiên mở từ Mini App. Luồng đăng nhập trực tiếp và luồng Mini App dùng chung OpenID Provider của diễn đàn.
+
+Nếu đang triển khai cấu hình DiscourseConnect cũ và `/session/sso` trả 404, Laravel thử đường OpenID gốc. Nếu cả hai điểm đăng nhập trả 404, Laravel mở URL bài viết trên diễn đàn để Discourse áp dụng quyền xem hiện hành.
+
+### Diễn đàn dùng DiscourseConnect
 
 1. Trong môi trường Laravel, đặt `DISCOURSE_CONNECT_CALLBACK` thành URL HTTPS của diễn đàn kèm `/session/sso_login`, ví dụ `https://forum.alnataplus.com/session/sso_login`, và điền `DISCOURSE_CONNECT_SECRET` dùng chung với Discourse. Với luồng tự đăng nhập từ Mini App, đặt `DISCOURSE_MINIAPP_MODE=zalo` và `AUTHENTIK_PROVISION_USERS=true`. Với nút đăng nhập trên web, bật `DISCOURSE_CONNECT_REQUIRE_AUTHENTIK=true` và hoàn tất cấu hình Provider Zalo Web ở phần trên.
 2. Trong Admin Discourse, đặt `discourse_connect_url` thành `https://<laravel>/auth/discourse`, nhập cùng giá trị `discourse_connect_secret` và bật `enable_discourse_connect`. Cả hai luồng DiscourseConnect dùng cùng `external_id` là UUID tài khoản Laravel.

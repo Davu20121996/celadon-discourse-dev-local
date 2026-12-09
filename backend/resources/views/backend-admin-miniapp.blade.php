@@ -12,6 +12,8 @@
     <div class="panel-body">
         @if (config('bridge.discourse.provision_via_api'))
             <p class="optional">Mini App cấp tài khoản bằng API Key và API Username trong mục kết nối Discourse ở trên.</p>
+        @elseif (config('bridge.discourse.use_native_oidc'))
+            <p class="optional">Mini App dùng luồng OpenID Connect hiện có trên diễn đàn và quay lại bài viết sau khi đăng nhập.</p>
         @else
             @if (config('bridge.discourse.use_miniapp_zalo_session'))
                 <p class="optional">Mini App dùng danh tính Zalo đã xác minh để đăng nhập DiscourseConnect.</p>
@@ -53,7 +55,7 @@
                     <input id="discourse-public-url" type="url" name="discourse_url"
                         value="{{ $textValue('discourse_url', $discourse['base_url']) }}" placeholder="https://forum.example.com">
                 </div>
-                @unless (config('bridge.discourse.provision_via_api'))
+                @unless (config('bridge.discourse.provision_via_api') || config('bridge.discourse.use_native_oidc'))
                     <div class="field">
                         <label for="discourse-connect-secret">Khóa DiscourseConnect</label>
                         <input id="discourse-connect-secret" type="password" name="discourse_secret" autocomplete="new-password"

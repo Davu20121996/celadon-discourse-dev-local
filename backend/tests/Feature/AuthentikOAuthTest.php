@@ -48,6 +48,7 @@ class AuthentikOAuthTest extends TestCase
         $sourceProfile = [];
         Http::preventStrayRequests();
         Http::fake([
+            'https://forum.example.test/session/sso' => Http::response('', 302),
             'https://oauth.zaloapp.com/v4/access_token' => Http::response(['access_token' => 'test-zalo-token']),
             'https://graph.zalo.me/v2.0/me*' => Http::response(['id' => 'zalo-test-subject', 'name' => 'Test User']),
             $baseUrl.'/api/v3/core/users/*' => function (Request $request) use (&$provisioned) {
@@ -157,6 +158,33 @@ class AuthentikOAuthTest extends TestCase
         $this->get('/oauth/authorize')->assertNotFound();
         $this->post('/oauth/token')->assertNotFound();
         $this->get('/oauth/userinfo')->assertNotFound();
+    }
+
+    public function test_native_discourse_oidc_can_reuse_the_verified_miniapp_session_at_the_zalo_source(): void
+    {
+        $this->configureSource();
+        config([
+            'bridge.discourse.use_native_oidc' => true,
+            'services.discourse.base_url' => 'https://forum.example.test',
+        ]);
+        Http::preventStrayRequests();
+        Http::fake([
+            'https://forum.example.test/auth/oidc' => Http::response(),
+            'https://graph.zalo.me/v2.0/me*' => Http::response(['id' => 'zalo-test-subject', 'name' => 'Test User']),
+        ]);
+        $launch = $this->postJson('/api/v1/auth/zalo/miniapp/discourse', [
+            'access_token' => 'miniapp-test-token', 'return_path' => '/t/79',
+        ])->assertCreated()->json('launch_url');
+        $this->post('/auth/discourse/miniapp', ['ticket' => parse_url($launch, PHP_URL_FRAGMENT)])
+            ->assertRedirect('https://forum.example.test/auth/oidc?origin=https%3A%2F%2Fforum.example.test%2Ft%2F79');
+
+        $source = $this->get('/oauth/authorize?'.http_build_query([
+            'client_id' => 'authentik', 'redirect_uri' => self::CALLBACK, 'response_type' => 'code',
+            'state' => 'native-oidc-state', 'scope' => 'profile', 'code_challenge' => Pkce::challenge(Pkce::verifier()),
+            'code_challenge_method' => 'S256',
+        ]))->assertRedirect()->headers->get('Location');
+        $this->assertStringStartsWith(self::CALLBACK.'?', $source);
+        $this->assertAuthenticatedAs(User::sole());
     }
 
     public function test_authentik_callbacks_keep_independent_states_in_the_same_browser_session(): void

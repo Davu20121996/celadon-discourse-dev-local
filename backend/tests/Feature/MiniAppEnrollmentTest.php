@@ -254,6 +254,7 @@ class MiniAppEnrollmentTest extends TestCase
         $provisioned = [];
         Http::preventStrayRequests();
         Http::fake([
+            'https://forum.example.test/session/sso' => Http::response('', 302),
             'https://graph.zalo.me/v2.0/me*' => fn (Request $request) => $request->hasHeader('access_token', 'valid-zalo-token')
                 ? Http::response(['id' => 'miniapp-only-zalo-id', 'name' => 'Cư dân Diamond A6'])
                 : Http::response(['error' => -1]),
@@ -491,6 +492,7 @@ class MiniAppEnrollmentTest extends TestCase
         ]);
         Http::preventStrayRequests();
         Http::fake([
+            'https://forum.example.test/session/sso' => Http::response('', 302),
             'https://graph.zalo.me/v2.0/me*' => fn (Request $request) => $request->hasHeader('access_token', 'valid-zalo-token')
                 ? Http::response(['id' => 'miniapp-zalo-id', 'name' => 'Cư dân'])
                 : Http::response(['error' => -1]),
@@ -535,6 +537,7 @@ class MiniAppEnrollmentTest extends TestCase
         $authentikAvailable = false;
         Http::preventStrayRequests();
         Http::fake([
+            'https://forum.example.test/session/sso' => Http::response('', 302),
             'https://graph.zalo.me/v2.0/me*' => function (Request $request) use (&$displayName) {
                 return $request->hasHeader('access_token', 'miniapp-token-same-resident')
                     ? Http::response(['id' => 'resident-stable-zalo-id', 'name' => $displayName])
@@ -691,6 +694,7 @@ class MiniAppEnrollmentTest extends TestCase
             'bridge.discourse.provision_via_api' => false,
             'bridge.discourse.use_miniapp_zalo_session' => false,
         ]);
+        Http::fake(['https://forum.example.test/session/sso' => Http::response('', 302)]);
 
         $previousUser = User::factory()->create(['bridge_subject' => (string) Str::uuid()]);
         $previousUser->externalIdentities()->create([
@@ -725,6 +729,54 @@ class MiniAppEnrollmentTest extends TestCase
         $payload = $this->discoursePayload($this->discourseRequest('retry-nonce'));
         $this->assertSame($miniAppUser->bridge_subject, $payload['external_id']);
         $this->assertAuthenticatedAs($miniAppUser);
+    }
+
+    public static function nativeDiscoursePaths(): array
+    {
+        return [
+            'configured OpenID' => [true, 200],
+            'DiscourseConnect unavailable' => [false, 200],
+            'both login routes unavailable' => [false, 404],
+        ];
+    }
+
+    #[DataProvider('nativeDiscoursePaths')]
+    public function test_miniapp_preserves_the_topic_when_discourse_uses_native_openid(bool $nativeOidc, int $oidcStatus): void
+    {
+        $forum = 'https://forum.example.test';
+        config([
+            'bridge.mock_mode' => false,
+            'bridge.discourse.use_native_oidc' => $nativeOidc,
+            'bridge.discourse.provision_via_api' => false,
+            'bridge.discourse.use_miniapp_zalo_session' => false,
+            'bridge.discourse.require_authentik' => false,
+            'bridge.discourse.secret' => $nativeOidc ? null : str_repeat('s', 40),
+            'bridge.discourse.callback' => $nativeOidc ? null : $forum.'/session/sso_login',
+            'services.discourse.base_url' => $forum,
+        ]);
+        Http::preventStrayRequests();
+        Http::fake([
+            'https://graph.zalo.me/v2.0/me*' => Http::response(['id' => 'test-resident', 'name' => 'Cư dân']),
+            $forum.'/session/sso' => Http::response('', 404),
+            $forum.'/auth/oidc' => Http::response('', $oidcStatus),
+        ]);
+        $path = '/t/42?foo=bar';
+        $launch = $this->postJson('/api/v1/auth/zalo/miniapp/discourse', [
+            'access_token' => 'miniapp-test-token', 'return_path' => $path,
+        ])->assertCreated()->json('launch_url');
+        $topic = $forum.$path;
+        $destination = $oidcStatus === 404 ? $topic : $forum.'/auth/oidc?origin='.rawurlencode($topic);
+        $ticket = ['ticket' => parse_url($launch, PHP_URL_FRAGMENT)];
+        $this->post('/auth/discourse/miniapp', $ticket)->assertRedirect($destination)->assertSessionMissing('bridge.discourse_miniapp');
+        $this->post('/auth/discourse/miniapp', $ticket)->assertGone();
+        if ($oidcStatus === 404) {
+            $this->assertGuest();
+        } else {
+            $this->assertAuthenticatedAs(User::sole());
+        }
+        if ($nativeOidc) {
+            Http::assertNotSent(fn (Request $request) => $request->url() === $forum.'/session/sso');
+        }
     }
 
     private function configureIdentityReuse(): void

@@ -13,11 +13,14 @@ use App\Services\MiniAppSso;
 use App\Services\ZaloMiniAppService;
 use App\Support\DiscourseConnectPayload;
 use App\Support\Pkce;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 
@@ -35,6 +38,7 @@ final class DiscourseConnectController extends Controller
         DiscourseAccountProvisioning $discourseProvisioning,
     ): JsonResponse {
         $apiMode = config('bridge.discourse.provision_via_api');
+        $nativeOidc = config('bridge.discourse.use_native_oidc');
         $useZaloSession = config('bridge.discourse.use_miniapp_zalo_session');
         $this->launchDestination();
         $data = $request->validate([
@@ -69,7 +73,7 @@ final class DiscourseConnectController extends Controller
             abort_unless($discourseProvisioning->ensureUser($user), 503, 'Chưa cấp được tài khoản qua API Discourse.');
         } elseif ($useZaloSession) {
             $this->sso->requireProvisionedAuthentik($result->user);
-        } elseif (config('bridge.discourse.require_authentik')) {
+        } elseif (! $nativeOidc && config('bridge.discourse.require_authentik')) {
             $this->sso->requireAuthentik($result->user);
         }
 
@@ -77,6 +81,7 @@ final class DiscourseConnectController extends Controller
             'identity_id' => $result->identity->id,
             'return_path' => $path,
             'api_mode' => $apiMode,
+            'native_oidc' => $nativeOidc,
             'zalo_session' => $useZaloSession,
         ]);
 
@@ -106,11 +111,23 @@ final class DiscourseConnectController extends Controller
         $data = $request->validate(['ticket' => ['required', 'string', 'regex:/\A[A-Za-z0-9_-]{43}\z/']]);
         $handoff = $this->sso->redeem('discourse', $data['ticket']);
         $apiMode = config('bridge.discourse.provision_via_api');
+        $nativeOidc = config('bridge.discourse.use_native_oidc');
         $useZaloSession = config('bridge.discourse.use_miniapp_zalo_session');
-        abort_unless(($handoff['api_mode'] ?? false) === $apiMode && ($handoff['zalo_session'] ?? false) === $useZaloSession, 410,
+        abort_unless(($handoff['api_mode'] ?? false) === $apiMode && ($handoff['native_oidc'] ?? false) === $nativeOidc
+            && ($handoff['zalo_session'] ?? false) === $useZaloSession, 410,
             'Cấu hình diễn đàn đã thay đổi. Hãy mở lại từ Mini App.');
         if ($apiMode) {
             return redirect()->away($destination.$handoff['return_path']);
+        }
+
+        if ($nativeOidc) {
+            return $this->nativeLogin($request, $destination, $handoff);
+        }
+
+        $forum = Str::beforeLast($destination, '/session/sso_login');
+        $entry = $forum.'/session/sso';
+        if ($this->forumEndpointStatus($entry) === 404) {
+            return $this->nativeLogin($request, $forum, $handoff);
         }
 
         $request->session()->forget('bridge.discourse_request');
@@ -119,8 +136,6 @@ final class DiscourseConnectController extends Controller
             'zalo_session' => $useZaloSession,
             'expires_at' => now()->getTimestamp() + MiniAppSso::TICKET_TTL,
         ]);
-
-        $entry = Str::beforeLast($destination, '/session/sso_login').'/session/sso';
 
         return redirect()->away($entry.'?'.http_build_query([
             'return_path' => $handoff['return_path'],
@@ -203,9 +218,34 @@ final class DiscourseConnectController extends Controller
         return $this->settings ??= DiscourseMiniAppSettings::current();
     }
 
+    private function nativeLogin(Request $request, string $forum, array $handoff): RedirectResponse
+    {
+        $topic = $forum.$handoff['return_path'];
+        $entry = $forum.'/auth/oidc';
+        if ($this->forumEndpointStatus($entry) === 404) {
+            return redirect()->away($topic);
+        }
+
+        $this->sso->bindUser($request, $handoff['identity_id']);
+        $request->session()->forget([self::HANDOFF, 'bridge.discourse_request']);
+
+        return redirect()->away($entry.'?'.http_build_query(['origin' => $topic], '', '&', PHP_QUERY_RFC3986));
+    }
+
+    private function forumEndpointStatus(string $endpoint): int
+    {
+        return Cache::remember('discourse-auth-status:'.hash('sha256', $endpoint), 60, function () use ($endpoint): int {
+            try {
+                return Http::withoutRedirecting()->connectTimeout(2)->timeout(3)->get($endpoint)->status();
+            } catch (ConnectionException) {
+                return 0;
+            }
+        });
+    }
+
     private function launchDestination(): string
     {
-        if (! config('bridge.discourse.provision_via_api')) {
+        if (! config('bridge.discourse.provision_via_api') && ! config('bridge.discourse.use_native_oidc')) {
             return $this->callback();
         }
 

@@ -34,7 +34,8 @@ final class AdminMiniAppSettingsController extends Controller
             throw ValidationException::withMessages(['discourse_url' => 'Nhập URL HTTPS công khai của diễn đàn.'])
                 ->errorBag('discourse_miniapp');
         }
-        if (! config('bridge.discourse.provision_via_api') && $url !== '' && $url !== $current['base_url'] && $secret === '') {
+        if (! config('bridge.discourse.provision_via_api') && ! config('bridge.discourse.use_native_oidc')
+            && $url !== '' && $url !== $current['base_url'] && $secret === '') {
             throw ValidationException::withMessages(['discourse_secret' => 'Nhập khóa DiscourseConnect khi đổi URL diễn đàn.'])
                 ->errorBag('discourse_miniapp');
         }

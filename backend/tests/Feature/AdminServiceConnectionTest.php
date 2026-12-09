@@ -170,7 +170,10 @@ class AdminServiceConnectionTest extends TestCase
             ->assertSee('value="77"', false)->assertDontSee($linkForm['discourse_secret']);
 
         Http::preventStrayRequests();
-        Http::fake(['https://graph.zalo.me/v2.0/me*' => Http::response(['id' => 'test-resident', 'name' => 'Cư dân'])]);
+        Http::fake([
+            'https://forum.example.test/session/sso' => Http::response('', 302),
+            'https://graph.zalo.me/v2.0/me*' => Http::response(['id' => 'test-resident', 'name' => 'Cư dân']),
+        ]);
         $endpoint = '/api/v1/auth/zalo/miniapp/discourse';
         $request = ['access_token' => 'miniapp-test-token', 'return_path' => '/categories'];
         $this->postJson($endpoint, $request + ['topic_key' => 'unknown'])->assertUnprocessable();
