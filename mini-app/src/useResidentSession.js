@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-import { isZaloWebView, syncForumProfile, verifyMiniAppSession } from './miniapp-api';
+import { isZaloWebView, shareZaloPhone, syncForumProfile, verifyMiniAppSession } from './miniapp-api';
 
 export function useResidentSession() {
   const inZalo = isZaloWebView();
@@ -8,7 +8,6 @@ export function useResidentSession() {
   const [attempt, setAttempt] = useState(0);
   const [profileAction, setProfileAction] = useState({});
   const profileRequest = useRef(null);
-  const phoneRequested = useRef(false);
 
   const cancelProfileSync = useCallback(() => {
     const pending = profileRequest.current;
@@ -51,47 +50,41 @@ export function useResidentSession() {
   }, [inZalo, attempt]);
 
   async function syncProfile(mode) {
-    if (!inZalo || profileRequest.current) return;
-    if (mode === 'phone' || mode === 'initial') phoneRequested.current = true;
+    if (!inZalo || session.status !== 'verified' || profileRequest.current) return;
+    const sharingPhone = mode === 'phone';
     const controller = new AbortController();
     const { signal } = controller;
     profileRequest.current = controller;
-    setProfileAction({ saving: true });
+    setProfileAction({ saving: mode });
     const timeout = window.setTimeout(() => {
       if (profileRequest.current !== controller) return;
       profileRequest.current = null;
       controller.abort();
-      setProfileAction({ error: 'Đồng bộ hồ sơ mất nhiều thời gian. Vui lòng thử lại.' });
+      setProfileAction(sharingPhone
+        ? { phoneNotice: 'Xác minh số điện thoại mất nhiều thời gian. Vui lòng thử lại.' }
+        : { error: 'Đồng bộ hồ sơ mất nhiều thời gian. Vui lòng thử lại.' });
     }, 60000);
 
     try {
-      const result = await syncForumProfile(mode, signal);
+      const result = await (sharingPhone ? shareZaloPhone(signal) : syncForumProfile(signal));
       if (result && !signal.aborted) {
         const { member, phoneNotice, profileNotice, forumError } = result;
         if (member) {
-          const savedForumProfile = typeof member.forum_profile_synced === 'boolean';
           setSession(current => ({
-            status: 'verified',
-            forumProfileAvailable: savedForumProfile ? true : current.forumProfileAvailable,
-            forumError: savedForumProfile ? forumError : current.forumError,
+            ...current,
+            forumError: sharingPhone ? current.forumError : forumError,
             member: { ...current.member, ...member },
           }));
         }
         setProfileAction({ phoneNotice, error: profileNotice });
       }
-    } catch (error) {
-      if (!signal.aborted) setProfileAction({ error: error.message });
+    } catch {
+      if (!signal.aborted) setProfileAction(sharingPhone
+        ? { phoneNotice: 'Chưa mở được yêu cầu chia sẻ số điện thoại.' }
+        : { error: 'Chưa mở được yêu cầu chia sẻ hồ sơ Zalo.' });
     } finally {
       window.clearTimeout(timeout);
       if (profileRequest.current === controller) profileRequest.current = null;
-    }
-  }
-
-  function syncProfileOnOpen() {
-    if (session.forumProfileAvailable !== false && (!session.member?.display_name || !session.member?.avatar)) {
-      syncProfile(session.member?.phone_verified ? 'profile' : 'initial');
-    } else if (!session.member?.phone_verified && !phoneRequested.current) {
-      syncProfile('phone');
     }
   }
 
@@ -99,7 +92,6 @@ export function useResidentSession() {
     ...session,
     ...profileAction,
     syncProfile,
-    syncProfileOnOpen,
     cancelProfileSync,
     retry: () => {
       setSession({ status: 'loading' });

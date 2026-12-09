@@ -27,21 +27,21 @@ class IdentityLinkService
 {
     public function __construct(private readonly AuditLogger $audit) {}
 
-    public function link(ZaloProfile $profile, string $appScope, bool $phoneVerified = false): IdentityLinkResult
+    public function link(ZaloProfile $profile, string $appScope, bool $phoneVerified = false, bool $shareMiniAppPhone = false): IdentityLinkResult
     {
         $scopes = $this->identityScopes($appScope);
 
         try {
-            return $this->persist($profile, $appScope, $phoneVerified, $scopes);
+            return $this->persist($profile, $appScope, $phoneVerified, $shareMiniAppPhone, $scopes);
         } catch (UniqueConstraintViolationException) {
             // A simultaneous login may have linked this subject first.
-            return $this->persist($profile, $appScope, $phoneVerified, $scopes);
+            return $this->persist($profile, $appScope, $phoneVerified, $shareMiniAppPhone, $scopes);
         }
     }
 
-    private function persist(ZaloProfile $profile, string $appScope, bool $phoneVerified, array $scopes): IdentityLinkResult
+    private function persist(ZaloProfile $profile, string $appScope, bool $phoneVerified, bool $shareMiniAppPhone, array $scopes): IdentityLinkResult
     {
-        return DB::transaction(function () use ($profile, $appScope, $phoneVerified, $scopes) {
+        return DB::transaction(function () use ($profile, $appScope, $phoneVerified, $shareMiniAppPhone, $scopes) {
             $identities = ExternalIdentity::query()
                 ->where('provider', 'zalo')
                 ->whereIn('app_scope', $scopes)
@@ -66,7 +66,7 @@ class IdentityLinkService
             }
 
             $identity = $identities->get($appScope);
-            $this->syncPhone($identity, $profile->phone, $phoneVerified);
+            $this->syncPhone($identity, $profile->phone, $phoneVerified, $shareMiniAppPhone);
             if (! $created && $profile->displayName !== '' && $profile->displayName !== $user->name) {
                 $user->forceFill(['name' => Str::limit($profile->displayName, 250, '')])->save();
             }
@@ -155,7 +155,7 @@ class IdentityLinkService
     /**
      * Store an optional phone encrypted, with a keyed lookup hash. Never log it.
      */
-    private function syncPhone(ExternalIdentity $identity, ?string $phone, bool $verified): void
+    private function syncPhone(ExternalIdentity $identity, ?string $phone, bool $verified, bool $shareMiniAppPhone): void
     {
         if ($phone === null || $phone === '') {
             return;
@@ -166,14 +166,18 @@ class IdentityLinkService
             return;
         }
 
-        if ($identity->phone_verified_at !== null && $identity->phone_encrypted !== $digits && ! $verified) {
+        $samePhone = $identity->phone_encrypted === $digits;
+        if ($identity->phone_verified_at !== null && ! $samePhone && ! $verified) {
             return;
         }
 
+        $verifiedAt = $verified ? now() : $identity->phone_verified_at;
         $identity->forceFill([
             'phone_encrypted' => $digits,
             'phone_lookup_hash' => hash_hmac('sha256', $digits, (string) config('app.key')),
-            'phone_verified_at' => $verified ? now() : $identity->phone_verified_at,
+            'phone_verified_at' => $verifiedAt,
+            'miniapp_phone_shared_at' => $verified && $shareMiniAppPhone
+                ? $verifiedAt : ($samePhone ? $identity->miniapp_phone_shared_at : null),
         ])->save();
     }
 }

@@ -15,8 +15,11 @@ final class DiscourseVisitorProvisioning
     {
         $settings = DiscourseMiniAppSettings::current();
         $forum = $this->directory->baseUrl();
-        abort_unless($forum !== null && DiscourseMiniAppSettings::connectCallback($settings) === $forum.'/session/sso_login',
-            503, 'URL gốc API Discourse và diễn đàn DiscourseConnect phải trùng nhau.');
+        abort_if($forum === null, 503, 'Chưa có URL, API Key hoặc API Username hợp lệ trong mục Kết nối Discourse.');
+        $callback = DiscourseMiniAppSettings::connectCallback($settings);
+        abort_if($callback === null, 503, 'Chưa có URL HTTPS hoặc khóa bí mật hợp lệ trong mục Discourse Mini App.');
+        abort_unless($callback === $forum.'/session/sso_login', 503,
+            'URL trong Kết nối Discourse và Discourse Mini App phải trùng nhau.');
 
         DB::transaction(function () use ($result, $forum, $settings, $refreshAvatar): void {
             $identity = ExternalIdentity::query()->lockForUpdate()->find($result->identity->id);

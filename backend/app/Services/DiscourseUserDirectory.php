@@ -119,26 +119,24 @@ final class DiscourseUserDirectory
 
         if ($newAccount) {
             $emailLookup = $this->send('GET', '/admin/users/list/all.json', ['query' => [
-                'email' => $profile['email'], 'show_emails' => 'false',
+                'email' => $profile['email'], 'show_emails' => 'true',
             ]]);
-            $rows = $this->userList($emailLookup);
-            abort_if($rows !== [], 409, 'Email đã thuộc về một tài khoản diễn đàn. Hãy đăng nhập qua DiscourseConnect để liên kết tài khoản hiện có.');
+            foreach ($this->userList($emailLookup) as $row) {
+                $email = $row['email'] ?? null;
+                abort_unless(is_string($email), 502, 'API Username của Discourse chưa trả được email để kiểm tra tài khoản trùng.');
+                abort_if(strcasecmp($email, $profile['email']) === 0, 409,
+                    'Email đã thuộc về một tài khoản diễn đàn. Vui lòng báo Ban Quản trị để liên kết tài khoản hiện có.');
+            }
 
             $profile['username'] = 'zalo_'.substr(hash('sha256', $profile['external_id']), 0, 14);
             if ($visitor) {
                 $group = $this->send('GET', '/groups/visitor.json');
                 $hasVisitorGroup = $group->ok() && Str::lower((string) $group->json('group.name')) === 'visitor';
-                if (! $hasVisitorGroup) {
-                    // Nhóm Visitor chưa tồn tại trên diễn đàn: tạo tài khoản mặc định
-                    // thay vì dừng lại với lỗi 503 "Chưa tìm thấy nhóm Visitor".
-                    $account = $this->syncProfile($profile, $secret, $avatar);
-                } else {
+                if ($hasVisitorGroup) {
                     $profile['add_groups'] = 'visitor';
-                    $account = $this->syncProfile($profile, $secret, $avatar);
                 }
-            } else {
-                $account = $this->syncProfile($profile, $secret, $avatar);
             }
+            $account = $this->syncProfile($profile, $secret, $avatar);
         } else {
             $this->ensureOk($existing);
             $account = $existing->json('user');
@@ -160,6 +158,8 @@ final class DiscourseUserDirectory
         }
         $response = $this->send('POST', '/admin/users/sync_sso', ['json' => DiscourseConnectPayload::sign($profile, $secret)]);
         abort_if($response->notFound(), 502, 'Discourse chưa cho phép đồng bộ tài khoản. Kiểm tra DiscourseConnect và quyền API Username.');
+        abort_if(in_array($response->status(), [400, 422], true), 502,
+            'Discourse từ chối hồ sơ đồng bộ. Kiểm tra khóa bí mật DiscourseConnect và cấu hình tài khoản.');
         $this->ensureOk($response);
         $account = $response->json();
         abort_unless(is_array($account), 502, 'Discourse trả hồ sơ đồng bộ không hợp lệ.');

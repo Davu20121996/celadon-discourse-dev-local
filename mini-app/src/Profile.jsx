@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { AccountAvatar } from './icons';
 import { openZaloPermissionSettings } from './miniapp-api';
 
@@ -12,8 +12,14 @@ const sessionMessages = {
 export function Profile({ session }) {
   const { saving, error, phoneNotice, forumError, member, cancelProfileSync, syncProfile } = session;
   const [settingsError, setSettingsError] = useState('');
+  const [consent, setConsent] = useState(null);
+  const consentDialog = useRef(null);
+  const isPhoneConsent = consent === 'phone';
 
   useEffect(() => cancelProfileSync, [cancelProfileSync]);
+  useEffect(() => {
+    if (consent) consentDialog.current.showModal();
+  }, [consent]);
 
   return (
     <>
@@ -31,39 +37,54 @@ export function Profile({ session }) {
         <p role="status">Tính năng đồng bộ hồ sơ diễn đàn hiện chưa sẵn sàng.</p>
       )}
       {session.status === 'verified' && session.forumProfileAvailable !== false && (
-        <section className="surface flow-card" aria-labelledby="forum-profile-heading" aria-busy={saving}>
+        <section className="surface flow-card" aria-labelledby="forum-profile-heading" aria-busy={saving === 'profile'}>
           <h2 id="forum-profile-heading">Hồ sơ diễn đàn</h2>
           {member?.forum_profile_synced ? <p>Hồ sơ đã đồng bộ với diễn đàn.</p> : (
             <p role="status">{forumError || (member?.display_name ? 'Hồ sơ Zalo đã lưu. Tài khoản diễn đàn chưa đồng bộ.'
-              : 'Chia sẻ tên và ảnh Zalo để tạo hồ sơ diễn đàn. Số điện thoại dùng để Ban Quản trị đối chiếu và là tùy chọn.')}</p>
+              : 'Chia sẻ tên và ảnh Zalo để tạo hồ sơ diễn đàn.')}</p>
           )}
           {member?.display_name && !member.avatar && <p>Zalo chưa trả ảnh đại diện. Bạn có thể thử cập nhật lại.</p>}
-          <button type="button" className="secondary-button" disabled={saving}
-            onClick={() => syncProfile(member?.display_name || member?.phone_verified ? 'profile' : 'initial')}>
+          <button type="button" className="secondary-button" disabled={Boolean(saving)} aria-haspopup="dialog"
+            onClick={() => setConsent('profile')}>
             {member?.forum_profile_synced ? (member.avatar ? 'Cập nhật tên và ảnh Zalo' : 'Lấy ảnh đại diện từ Zalo')
               : member?.display_name ? 'Thử đồng bộ hồ sơ diễn đàn' : 'Xác thực hồ sơ với Zalo'}
           </button>
         </section>
       )}
-      {session.status !== 'preview' && (
-        <section className="surface flow-card" aria-labelledby="zalo-phone-heading" aria-busy={saving}>
+      {session.status === 'verified' && (
+        <section className="surface flow-card" aria-labelledby="zalo-phone-heading" aria-busy={saving === 'phone'}>
           <h2 id="zalo-phone-heading">Số điện thoại Zalo</h2>
           {member?.phone_verified ? (
             <p>Số điện thoại {member.phone_masked} đã xác minh với Ban Quản trị.</p>
           ) : (
             <>
-              <p>Chưa xác minh. Bạn có thể chia sẻ số điện thoại để Ban Quản trị đối chiếu hồ sơ cư dân.</p>
-              <button type="button" className="secondary-button" disabled={saving} onClick={() => syncProfile('phone')}>
-                  Cho phép chia sẻ số điện thoại
+              <p>Bạn có thể chia sẻ số điện thoại để Ban Quản trị đối chiếu hồ sơ cư dân.</p>
+              <button type="button" className="secondary-button" disabled={Boolean(saving)} aria-haspopup="dialog"
+                onClick={() => setConsent('phone')}>
+                Chia sẻ số điện thoại
               </button>
             </>
           )}
           {phoneNotice && <p role="status">{phoneNotice}</p>}
         </section>
       )}
-      {saving && <p role="status">Đang xác thực hồ sơ với Zalo…</p>}
+      <dialog ref={consentDialog} className="surface forum-dialog" onClose={() => setConsent(null)}
+        aria-labelledby="zalo-consent-title" aria-describedby="zalo-consent-message">
+        <h2 id="zalo-consent-title">{isPhoneConsent ? 'Chia sẻ số điện thoại Zalo?' : 'Chia sẻ tên và ảnh Zalo?'}</h2>
+        <p id="zalo-consent-message">{isPhoneConsent
+          ? 'Số điện thoại được chia sẻ với Ban Quản trị để đối chiếu hồ sơ cư dân. Bạn có thể bỏ qua bước này.'
+          : 'Tên và ảnh đại diện Zalo sẽ được dùng để đồng bộ hồ sơ của bạn với diễn đàn Diamond A6.'}</p>
+        <div className="forum-dialog-actions">
+          <button type="button" className="secondary-button" onClick={() => consentDialog.current.close()}>Để sau</button>
+          <button type="button" className="secondary-button" onClick={() => {
+            consentDialog.current.close();
+            syncProfile(consent);
+          }}>Đồng ý chia sẻ</button>
+        </div>
+      </dialog>
+      {saving && <p role="status">{saving === 'phone' ? 'Đang xác minh số điện thoại với Zalo.' : 'Đang đồng bộ hồ sơ diễn đàn.'}</p>}
       {error && <p role="alert">{error}</p>}
-      {session.status !== 'preview' && <button type="button" className="text-button" disabled={saving} onClick={() => {
+      {session.status !== 'preview' && <button type="button" className="text-button" disabled={Boolean(saving)} onClick={() => {
         setSettingsError('');
         openZaloPermissionSettings().catch(() => setSettingsError('Chưa mở được Cài đặt quyền Zalo.'));
       }}>Cài đặt quyền Zalo</button>}

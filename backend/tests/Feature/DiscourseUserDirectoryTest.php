@@ -39,13 +39,13 @@ final class DiscourseUserDirectoryTest extends TestCase
         Http::preventStrayRequests();
     }
 
-    public static function enrollmentPhoneTokens(): array
+    public static function directoryResponseShapes(): array
     {
-        return ['verified during enrollment' => [true], 'shared after a failed enrollment exchange' => [false]];
+        return ['wrapped directory list' => [true], 'plain directory list' => [false]];
     }
 
-    #[DataProvider('enrollmentPhoneTokens')]
-    public function test_miniapp_consent_prepares_visitor_and_confirmed_open_signs_in_to_the_topic(bool $phoneOnEnrollment): void
+    #[DataProvider('directoryResponseShapes')]
+    public function test_miniapp_syncs_visitor_and_requires_separate_phone_consent(bool $wrappedDirectory): void
     {
         config([
             'bridge.discourse.use_miniapp_zalo_session' => true,
@@ -59,6 +59,7 @@ final class DiscourseUserDirectoryTest extends TestCase
         $masked = '••••••567';
         $avatar = 'https://s120-ava-talk.zadn.vn/test-avatar.jpg';
         $account = null;
+        $matchingEmail = null;
         $profiles = [];
         $authentik = [];
         Http::fake([
@@ -75,18 +76,14 @@ final class DiscourseUserDirectoryTest extends TestCase
             'https://graph.zalo.me/v2.0/me?fields=id%2Cname%2Cpicture' => Http::response([
                 'id' => 'verified-zalo-user', 'name' => 'Tên cư dân', 'picture' => ['data' => ['url' => $avatar]],
             ]),
-            'https://graph.zalo.me/v2.0/me/info' => function (Request $request) use ($phone, $phoneOnEnrollment) {
+            'https://graph.zalo.me/v2.0/me/info' => function (Request $request) use ($phone) {
                 $this->assertTrue($request->hasHeader('access_token', 'miniapp-test-token'));
                 $this->assertTrue($request->hasHeader('secret_key', 'test-shared-secret'));
 
                 if ($request->hasHeader('code', 'empty-phone-token')) {
                     return Http::response(['data' => []]);
                 }
-                if (! $phoneOnEnrollment && $request->hasHeader('code', 'onboarding-phone-token')) {
-                    return Http::response(['error' => 119]);
-                }
-
-                $this->assertTrue($request->hasHeader('code', 'onboarding-phone-token') || $request->hasHeader('code', 'verified-phone-token'));
+                $this->assertTrue($request->hasHeader('code', 'verified-phone-token'));
 
                 return Http::response(['data' => ['number' => $phone]]);
             },
@@ -95,10 +92,15 @@ final class DiscourseUserDirectoryTest extends TestCase
                 return $account === null ? Http::response([], 404) : Http::response(['user' => $account]);
             },
             self::FORUM.'/groups/visitor.json' => Http::response(['group' => ['id' => 9, 'name' => 'Visitor']]),
-            self::FORUM.'/admin/users/list/all.json*' => function () use (&$account, $phoneOnEnrollment) {
-                $users = $account === null ? [] : [$account];
+            self::FORUM.'/admin/users/list/all.json*' => function (Request $request) use (&$account, &$matchingEmail, $wrappedDirectory) {
+                parse_str(parse_url($request->url(), PHP_URL_QUERY), $query);
+                if (! isset($query['email'])) {
+                    return Http::response($account === null ? [] : [$account]);
+                }
+                $this->assertSame('true', $query['show_emails']);
+                $users = [['id' => 7, 'email' => $matchingEmail ?? 'another-resident@example.test']];
 
-                return Http::response($phoneOnEnrollment ? ['users' => $users] : $users);
+                return Http::response($wrappedDirectory ? ['users' => $users] : $users);
             },
             self::FORUM.'/admin/users/sync_sso' => function (Request $request) use (&$profiles, &$account) {
                 $this->assertSame(hash_hmac('sha256', $request['sso'], config('bridge.discourse.secret')), $request['sig']);
@@ -119,15 +121,28 @@ final class DiscourseUserDirectoryTest extends TestCase
         Http::assertNotSent(fn (Request $request) => str_starts_with($request->url(), self::FORUM));
         Http::assertNotSent(fn (Request $request) => str_starts_with($request->url(), 'https://authentik.example.test'));
 
+        $identity = User::sole()->externalIdentities()->where('app_scope', config('bridge.zalo.miniapp_app_scope'))->sole();
+        $identity->forceFill(['phone_encrypted' => $phone, 'phone_verified_at' => now()])->save();
+        $this->postJson($api.'/session', $credentials + ['include_forum_profile' => true])->assertOk()
+            ->assertJsonMissingPath('zalo_profile')->assertDontSee($masked);
+
+        $matchingEmail = strtoupper(User::sole()->bridge_subject.'@zalo.invalid');
+        $this->postJson($api, $credentials + ['forum_profile' => true])->assertConflict()
+            ->assertJsonPath('data.forum_profile_synced', false);
+        $this->assertDatabaseEmpty('discourse_user_contacts');
+        $this->assertSame([], $profiles);
+        $matchingEmail = null;
+
         $this->postJson($api, $credentials + [
             'forum_profile' => true, 'phone_token' => 'onboarding-phone-token', 'avatar' => 'https://untrusted.test/avatar.jpg',
         ])->assertOk()->assertJsonPath('data.forum_profile_synced', true)->assertJsonPath('data.avatar', $avatar)
-            ->assertJsonPath('data.authentik_synced', true)->assertJsonPath('data.phone_verified', $phoneOnEnrollment)
-            ->assertJsonPath('data.phone_masked', $phoneOnEnrollment ? $masked : null)->assertDontSee($phone);
+            ->assertJsonPath('data.authentik_synced', true)->assertJsonPath('data.phone_verified', false)
+            ->assertJsonPath('data.phone_shared', false)->assertJsonPath('data.phone_masked', null)->assertDontSee($phone);
+        Http::assertNotSent(fn (Request $request) => $request->url() === 'https://graph.zalo.me/v2.0/me/info');
         $this->assertSame('zalo-'.User::sole()->bridge_subject, $authentik[0]['username']);
         $this->postJson($api.'/session', $credentials + ['include_forum_profile' => true])->assertOk()
             ->assertJsonPath('forum_profile.display_name', 'Tên cư dân')->assertJsonPath('forum_profile.avatar', $avatar)
-            ->assertJsonPath('forum_profile.phone_verified', $phoneOnEnrollment);
+            ->assertJsonPath('forum_profile.phone_verified', false)->assertJsonPath('forum_profile.phone_masked', null);
         $this->assertDatabaseCount('discourse_user_contacts', 1);
         $this->assertCount(1, $profiles);
         $this->assertSame(User::sole()->bridge_subject, $profiles[0]['external_id']);
@@ -136,14 +151,16 @@ final class DiscourseUserDirectoryTest extends TestCase
         $this->assertSame($avatar, $profiles[0]['avatar_url']);
         $this->assertStringNotContainsString($phone, json_encode($profiles[0]));
 
-        $this->postJson($api, $credentials + ['phone_only' => true, 'phone_token' => 'empty-phone-token'])
+        $this->postJson($api, $credentials + ['phone_only' => true, 'share_phone' => true, 'phone_token' => 'empty-phone-token'])
             ->assertUnauthorized()->assertJsonPath('error', 'invalid_credentials');
         $callsBeforePhoneConsent = Http::recorded()->count();
         $this->postJson($api, $credentials + ['phone_only' => true])->assertUnprocessable()->assertJsonValidationErrors('phone_token');
+        $this->postJson($api, $credentials + ['phone_only' => true, 'phone_token' => 'verified-phone-token'])
+            ->assertUnprocessable()->assertJsonValidationErrors('share_phone');
         $this->postJson($api, $credentials + ['forum_profile' => true, 'phone_only' => true, 'phone_token' => 'verified-phone-token'])
             ->assertUnprocessable()->assertJsonValidationErrors('phone_only');
-        $this->postJson($api, $credentials + ['phone_only' => true, 'phone_token' => 'verified-phone-token'])
-            ->assertOk()->assertExactJson(['data' => ['phone_verified' => true, 'phone_masked' => $masked]])->assertDontSee($phone);
+        $this->postJson($api, $credentials + ['phone_only' => true, 'share_phone' => true, 'phone_token' => 'verified-phone-token'])
+            ->assertOk()->assertExactJson(['data' => ['phone_verified' => true, 'phone_shared' => true, 'phone_masked' => $masked]])->assertDontSee($phone);
         $this->assertSame([
             'https://graph.zalo.me/v2.0/me?fields=id',
             'https://graph.zalo.me/v2.0/me/info',

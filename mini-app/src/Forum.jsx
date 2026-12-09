@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 
-import { forumFeedUrl, forumTopicUrl } from './community';
+import { forumFeedUrl, forumLinkUrl, forumTopicUrl } from './community';
 import { Icon } from './icons';
-import { isZaloWebView, openDiscourseTopic } from './miniapp-api';
+import { openDiscourse } from './miniapp-api';
 
-function OpenTopicButton({ url, needsProfile, onVerify }) {
+const forumWebViewEnabled = import.meta.env.VITE_ENABLE_FORUM_WEBVIEW === 'true';
+
+function OpenForumButton({ url }) {
   const dialog = useRef(null);
   const request = useRef(null);
   const [opening, setOpening] = useState(false);
@@ -16,7 +18,7 @@ function OpenTopicButton({ url, needsProfile, onVerify }) {
     pending?.abort();
   }, []);
 
-  async function openTopic() {
+  async function openForum() {
     if (request.current) return;
     dialog.current.close();
     const controller = new AbortController();
@@ -29,10 +31,10 @@ function OpenTopicButton({ url, needsProfile, onVerify }) {
       request.current = null;
       controller.abort();
       setOpening(false);
-      setError('Chưa mở được bài viết trên diễn đàn. Vui lòng thử lại.');
+      setError('Chưa mở được diễn đàn. Vui lòng thử lại.');
     }, 30000);
     try {
-      await openDiscourseTopic(url, controller.signal);
+      await openDiscourse(url, controller.signal);
     } catch (error) {
       if (request.current === controller) setError(error.message);
     } finally {
@@ -53,25 +55,26 @@ function OpenTopicButton({ url, needsProfile, onVerify }) {
       <dialog ref={dialog} className="surface forum-dialog"
         aria-labelledby="forum-dialog-title" aria-describedby="forum-dialog-message">
         <h2 id="forum-dialog-title">Mở diễn đàn?</h2>
-        <p id="forum-dialog-message">Bạn sắp mở bài viết này bên ngoài Mini App tại <strong>{url}</strong>.
-          {needsProfile && ' Hãy xác thực và đồng bộ hồ sơ trước, sau đó quay lại bài viết để mở diễn đàn.'}</p>
+        <p id="forum-dialog-message">Bạn sắp mở trang <strong>{url}</strong>.</p>
         <div className="forum-dialog-actions">
           <button type="button" className="secondary-button" onClick={() => dialog.current.close()}>Ở lại</button>
-          {needsProfile ? (
-            <button type="button" className="secondary-button" onClick={() => {
-              dialog.current.close();
-              onVerify();
-            }}>Xác thực hồ sơ</button>
-          ) : (
-            <button type="button" className="secondary-button" onClick={openTopic}>
-              {isZaloWebView() ? 'Mở và đăng nhập' : 'Mở diễn đàn'}
-            </button>
-          )}
+          <button type="button" className="secondary-button" onClick={openForum}>Mở diễn đàn</button>
         </div>
       </dialog>
       {error && <p role="alert">{error}</p>}
     </>
   );
+}
+
+export function ForumEntry() {
+  const result = useForum(forumWebViewEnabled ? forumLinkUrl : null);
+  if (!forumWebViewEnabled || result.loading) return null;
+  if (result.failed) {
+    return <ForumStatus result={result} failureMessage="Chưa tải được liên kết diễn đàn." />;
+  }
+  const url = result.data?.url;
+  return url ? <OpenForumButton key={url} url={url} />
+    : <p role="status">Ban Quản trị chưa cấu hình liên kết diễn đàn.</p>;
 }
 
 function useForum(url) {
@@ -119,12 +122,12 @@ function useForum(url) {
   };
 }
 
-function ForumStatus({ result, message }) {
+function ForumStatus({ result, message, failureMessage = 'Chưa tải được diễn đàn. Bạn có thể thử lại.' }) {
   if (result.loading) return <p className="forum-status" role="status">Đang tải bài viết…</p>;
 
   return (
     <div className="forum-status">
-      <p role="status">{result.failed ? 'Chưa tải được diễn đàn. Bạn có thể thử lại.' : message}</p>
+      <p role="status">{result.failed ? failureMessage : message}</p>
       {result.failed && <button className="secondary-button" onClick={result.retry}>Thử lại</button>}
     </div>
   );
@@ -181,7 +184,7 @@ export function ForumFeed({ categoryKey, page, onPage, onTopic, headingLabel }) 
   );
 }
 
-export function ForumTopic({ selector, fallbackId, member, onVerify }) {
+export function ForumTopic({ selector, fallbackId }) {
   const result = useForum(forumTopicUrl(selector, fallbackId));
   const topic = result.data?.topic;
 
@@ -192,8 +195,8 @@ export function ForumTopic({ selector, fallbackId, member, onVerify }) {
           <h2>{topic.title}</h2>
           <p className="forum-meta">{[topic.author, topic.replies + ' phản hồi'].filter(Boolean).join(' · ')}</p>
           {topic.body ? <p className="forum-copy">{topic.body}</p> : <p>Bài viết này chưa có nội dung văn bản.</p>}
-          {topic.url && import.meta.env.VITE_ENABLE_FORUM_WEBVIEW === 'true' && (
-            <OpenTopicButton key={topic.url} url={topic.url} needsProfile={isZaloWebView() && !member} onVerify={onVerify} />
+          {topic.url && forumWebViewEnabled && (
+            <OpenForumButton key={topic.url} url={topic.url} />
           )}
         </>
       ) : (

@@ -18,20 +18,18 @@ class ZaloMiniAppService
      * Validate a Mini App SDK access token (and optional phone token) against
      * Zalo's server APIs. Client-supplied user IDs are ignored entirely.
      */
-    public function authenticate(string $accessToken, ?string $phoneToken = null, bool $identityOnly = false, bool $includePicture = false): IdentityLinkResult
+    public function authenticate(
+        string $accessToken,
+        ?string $phoneToken = null,
+        bool $identityOnly = false,
+        bool $includePicture = false,
+        bool $sharePhone = false,
+    ): IdentityLinkResult
     {
         $profile = $this->provider->fetchProfile($accessToken, miniApp: true, identityOnly: $identityOnly, includePicture: $includePicture);
         $phoneVerified = false;
         if ($phoneToken !== null && $phoneToken !== '') {
-            try {
-                $phone = $this->provider->exchangePhoneToken($accessToken, $phoneToken);
-            } catch (ZaloUpstreamException $exception) {
-                if (! $includePicture || $identityOnly) {
-                    throw $exception;
-                }
-                // A failed optional phone exchange must not block forum profile enrollment.
-                $phone = null;
-            }
+            $phone = $this->provider->exchangePhoneToken($accessToken, $phoneToken);
             $phoneVerified = $phone !== null && preg_match('/[0-9]/', $phone) === 1;
             if ($identityOnly && ! $phoneVerified) {
                 throw new ZaloUpstreamException('Zalo chưa trả về số điện thoại đã xác minh.');
@@ -52,6 +50,7 @@ class ZaloMiniAppService
             $profile,
             (string) config('bridge.zalo.miniapp_app_scope'),
             phoneVerified: $phoneVerified,
+            shareMiniAppPhone: $sharePhone,
         );
         if ($includePicture && ($avatar = $this->avatarUrl($profile->pictureUrl)) !== null) {
             $result->identity->forceFill(['avatar_url' => $avatar])->save();

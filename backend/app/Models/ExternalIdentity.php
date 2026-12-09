@@ -29,6 +29,7 @@ class ExternalIdentity extends Model
             'forum_profile_synced_at' => 'datetime',
             'phone_encrypted' => 'encrypted',
             'phone_verified_at' => 'datetime',
+            'miniapp_phone_shared_at' => 'datetime',
         ];
     }
 
@@ -37,6 +38,11 @@ class ExternalIdentity extends Model
         $phone = $this->phone_encrypted;
 
         return $phone === null ? null : '••••••'.substr($phone, -3);
+    }
+
+    public function hasSharedMiniAppPhone(): bool
+    {
+        return $this->miniapp_phone_shared_at !== null && $this->phone_verified_at !== null;
     }
 
     /**

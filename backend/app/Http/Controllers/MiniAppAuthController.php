@@ -46,11 +46,13 @@ class MiniAppAuthController extends Controller
                 ->where('zalo_identity_id', $result->identity->id)
                 ->exists();
             $hasZaloProfile = $result->identity->forum_profile_synced_at !== null || $result->identity->avatar_url !== null;
+            $sharedPhone = $result->identity->hasSharedMiniAppPhone();
             $profile = [
                 'display_name' => $hasZaloProfile ? $result->user->name : null,
                 'avatar' => $result->identity->avatar_url,
-                'phone_verified' => $result->identity->phone_verified_at !== null,
-                'phone_masked' => $result->identity->phone_verified_at !== null ? $result->identity->maskedPhone() : null,
+                'phone_verified' => $sharedPhone,
+                'phone_shared' => $sharedPhone,
+                'phone_masked' => $sharedPhone ? $result->identity->maskedPhone() : null,
             ];
             $state['forum_profile'] = $hasForumProfile ? $profile : null;
             if (! $hasForumProfile && ($hasZaloProfile || $profile['phone_verified'])) {
@@ -73,20 +75,27 @@ class MiniAppAuthController extends Controller
         $data = $request->validate([
             'access_token' => ['required', 'string', 'min:8', 'max:2048'],
             'phone_token' => ['required_if:phone_only,true', 'nullable', 'string', 'min:8', 'max:2048'],
+            'share_phone' => ['accepted_if:phone_only,true'],
             'phone_only' => ['sometimes', 'boolean', 'prohibited_if:forum_profile,true'],
             'forum_profile' => ['sometimes', 'boolean'],
         ]);
         $phoneOnly = $request->boolean('phone_only');
         $forumProfile = $request->boolean('forum_profile');
         $useZaloSession = config('bridge.discourse.use_miniapp_zalo_session');
-        abort_if($forumProfile && ! $useZaloSession, 503, 'Chưa bật đồng bộ hồ sơ Zalo với diễn đàn.');
+        if ($forumProfile && ! $useZaloSession) {
+            return response()->json([
+                'error' => 'forum_profile_unavailable',
+                'message' => 'Máy chủ chưa bật đồng bộ hồ sơ Zalo với diễn đàn. Vui lòng báo Ban Quản trị.',
+            ], 503)->header('Cache-Control', 'no-store');
+        }
 
         try {
             $result = $this->miniapp->authenticate(
                 $data['access_token'],
-                $data['phone_token'] ?? null,
+                $forumProfile ? null : ($data['phone_token'] ?? null),
                 identityOnly: $phoneOnly,
                 includePicture: $forumProfile,
+                sharePhone: $phoneOnly,
             );
         } catch (ZaloUpstreamException $e) {
             $this->audit->log('miniapp.rejected', null, ['reason' => 'upstream']);
@@ -94,12 +103,12 @@ class MiniAppAuthController extends Controller
             return response()->json([
                 'error' => 'invalid_credentials',
                 'message' => $e->getMessage(),
-            ], 401);
+            ], 401)->header('Cache-Control', 'no-store');
         }
 
         if ($phoneOnly) {
             return response()->json([
-                'data' => ['phone_verified' => true, 'phone_masked' => $result->identity->maskedPhone()],
+                'data' => ['phone_verified' => true, 'phone_shared' => true, 'phone_masked' => $result->identity->maskedPhone()],
             ])->header('Cache-Control', 'no-store');
         }
 
@@ -107,9 +116,12 @@ class MiniAppAuthController extends Controller
         $forumError = null;
         $status = 200;
         if ($forumProfile) {
+            $step = 'authentik';
             try {
-                $authentikSynced = $provisioning->enabled() && $provisioning->ensureUser($result->user, requireActive: true);
-                abort_unless($authentikSynced, 503, 'Chưa đồng bộ được tài khoản với Authentik.');
+                abort_unless($provisioning->enabled(), 503, 'Máy chủ chưa bật cấp tài khoản Authentik. Vui lòng báo Ban Quản trị.');
+                $authentikSynced = $provisioning->ensureUser($result->user, requireActive: true);
+                abort_unless($authentikSynced, 503, 'Authentik chưa xác nhận được tài khoản đang hoạt động. Vui lòng báo Ban Quản trị.');
+                $step = 'discourse';
                 DB::transaction(function () use ($result): void {
                     $identity = ExternalIdentity::query()->where('user_id', $result->user->id)
                         ->lockForUpdate()->find($result->identity->id);
@@ -120,10 +132,13 @@ class MiniAppAuthController extends Controller
             } catch (HttpExceptionInterface $exception) {
                 $status = $exception->getStatusCode();
                 $forumError = $exception->getMessage();
+                $this->audit->log('miniapp.forum_profile_failed', $result->user, ['step' => $step, 'status' => $status]);
             }
         } elseif (! $useZaloSession && $provisioning->enabled()) {
             $authentikSynced = $provisioning->ensureUser($result->user);
         }
+
+        $showPhone = $forumProfile ? $result->identity->hasSharedMiniAppPhone() : $result->identity->phone_verified_at !== null;
 
         return response()->json([
             'data' => [
@@ -131,10 +146,11 @@ class MiniAppAuthController extends Controller
                 'display_name' => $result->user->name,
                 'app_scope' => $result->identity->app_scope,
                 'external_subject' => $result->identity->external_subject,
-                'phone_verified' => $result->identity->phone_verified_at !== null,
-                'phone_masked' => $result->identity->maskedPhone(),
+                'phone_verified' => $showPhone,
+                'phone_masked' => $forumProfile && ! $showPhone ? null : $result->identity->maskedPhone(),
                 'created' => $result->created,
                 ...($forumProfile ? [
+                    'phone_shared' => $showPhone,
                     'forum_profile_synced' => $forumError === null,
                     'forum_profile_error' => $forumError,
                     'avatar' => $result->identity->avatar_url,

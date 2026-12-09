@@ -2,10 +2,10 @@ import { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 
 import { banners, categories } from './community';
-import { ForumFeed, ForumTopic } from './Forum';
+import { ForumEntry, ForumFeed, ForumTopic } from './Forum';
 import { CategoryGrid, CommunityHome } from './CommunityHome';
 import { Icon } from './icons';
-import { isZaloWebView, scanMiniAppQr } from './miniapp-api';
+import { scanMiniAppQr } from './miniapp-api';
 import { Profile } from './Profile';
 import { useResidentSession } from './useResidentSession';
 import diamondLogo from './assets/Diamond-Alnata-Plus.png';
@@ -162,11 +162,6 @@ function App() {
     navigate('category/' + key);
   }
 
-  function openProfile(next = 'profile') {
-    navigate(next);
-    session.syncProfileOnOpen();
-  }
-
   async function scan() {
     const previous = qrScan.current;
     const startedAt = performance.now();
@@ -195,7 +190,7 @@ function App() {
   return (
     <div className="app-shell">
       {page === 'home' ? (
-        <CommunityHome member={session.member} navigate={navigate} onProfile={() => openProfile()} onTopic={showTopic}
+        <CommunityHome member={session.member} navigate={navigate} onProfile={() => navigate('profile')} onTopic={showTopic}
           onCategory={showCategory} shortcuts={homeShortcuts} />
       ) : (
         <>
@@ -227,10 +222,13 @@ function App() {
             {isFeed && (
               <>
                 {page === 'forum' && (
-                  <section className="forum-categories" aria-labelledby="forum-categories-title">
-                    <div className="section-heading"><h2 id="forum-categories-title">Chuyên mục cộng đồng</h2></div>
-                    <CategoryGrid onCategory={showCategory} />
-                  </section>
+                  <>
+                    <ForumEntry />
+                    <section className="forum-categories" aria-labelledby="forum-categories-title">
+                      <div className="section-heading"><h2 id="forum-categories-title">Chuyên mục cộng đồng</h2></div>
+                      <CategoryGrid onCategory={showCategory} />
+                    </section>
+                  </>
                 )}
                 <ForumFeed key={feedPath} categoryKey={feedCategory} page={feedPage}
                   headingLabel={page === 'notifications' ? 'Thông báo Ban Quản trị' : undefined}
@@ -239,9 +237,7 @@ function App() {
               </>
             )}
             {page === 'topic' && (
-              <ForumTopic selector={selector} fallbackId={/^[1-9]\d{0,18}$/.test(fallbackId ?? '') ? fallbackId : undefined}
-                member={session.member?.forum_profile_synced ? session.member : null}
-                onVerify={() => openProfile('profile?' + new URLSearchParams({ from: route }))} />
+              <ForumTopic selector={selector} fallbackId={/^[1-9]\d{0,18}$/.test(fallbackId ?? '') ? fallbackId : undefined} />
             )}
           </main>
         </>
@@ -250,10 +246,6 @@ function App() {
       <AppNavigation page={activeTab} navigate={navigate} />
     </div>
   );
-}
-
-if (isZaloWebView() && currentRoute().split('?')[0] === 'profile') {
-  window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search);
 }
 
 createRoot(document.getElementById('app')).render(<App />);
