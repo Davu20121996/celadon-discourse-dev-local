@@ -20,14 +20,15 @@ class ZaloMiniAppService
     public function authenticate(string $accessToken, ?string $phoneToken = null, bool $identityOnly = false, bool $includePicture = false): IdentityLinkResult
     {
         $profile = $this->provider->fetchProfile($accessToken, miniApp: true, identityOnly: $identityOnly, includePicture: $includePicture);
-        $hasPhoneToken = ! $identityOnly && $phoneToken !== null && $phoneToken !== '';
-
         $phoneVerified = false;
-        if ($hasPhoneToken) {
+        if ($phoneToken !== null && $phoneToken !== '') {
             $phone = $this->provider->exchangePhoneToken($accessToken, $phoneToken);
+            $phoneVerified = $phone !== null && preg_match('/[0-9]/', $phone) === 1;
+            if ($identityOnly && ! $phoneVerified) {
+                throw new ZaloUpstreamException('Zalo chưa trả về số điện thoại đã xác minh.');
+            }
 
             if ($phone !== null) {
-                $phoneVerified = preg_match('/[0-9]/', $phone) === 1;
                 $profile = new ZaloProfile(
                     externalSubject: $profile->externalSubject,
                     displayName: $profile->displayName,

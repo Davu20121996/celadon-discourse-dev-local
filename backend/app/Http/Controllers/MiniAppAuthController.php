@@ -3,20 +3,13 @@
 namespace App\Http\Controllers;
 
 use App\Auth\Zalo\ZaloUpstreamException;
-use App\Models\DiscourseUserContact;
 use App\Models\ExternalIdentity;
-use App\Models\User;
 use App\Services\AuditLogger;
 use App\Services\AuthentikUserProvisioning;
-use App\Services\DiscourseMiniAppSettings;
-use App\Services\DiscourseUserDirectory;
-use App\Services\IdentityLinkResult;
 use App\Services\ZaloMiniAppService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
-
-use function Illuminate\Support\defer;
 
 class MiniAppAuthController extends Controller
 {
@@ -25,7 +18,7 @@ class MiniAppAuthController extends Controller
         private readonly AuditLogger $audit,
     ) {}
 
-    public function session(Request $request, AuthentikUserProvisioning $provisioning, DiscourseUserDirectory $directory): JsonResponse
+    public function session(Request $request, AuthentikUserProvisioning $provisioning): JsonResponse
     {
         abort_if(config('bridge.mock_mode'), 404);
         $data = $request->validate([
@@ -41,17 +34,10 @@ class MiniAppAuthController extends Controller
             return response()->json(['error' => 'invalid_credentials'], 401);
         }
 
-        if ($provisioning->enabled()) {
-            defer(fn () => $provisioning->ensureUser($result->user));
-        }
-
         $state = ['verified' => true];
         if ($request->boolean('include_forum_profile')) {
-            $forum = DiscourseMiniAppSettings::current()['base_url'];
-            $state['forum_profile_available'] = $this->forumProvisioningContext($directory) !== null;
-            $linked = DiscourseUserContact::query()->where('forum_key', hash('sha256', $forum))
-                ->where('zalo_identity_id', $result->identity->id)->exists();
-            $state['forum_profile'] = $linked ? [
+            $state['forum_profile_available'] = config('bridge.discourse.use_miniapp_zalo_session') && $provisioning->enabled();
+            $state['forum_profile'] = $result->identity->forum_profile_synced_at !== null ? [
                 'display_name' => $result->user->name,
                 'avatar' => $result->identity->avatar_url,
                 'phone_verified' => $result->identity->phone_verified_at !== null,
@@ -67,22 +53,26 @@ class MiniAppAuthController extends Controller
      * Only server-verified identity is trusted. Any client-supplied user id,
      * name or phone is ignored.
      */
-    public function store(Request $request, AuthentikUserProvisioning $provisioning, DiscourseUserDirectory $directory): JsonResponse
+    public function store(Request $request, AuthentikUserProvisioning $provisioning): JsonResponse
     {
         abort_if(config('bridge.mock_mode'), 404);
         $data = $request->validate([
             'access_token' => ['required', 'string', 'min:8', 'max:2048'],
-            'phone_token' => ['nullable', 'string', 'min:8', 'max:2048'],
+            'phone_token' => ['required_if:phone_only,true', 'nullable', 'string', 'min:8', 'max:2048'],
+            'phone_only' => ['sometimes', 'boolean', 'prohibited_if:forum_profile,true'],
             'forum_profile' => ['sometimes', 'boolean'],
         ]);
+        $phoneOnly = $request->boolean('phone_only');
         $forumProfile = $request->boolean('forum_profile');
-        $forumContext = $forumProfile ? $this->forumProvisioningContext($directory) : null;
-        abort_if($forumProfile && $forumContext === null, 503, 'Chưa cấu hình đồng bộ hồ sơ qua DiscourseConnect.');
+        $useZaloSession = config('bridge.discourse.use_miniapp_zalo_session');
+        abort_if($forumProfile && (! $useZaloSession || ! $provisioning->enabled()), 503,
+            'Chưa cấu hình đồng bộ hồ sơ Zalo với Authentik.');
 
         try {
             $result = $this->miniapp->authenticate(
                 $data['access_token'],
                 $data['phone_token'] ?? null,
+                identityOnly: $phoneOnly,
                 includePicture: $forumProfile,
             );
         } catch (ZaloUpstreamException $e) {
@@ -94,8 +84,25 @@ class MiniAppAuthController extends Controller
             ], 401);
         }
 
-        if ($forumContext !== null) {
-            $this->provisionForumProfile($result, $directory, $forumContext['forum'], $forumContext['secret']);
+        if ($phoneOnly) {
+            return response()->json([
+                'data' => ['phone_verified' => $result->identity->phone_verified_at !== null],
+            ])->header('Cache-Control', 'no-store');
+        }
+
+        $authentikSynced = null;
+        if ($forumProfile) {
+            abort_unless($provisioning->ensureUser($result->user, requireActive: true), 503,
+                'Chưa đồng bộ được tài khoản đang hoạt động với Authentik.');
+            DB::transaction(function () use ($result): void {
+                $identity = ExternalIdentity::query()->where('user_id', $result->user->id)
+                    ->lockForUpdate()->find($result->identity->id);
+                abort_if($identity === null, 409, 'Danh tính Zalo đã thay đổi. Hãy xác minh hồ sơ lại.');
+                $identity->forceFill(['forum_profile_synced_at' => now()])->save();
+            }, 3);
+            $authentikSynced = true;
+        } elseif (! $useZaloSession && $provisioning->enabled()) {
+            $authentikSynced = $provisioning->ensureUser($result->user);
         }
 
         return response()->json([
@@ -116,38 +123,8 @@ class MiniAppAuthController extends Controller
                     || config('bridge.discourse.require_authentik'),
                 'discourse_provision_via_api' => config('bridge.discourse.provision_via_api'),
                 'forum_email_verified' => $result->user->email_verified_at !== null,
-                'authentik_synced' => $provisioning->enabled()
-                    ? $provisioning->ensureUser($result->user)
-                    : null,
+                'authentik_synced' => $authentikSynced,
             ],
         ])->header('Cache-Control', 'no-store');
-    }
-
-    private function forumProvisioningContext(DiscourseUserDirectory $directory): ?array
-    {
-        $settings = DiscourseMiniAppSettings::current();
-        $forum = $directory->baseUrl();
-
-        return config('bridge.discourse.use_miniapp_zalo_session') && $forum !== null
-            && DiscourseMiniAppSettings::connectCallback($settings) === $forum.'/session/sso_login'
-            ? ['forum' => $forum, 'secret' => $settings['secret']] : null;
-    }
-
-    private function provisionForumProfile(IdentityLinkResult $result, DiscourseUserDirectory $directory, string $forum, string $secret): void
-    {
-        DB::transaction(function () use ($result, $directory, $forum, $secret): void {
-            $identity = ExternalIdentity::query()->lockForUpdate()->find($result->identity->id);
-            abort_unless($identity !== null && $identity->user_id === $result->user->id, 409,
-                'Danh tính Zalo đã thay đổi. Hãy xác minh hồ sơ lại.');
-            $user = User::query()->lockForUpdate()->findOrFail($identity->user_id);
-            $discourseId = $directory->provisionVisitor($user, $secret, $identity->avatar_url);
-            DiscourseUserContact::query()->updateOrCreate([
-                'forum_key' => hash('sha256', $forum),
-                'discourse_user_id' => $discourseId,
-            ], ['zalo_identity_id' => $identity->id]);
-            if ($user->forum_access_granted_at === null) {
-                $user->forceFill(['forum_access_granted_at' => now()])->save();
-            }
-        }, 3);
     }
 }

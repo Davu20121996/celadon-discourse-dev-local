@@ -37,7 +37,7 @@ export function useResidentSession() {
 
   return {
     ...session,
-    updateMember: (member) => setSession(current => ({ ...current, member })),
+    updateMember: (member) => setSession(current => ({ ...current, member: { ...current.member, ...member } })),
     retry: () => {
       setSession({ status: 'loading' });
       setAttempt(value => value + 1);

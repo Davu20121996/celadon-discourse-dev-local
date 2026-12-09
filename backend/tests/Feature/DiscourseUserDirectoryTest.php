@@ -37,11 +37,13 @@ final class DiscourseUserDirectoryTest extends TestCase
         Http::preventStrayRequests();
     }
 
-    public function test_miniapp_consent_creates_one_visitor_and_keeps_verified_phone_in_admin_only(): void
+    public function test_miniapp_consent_creates_authentik_account_and_first_forum_launch_creates_visitor(): void
     {
         config([
             'bridge.discourse.use_miniapp_zalo_session' => true,
-            'services.authentik.provision_users' => false,
+            'services.authentik.provision_users' => true,
+            'services.authentik.base_url' => 'https://authentik.example.test',
+            'services.authentik.provision_token' => 'test-provision-token',
             'services.zalo.app_id' => 'test-shared-app',
             'services.zalo.app_secret' => 'test-shared-secret',
         ]);
@@ -49,12 +51,28 @@ final class DiscourseUserDirectoryTest extends TestCase
         $avatar = 'https://s120-ava-talk.zadn.vn/test-avatar.jpg';
         $account = null;
         $profiles = [];
+        $authentik = [];
         Http::fake([
+            'https://authentik.example.test/api/v3/core/users/*' => function (Request $request) use (&$authentik) {
+                if ($request->method() === 'POST') {
+                    $authentik[] = $request->data() + ['is_active' => true];
+
+                    return Http::response(['pk' => 9, 'is_active' => true], 201);
+                }
+
+                return Http::response(['results' => $authentik]);
+            },
             'https://graph.zalo.me/v2.0/me?fields=id' => Http::response(['id' => 'verified-zalo-user']),
             'https://graph.zalo.me/v2.0/me?fields=id%2Cname%2Cpicture' => Http::response([
                 'id' => 'verified-zalo-user', 'name' => 'Tên cư dân', 'picture' => ['data' => ['url' => $avatar]],
             ]),
-            'https://graph.zalo.me/v2.0/me/info' => Http::response(['data' => ['number' => $phone]]),
+            'https://graph.zalo.me/v2.0/me/info' => function (Request $request) use ($phone) {
+                $this->assertTrue($request->hasHeader('code', 'verified-phone-token'));
+                $this->assertTrue($request->hasHeader('access_token', 'miniapp-test-token'));
+                $this->assertTrue($request->hasHeader('secret_key', 'test-shared-secret'));
+
+                return Http::response(['data' => ['number' => $phone]]);
+            },
             self::FORUM.'/u/by-external/*' => function () use (&$account) {
                 return $account === null ? Http::response([], 404) : Http::response(['user' => $account]);
             },
@@ -74,21 +92,45 @@ final class DiscourseUserDirectoryTest extends TestCase
 
         $api = '/api/v1/auth/zalo/miniapp';
         $credentials = ['access_token' => 'miniapp-test-token'];
+        $forumLaunch = $credentials + ['return_path' => '/t/42'];
         $this->postJson($api.'/session', $credentials + ['include_forum_profile' => true])
             ->assertOk()->assertExactJson(['verified' => true, 'forum_profile_available' => true, 'forum_profile' => null]);
+        $this->postJson($api.'/discourse', $forumLaunch)->assertConflict();
         Http::assertNotSent(fn (Request $request) => str_starts_with($request->url(), self::FORUM));
+        Http::assertNotSent(fn (Request $request) => str_starts_with($request->url(), 'https://authentik.example.test'));
 
         $this->postJson($api, $credentials + [
-            'forum_profile' => true, 'phone_token' => 'verified-phone-token', 'avatar' => 'https://untrusted.test/avatar.jpg',
+            'forum_profile' => true, 'avatar' => 'https://untrusted.test/avatar.jpg',
         ])->assertOk()->assertJsonPath('data.forum_profile_synced', true)->assertJsonPath('data.avatar', $avatar)
-            ->assertJsonPath('data.phone_verified', true)->assertDontSee($phone);
+            ->assertJsonPath('data.authentik_synced', true)->assertJsonPath('data.phone_verified', false)->assertDontSee($phone);
+        $this->assertSame('zalo-'.User::sole()->bridge_subject, $authentik[0]['username']);
+        $this->postJson($api.'/session', $credentials + ['include_forum_profile' => true])->assertOk()
+            ->assertJsonPath('forum_profile.display_name', 'Tên cư dân')->assertJsonPath('forum_profile.avatar', $avatar);
+        $this->assertDatabaseCount('discourse_user_contacts', 0);
+
+        $callsBeforePhoneConsent = Http::recorded()->count();
+        $this->postJson($api, $credentials + ['phone_only' => true])->assertUnprocessable()->assertJsonValidationErrors('phone_token');
+        $this->postJson($api, $credentials + ['forum_profile' => true, 'phone_only' => true, 'phone_token' => 'verified-phone-token'])
+            ->assertUnprocessable()->assertJsonValidationErrors('phone_only');
+        $this->postJson($api, $credentials + ['phone_only' => true, 'phone_token' => 'verified-phone-token'])
+            ->assertOk()->assertExactJson(['data' => ['phone_verified' => true]]);
+        $this->assertSame([
+            'https://graph.zalo.me/v2.0/me?fields=id',
+            'https://graph.zalo.me/v2.0/me/info',
+        ], Http::recorded()->slice($callsBeforePhoneConsent)->map(fn (array $exchange) => $exchange[0]->url())->values()->all());
+        $this->assertSame('Tên cư dân', User::sole()->name);
+
+        $this->postJson($api, $credentials + ['forum_profile' => true])->assertOk()->assertJsonPath('data.phone_verified', true);
+        $this->assertCount(1, $authentik);
+        Http::assertNotSent(fn (Request $request) => str_starts_with($request->url(), self::FORUM));
+
+        $this->postJson($api.'/discourse', $forumLaunch)->assertCreated();
         $this->assertSame(User::sole()->bridge_subject, $profiles[0]['external_id']);
         $this->assertSame('visitor', $profiles[0]['add_groups']);
         $this->assertSame('Tên cư dân', $profiles[0]['name']);
         $this->assertSame($avatar, $profiles[0]['avatar_url']);
         $this->assertStringNotContainsString($phone, json_encode($profiles[0]));
-
-        $this->postJson($api, $credentials + ['forum_profile' => true])->assertOk()->assertJsonPath('data.phone_verified', true);
+        $this->postJson($api.'/discourse', $forumLaunch)->assertCreated();
         $this->assertSame($profiles[0]['external_id'], $profiles[1]['external_id']);
         $this->assertArrayNotHasKey('add_groups', $profiles[1]);
         $this->assertArrayNotHasKey('groups', $profiles[1]);

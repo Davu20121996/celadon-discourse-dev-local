@@ -26,6 +26,7 @@ class ExternalIdentity extends Model
     {
         return [
             'avatar_url' => 'encrypted',
+            'forum_profile_synced_at' => 'datetime',
             'phone_encrypted' => 'encrypted',
             'phone_verified_at' => 'datetime',
         ];

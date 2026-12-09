@@ -72,7 +72,9 @@ export async function verifyMiniAppSession(signal) {
 
 export async function syncForumProfile(includePhone, signal) {
   const { authorize, getPhoneNumber, getSetting, getUserInfo } = await import('zmp-sdk');
-  const { authSetting } = await getSetting().catch(() => ({}));
+  const { authSetting } = await getSetting().catch(() => {
+    throw new Error('Chưa đọc được quyền hiện tại của Zalo. Vui lòng thử lại.');
+  });
   if (signal.aborted) return null;
   const scope = includePhone ? 'scope.userPhonenumber' : 'scope.userInfo';
   const permissionName = includePhone ? 'số điện thoại' : 'tên và ảnh đại diện';
@@ -82,16 +84,18 @@ export async function syncForumProfile(includePhone, signal) {
   let phoneToken;
   try {
     if (includePhone) {
-      if (granted !== true) {
-        const permissions = await authorize({ scopes: [scope] });
-        if (permissions?.[scope] !== true) throw new Error('Phone permission was not granted');
-      }
-      if (signal.aborted) return null;
+      // getPhoneNumber opens Zalo's own phone-sharing sheet when permission is needed.
       const { token } = await getPhoneNumber();
-      phoneToken = typeof token === 'string' && token ? token : undefined;
+      phoneToken = typeof token === 'string' && token.trim() ? token : undefined;
       if (!phoneToken) throw new Error('Missing Zalo phone token');
     } else {
-      await getUserInfo({ autoRequestPermission: true, avatarType: 'normal' });
+      if (granted !== true) {
+        const permissions = await authorize({ scopes: [scope] });
+        if (permissions?.[scope] !== true) throw new Error('Profile permission was not granted');
+      }
+      if (signal.aborted) return null;
+      const { userInfo } = await getUserInfo({ autoRequestPermission: false, avatarType: 'normal' });
+      if (typeof userInfo?.name !== 'string' || !userInfo.name.trim()) throw new Error('Missing approved Zalo profile');
     }
   } catch {
     throw new Error(`Chưa được cấp quyền ${permissionName} từ Zalo.`);
@@ -99,15 +103,16 @@ export async function syncForumProfile(includePhone, signal) {
 
   if (signal.aborted) return null;
   try {
-    const response = await postZaloAccessToken(miniAppProfileUrl, signal, {
-      forum_profile: true,
-      phone_token: phoneToken,
-    });
-    if (response?.data?.forum_profile_synced !== true || (includePhone && response.data.phone_verified !== true)) {
-      throw new Error('Forum profile verification is incomplete');
+    const { data } = await postZaloAccessToken(miniAppProfileUrl, signal, includePhone
+      ? { phone_only: true, phone_token: phoneToken }
+      : { forum_profile: true });
+    if (includePhone) {
+      if (data?.phone_verified !== true) throw new Error('Phone verification is incomplete');
+      return { phone_verified: true };
     }
 
-    const { display_name, avatar, phone_verified } = response.data;
+    if (data?.forum_profile_synced !== true) throw new Error('Forum profile verification is incomplete');
+    const { display_name, avatar, phone_verified } = data;
     return { display_name, avatar, phone_verified };
   } catch {
     throw new Error(includePhone ? 'Chưa đồng bộ được số điện thoại. Vui lòng thử lại.'
