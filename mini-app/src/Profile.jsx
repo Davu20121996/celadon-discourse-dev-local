@@ -71,7 +71,7 @@ export function Profile({ session }) {
       {session.status === 'verified' && session.forumProfileAvailable && (
         <section className="surface flow-card" aria-labelledby="forum-profile-heading" aria-busy={saving}>
           <h2 id="forum-profile-heading">Hồ sơ diễn đàn</h2>
-          <p>{session.member ? 'Hồ sơ đã liên kết với Zalo.' : 'Xác thực bằng Zalo để tạo tài khoản Visitor trên diễn đàn.'}</p>
+          <p>{session.member ? 'Hồ sơ đã liên kết với Zalo.' : 'Xác thực hồ sơ bằng Zalo. Tài khoản Visitor được tạo khi bạn mở diễn đàn lần đầu.'}</p>
           <p>Tên và ảnh đại diện Zalo sẽ hiển thị trên hồ sơ diễn đàn Diamond A6.</p>
           <button type="button" className="secondary-button" disabled={saving} onClick={() => syncProfile(false)}>
             {session.member ? 'Cập nhật tên và ảnh Zalo' : 'Xác thực hồ sơ với Zalo'}

@@ -33,6 +33,9 @@ class AuthentikOAuthTest extends TestCase
             'bridge.discourse.callback' => $forumCallback,
             'bridge.discourse.require_authentik' => true,
             'bridge.discourse.use_miniapp_zalo_session' => true,
+            'services.discourse.base_url' => 'https://forum.example.test',
+            'services.discourse.api_key' => 'test-forum-key',
+            'services.discourse.api_username' => 'system',
             'services.authentik.base_url' => $baseUrl,
             'services.authentik.provision_users' => true,
             'services.authentik.provision_token' => 'test-provision-token',
@@ -49,6 +52,7 @@ class AuthentikOAuthTest extends TestCase
         Http::preventStrayRequests();
         Http::fake([
             'https://forum.example.test/session/sso' => Http::response('', 302),
+            'https://forum.example.test/u/by-external/*' => Http::response(['user' => ['id' => 42, 'username' => 'zalo-resident']]),
             'https://oauth.zaloapp.com/v4/access_token' => Http::response(['access_token' => 'test-zalo-token']),
             'https://graph.zalo.me/v2.0/me*' => Http::response(['id' => 'zalo-test-subject', 'name' => 'Test User']),
             $baseUrl.'/api/v3/core/users/*' => function (Request $request) use (&$provisioned) {
@@ -56,7 +60,7 @@ class AuthentikOAuthTest extends TestCase
                     return Http::response(['results' => array_values($provisioned)]);
                 }
 
-                $provisioned[$request['username']] = $request->data();
+                $provisioned[$request['username']] = $request->data() + ['is_active' => true];
 
                 return Http::response(['pk' => 9, 'is_active' => true], 201);
             },
@@ -75,6 +79,8 @@ class AuthentikOAuthTest extends TestCase
             'nonce' => $nonce, 'return_sso_url' => $forumCallback,
         ], $forumSecret));
 
+        $this->postJson('/api/v1/auth/zalo/miniapp', ['access_token' => 'miniapp-test-token', 'forum_profile' => true])
+            ->assertOk()->assertJsonPath('data.authentik_synced', true);
         $launch = $this->postJson('/api/v1/auth/zalo/miniapp/discourse', [
             'access_token' => 'miniapp-test-token', 'return_path' => '/t/42',
         ])->assertCreated()->json('launch_url');

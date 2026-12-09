@@ -526,6 +526,9 @@ class MiniAppEnrollmentTest extends TestCase
             'bridge.discourse.callback' => 'https://forum.example.test/session/sso_login',
             'bridge.discourse.require_authentik' => true,
             'bridge.discourse.use_miniapp_zalo_session' => true,
+            'services.discourse.base_url' => 'https://forum.example.test',
+            'services.discourse.api_key' => 'test-forum-key',
+            'services.discourse.api_username' => 'system',
             'services.authentik.provision_users' => true,
             'services.authentik.base_url' => 'https://authentik.example.test',
             'services.authentik.provision_token' => 'test-provision-token',
@@ -538,6 +541,7 @@ class MiniAppEnrollmentTest extends TestCase
         Http::preventStrayRequests();
         Http::fake([
             'https://forum.example.test/session/sso' => Http::response('', 302),
+            'https://forum.example.test/u/by-external/*' => Http::response(['user' => ['id' => 42, 'username' => 'zalo-resident']]),
             'https://graph.zalo.me/v2.0/me*' => function (Request $request) use (&$displayName) {
                 return $request->hasHeader('access_token', 'miniapp-token-same-resident')
                     ? Http::response(['id' => 'resident-stable-zalo-id', 'name' => $displayName])
@@ -552,9 +556,9 @@ class MiniAppEnrollmentTest extends TestCase
                     return Http::response(['results' => array_values($provisioned)]);
                 }
 
-                $provisioned[$request['username']] = $request->data();
+                $provisioned[$request['username']] = $request->data() + ['is_active' => true];
 
-                return Http::response(['pk' => 9], 201);
+                return Http::response(['pk' => 9, 'is_active' => true], 201);
             },
         ]);
 
@@ -566,24 +570,25 @@ class MiniAppEnrollmentTest extends TestCase
         $this->postJson($api.'/session', $member)
             ->assertOk()->assertExactJson(['verified' => true]);
         $this->assertSame([], $provisioned);
+        $profile = $member + ['forum_profile' => true];
+        $this->postJson($api, $profile)->assertServiceUnavailable();
+        $this->assertNull(User::sole()->externalIdentities()->where('app_scope', config('bridge.zalo.miniapp_app_scope'))->sole()->forum_profile_synced_at);
 
         $authentikAvailable = true;
-        $this->postJson($api.'/session', $member)
-            ->assertOk()->assertExactJson(['verified' => true]);
         $initial = User::sole()->bridge_subject;
-        $this->assertArrayHasKey('zalo-'.$initial, $provisioned);
 
-        $this->postJson($api, $member)->assertOk()
+        $this->postJson($api, $profile)->assertOk()
             ->assertJsonPath('data.user_id', $initial)
             ->assertJsonPath('data.authentik_synced', true)
             ->assertJsonPath('data.discourse_provision_via_api', false)
             ->assertJsonPath('data.forum_email_verified', false);
+        $this->assertArrayHasKey('zalo-'.$initial, $provisioned);
 
         $this->postJson($api.'/session', $member)
             ->assertOk()->assertExactJson(['verified' => true]);
 
         $displayName = 'Tên Zalo mới';
-        $this->postJson($api, $member)->assertOk()
+        $this->postJson($api, $profile)->assertOk()
             ->assertJsonPath('data.user_id', $initial)
             ->assertJsonPath('data.display_name', $displayName);
         $launchUrl = $this->postJson($api.'/discourse', $member + ['return_path' => '/t/7'])
