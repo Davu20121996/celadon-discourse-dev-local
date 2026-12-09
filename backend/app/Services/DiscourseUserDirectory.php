@@ -107,6 +107,37 @@ final class DiscourseUserDirectory
         return $account['id'];
     }
 
+    public function findByExternalId(string $subject): ?array
+    {
+        $response = $this->send('GET', '/u/by-external/'.rawurlencode($subject).'.json');
+        if ($response->notFound()) {
+            return null;
+        }
+
+        $this->ensureOk($response, 'tra tài khoản Zalo theo mã liên kết');
+        $account = $response->json('user');
+        abort_unless(is_array($account) && filled($account['username'] ?? null), 502,
+            'Discourse trả hồ sơ tài khoản không hợp lệ.');
+
+        return $account;
+    }
+
+    public function assertEmailAvailable(string $emailAddress): void
+    {
+        $response = $this->send('GET', '/admin/users/list/all.json', ['query' => [
+            'email' => $emailAddress, 'show_emails' => 'true',
+        ]]);
+        foreach ($this->userList($response) as $row) {
+            $email = $row['email'] ?? null;
+            if (! is_string($email)) {
+                Log::warning('discourse.api_unexpected_response', ['operation' => 'lookup_email', 'reason' => 'email_missing']);
+                abort(502, 'API Username của Discourse chưa trả được email để kiểm tra tài khoản trùng.');
+            }
+            abort_if(strcasecmp($email, $emailAddress) === 0, 409,
+                'Email đã thuộc về một tài khoản diễn đàn. Vui lòng báo Ban Quản trị để liên kết tài khoản hiện có.');
+        }
+    }
+
     private function provisionProfile(
         User $user,
         string $secret,
@@ -115,24 +146,13 @@ final class DiscourseUserDirectory
         bool $refreshAvatar = false,
     ): array {
         $profile = DiscourseConnectPayload::profile($user);
-        $existing = $this->send('GET', '/u/by-external/'.rawurlencode($profile['external_id']).'.json');
-        $newAccount = $existing->notFound();
+        $account = $this->findByExternalId($profile['external_id']);
+        $newAccount = $account === null;
 
         if ($newAccount) {
-            $emailLookup = $this->send('GET', '/admin/users/list/all.json', ['query' => [
-                'email' => $profile['email'], 'show_emails' => 'true',
-            ]]);
-            foreach ($this->userList($emailLookup) as $row) {
-                $email = $row['email'] ?? null;
-                if (! is_string($email)) {
-                    Log::warning('discourse.api_unexpected_response', ['operation' => 'lookup_email', 'reason' => 'email_missing']);
-                    abort(502, 'API Username của Discourse chưa trả được email để kiểm tra tài khoản trùng.');
-                }
-                abort_if(strcasecmp($email, $profile['email']) === 0, 409,
-                    'Email đã thuộc về một tài khoản diễn đàn. Vui lòng báo Ban Quản trị để liên kết tài khoản hiện có.');
-            }
+            $this->assertEmailAvailable($profile['email']);
 
-            $profile['username'] = 'zalo_'.substr(hash('sha256', $profile['external_id']), 0, 14);
+            $profile['username'] = DiscourseConnectPayload::username($profile['external_id']);
             if ($visitor) {
                 $group = $this->send('GET', '/groups/visitor.json');
                 $hasVisitorGroup = $group->ok() && Str::lower((string) $group->json('group.name')) === 'visitor';
@@ -141,12 +161,8 @@ final class DiscourseUserDirectory
                 }
             }
             $account = $this->syncProfile($profile, $secret, $avatar);
-        } else {
-            $this->ensureOk($existing, 'tra tài khoản Zalo theo mã liên kết');
-            $account = $existing->json('user');
-            if ($refreshAvatar && $avatar !== null) {
-                $this->syncProfile($profile, $secret, $avatar);
-            }
+        } elseif ($refreshAvatar && $avatar !== null) {
+            $this->syncProfile($profile, $secret, $avatar, allowMissingEndpoint: $visitor);
         }
 
         $username = $account['username'] ?? null;
@@ -158,12 +174,15 @@ final class DiscourseUserDirectory
         return ['id' => (string) ($account['id'] ?? ''), 'username' => $username];
     }
 
-    private function syncProfile(array $profile, string $secret, ?string $avatar): array
+    private function syncProfile(array $profile, string $secret, ?string $avatar, bool $allowMissingEndpoint = false): ?array
     {
         if ($avatar !== null) {
             $profile['avatar_url'] = $avatar;
         }
         $response = $this->send('POST', '/admin/users/sync_sso', ['json' => DiscourseConnectPayload::sign($profile, $secret)]);
+        if ($allowMissingEndpoint && $response->notFound()) {
+            return null;
+        }
         abort_if($response->notFound(), 502, 'Discourse chưa cho phép đồng bộ tài khoản. Kiểm tra DiscourseConnect và quyền API Username.');
         abort_if(in_array($response->status(), [400, 422], true), 502,
             'Discourse từ chối hồ sơ đồng bộ. Kiểm tra khóa bí mật DiscourseConnect và cấu hình tài khoản.');

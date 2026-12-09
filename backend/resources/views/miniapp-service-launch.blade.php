@@ -33,7 +33,7 @@
     <main>
         <div id="loader" class="service-spinner" role="status" aria-label="Đang mở dịch vụ" hidden></div>
         <p id="status" role="alert" hidden>Hãy mở lại dịch vụ từ Mini App.</p>
-        <form id="handoff" method="post" action="{{ $handoffUrl ?? route($redeemRoute) }}">
+        <form id="handoff" method="post" action="{{ $handoffUrl ?? route($redeemRoute, absolute: false) }}">
             @unless (isset($handoffUrl))
                 @csrf
             @endunless

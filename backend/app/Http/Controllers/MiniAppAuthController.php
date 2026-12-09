@@ -4,7 +4,6 @@ namespace App\Http\Controllers;
 
 use App\Auth\Zalo\ZaloUpstreamException;
 use App\Models\DiscourseUserContact;
-use App\Models\ExternalIdentity;
 use App\Services\AuditLogger;
 use App\Services\AuthentikUserProvisioning;
 use App\Services\DiscourseMiniAppSettings;
@@ -12,7 +11,6 @@ use App\Services\DiscourseVisitorProvisioning;
 use App\Services\ZaloMiniAppService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB;
 use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 
 class MiniAppAuthController extends Controller
@@ -22,7 +20,7 @@ class MiniAppAuthController extends Controller
         private readonly AuditLogger $audit,
     ) {}
 
-    public function session(Request $request): JsonResponse
+    public function session(Request $request, DiscourseVisitorProvisioning $visitors): JsonResponse
     {
         abort_if(config('bridge.mock_mode'), 404);
         $data = $request->validate([
@@ -45,6 +43,14 @@ class MiniAppAuthController extends Controller
                 ->where('forum_key', hash('sha256', DiscourseMiniAppSettings::current()['base_url']))
                 ->where('zalo_identity_id', $result->identity->id)
                 ->exists();
+            if (! $hasForumProfile && $state['forum_profile_available'] && $result->identity->forum_profile_synced_at !== null
+                && $result->user->forum_access_granted_at !== null) {
+                try {
+                    $hasForumProfile = $visitors->recoverBrowserContact($result);
+                } catch (HttpExceptionInterface) {
+                    // The Discourse directory may be unavailable while the signed login remains usable.
+                }
+            }
             $hasZaloProfile = $result->identity->forum_profile_synced_at !== null || $result->identity->avatar_url !== null;
             $sharedPhone = $result->identity->hasSharedMiniAppPhone();
             $profile = [
@@ -122,12 +128,7 @@ class MiniAppAuthController extends Controller
                 $authentikSynced = $provisioning->ensureUser($result->user, requireActive: true);
                 abort_unless($authentikSynced, 503, 'Authentik chưa xác nhận được tài khoản đang hoạt động. Vui lòng báo Ban Quản trị.');
                 $step = 'discourse';
-                DB::transaction(function () use ($result): void {
-                    $identity = ExternalIdentity::query()->where('user_id', $result->user->id)
-                        ->lockForUpdate()->find($result->identity->id);
-                    abort_if($identity === null, 409, 'Danh tính Zalo đã thay đổi. Hãy xác minh hồ sơ lại.');
-                    $identity->forceFill(['forum_profile_synced_at' => now()])->save();
-                }, 3);
+                $this->miniapp->recordForumProfileConsent($result);
                 $visitors->ensureVisitor($result, refreshAvatar: true);
             } catch (HttpExceptionInterface $exception) {
                 $status = $exception->getStatusCode();

@@ -11,7 +11,7 @@ const sessionMessages = {
 };
 
 export function Profile({ session }) {
-  const { saving, error, phoneNotice, forumError, member, cancelProfileSync, syncProfile } = session;
+  const { saving, error, phoneNotice, member, cancelProfileSync, syncProfile } = session;
   const [settingsError, setSettingsError] = useState('');
   const [consent, setConsent] = useState(null);
   const consentDialog = useRef(null);
@@ -41,8 +41,8 @@ export function Profile({ session }) {
         <section className="surface flow-card" aria-labelledby="forum-profile-heading" aria-busy={saving === 'profile'}>
           <h2 id="forum-profile-heading">Hồ sơ diễn đàn</h2>
           {member?.forum_profile_synced ? <p>Hồ sơ đã đồng bộ với diễn đàn.</p> : (
-            <p role="status">{forumError || (member?.display_name ? 'Hồ sơ Zalo đã lưu. Tài khoản diễn đàn chưa đồng bộ.'
-              : 'Chia sẻ tên và ảnh Zalo để tạo hồ sơ diễn đàn.')}</p>
+            <p role="status">{member?.display_name ? 'Hồ sơ Zalo đã lưu. Tài khoản diễn đàn chưa đồng bộ.'
+              : 'Chia sẻ tên và ảnh Zalo để tạo hồ sơ diễn đàn.'}</p>
           )}
           {member?.display_name && !member.avatar && <p>Zalo chưa trả ảnh đại diện. Bạn có thể thử cập nhật lại.</p>}
           <button type="button" className="secondary-button" disabled={Boolean(saving)} aria-haspopup="dialog"

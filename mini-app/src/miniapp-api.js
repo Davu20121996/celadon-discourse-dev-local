@@ -1,6 +1,11 @@
-import { miniAppProfileUrl, miniAppSessionUrl } from './community';
+import { discourseLaunchUrl, miniAppDiscourseUrl, miniAppProfileUrl, miniAppSessionUrl } from './community';
 
-class MiniAppApiError extends Error {}
+class MiniAppApiError extends Error {
+  constructor(message, code) {
+    super(message);
+    this.code = code;
+  }
+}
 
 export function isZaloWebView() {
   return /zalo/i.test(navigator.userAgent) && /android|iphone|ipad|ipod/i.test(navigator.userAgent);
@@ -17,20 +22,31 @@ export function discourseUrl(link) {
   return null;
 }
 
-export async function openDiscourse(link, signal) {
+export async function openDiscourse(link, signal, shareProfile = false) {
   const url = discourseUrl(link);
   if (!url) throw new Error('Liên kết diễn đàn không hợp lệ.');
 
   try {
     if (isZaloWebView()) {
+      if (shareProfile && ! await getApprovedZaloProfile(signal)) return;
+      const handoff = await postZaloAccessToken(miniAppDiscourseUrl, signal, {
+        return_path: url.pathname, ...(shareProfile ? { share_forum_profile: true } : {}),
+      });
+      const launch = new URL(handoff?.launch_url);
+      const expected = new URL(discourseLaunchUrl);
+      if (launch.origin !== expected.origin || launch.pathname !== expected.pathname || launch.username
+        || launch.password || launch.search || !/^#[A-Za-z0-9_-]{43}$/.test(launch.hash)) {
+        throw new Error('Invalid Discourse handoff');
+      }
       const { openWebview } = await import('zmp-sdk');
       if (!signal.aborted) {
-        await openWebview({ url: url.href, config: { style: 'normal' } });
+        await openWebview({ url: launch.href, config: { style: 'normal' } });
       }
     } else if (!signal.aborted) {
       window.location.assign(url.href);
     }
   } catch (error) {
+    if (error instanceof MiniAppApiError) throw error;
     const code = Number(error?.code);
     throw new Error(Number.isInteger(code)
       ? `Zalo chưa mở được diễn đàn (mã ${code}). Vui lòng báo Ban Quản trị.`
@@ -62,7 +78,10 @@ async function postZaloAccessToken(url, signal, data = {}, { accessToken, accept
   });
   const body = await response.json().catch(() => null);
   if (!response.ok && !(acceptPendingProfile && body?.data?.forum_profile_synced === false)) {
-    if (['invalid_credentials', 'forum_profile_unavailable'].includes(body?.error) && typeof body.message === 'string') {
+    if (body?.error === 'forum_profile_consent_required') {
+      throw new MiniAppApiError('Hãy đồng ý chia sẻ hồ sơ Zalo để đăng nhập diễn đàn.', body.error);
+    }
+    if (['invalid_credentials', 'forum_profile_unavailable', 'forum_login_failed'].includes(body?.error) && typeof body.message === 'string') {
       throw new MiniAppApiError(body.message);
     }
     if (acceptPendingProfile && response.status >= 500) {
@@ -91,24 +110,26 @@ function sharedPhone(data) {
   return { phone_verified: verified, phone_masked: verified ? data.phone_masked : null };
 }
 
-export async function syncForumProfile(signal) {
+async function getApprovedZaloProfile(signal) {
   const { getUserInfo } = await import('zmp-sdk');
-  let zaloAvatar;
   if (signal.aborted) return null;
   try {
     const { userInfo } = await getUserInfo({ autoRequestPermission: true, avatarType: 'normal' });
     if (typeof userInfo?.name !== 'string' || !userInfo.name.trim()) throw new Error('Missing approved Zalo profile');
-    if (typeof userInfo.avatar === 'string' && /^https:\/\/(?:[\w-]+\.)+(?:zadn\.vn|zalo\.me)\//i.test(userInfo.avatar)) {
-      zaloAvatar = userInfo.avatar;
-    }
+    return signal.aborted ? null : userInfo;
   } catch (error) {
-    return { profileNotice: Number(error?.code) === -1403
+    throw new MiniAppApiError(Number(error?.code) === -1403
       ? 'Zalo chưa cấp quyền lấy tên và ảnh cho Mini App này. Vui lòng báo Ban Quản trị.'
-      : 'Chưa lấy được tên và ảnh từ Zalo. Bạn có thể kiểm tra Cài đặt quyền Zalo rồi thử lại.' };
+      : 'Chưa lấy được tên và ảnh từ Zalo. Bạn có thể kiểm tra Cài đặt quyền Zalo rồi thử lại.');
   }
+}
 
-  if (signal.aborted) return null;
+export async function syncForumProfile(signal) {
   try {
+    const userInfo = await getApprovedZaloProfile(signal);
+    if (!userInfo) return null;
+    const zaloAvatar = typeof userInfo.avatar === 'string' && /^https:\/\/(?:[\w-]+\.)+(?:zadn\.vn|zalo\.me)\//i.test(userInfo.avatar)
+      ? userInfo.avatar : undefined;
     const { data } = await postZaloAccessToken(miniAppProfileUrl, signal,
       { forum_profile: true }, { acceptPendingProfile: true });
     if (typeof data?.forum_profile_synced !== 'boolean') throw new Error('Forum profile verification is incomplete');

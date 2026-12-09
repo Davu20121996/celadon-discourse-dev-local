@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 
 import { defaultForumUrl, forumFeedUrl, forumLinkUrl, forumTopicUrl } from './community';
 import { Icon } from './icons';
-import { discourseUrl, openDiscourse } from './miniapp-api';
+import { discourseUrl, isZaloWebView, openDiscourse } from './miniapp-api';
 
 const forumWebViewEnabled = import.meta.env.VITE_ENABLE_FORUM_WEBVIEW !== 'false';
 
@@ -11,8 +11,10 @@ function OpenForumButton({ url }) {
   const messageId = useId();
   const dialog = useRef(null);
   const request = useRef(null);
+  const inZalo = isZaloWebView();
   const [opening, setOpening] = useState(false);
   const [error, setError] = useState('');
+  const [needsConsent, setNeedsConsent] = useState(false);
 
   useEffect(() => () => {
     const pending = request.current;
@@ -20,7 +22,7 @@ function OpenForumButton({ url }) {
     pending?.abort();
   }, []);
 
-  async function openForum() {
+  async function openForum(shareProfile = false) {
     if (request.current) return;
     dialog.current.close();
     const controller = new AbortController();
@@ -36,9 +38,16 @@ function OpenForumButton({ url }) {
       setError('Chưa mở được diễn đàn. Vui lòng thử lại.');
     }, 30000);
     try {
-      await openDiscourse(url, controller.signal);
+      await openDiscourse(url, controller.signal, shareProfile);
     } catch (error) {
-      if (request.current === controller) setError(error.message);
+      if (request.current === controller) {
+        if (error.code === 'forum_profile_consent_required') {
+          setNeedsConsent(true);
+          dialog.current.showModal();
+        } else {
+          setError(error.message);
+        }
+      }
     } finally {
       clearTimeout(timeout);
       if (request.current === controller) {
@@ -50,17 +59,27 @@ function OpenForumButton({ url }) {
 
   return (
     <>
-      <button type="button" className="secondary-button" disabled={opening} aria-haspopup="dialog"
-        onClick={() => { setError(''); dialog.current.showModal(); }}>
+      <button type="button" className="secondary-button" disabled={opening} aria-haspopup={inZalo ? undefined : "dialog"}
+        onClick={() => {
+          if (inZalo) {
+            openForum(true);
+          } else {
+            setError('');
+            dialog.current.showModal();
+          }
+        }}>
         <Icon name="link" />{opening ? 'Đang mở diễn đàn…' : 'Mở diễn đàn'}
       </button>
       <dialog ref={dialog} className="surface forum-dialog"
         aria-labelledby={dialogId} aria-describedby={messageId}>
-        <h2 id={dialogId}>Mở diễn đàn?</h2>
-        <p id={messageId}>Bạn sắp mở trang <strong>{url}</strong>.</p>
+        <h2 id={dialogId}>{needsConsent ? 'Chia sẻ tên và ảnh Zalo?' : 'Mở diễn đàn?'}</h2>
+        <p id={messageId}>{needsConsent ? 'Diễn đàn dùng tên và ảnh Zalo để tạo hồ sơ cho lần đăng nhập đầu tiên.'
+          : <>Bạn sắp mở trang <strong>{url}</strong>.</>}</p>
         <div className="forum-dialog-actions">
           <button type="button" className="secondary-button" onClick={() => dialog.current.close()}>Ở lại</button>
-          <button type="button" className="secondary-button" onClick={openForum}>Mở diễn đàn</button>
+          <button type="button" className="secondary-button" onClick={() => openForum(needsConsent)}>
+            {needsConsent ? 'Đồng ý và mở diễn đàn' : 'Mở diễn đàn'}
+          </button>
         </div>
       </dialog>
       {error && <p role="alert">{error}</p>}

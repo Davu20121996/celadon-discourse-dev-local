@@ -5,6 +5,8 @@ namespace App\Services;
 use App\Auth\Zalo\ZaloProfile;
 use App\Auth\Zalo\ZaloProvider;
 use App\Auth\Zalo\ZaloUpstreamException;
+use App\Models\ExternalIdentity;
+use Illuminate\Support\Facades\DB;
 
 class ZaloMiniAppService
 {
@@ -75,5 +77,15 @@ class ZaloMiniAppService
         return ($url['scheme'] ?? '') === 'https' && ($url['port'] ?? 443) === 443
             && ! isset($url['user']) && ! isset($url['pass']) && ! isset($url['fragment'])
             && (str_ends_with($host, '.zadn.vn') || str_ends_with($host, '.zalo.me')) ? $avatar : null;
+    }
+
+    public function recordForumProfileConsent(IdentityLinkResult $result): void
+    {
+        DB::transaction(function () use ($result): void {
+            $identity = ExternalIdentity::query()->where('user_id', $result->user->id)
+                ->lockForUpdate()->find($result->identity->id);
+            abort_if($identity === null, 409, 'Danh tính Zalo đã thay đổi. Hãy xác minh hồ sơ lại.');
+            $identity->forceFill(['forum_profile_synced_at' => now()])->save();
+        }, 3);
     }
 }

@@ -4,6 +4,8 @@ namespace App\Http\Controllers;
 
 use App\Auth\Zalo\ZaloUpstreamException;
 use App\Models\DiscourseAdminRole;
+use App\Models\DiscourseUserContact;
+use App\Models\ExternalIdentity;
 use App\Models\ServiceConnection;
 use App\Models\User;
 use App\Services\AuthentikWebLogin;
@@ -24,6 +26,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
+use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 
 final class DiscourseConnectController extends Controller
 {
@@ -37,7 +40,6 @@ final class DiscourseConnectController extends Controller
         Request $request,
         ZaloMiniAppService $miniapp,
         DiscourseAccountProvisioning $discourseProvisioning,
-        DiscourseVisitorProvisioning $visitors,
     ): JsonResponse {
         $apiMode = config('bridge.discourse.provision_via_api');
         $nativeOidc = config('bridge.discourse.use_native_oidc');
@@ -47,16 +49,19 @@ final class DiscourseConnectController extends Controller
             'access_token' => ['required', 'string', 'min:8', 'max:2048'],
             'return_path' => ['required', 'string', 'max:1024'],
             'topic_key' => ['sometimes', 'string', Rule::in(DiscourseMiniAppSettings::topicKeys())],
+            'share_forum_profile' => ['sometimes', 'boolean'],
         ]);
         $path = $data['return_path'];
         $pathname = explode('?', $path, 2)[0];
         abort_unless(preg_match('#\A/(?!/)[A-Za-z0-9/_-]*\z#', $pathname)
             && ! preg_match('/[\x00-\x20\x7f\\\\#]/', $path), 422, 'Đường dẫn diễn đàn không hợp lệ.');
 
+        $shareProfile = $useZaloSession && $request->boolean('share_forum_profile');
         try {
-            $result = $miniapp->authenticate($data['access_token'], identityOnly: $useZaloSession);
+            $result = $miniapp->authenticate($data['access_token'], identityOnly: $useZaloSession && ! $shareProfile,
+                includePicture: $shareProfile);
         } catch (ZaloUpstreamException) {
-            abort(401, 'Không xác minh được danh tính Zalo.');
+            return response()->json(['error' => 'invalid_credentials', 'message' => 'Không xác minh được danh tính Zalo.'], 401);
         }
 
         $key = $data['topic_key'] ?? '';
@@ -74,10 +79,17 @@ final class DiscourseConnectController extends Controller
             $this->sso->requireProvisionedAuthentik($user);
             abort_unless($discourseProvisioning->ensureUser($user), 503, 'Chưa cấp được tài khoản qua API Discourse.');
         } elseif ($useZaloSession) {
-            abort_unless($result->identity->forum_profile_synced_at !== null, 409,
-                'Hãy xác thực hồ sơ Zalo trong Mini App trước khi mở diễn đàn.');
-            $this->sso->requireProvisionedAuthentik($result->user, requireActive: true);
-            $visitors->ensureVisitor($result);
+            if (! $shareProfile && $result->identity->forum_profile_synced_at === null) {
+                return response()->json(['error' => 'forum_profile_consent_required'], 409);
+            }
+            try {
+                $this->sso->requireProvisionedAuthentik($result->user, requireActive: true);
+                if ($shareProfile) {
+                    $miniapp->recordForumProfileConsent($result);
+                }
+            } catch (HttpExceptionInterface $error) {
+                return response()->json(['error' => 'forum_login_failed', 'message' => $error->getMessage()], $error->getStatusCode());
+            }
         } elseif (! $nativeOidc && config('bridge.discourse.require_authentik')) {
             $this->sso->requireAuthentik($result->user);
         }
@@ -90,8 +102,13 @@ final class DiscourseConnectController extends Controller
             'zalo_session' => $useZaloSession,
         ]);
 
+        $publicUrl = rtrim((string) config('app.url'), '/');
+        $launchUrl = ServiceConnection::validHttpsOrigin($publicUrl)
+            ? $publicUrl.route('auth.discourse.launch', absolute: false)
+            : route('auth.discourse.launch');
+
         return response()->json([
-            'launch_url' => route('auth.discourse.launch').'#'.$ticket,
+            'launch_url' => $launchUrl.'#'.$ticket,
         ], 201);
     }
 
@@ -149,7 +166,7 @@ final class DiscourseConnectController extends Controller
         ], '', '&', PHP_QUERY_RFC3986));
     }
 
-    public function __invoke(Request $request, AuthentikWebLogin $authentik): RedirectResponse
+    public function __invoke(Request $request, AuthentikWebLogin $authentik, DiscourseVisitorProvisioning $visitors): RedirectResponse
     {
         $callback = $this->callback();
         $secret = $this->settings()['secret'];
@@ -210,8 +227,25 @@ final class DiscourseConnectController extends Controller
         }
 
         $request->session()->forget('bridge.discourse_request');
+        $miniAppFields = [];
+        if ($verifiedMiniApp) {
+            $identity = ExternalIdentity::query()->where('user_id', $user->id)->whereNotNull('forum_profile_synced_at')
+                ->find($handoff['identity_id']);
+            abort_if($identity === null, 410, 'Hãy xác thực lại hồ sơ Zalo trong Mini App.');
+            $visitors->guardBrowserLogin($user);
+
+            if ($identity->avatar_url !== null) {
+                $miniAppFields['avatar_url'] = $identity->avatar_url;
+            }
+            $forumKey = hash('sha256', Str::beforeLast($callback, '/session/sso_login'));
+            if ($user->forum_access_granted_at === null && ! DiscourseUserContact::query()->where('forum_key', $forumKey)
+                ->where('zalo_identity_id', $identity->id)->exists()) {
+                $miniAppFields['username'] = DiscourseConnectPayload::username($user->bridge_subject);
+                $miniAppFields['add_groups'] = 'visitor';
+            }
+        }
         $user = $this->grantAccess($user);
-        $fields = ['nonce' => $pending['nonce']] + DiscourseConnectPayload::profile($user);
+        $fields = ['nonce' => $pending['nonce']] + DiscourseConnectPayload::profile($user) + $miniAppFields;
         if ($adminRole !== null) {
             $fields['admin'] = $adminRole ? 'true' : 'false';
         }
