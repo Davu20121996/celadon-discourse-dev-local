@@ -180,6 +180,51 @@ final class DiscourseUserDirectoryTest extends TestCase
         $this->get('/admin/discourse-admins')->assertOk()->assertDontSee($phone)->assertDontSee($avatar);
     }
 
+    public function test_missing_visitor_group_creates_a_default_discourse_account(): void
+    {
+        config([
+            'bridge.discourse.use_miniapp_zalo_session' => true,
+            'services.authentik.provision_users' => true,
+            'services.authentik.base_url' => 'https://authentik.example.test',
+            'services.authentik.provision_token' => 'test-provision-token',
+            'services.zalo.app_id' => 'test-shared-app',
+            'services.zalo.app_secret' => 'test-shared-secret',
+        ]);
+        $avatar = 'https://s120-ava-talk.zadn.vn/test-avatar.jpg';
+        $authentik = [];
+        Http::fake([
+            'https://authentik.example.test/api/v3/core/users/*' => function (Request $request) use (&$authentik) {
+                if ($request->method() === 'POST') {
+                    $authentik[] = $request->data() + ['is_active' => true];
+
+                    return Http::response(['pk' => 9, 'is_active' => true], 201);
+                }
+
+                return Http::response(['results' => $authentik]);
+            },
+            'https://graph.zalo.me/v2.0/me?fields=id' => Http::response(['id' => 'verified-zalo-user']),
+            'https://graph.zalo.me/v2.0/me?fields=id%2Cname%2Cpicture' => Http::response([
+                'id' => 'verified-zalo-user', 'name' => 'Tên cư dân', 'picture' => ['data' => ['url' => $avatar]],
+            ]),
+            'https://graph.zalo.me/v2.0/me/info' => fn () => Http::response(['data' => ['number' => '84901234567']]),
+            self::FORUM.'/session/sso' => Http::response('', 302),
+            self::FORUM.'/u/by-external/*' => fn () => Http::response([], 404),
+            self::FORUM.'/groups/visitor.json' => Http::response([], 404),
+            self::FORUM.'/admin/users/list/all.json*' => fn () => Http::response([]),
+            self::FORUM.'/admin/users/sync_sso' => fn () => Http::response(['id' => 42, 'username' => 'default-zalo-user', 'name' => 'Tên cư dân', 'admin' => false]),
+        ]);
+
+        $this->postJson('/api/v1/auth/zalo/miniapp', [
+            'access_token' => 'miniapp-test-token',
+            'forum_profile' => true,
+            'phone_token' => 'onboarding-phone-token',
+        ])->assertOk()->assertJsonPath('data.forum_profile_synced', true);
+
+        $sync = Http::recorded(fn (Request $request) => $request->url() === self::FORUM.'/admin/users/sync_sso')->sole()[0];
+        parse_str(base64_decode($sync['sso'], true), $profile);
+        $this->assertArrayNotHasKey('add_groups', $profile);
+    }
+
     public function test_directory_reads_all_user_pages_with_search_and_uses_saved_api_credentials(): void
     {
         $users = array_map(fn (int $id) => ['id' => $id, 'username' => 'resident-'.$id, 'admin' => $id === 1], range(1, 100));

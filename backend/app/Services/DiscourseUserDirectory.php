@@ -131,11 +131,18 @@ final class DiscourseUserDirectory
             $profile['username'] = 'zalo_'.substr(hash('sha256', $profile['external_id']), 0, 14);
             if ($visitor) {
                 $group = $this->send('GET', '/groups/visitor.json');
-                abort_unless($group->ok() && Str::lower((string) $group->json('group.name')) === 'visitor',
-                    503, 'Chưa tìm thấy nhóm Visitor trên diễn đàn.');
-                $profile['add_groups'] = 'visitor';
+                $hasVisitorGroup = $group->ok() && Str::lower((string) $group->json('group.name')) === 'visitor';
+                if (! $hasVisitorGroup) {
+                    // Nhóm Visitor chưa tồn tại trên diễn đàn: tạo tài khoản mặc định
+                    // thay vì dừng lại với lỗi 503 "Chưa tìm thấy nhóm Visitor".
+                    $account = $this->syncProfile($profile, $secret, $avatar);
+                } else {
+                    $profile['add_groups'] = 'visitor';
+                    $account = $this->syncProfile($profile, $secret, $avatar);
+                }
+            } else {
+                $account = $this->syncProfile($profile, $secret, $avatar);
             }
-            $account = $this->syncProfile($profile, $secret, $avatar);
         } else {
             $this->ensureOk($existing);
             $account = $existing->json('user');
