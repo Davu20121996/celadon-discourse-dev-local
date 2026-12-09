@@ -56,7 +56,7 @@ h1, h2, p { margin: 0; }
   justify-items: start;
   row-gap: 14px;
   min-height: calc(var(--safe-top) + clamp(165px, 47vw, 204px));
-  padding: calc(var(--safe-top) + 8px) var(--gutter) 46px;
+  padding: calc(var(--safe-top) + 8px) var(--gutter) 21px;
   overflow: hidden;
 }
 
@@ -118,14 +118,27 @@ h1, h2, p { margin: 0; }
 }
 
 .hero-motto {
+  position: relative;
+  isolation: isolate;
   max-width: 100%;
+  padding-inline-start: 2px;
   color: #ffe4a1;
-  font-family: Georgia, "Times New Roman", serif;
-  font-size: clamp(13px, 3.5vw, 15px);
-  font-style: italic;
-  font-weight: 700;
-  line-height: 1.38;
-  text-shadow: 0 1px 2px #23142b, 0 0 4px #25142cbf;
+  font-family: "Great Vibes", cursive;
+  font-size: clamp(18px, calc(6vw - 2px), 26px);
+  font-weight: 400;
+  line-height: 1.15;
+  text-shadow: 0 1px 1px #1b1024, 0 2px 4px #1b1024e6;
+}
+
+.hero-motto::before {
+  position: absolute;
+  z-index: -1;
+  inset: 2px -8px -3px -9px;
+  border-radius: 24px;
+  background: #21132980;
+  filter: blur(9px);
+  pointer-events: none;
+  content: "";
 }
 
 .hero-motto span { display: block; width: fit-content; max-width: 100%; }
@@ -133,8 +146,8 @@ h1, h2, p { margin: 0; }
 .hero-intro .hero-motto span + span { animation-delay: 940ms; animation-timing-function: steps(32, end); }
 
 @keyframes motto-reveal {
-  from { clip-path: inset(-6px 100% -6px -6px); }
-  to { clip-path: inset(-6px -6px -6px -6px); }
+  from { clip-path: inset(-9px 100% -9px -9px); }
+  to { clip-path: inset(-9px -9px -9px -9px); }
 }
 
 .account-band {
@@ -628,9 +641,26 @@ h1, h2, p { margin: 0; }
 
 .tab-bar button:focus-visible { outline: 2px solid #f6d87d; outline-offset: -1px; }
 .tab-bar [aria-current="page"] { color: #ffe5a7; }
-.tab-icon { display: grid; place-items: center; height: 23px; }
+.tab-icon { position: relative; display: grid; place-items: center; height: 23px; }
 .tab-icon svg { width: 22px; height: 22px; }
 .tab-label { max-width: 68px; text-wrap: balance; }
+
+.tab-count {
+  position: absolute;
+  top: -5px;
+  inset-inline-end: -10px;
+  display: grid;
+  place-items: center;
+  min-width: 17px;
+  height: 17px;
+  padding-inline: 3px;
+  border: 1px solid #ffb9ca;
+  border-radius: 999px;
+  background: #b92548;
+  color: #fff;
+  font-size: 10px;
+  line-height: 1;
+}
 
 .tab-bar .home-toggle {
   position: relative;
@@ -703,6 +733,10 @@ h1, h2, p { margin: 0; }
 .profile-summary { display: flex; align-items: center; gap: 13px; }
 .profile-summary p { margin-top: 4px; }
 .flow-card { display: grid; gap: 10px; }
+.request-list { display: grid; gap: 8px; list-style: none; margin: 2px 0 0; padding: 0; }
+.request-list li { display: grid; gap: 4px; padding: 11px 12px; border-radius: 10px; background: #f8f3fb; }
+.request-list strong { color: var(--plum); font-size: 14px; }
+.request-list span { color: #675178; font-size: 12px; }
 .secondary-button {
   display: flex;
   align-items: center;

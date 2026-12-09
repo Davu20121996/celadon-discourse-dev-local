@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\User;
+use App\Support\DiscourseConnectPayload;
 use App\Support\Pkce;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
@@ -20,13 +21,73 @@ class AuthentikOAuthTest extends TestCase
 
     private const CALLBACK = 'https://authentik.example.test/source/oauth/callback/zalo-bridge/';
 
-    public function test_authentik_exchanges_a_single_use_code_for_the_verified_zalo_profile(): void
+    public function test_direct_discourse_login_uses_the_same_zalo_identity_as_the_miniapp(): void
     {
-        $this->configureSource();
+        $pem = $this->configureSource();
+        $baseUrl = 'https://authentik.example.test';
+        $forumCallback = 'https://forum.example.test/session/sso_login';
+        $forumSecret = str_repeat('f', 40);
+        $publicKey = openssl_pkey_get_details(openssl_pkey_get_private($pem))['key'];
+        config([
+            'bridge.discourse.secret' => $forumSecret,
+            'bridge.discourse.callback' => $forumCallback,
+            'bridge.discourse.require_authentik' => true,
+            'bridge.discourse.use_miniapp_zalo_session' => true,
+            'services.authentik.base_url' => $baseUrl,
+            'services.authentik.provision_users' => true,
+            'services.authentik.provision_token' => 'test-provision-token',
+            'services.authentik.web.enabled' => true,
+            'services.authentik.web.slug' => 'zalo-web',
+            'services.authentik.web.client_id' => 'bridge-web',
+            'services.authentik.web.client_secret' => 'bridge-web-test-secret',
+            'services.authentik.web.signing_key' => base64_encode($publicKey),
+        ]);
+        $jwt = Configuration::forAsymmetricSigner(new Sha256, InMemory::plainText($pem), InMemory::plainText($publicKey));
+        $provisioned = [];
+        $oidc = [];
+        $sourceProfile = [];
+        Http::preventStrayRequests();
         Http::fake([
             'https://oauth.zaloapp.com/v4/access_token' => Http::response(['access_token' => 'test-zalo-token']),
             'https://graph.zalo.me/v2.0/me*' => Http::response(['id' => 'zalo-test-subject', 'name' => 'Test User']),
+            $baseUrl.'/api/v3/core/users/*' => function (Request $request) use (&$provisioned) {
+                if ($request->method() === 'GET') {
+                    return Http::response(['results' => array_values($provisioned)]);
+                }
+
+                $provisioned[$request['username']] = $request->data();
+
+                return Http::response(['pk' => 9, 'is_active' => true], 201);
+            },
+            $baseUrl.'/application/o/token/' => function () use ($baseUrl, $jwt, &$oidc, &$sourceProfile, &$provisioned) {
+                $account = $provisioned[$sourceProfile['preferred_username']];
+                $token = $jwt->builder()->issuedBy($baseUrl.'/application/o/zalo-web/')->permittedFor('bridge-web')
+                    ->relatedTo('authentik-user')->issuedAt(now()->subSecond()->toDateTimeImmutable())
+                    ->expiresAt(now()->addMinute()->toDateTimeImmutable())->withClaim('nonce', $oidc['nonce'])
+                    ->withClaim('zalo_bridge_sub', $account['attributes']['zalo_bridge_sub'])
+                    ->getToken($jwt->signer(), $jwt->signingKey());
+
+                return Http::response(['id_token' => $token->toString()]);
+            },
         ]);
+        $discourseRequest = fn (string $nonce) => '/auth/discourse?'.http_build_query(DiscourseConnectPayload::sign([
+            'nonce' => $nonce, 'return_sso_url' => $forumCallback,
+        ], $forumSecret));
+
+        $launch = $this->postJson('/api/v1/auth/zalo/miniapp/discourse', [
+            'access_token' => 'miniapp-test-token', 'return_path' => '/t/42',
+        ])->assertCreated()->json('launch_url');
+        $this->post('/auth/discourse/miniapp', ['ticket' => parse_url($launch, PHP_URL_FRAGMENT)])
+            ->assertRedirect('https://forum.example.test/session/sso?return_path=%2Ft%2F42');
+        $miniAppLogin = $this->get($discourseRequest('miniapp-nonce'))->assertRedirect()->headers->get('Location');
+        $this->assertStringStartsWith($forumCallback.'?', $miniAppLogin);
+        $this->post('/logout')->assertRedirect('/');
+
+        $webLogin = $this->get($discourseRequest('web-nonce'))->assertRedirect()->headers->get('Location');
+        $this->assertStringStartsWith($baseUrl.'/application/o/authorize/?', $webLogin);
+        parse_str(parse_url($webLogin, PHP_URL_QUERY), $oidc);
+        $this->assertArrayNotHasKey('prompt', $oidc);
+
         $verifier = Pkce::verifier();
         $query = [
             'client_id' => 'authentik', 'redirect_uri' => self::CALLBACK, 'response_type' => 'code',
@@ -70,11 +131,24 @@ class AuthentikOAuthTest extends TestCase
         $token = $this->post('/oauth/token', $body)->assertOk()->assertJsonMissingPath('refresh_token')->json('access_token');
         $this->post('/oauth/token', $body)->assertBadRequest();
         $this->get('/oauth/userinfo')->assertUnauthorized();
-        $this->get('/oauth/userinfo', ['Authorization' => 'Bearer '.$token])->assertOk()->assertExactJson([
+        $sourceProfile = $this->get('/oauth/userinfo', ['Authorization' => 'Bearer '.$token])->assertOk()->assertExactJson([
             'sub' => User::sole()->bridge_subject,
             'name' => 'Test User',
             'preferred_username' => 'zalo-'.User::sole()->bridge_subject,
-        ]);
+        ])->json();
+
+        $this->get('/auth/authentik/callback?'.http_build_query(['code' => 'oidc-code', 'state' => $oidc['state']]))
+            ->assertRedirect('/auth/discourse');
+        $webCallback = $this->get('/auth/discourse')->assertRedirect()->headers->get('Location');
+        $this->assertStringStartsWith($forumCallback.'?', $webCallback);
+        foreach (['miniapp-nonce' => $miniAppLogin, 'web-nonce' => $webCallback] as $nonce => $url) {
+            parse_str(parse_url($url, PHP_URL_QUERY), $query);
+            parse_str(base64_decode($query['sso'], true), $payload);
+            $this->assertSame($nonce, $payload['nonce']);
+            $this->assertSame($sourceProfile['sub'], $payload['external_id']);
+        }
+        $this->assertSame([$sourceProfile['preferred_username']], array_keys($provisioned));
+        $this->assertDatabaseCount('users', 1);
     }
 
     public function test_oauth_endpoints_refuse_mock_mode(): void

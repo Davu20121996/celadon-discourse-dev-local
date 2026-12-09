@@ -6,7 +6,6 @@ use App\Auth\Zalo\ZaloUpstreamException;
 use App\Models\DiscourseAdminRole;
 use App\Models\ServiceConnection;
 use App\Models\User;
-
 use App\Services\AuthentikWebLogin;
 use App\Services\DiscourseAccountProvisioning;
 use App\Services\DiscourseMiniAppSettings;
@@ -33,7 +32,6 @@ final class DiscourseConnectController extends Controller
     public function issue(
         Request $request,
         ZaloMiniAppService $miniapp,
-
         DiscourseAccountProvisioning $discourseProvisioning,
     ): JsonResponse {
         $apiMode = config('bridge.discourse.provision_via_api');
@@ -174,6 +172,8 @@ final class DiscourseConnectController extends Controller
             $user = $this->sso->bindUser($request, $handoff['identity_id']);
         } elseif ($webUser !== null) {
             $user = $webUser;
+        } elseif (config('bridge.discourse.require_authentik') && $authentik->enabled() && $authentik->configured()) {
+            return redirect()->away($authentik->begin($request, null, checkSession: false, returnTo: '/auth/discourse'));
         } else {
             return redirect()->route('auth.zalo.redirect', ['redirect' => '/auth/discourse']);
         }

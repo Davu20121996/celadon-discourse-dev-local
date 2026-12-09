@@ -30,7 +30,7 @@ function OpenTopicButton({ url }) {
       controller.abort();
       setOpening(false);
       setError('Chưa mở được bài viết trên diễn đàn. Vui lòng thử lại.');
-    }, 10000);
+    }, 30000);
     try {
       await openDiscourseTopic(url, controller.signal);
     } catch (error) {

@@ -10,10 +10,18 @@ import { Profile } from './Profile';
 import { useResidentSession } from './useResidentSession';
 import diamondLogo from './assets/Diamond-Alnata-Plus.png';
 
+import '@fontsource/great-vibes/400.css';
 import './style.css';
 
+const myRequestsTitle = 'Yêu cầu của tôi';
+const openRequestExamples = [
+  { title: 'Kiểm tra đèn hành lang tầng 5', status: 'Đang xử lý' },
+  { title: 'Vệ sinh khu vực hồ bơi', status: 'Đã tiếp nhận' },
+  { title: 'Kiểm tra cửa ra vào sảnh', status: 'Chờ tiếp nhận' },
+];
+
 const tabs = [
-  { page: 'category/management', label: 'Liên hệ', icon: 'phone' },
+  { page: 'requests', label: myRequestsTitle, icon: 'eventTicket', count: openRequestExamples.length },
   { page: 'forum', label: 'Diễn đàn', icon: 'message' },
   { page: 'home', label: 'Trang chủ', icon: 'home' },
   { page: 'notifications', label: 'Thông báo', icon: 'bell' },
@@ -29,6 +37,7 @@ const homeShortcuts = [
 ];
 
 const titles = {
+  requests: myRequestsTitle,
   forum: 'Diễn đàn',
   topic: 'Bài viết',
   notifications: 'Thông báo',
@@ -47,7 +56,7 @@ function currentRoute() {
 function AppNavigation({ page, navigate }) {
   return (
     <nav className="tab-bar" aria-label="Điều hướng chính">
-      {tabs.map(({ page: tab, label, icon }) => tab === 'home' ? (
+      {tabs.map(({ page: tab, label, icon, count }) => tab === 'home' ? (
         <button key={tab} className="home-toggle" aria-label={label}
           aria-current={page === 'home' ? 'page' : undefined} onClick={() => navigate('home')}>
           <span className="tab-diamond" aria-hidden="true">
@@ -55,12 +64,33 @@ function AppNavigation({ page, navigate }) {
           </span>
         </button>
       ) : (
-        <button key={tab} onClick={() => navigate(tab)} aria-current={page === tab ? 'page' : undefined}>
-          <span className="tab-icon"><Icon name={icon} /></span>
+        <button key={tab} onClick={() => navigate(tab)} aria-current={page === tab ? 'page' : undefined}
+          aria-label={count > 0 ? `${label}, ${count} yêu cầu chưa xử lý xong` : undefined}>
+          <span className="tab-icon">
+            <Icon name={icon} />
+            {count > 0 && <span className="tab-count" aria-hidden="true">{count}</span>}
+          </span>
           <span className="tab-label">{label}</span>
         </button>
       ))}
     </nav>
+  );
+}
+
+function MyRequests() {
+  return (
+    <section className="surface flow-card" aria-labelledby="open-requests-title">
+      <h2 id="open-requests-title">{openRequestExamples.length} yêu cầu chưa xử lý xong</h2>
+      <p>Dữ liệu mẫu</p>
+      <ul className="request-list">
+        {openRequestExamples.map(({ title, status }) => (
+          <li key={title}>
+            <strong>{title}</strong>
+            <span>{status}</span>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 
@@ -170,6 +200,7 @@ function App() {
           </header>
           <main className="inner-content" id="main-content">
             {page === 'profile' && <Profile session={session} />}
+            {page === 'requests' && <MyRequests />}
             {page === 'privacy' && (
               <section className="surface flow-card">
                 <h2>Thông tin tài khoản Zalo</h2>

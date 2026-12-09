@@ -1,4 +1,4 @@
-import { miniAppSessionUrl } from './community';
+import { discourseLaunchUrl, miniAppDiscourseUrl, miniAppSessionUrl } from './community';
 
 export function isZaloWebView() {
   return /zalo/i.test(navigator.userAgent) && /android|iphone|ipad|ipod/i.test(navigator.userAgent);
@@ -19,8 +19,15 @@ export async function openDiscourseTopic(link, signal) {
   try {
     if (isZaloWebView()) {
       const { openWebview } = await import('zmp-sdk');
+      const handoff = await postZaloAccessToken(miniAppDiscourseUrl, signal, { return_path: url.pathname });
+      const launch = new URL(handoff?.launch_url);
+      const expected = new URL(discourseLaunchUrl);
+      if (launch.origin !== expected.origin || launch.pathname !== expected.pathname || launch.username
+        || launch.password || launch.search || !/^#[A-Za-z0-9_-]{43}$/.test(launch.hash)) {
+        throw new Error('Invalid Discourse handoff');
+      }
       if (!signal.aborted) {
-        await openWebview({ url: url.href, config: { style: 'bottomSheet', leftButton: 'back' } });
+        await openWebview({ url: launch.href, config: { style: 'bottomSheet', leftButton: 'back' } });
       }
     } else if (!signal.aborted) {
       window.location.assign(url.href);
@@ -30,7 +37,7 @@ export async function openDiscourseTopic(link, signal) {
   }
 }
 
-async function postZaloAccessToken(url, signal) {
+async function postZaloAccessToken(url, signal, data = {}) {
   if (!url) throw new Error('Mini App identity API is unavailable.');
 
   const { getAccessToken } = await import('zmp-sdk');
@@ -42,7 +49,7 @@ async function postZaloAccessToken(url, signal) {
   const response = await fetch(url, {
     method: 'POST',
     headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
-    body: JSON.stringify({ access_token: accessToken }),
+    body: JSON.stringify({ ...data, access_token: accessToken }),
     signal,
     credentials: 'omit',
     cache: 'no-store',

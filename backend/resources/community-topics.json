@@ -5,6 +5,18 @@
   },
   "categories": [
     {
+      "key": "tenders",
+      "label": "Chào thầu",
+      "icon": "tender",
+      "tone": "amethyst"
+    },
+    {
+      "key": "resident-offers",
+      "label": "Ưu đãi cho cư dân",
+      "icon": "offerTag",
+      "tone": "mauve"
+    },
+    {
       "key": "law",
       "label": "Pháp luật",
       "icon": "lawBook",
@@ -63,6 +75,12 @@
       "label": "Chợ Alnata Plus",
       "icon": "shoppingBag",
       "tone": "heather"
+    },
+    {
+      "key": "sponsorship",
+      "label": "Tài Trợ",
+      "icon": "sponsorship",
+      "tone": "wisteria"
     }
   ],
   "banners": [
