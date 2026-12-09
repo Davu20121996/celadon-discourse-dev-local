@@ -211,6 +211,11 @@ final class DiscourseConnectController extends Controller
             $user = $this->sso->bindUser($request, $handoff['identity_id']);
         } elseif ($webUser !== null) {
             $user = $webUser;
+            // Khi DISCOURSE_MINIAPP_MODE=zalo và user đã xác minh qua Mini App session,
+            // coi như đã verified — không yêu cầu Authentik web login.
+            if (config('bridge.discourse.use_miniapp_zalo_session')) {
+                $verifiedMiniApp = true;
+            }
         } elseif (config('bridge.discourse.require_authentik') && $authentik->enabled() && $authentik->configured()) {
             return redirect()->away($authentik->begin($request, null, checkSession: false, returnTo: '/auth/discourse'));
         } else {

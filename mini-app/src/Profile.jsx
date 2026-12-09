@@ -84,26 +84,16 @@ export function Profile({ session }) {
               {saving ? 'Đang tạo tài khoản diễn đàn…' : 'Chia sẻ thông tin'}
             </button>
           ) : profileSynced ? (
-            /* Đã sync: 2 nút cập nhật riêng */
+            /* Đã sync: 1 nút "Cập nhật thông tin" → gọi Zalo native sheet SĐT */
             <>
               <button
                 type="button"
                 className="secondary-button"
                 disabled={Boolean(saving)}
-                onClick={() => syncProfile('profile')}
+                onClick={() => syncProfile('phone')}
               >
-                {member?.avatar ? 'Cập nhật tên và ảnh Zalo' : 'Lấy ảnh đại diện từ Zalo'}
+                {saving ? 'Đang cập nhật…' : 'Cập nhật thông tin'}
               </button>
-              {!phoneVerified && (
-                <button
-                  type="button"
-                  className="secondary-button"
-                  disabled={Boolean(saving)}
-                  onClick={() => syncProfile('phone')}
-                >
-                  Chia sẻ số điện thoại
-                </button>
-              )}
             </>
           ) : (
             /* Có tên nhưng chưa sync forum: thử đồng bộ lại */
