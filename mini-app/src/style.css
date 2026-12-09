@@ -834,12 +834,80 @@ h1, h2, p { margin: 0; }
   line-height: 1.65;
   white-space: pre-wrap;
 }
-.forum-dialog { width: min(calc(100% - 32px), 360px); margin: auto; }
-.forum-dialog[open] { display: grid; gap: 12px; }
-.forum-dialog::backdrop { background: #20132699; }
-.forum-dialog strong { overflow-wrap: anywhere; }
-.forum-dialog-actions { display: flex; gap: 8px; }
-.forum-dialog-actions button:last-child { background: var(--plum); color: #fff; }
+/* ── Bottom Sheet (thay thế <dialog>, theo ZaUI Sheet pattern) ── */
+.sheet-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  background: #20132699;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+}
+
+.sheet-panel {
+  width: min(100%, var(--app-width));
+  max-height: 85dvh;
+  background: #fff;
+  border-radius: 20px 20px 0 0;
+  padding: 0 var(--gutter) calc(var(--gutter) + var(--safe-bottom));
+  display: grid;
+  gap: 14px;
+  animation: sheet-slide-up 220ms cubic-bezier(.32,.72,0,1) both;
+  overflow-y: auto;
+}
+
+@keyframes sheet-slide-up {
+  from { transform: translateY(100%); opacity: 0; }
+  to   { transform: translateY(0);    opacity: 1; }
+}
+
+.sheet-handle {
+  width: 40px;
+  height: 4px;
+  border-radius: 2px;
+  background: #d9cfe4;
+  margin: 12px auto 0;
+}
+
+.sheet-title {
+  font-size: 17px;
+  font-weight: 700;
+  color: var(--plum);
+  text-align: center;
+}
+
+.sheet-body {
+  display: grid;
+  gap: 12px;
+}
+
+.sheet-body p {
+  font-size: 14px;
+  line-height: 1.6;
+  color: #4a3a5e;
+  text-align: center;
+}
+
+.sheet-actions {
+  display: flex;
+  gap: 10px;
+  padding-top: 4px;
+}
+
+.sheet-actions .secondary-button { flex: 1; }
+.sheet-actions .primary-action {
+  flex: 1;
+  background: var(--plum);
+  color: #fff;
+  border: none;
+  border-radius: 10px;
+  padding: 12px 10px;
+  font-weight: 600;
+  font-size: 15px;
+  cursor: pointer;
+}
+.sheet-actions .primary-action:disabled { opacity: .65; cursor: wait; }
 
 @media (max-width: 639px) {
   :root { --app-width: 100%; background-color: var(--footer-base); }

@@ -1,20 +1,24 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import { defaultForumUrl, forumFeedUrl, forumLinkUrl, forumTopicUrl } from './community';
 import { Icon } from './icons';
 import { discourseUrl, isZaloWebView, openDiscourse } from './miniapp-api';
+import { Sheet } from './Sheet';
 
 const forumWebViewEnabled = import.meta.env.VITE_ENABLE_FORUM_WEBVIEW !== 'false';
 
+/**
+ * Nút "Mở diễn đàn".
+ *
+ * Trong Zalo: gọi thẳng openDiscourse(shareProfile=true) — không hiện sheet.
+ * Ngoài Zalo: hiện Sheet xác nhận trước khi mở URL bên ngoài.
+ */
 function OpenForumButton({ url }) {
-  const dialogId = useId();
-  const messageId = useId();
-  const dialog = useRef(null);
   const request = useRef(null);
   const inZalo = isZaloWebView();
   const [opening, setOpening] = useState(false);
   const [error, setError] = useState('');
-  const [needsConsent, setNeedsConsent] = useState(false);
+  const [sheetVisible, setSheetVisible] = useState(false);
 
   useEffect(() => () => {
     const pending = request.current;
@@ -22,9 +26,9 @@ function OpenForumButton({ url }) {
     pending?.abort();
   }, []);
 
-  async function openForum(shareProfile = false) {
+  async function openForum() {
     if (request.current) return;
-    dialog.current.close();
+    setSheetVisible(false);
     const controller = new AbortController();
     request.current = controller;
     setOpening(true);
@@ -37,16 +41,14 @@ function OpenForumButton({ url }) {
       setOpening(false);
       setError('Chưa mở được diễn đàn. Vui lòng thử lại.');
     }, 30000);
+
     try {
-      await openDiscourse(url, controller.signal, shareProfile);
-    } catch (error) {
+      // Luôn truyền shareProfile=true: tự đồng ý chia sẻ profile Zalo
+      // để backend cấp vé đăng nhập ngay, không cần thêm bước xác nhận.
+      await openDiscourse(url, controller.signal, true);
+    } catch (err) {
       if (request.current === controller) {
-        if (error.code === 'forum_profile_consent_required') {
-          setNeedsConsent(true);
-          dialog.current.showModal();
-        } else {
-          setError(error.message);
-        }
+        setError(err.message);
       }
     } finally {
       clearTimeout(timeout);
@@ -57,31 +59,54 @@ function OpenForumButton({ url }) {
     }
   }
 
+  function handleClick() {
+    setError('');
+    if (inZalo) {
+      // Trong Zalo: đăng nhập tự động, không hỏi xác nhận
+      openForum();
+    } else {
+      // Ngoài Zalo (trình duyệt): hiện sheet xác nhận mở URL ngoài
+      setSheetVisible(true);
+    }
+  }
+
   return (
     <>
-      <button type="button" className="secondary-button" disabled={opening} aria-haspopup={inZalo ? undefined : "dialog"}
-        onClick={() => {
-          if (inZalo) {
-            openForum(true);
-          } else {
-            setError('');
-            dialog.current.showModal();
-          }
-        }}>
-        <Icon name="link" />{opening ? 'Đang mở diễn đàn…' : 'Mở diễn đàn'}
+      <button
+        type="button"
+        className="secondary-button"
+        disabled={opening}
+        onClick={handleClick}
+      >
+        <Icon name="link" />
+        {opening ? 'Đang mở diễn đàn…' : 'Mở diễn đàn'}
       </button>
-      <dialog ref={dialog} className="surface forum-dialog"
-        aria-labelledby={dialogId} aria-describedby={messageId}>
-        <h2 id={dialogId}>{needsConsent ? 'Chia sẻ tên và ảnh Zalo?' : 'Mở diễn đàn?'}</h2>
-        <p id={messageId}>{needsConsent ? 'Diễn đàn dùng tên và ảnh Zalo để tạo hồ sơ cho lần đăng nhập đầu tiên.'
-          : <>Bạn sắp mở trang <strong>{url}</strong>.</>}</p>
-        <div className="forum-dialog-actions">
-          <button type="button" className="secondary-button" onClick={() => dialog.current.close()}>Ở lại</button>
-          <button type="button" className="secondary-button" onClick={() => openForum(needsConsent)}>
-            {needsConsent ? 'Đồng ý và mở diễn đàn' : 'Mở diễn đàn'}
+
+      {/* Sheet chỉ dùng ngoài Zalo để xác nhận mở URL */}
+      <Sheet
+        visible={sheetVisible}
+        onClose={() => setSheetVisible(false)}
+        title="Mở diễn đàn?"
+      >
+        <p>Bạn sắp mở trang <strong>{url}</strong>.</p>
+        <div className="sheet-actions">
+          <button
+            type="button"
+            className="secondary-button"
+            onClick={() => setSheetVisible(false)}
+          >
+            Ở lại
+          </button>
+          <button
+            type="button"
+            className="primary-action"
+            onClick={openForum}
+          >
+            Mở diễn đàn
           </button>
         </div>
-      </dialog>
+      </Sheet>
+
       {error && <p role="alert">{error}</p>}
     </>
   );
@@ -92,7 +117,8 @@ export function ForumEntry({ topicId }) {
   if (!forumWebViewEnabled) return null;
   const homepage = discourseUrl(result.data?.url) ?? discourseUrl(defaultForumUrl);
   const url = homepage && (topicId ? new URL(`/t/${topicId}`, homepage).href : homepage.href);
-  return url ? <OpenForumButton key={url} url={url} />
+  return url
+    ? <OpenForumButton key={url} url={url} />
     : <p role="status">Ban Quản trị chưa cấu hình liên kết diễn đàn.</p>;
 }
 
@@ -169,7 +195,9 @@ export function ForumFeed({ categoryKey, page, onPage, onTopic, headingLabel }) 
 
   return (
     <section className="surface forum-feed" aria-labelledby="forum-feed-title">
-      <h2 id="forum-feed-title" ref={heading} tabIndex={-1}>{headingLabel ?? (categoryKey ? 'Tất cả chủ đề' : 'Chủ đề mới nhất')}</h2>
+      <h2 id="forum-feed-title" ref={heading} tabIndex={-1}>
+        {headingLabel ?? (categoryKey ? 'Tất cả chủ đề' : 'Chủ đề mới nhất')}
+      </h2>
       {topics?.length ? (
         <ul className="forum-list">
           {topics.map((topic) => (
