@@ -12,7 +12,7 @@ use Illuminate\Support\Facades\Cache;
 
 final class MiniAppSso
 {
-    public const TICKET_TTL = 120;
+    public const TICKET_TTL = 300;
 
     public function __construct(
         private readonly AuthentikUserProvisioning $provisioning,

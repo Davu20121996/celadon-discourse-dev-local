@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-import { isZaloWebView, shareZaloPhone, syncForumProfile, verifyMiniAppSession } from './miniapp-api';
+import { isZaloWebView, shareZaloPhone, syncForumProfile, syncFullProfile, verifyMiniAppSession } from './miniapp-api';
 
 export function useResidentSession() {
   const inZalo = isZaloWebView();
@@ -51,11 +51,18 @@ export function useResidentSession() {
 
   async function syncProfile(mode) {
     if (!inZalo || session.status !== 'verified' || profileRequest.current) return;
+
+    // mode: 'full' = chia sẻ tên+ảnh+số điện thoại cùng lúc (1 button)
+    // mode: 'profile' = chỉ chia sẻ tên+ảnh
+    // mode: 'phone'   = chỉ chia sẻ số điện thoại (đã sync profile rồi)
     const sharingPhone = mode === 'phone';
+    const sharingFull = mode === 'full';
+
     const controller = new AbortController();
     const { signal } = controller;
     profileRequest.current = controller;
     setProfileAction({ saving: mode });
+
     const timeout = window.setTimeout(() => {
       if (profileRequest.current !== controller) return;
       profileRequest.current = null;
@@ -66,7 +73,15 @@ export function useResidentSession() {
     }, 60000);
 
     try {
-      const result = await (sharingPhone ? shareZaloPhone(signal) : syncForumProfile(signal));
+      let result;
+      if (sharingPhone) {
+        result = await shareZaloPhone(signal);
+      } else if (sharingFull) {
+        result = await syncFullProfile(signal);
+      } else {
+        result = await syncForumProfile(signal);
+      }
+
       if (result && !signal.aborted) {
         const { member, phoneNotice, profileNotice, forumError } = result;
         if (member) {
@@ -76,11 +91,7 @@ export function useResidentSession() {
             member: { ...current.member, ...member },
           }));
         }
-
-        setProfileAction({
-          phoneNotice,
-          error: profileNotice,
-        });
+        setProfileAction({ phoneNotice, error: profileNotice });
       }
     } catch {
       if (!signal.aborted) setProfileAction(sharingPhone

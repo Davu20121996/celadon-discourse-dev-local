@@ -14,25 +14,16 @@ const sessionMessages = {
 export function Profile({ session }) {
   const { saving, error, phoneNotice, member, cancelProfileSync, syncProfile } = session;
   const [settingsError, setSettingsError] = useState('');
-  const [consent, setConsent] = useState(null);
-  const isPhoneConsent = consent === 'phone';
+  const [sheetVisible, setSheetVisible] = useState(false);
 
   useEffect(() => cancelProfileSync, [cancelProfileSync]);
 
-  function closeConsent() { setConsent(null); }
-
-  function confirmConsent() {
-    const mode = consent;
-    closeConsent();
-    syncProfile(mode);
-  }
-
   const forumAvailable = session.status === 'verified' && session.forumProfileAvailable !== false;
-  // profileSynced=true → openDiscourse gọi shareProfile=false
-  //   → Zalo KHÔNG hỏi quyền ảnh/tên, mở thẳng webview vào Discourse.
-  // profileSynced=false → shareProfile=true
-  //   → Zalo hỏi quyền ảnh/tên (bắt buộc lần đầu), backend tạo tài khoản Discourse.
   const profileSynced = Boolean(member?.forum_profile_synced);
+  const phoneVerified = Boolean(member?.phone_verified);
+  // Lần đầu: chưa sync profile → hiện nút "Chia sẻ thông tin" (gộp ảnh+tên+SĐT)
+  // Đã sync:  hiện nút cập nhật riêng
+  const isFirstTime = forumAvailable && !profileSynced;
 
   return (
     <>
@@ -62,44 +53,73 @@ export function Profile({ session }) {
         <section
           className="surface flow-card"
           aria-labelledby="forum-profile-heading"
-          aria-busy={saving === 'profile'}
+          aria-busy={Boolean(saving)}
         >
           <h2 id="forum-profile-heading">Hồ sơ diễn đàn</h2>
 
           {profileSynced ? (
-            <p>Hồ sơ đã đồng bộ với diễn đàn.</p>
+            <>
+              <p>Hồ sơ đã đồng bộ với diễn đàn.</p>
+              {phoneVerified
+                ? <p>Số điện thoại {member.phone_masked} đã xác minh.</p>
+                : <p>Chưa có số điện thoại. Bạn có thể chia sẻ để Ban Quản trị đối chiếu.</p>}
+            </>
           ) : (
             <p role="status">
               {member?.display_name
                 ? 'Hồ sơ Zalo đã lưu. Tài khoản diễn đàn chưa đồng bộ.'
-                : 'Chia sẻ tên và ảnh Zalo để tạo hồ sơ diễn đàn.'}
+                : 'Chia sẻ thông tin Zalo để tạo tài khoản diễn đàn.'}
             </p>
           )}
 
-          {member?.display_name && !member.avatar && (
-            <p>Zalo chưa trả ảnh đại diện. Bạn có thể thử cập nhật lại.</p>
+          {/* Nút hành động tuỳ trạng thái */}
+          {isFirstTime ? (
+            /* Lần đầu: 1 nút gộp — chia sẻ ảnh+tên+SĐT, tạo tài khoản Discourse */
+            <button
+              type="button"
+              className="secondary-button"
+              disabled={Boolean(saving)}
+              onClick={() => setSheetVisible(true)}
+            >
+              {saving ? 'Đang tạo tài khoản diễn đàn…' : 'Chia sẻ thông tin'}
+            </button>
+          ) : profileSynced ? (
+            /* Đã sync: 2 nút cập nhật riêng */
+            <>
+              <button
+                type="button"
+                className="secondary-button"
+                disabled={Boolean(saving)}
+                onClick={() => syncProfile('profile')}
+              >
+                {member?.avatar ? 'Cập nhật tên và ảnh Zalo' : 'Lấy ảnh đại diện từ Zalo'}
+              </button>
+              {!phoneVerified && (
+                <button
+                  type="button"
+                  className="secondary-button"
+                  disabled={Boolean(saving)}
+                  onClick={() => syncProfile('phone')}
+                >
+                  Chia sẻ số điện thoại
+                </button>
+              )}
+            </>
+          ) : (
+            /* Có tên nhưng chưa sync forum: thử đồng bộ lại */
+            <button
+              type="button"
+              className="secondary-button"
+              disabled={Boolean(saving)}
+              onClick={() => setSheetVisible(true)}
+            >
+              Thử đồng bộ hồ sơ diễn đàn
+            </button>
           )}
 
-          <button
-            type="button"
-            className="secondary-button"
-            disabled={Boolean(saving)}
-            onClick={() => setConsent('profile')}
-          >
-            {profileSynced
-              ? (member?.avatar ? 'Cập nhật tên và ảnh Zalo' : 'Lấy ảnh đại diện từ Zalo')
-              : member?.display_name
-                ? 'Thử đồng bộ hồ sơ diễn đàn'
-                : 'Xác thực hồ sơ với Zalo'}
-          </button>
+          {phoneNotice && <p role="status">{phoneNotice}</p>}
 
-          {/*
-            profileSynced=true  → "Mở diễn đàn" gọi shareProfile=false
-                                   Zalo không hỏi quyền, mở thẳng Discourse
-            profileSynced=false → "Mở diễn đàn" gọi shareProfile=true
-                                   Zalo hỏi quyền ảnh/tên (lần đầu, bắt buộc),
-                                   backend tạo tài khoản Discourse, rồi mở
-          */}
+          {/* Nút mở diễn đàn — profileSynced=true thì không hỏi quyền Zalo nữa */}
           <ForumEntry profileSynced={profileSynced} />
         </section>
       )}
@@ -108,48 +128,36 @@ export function Profile({ session }) {
         <ForumEntry profileSynced={false} />
       )}
 
-      {session.status === 'verified' && (
-        <section
-          className="surface flow-card"
-          aria-labelledby="zalo-phone-heading"
-          aria-busy={saving === 'phone'}
-        >
-          <h2 id="zalo-phone-heading">Số điện thoại Zalo</h2>
-          {member?.phone_verified ? (
-            <p>Số điện thoại {member.phone_masked} đã xác minh với Ban Quản trị.</p>
-          ) : (
-            <>
-              <p>Bạn có thể chia sẻ số điện thoại để Ban Quản trị đối chiếu hồ sơ cư dân.</p>
-              <button
-                type="button"
-                className="secondary-button"
-                disabled={Boolean(saving)}
-                onClick={() => setConsent('phone')}
-              >
-                Chia sẻ số điện thoại
-              </button>
-            </>
-          )}
-          {phoneNotice && <p role="status">{phoneNotice}</p>}
-        </section>
-      )}
-
-      {/* Sheet xác nhận chia sẻ thông tin Zalo */}
+      {/* Sheet xác nhận chia sẻ thông tin (lần đầu) */}
       <Sheet
-        visible={Boolean(consent)}
-        onClose={closeConsent}
-        title={isPhoneConsent ? 'Chia sẻ số điện thoại Zalo?' : 'Chia sẻ tên và ảnh Zalo?'}
+        visible={sheetVisible}
+        onClose={() => setSheetVisible(false)}
+        title="Chia sẻ thông tin Zalo?"
       >
         <p>
-          {isPhoneConsent
-            ? 'Số điện thoại được chia sẻ với Ban Quản trị để đối chiếu hồ sơ cư dân. Bạn có thể bỏ qua bước này.'
-            : 'Tên và ảnh đại diện Zalo sẽ được dùng để đồng bộ hồ sơ của bạn với diễn đàn Diamond A6.'}
+          Tên, ảnh đại diện và số điện thoại Zalo sẽ được dùng để tạo tài khoản
+          diễn đàn Diamond A6 và đối chiếu hồ sơ cư dân.
+        </p>
+        <p style={{ fontSize: '13px', color: '#7a6490' }}>
+          Zalo sẽ hỏi quyền truy cập tên/ảnh và số điện thoại. Số điện thoại là tùy chọn.
         </p>
         <div className="sheet-actions">
-          <button type="button" className="secondary-button" onClick={closeConsent}>
+          <button
+            type="button"
+            className="secondary-button"
+            onClick={() => setSheetVisible(false)}
+          >
             Để sau
           </button>
-          <button type="button" className="primary-action" onClick={confirmConsent}>
+          <button
+            type="button"
+            className="primary-action"
+            disabled={Boolean(saving)}
+            onClick={() => {
+              setSheetVisible(false);
+              syncProfile('full');
+            }}
+          >
             Đồng ý chia sẻ
           </button>
         </div>
@@ -159,7 +167,7 @@ export function Profile({ session }) {
         <p role="status">
           {saving === 'phone'
             ? 'Đang xác minh số điện thoại với Zalo.'
-            : 'Đang đồng bộ hồ sơ diễn đàn.'}
+            : 'Đang đồng bộ hồ sơ diễn đàn…'}
         </p>
       )}
       {error && <p role="alert">{error}</p>}

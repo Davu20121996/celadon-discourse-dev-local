@@ -144,6 +144,65 @@ export async function syncForumProfile(signal) {
   }
 }
 
+/**
+ * Chia sẻ toàn bộ thông tin trong 1 lần:
+ * - getUserInfo → lấy tên + ảnh Zalo (Zalo hiện native sheet hỏi quyền)
+ * - getPhoneNumber → lấy số điện thoại (Zalo hiện native sheet hỏi số điện thoại)
+ * - Gửi 1 request tạo tài khoản Discourse + lưu số điện thoại cùng lúc
+ *
+ * Zalo sẽ hiện 2 native sheet liên tiếp (ảnh/tên rồi số điện thoại).
+ * Số điện thoại là tùy chọn — nếu user từ chối vẫn tạo được tài khoản.
+ */
+export async function syncFullProfile(signal) {
+  try {
+    // Bước 1: lấy ảnh + tên (Zalo hỏi quyền native)
+    const userInfo = await getApprovedZaloProfile(signal);
+    if (!userInfo) return null;
+
+    // Bước 2: lấy số điện thoại (Zalo hỏi native sheet — tùy chọn)
+    let phoneToken = null;
+    let accessToken = null;
+    try {
+      const { getPhoneNumber } = await import('zmp-sdk');
+      const { getAccessToken } = await import('zmp-sdk');
+      accessToken = await getAccessToken();
+      if (!signal.aborted) {
+        const { token } = await getPhoneNumber();
+        if (typeof token === 'string' && token.trim()) phoneToken = token;
+      }
+    } catch {
+      // Người dùng từ chối chia sẻ số điện thoại — tiếp tục không có số
+    }
+
+    if (signal.aborted) return null;
+
+    // Bước 3: 1 request duy nhất — tạo tài khoản Discourse + lưu số điện thoại
+    const payload = {
+      forum_profile: true,
+      ...(phoneToken ? { phone_token: phoneToken, share_phone: true } : {}),
+    };
+    const { data } = await postZaloAccessToken(
+      miniAppProfileUrl, signal, payload,
+      { acceptPendingProfile: true, ...(accessToken ? { accessToken } : {}) },
+    );
+    if (typeof data?.forum_profile_synced !== 'boolean') throw new Error('Forum profile verification is incomplete');
+    const { display_name, avatar, forum_profile_synced, forum_profile_error } = data;
+    const zaloAvatar = typeof userInfo.avatar === 'string'
+      && /^https:\/\/(?:[\w-]+\.)+(?:zadn\.vn|zalo\.me)\//i.test(userInfo.avatar)
+      ? userInfo.avatar : undefined;
+    return {
+      member: { display_name, avatar: avatar ?? zaloAvatar, ...sharedPhone(data), forum_profile_synced },
+      forumError: forum_profile_error,
+    };
+  } catch (error) {
+    return {
+      profileNotice: error instanceof MiniAppApiError
+        ? error.message
+        : 'Máy chủ chưa phản hồi kết quả đồng bộ hồ sơ. Vui lòng thử lại.',
+    };
+  }
+}
+
 export async function shareZaloPhone(signal) {
   const { getPhoneNumber } = await import('zmp-sdk');
   let accessToken;
