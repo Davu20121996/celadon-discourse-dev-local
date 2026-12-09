@@ -3,7 +3,7 @@ import poolPhoto from './assets/ho-boi-diamond-alnata-plus.jpg';
 import communityPhoto from './assets/20240910153023-4bf0_wm.jpg';
 import topicCatalog from '../../backend/resources/community-topics.json';
 
-const backendUrl = import.meta.env.VITE_API_BASE_URL ?? 'https://icq-consultants-sam-belle.trycloudflare.com';
+const backendUrl = import.meta.env.VITE_API_BASE_URL?.trim() || 'https://stg-miniapp.alnataplus.com';
 
 function serviceUrl(raw, path = '', query = {}) {
   try {
@@ -24,6 +24,7 @@ function serviceUrl(raw, path = '', query = {}) {
 export const miniAppSessionUrl = serviceUrl(backendUrl, '/api/v1/auth/zalo/miniapp/session');
 export const miniAppProfileUrl = serviceUrl(backendUrl, '/api/v1/auth/zalo/miniapp');
 export const forumLinkUrl = serviceUrl(backendUrl, '/api/v1/forum/link');
+export const defaultForumUrl = serviceUrl(import.meta.env.VITE_FORUM_BASE_URL ?? 'https://forum.alnataplus.com', '/latest');
 export const forumTopicUrl = (selector, fallbackId) => serviceUrl(backendUrl,
   '/api/v1/forum/topics' + (selector ? '/' + encodeURIComponent(selector) : ''),
   fallbackId ? { topic_id: fallbackId } : {});

@@ -1,12 +1,14 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 
-import { forumFeedUrl, forumLinkUrl, forumTopicUrl } from './community';
+import { defaultForumUrl, forumFeedUrl, forumLinkUrl, forumTopicUrl } from './community';
 import { Icon } from './icons';
-import { openDiscourse } from './miniapp-api';
+import { discourseUrl, openDiscourse } from './miniapp-api';
 
-const forumWebViewEnabled = import.meta.env.VITE_ENABLE_FORUM_WEBVIEW === 'true';
+const forumWebViewEnabled = import.meta.env.VITE_ENABLE_FORUM_WEBVIEW !== 'false';
 
 function OpenForumButton({ url }) {
+  const dialogId = useId();
+  const messageId = useId();
   const dialog = useRef(null);
   const request = useRef(null);
   const [opening, setOpening] = useState(false);
@@ -53,9 +55,9 @@ function OpenForumButton({ url }) {
         <Icon name="link" />{opening ? 'Đang mở diễn đàn…' : 'Mở diễn đàn'}
       </button>
       <dialog ref={dialog} className="surface forum-dialog"
-        aria-labelledby="forum-dialog-title" aria-describedby="forum-dialog-message">
-        <h2 id="forum-dialog-title">Mở diễn đàn?</h2>
-        <p id="forum-dialog-message">Bạn sắp mở trang <strong>{url}</strong>.</p>
+        aria-labelledby={dialogId} aria-describedby={messageId}>
+        <h2 id={dialogId}>Mở diễn đàn?</h2>
+        <p id={messageId}>Bạn sắp mở trang <strong>{url}</strong>.</p>
         <div className="forum-dialog-actions">
           <button type="button" className="secondary-button" onClick={() => dialog.current.close()}>Ở lại</button>
           <button type="button" className="secondary-button" onClick={openForum}>Mở diễn đàn</button>
@@ -66,13 +68,11 @@ function OpenForumButton({ url }) {
   );
 }
 
-export function ForumEntry() {
+export function ForumEntry({ topicId }) {
   const result = useForum(forumWebViewEnabled ? forumLinkUrl : null);
-  if (!forumWebViewEnabled || result.loading) return null;
-  if (result.failed) {
-    return <ForumStatus result={result} failureMessage="Chưa tải được liên kết diễn đàn." />;
-  }
-  const url = result.data?.url;
+  if (!forumWebViewEnabled) return null;
+  const homepage = discourseUrl(result.data?.url) ?? discourseUrl(defaultForumUrl);
+  const url = homepage && (topicId ? new URL(`/t/${topicId}`, homepage).href : homepage.href);
   return url ? <OpenForumButton key={url} url={url} />
     : <p role="status">Ban Quản trị chưa cấu hình liên kết diễn đàn.</p>;
 }
@@ -122,12 +122,12 @@ function useForum(url) {
   };
 }
 
-function ForumStatus({ result, message, failureMessage = 'Chưa tải được diễn đàn. Bạn có thể thử lại.' }) {
+function ForumStatus({ result, message }) {
   if (result.loading) return <p className="forum-status" role="status">Đang tải bài viết…</p>;
 
   return (
     <div className="forum-status">
-      <p role="status">{result.failed ? failureMessage : message}</p>
+      <p role="status">{result.failed ? 'Chưa tải được diễn đàn. Bạn có thể thử lại.' : message}</p>
       {result.failed && <button className="secondary-button" onClick={result.retry}>Thử lại</button>}
     </div>
   );
@@ -187,6 +187,8 @@ export function ForumFeed({ categoryKey, page, onPage, onTopic, headingLabel }) 
 export function ForumTopic({ selector, fallbackId }) {
   const result = useForum(forumTopicUrl(selector, fallbackId));
   const topic = result.data?.topic;
+  const topicUrl = discourseUrl(topic?.url);
+  const topicId = /^[1-9]\d{0,18}$/.test(selector) ? selector : undefined;
 
   return (
     <article className="surface forum-topic">
@@ -195,13 +197,13 @@ export function ForumTopic({ selector, fallbackId }) {
           <h2>{topic.title}</h2>
           <p className="forum-meta">{[topic.author, topic.replies + ' phản hồi'].filter(Boolean).join(' · ')}</p>
           {topic.body ? <p className="forum-copy">{topic.body}</p> : <p>Bài viết này chưa có nội dung văn bản.</p>}
-          {topic.url && forumWebViewEnabled && (
-            <OpenForumButton key={topic.url} url={topic.url} />
-          )}
         </>
       ) : (
         <ForumStatus result={result} message="Bài viết này chưa có bản đọc trong Mini App." />
       )}
+      {forumWebViewEnabled && (topicUrl
+        ? <OpenForumButton key={topicUrl.href} url={topicUrl.href} />
+        : <ForumEntry topicId={topicId} />)}
     </article>
   );
 }

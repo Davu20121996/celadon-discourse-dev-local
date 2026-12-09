@@ -576,7 +576,7 @@ class MiniAppEnrollmentTest extends TestCase
             ->assertOk()->assertExactJson(['verified' => true]);
         $this->assertSame([], $provisioned);
         $profile = $member + ['forum_profile' => true];
-        $this->postJson($api, $profile)->assertServiceUnavailable()
+        $this->postJson($api, $profile)->assertOk()
             ->assertJsonPath('data.forum_profile_synced', false)->assertJsonPath('data.avatar', $avatar)
             ->assertJsonPath('data.phone_masked', null);
         $this->assertNull(User::sole()->externalIdentities()->where('app_scope', config('bridge.zalo.miniapp_app_scope'))->sole()->forum_profile_synced_at);
@@ -585,8 +585,9 @@ class MiniAppEnrollmentTest extends TestCase
 
         $authentikAvailable = true;
         $initial = User::sole()->bridge_subject;
-        $this->postJson($api, $profile)->assertStatus(502)->assertJsonPath('data.authentik_synced', true)
-            ->assertJsonPath('data.forum_profile_synced', false)->assertJsonPath('data.avatar', $avatar);
+        $this->postJson($api, $profile)->assertOk()->assertJsonPath('data.authentik_synced', true)
+            ->assertJsonPath('data.forum_profile_synced', false)->assertJsonPath('data.avatar', $avatar)
+            ->assertJsonPath('data.forum_profile_error', 'Discourse từ chối quyền API (HTTP 403) khi tra tài khoản Zalo theo mã liên kết. Vui lòng báo Ban Quản trị.');
         $this->postJson($api.'/session', $member + ['include_forum_profile' => true])->assertOk()
             ->assertJsonPath('forum_profile', null)->assertJsonPath('zalo_profile.avatar', $avatar);
         $forumAvailable = true;

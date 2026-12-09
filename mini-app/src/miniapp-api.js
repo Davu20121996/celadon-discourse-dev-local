@@ -6,17 +6,20 @@ export function isZaloWebView() {
   return /zalo/i.test(navigator.userAgent) && /android|iphone|ipad|ipod/i.test(navigator.userAgent);
 }
 
-export async function openDiscourse(link, signal) {
-  let url;
+export function discourseUrl(link) {
   try {
-    url = new URL(link);
+    const url = new URL(link);
+    if (url.protocol === 'https:' && !url.username && !url.password && !url.search && !url.hash
+      && /^\/(?:latest|t\/[1-9]\d{0,18})$/.test(url.pathname)) return url;
   } catch {
-    throw new Error('Liên kết diễn đàn không hợp lệ.');
+    return null;
   }
-  if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash
-    || !/^\/(?:latest|t\/[1-9]\d{0,18})$/.test(url.pathname)) {
-    throw new Error('Liên kết diễn đàn không hợp lệ.');
-  }
+  return null;
+}
+
+export async function openDiscourse(link, signal) {
+  const url = discourseUrl(link);
+  if (!url) throw new Error('Liên kết diễn đàn không hợp lệ.');
 
   try {
     if (isZaloWebView()) {
@@ -57,10 +60,13 @@ async function postZaloAccessToken(url, signal, data = {}, { accessToken, accept
     cache: 'no-store',
     redirect: 'error',
   });
-  const body = await response.json();
+  const body = await response.json().catch(() => null);
   if (!response.ok && !(acceptPendingProfile && body?.data?.forum_profile_synced === false)) {
     if (['invalid_credentials', 'forum_profile_unavailable'].includes(body?.error) && typeof body.message === 'string') {
       throw new MiniAppApiError(body.message);
+    }
+    if (acceptPendingProfile && response.status >= 500) {
+      throw new MiniAppApiError(`Máy chủ chưa trả được kết quả đồng bộ hồ sơ (HTTP ${response.status}). Vui lòng báo Ban Quản trị.`);
     }
     throw new Error('Zalo identity verification failed.');
   }

@@ -8,6 +8,7 @@ use App\Support\DiscourseConnectPayload;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 
 final class DiscourseUserDirectory
@@ -123,7 +124,10 @@ final class DiscourseUserDirectory
             ]]);
             foreach ($this->userList($emailLookup) as $row) {
                 $email = $row['email'] ?? null;
-                abort_unless(is_string($email), 502, 'API Username của Discourse chưa trả được email để kiểm tra tài khoản trùng.');
+                if (! is_string($email)) {
+                    Log::warning('discourse.api_unexpected_response', ['operation' => 'lookup_email', 'reason' => 'email_missing']);
+                    abort(502, 'API Username của Discourse chưa trả được email để kiểm tra tài khoản trùng.');
+                }
                 abort_if(strcasecmp($email, $profile['email']) === 0, 409,
                     'Email đã thuộc về một tài khoản diễn đàn. Vui lòng báo Ban Quản trị để liên kết tài khoản hiện có.');
             }
@@ -138,7 +142,7 @@ final class DiscourseUserDirectory
             }
             $account = $this->syncProfile($profile, $secret, $avatar);
         } else {
-            $this->ensureOk($existing);
+            $this->ensureOk($existing, 'tra tài khoản Zalo theo mã liên kết');
             $account = $existing->json('user');
             if ($refreshAvatar && $avatar !== null) {
                 $this->syncProfile($profile, $secret, $avatar);
@@ -146,7 +150,10 @@ final class DiscourseUserDirectory
         }
 
         $username = $account['username'] ?? null;
-        abort_unless(is_string($username) && $username !== '', 502, 'Discourse chưa xác nhận được tên đăng nhập đã đồng bộ.');
+        if (! is_string($username) || $username === '') {
+            Log::warning('discourse.api_unexpected_response', ['operation' => $newAccount ? 'sync_sso' : 'lookup_external_id', 'reason' => 'username_missing']);
+            abort(502, 'Discourse chưa xác nhận được tên đăng nhập đã đồng bộ.');
+        }
 
         return ['id' => (string) ($account['id'] ?? ''), 'username' => $username];
     }
@@ -160,7 +167,9 @@ final class DiscourseUserDirectory
         abort_if($response->notFound(), 502, 'Discourse chưa cho phép đồng bộ tài khoản. Kiểm tra DiscourseConnect và quyền API Username.');
         abort_if(in_array($response->status(), [400, 422], true), 502,
             'Discourse từ chối hồ sơ đồng bộ. Kiểm tra khóa bí mật DiscourseConnect và cấu hình tài khoản.');
-        $this->ensureOk($response);
+        abort_if($response->forbidden() && $response->json('success') === false && is_string($response->json('message')), 502,
+            'Discourse từ chối lưu tài khoản qua DiscourseConnect. Ban Quản trị cần kiểm tra quy tắc tạo tài khoản trên diễn đàn.');
+        $this->ensureOk($response, 'đồng bộ tài khoản qua DiscourseConnect');
         $account = $response->json();
         abort_unless(is_array($account), 502, 'Discourse trả hồ sơ đồng bộ không hợp lệ.');
 
@@ -169,7 +178,7 @@ final class DiscourseUserDirectory
 
     private function userList(Response $response): array
     {
-        $this->ensureOk($response);
+        $this->ensureOk($response, 'đọc danh sách tài khoản');
         $data = $response->json();
         $users = $data['users'] ?? $data;
         abort_unless(is_array($users) && array_is_list($users), 502, 'Discourse trả danh sách tài khoản không hợp lệ.');
@@ -214,24 +223,40 @@ final class DiscourseUserDirectory
         $baseUrl = $this->baseUrl();
         abort_if($baseUrl === null, 503, 'Lưu URL gốc, API Key và API Username trong mục Kết nối Discourse.');
 
+        $operation = match (true) {
+            str_starts_with($path, '/u/by-external/') => 'lookup_external_id',
+            $path === '/admin/users/list/all.json' => isset($options['query']['email']) ? 'lookup_email' : 'list_users',
+            $path === '/groups/visitor.json' => 'lookup_visitor_group',
+            $path === '/admin/users/sync_sso' => 'sync_sso',
+            default => 'manage_user',
+        };
+
         try {
-            return Http::acceptJson()->withoutRedirecting()->connectTimeout(3)->timeout(6)
+            $response = Http::acceptJson()->withoutRedirecting()->connectTimeout(3)->timeout(6)
                 ->withHeaders([
                     'Api-Key' => $this->connection['credentials']['api_key'],
                     'Api-Username' => $this->connection['credentials']['api_username'],
                 ])->send($method, $baseUrl.$path, $options);
         } catch (ConnectionException) {
+            Log::warning('discourse.api_connection_failed', ['operation' => $operation]);
             abort(503, 'Không nhận được phản hồi từ Discourse. Hãy kiểm tra lại kết nối và trạng thái tài khoản.');
         }
+
+        if (! $response->successful() && ! ($response->notFound() && in_array($operation, ['lookup_external_id', 'lookup_visitor_group'], true))) {
+            Log::warning('discourse.api_failed', ['operation' => $operation, 'upstream_status' => $response->status()]);
+        }
+
+        return $response;
     }
 
-    private function ensureOk(Response $response): void
+    private function ensureOk(Response $response, ?string $operation = null): void
     {
+        $context = $operation === null ? '' : ' khi '.$operation;
         abort_unless($response->ok(), 502, match ($response->status()) {
-            401, 403 => 'API Key hoặc API Username của Discourse chưa có quyền cho thao tác này.',
+            401, 403 => 'Discourse từ chối quyền API (HTTP '.$response->status().')'.$context.'. Vui lòng báo Ban Quản trị.',
             404 => 'Discourse không tìm thấy tài khoản hoặc API được yêu cầu.',
             429 => 'Discourse đang giới hạn số lượt gọi. Hãy thử lại sau.',
-            default => 'Discourse trả HTTP '.$response->status().'. Hãy kiểm tra lại kết nối và trạng thái tài khoản.',
+            default => 'Discourse trả HTTP '.$response->status().$context.'. Hãy kiểm tra lại kết nối và trạng thái tài khoản.',
         });
     }
 }

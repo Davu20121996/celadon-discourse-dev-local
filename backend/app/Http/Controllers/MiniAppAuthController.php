@@ -139,6 +139,9 @@ class MiniAppAuthController extends Controller
         }
 
         $showPhone = $forumProfile ? $result->identity->hasSharedMiniAppPhone() : $result->identity->phone_verified_at !== null;
+        // The Zalo profile was saved. Keep the sync result in JSON when an
+        // upstream service fails so gateways do not replace it with a 5xx page.
+        $responseStatus = $status >= 500 ? 200 : $status;
 
         return response()->json([
             'data' => [
@@ -163,6 +166,6 @@ class MiniAppAuthController extends Controller
                 'forum_email_verified' => $result->user->email_verified_at !== null,
                 'authentik_synced' => $authentikSynced,
             ],
-        ], $status)->header('Cache-Control', 'no-store');
+        ], $responseStatus)->header('Cache-Control', 'no-store');
     }
 }

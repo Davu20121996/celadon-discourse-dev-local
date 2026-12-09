@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { ForumEntry } from './Forum';
 import { AccountAvatar } from './icons';
 import { openZaloPermissionSettings } from './miniapp-api';
 
@@ -49,8 +50,10 @@ export function Profile({ session }) {
             {member?.forum_profile_synced ? (member.avatar ? 'Cập nhật tên và ảnh Zalo' : 'Lấy ảnh đại diện từ Zalo')
               : member?.display_name ? 'Thử đồng bộ hồ sơ diễn đàn' : 'Xác thực hồ sơ với Zalo'}
           </button>
+          <ForumEntry />
         </section>
       )}
+      {(session.status !== 'verified' || session.forumProfileAvailable === false) && <ForumEntry />}
       {session.status === 'verified' && (
         <section className="surface flow-card" aria-labelledby="zalo-phone-heading" aria-busy={saving === 'phone'}>
           <h2 id="zalo-phone-heading">Số điện thoại Zalo</h2>

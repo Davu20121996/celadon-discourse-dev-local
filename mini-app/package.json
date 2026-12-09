@@ -6,6 +6,7 @@
   "scripts": {
     "start": "vite",
     "build": "vite build",
+    "build:review": "vite build --mode review",
     "build:testing": "vite build --mode testing",
     "deploy:testing": "npm run build:testing && zmp deploy --existing --testing"
   },
