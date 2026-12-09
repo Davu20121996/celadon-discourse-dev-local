@@ -12,7 +12,7 @@ const sessionMessages = {
 };
 
 export function Profile({ session }) {
-  const { saving, error, phoneNotice, member, cancelProfileSync, syncProfile } = session;
+  const { saving, error, phoneNotice, autoOpenForum, member, cancelProfileSync, syncProfile } = session;
   const [settingsError, setSettingsError] = useState('');
   const [consent, setConsent] = useState(null);
   const isPhoneConsent = consent === 'phone';
@@ -26,6 +26,8 @@ export function Profile({ session }) {
     closeConsent();
     syncProfile(mode);
   }
+
+  const forumAvailable = session.status === 'verified' && session.forumProfileAvailable !== false;
 
   return (
     <>
@@ -45,7 +47,7 @@ export function Profile({ session }) {
         <p role="status">Tính năng đồng bộ hồ sơ diễn đàn hiện chưa sẵn sàng.</p>
       )}
 
-      {session.status === 'verified' && session.forumProfileAvailable !== false && (
+      {forumAvailable && (
         <section className="surface flow-card" aria-labelledby="forum-profile-heading" aria-busy={saving === 'profile'}>
           <h2 id="forum-profile-heading">Hồ sơ diễn đàn</h2>
           {member?.forum_profile_synced ? (
@@ -60,6 +62,8 @@ export function Profile({ session }) {
           {member?.display_name && !member.avatar && (
             <p>Zalo chưa trả ảnh đại diện. Bạn có thể thử cập nhật lại.</p>
           )}
+
+          {/* Nút đồng bộ / cập nhật profile Zalo */}
           <button
             type="button"
             className="secondary-button"
@@ -70,10 +74,18 @@ export function Profile({ session }) {
               ? (member.avatar ? 'Cập nhật tên và ảnh Zalo' : 'Lấy ảnh đại diện từ Zalo')
               : member?.display_name ? 'Thử đồng bộ hồ sơ diễn đàn' : 'Xác thực hồ sơ với Zalo'}
           </button>
-          <ForumEntry />
+
+          {/*
+            ForumEntry với autoOpen=autoOpenForum:
+            - Khi người dùng vừa đồng bộ profile thành công, autoOpenForum = true
+              → ForumEntry tự gọi openDiscourse ngay, không cần bấm thêm nút
+            - Các lần sau autoOpenForum = false, nút "Mở diễn đàn" hiển thị bình thường
+          */}
+          <ForumEntry autoOpen={Boolean(autoOpenForum)} />
         </section>
       )}
 
+      {/* ForumEntry dự phòng khi chưa verified hoặc forum không sẵn */}
       {(session.status !== 'verified' || session.forumProfileAvailable === false) && <ForumEntry />}
 
       {session.status === 'verified' && (
@@ -98,7 +110,7 @@ export function Profile({ session }) {
         </section>
       )}
 
-      {/* Sheet xác nhận chia sẻ thông tin Zalo */}
+      {/* Sheet xác nhận chia sẻ thông tin Zalo (tên/ảnh hoặc số điện thoại) */}
       <Sheet
         visible={Boolean(consent)}
         onClose={closeConsent}

@@ -8,17 +8,36 @@ import { Sheet } from './Sheet';
 const forumWebViewEnabled = import.meta.env.VITE_ENABLE_FORUM_WEBVIEW !== 'false';
 
 /**
+ * Hook lấy URL diễn đàn hiện tại (homepage hoặc topic cụ thể).
+ * Dùng để Profile có thể tự mở diễn đàn sau khi đồng bộ xong.
+ */
+export function useForumUrl(topicId) {
+  const result = useForum(forumWebViewEnabled ? forumLinkUrl : null);
+  const homepage = discourseUrl(result.data?.url) ?? discourseUrl(defaultForumUrl);
+  return homepage && (topicId ? new URL(`/t/${topicId}`, homepage).href : homepage.href) || null;
+}
+
+/**
  * Nút "Mở diễn đàn".
  *
- * Trong Zalo: gọi thẳng openDiscourse(shareProfile=true) — không hiện sheet.
+ * Trong Zalo: gọi thẳng openDiscourse(shareProfile=true) — không hiện sheet, không hỏi xác nhận.
  * Ngoài Zalo: hiện Sheet xác nhận trước khi mở URL bên ngoài.
  */
-function OpenForumButton({ url }) {
+function OpenForumButton({ url, autoOpen = false }) {
   const request = useRef(null);
   const inZalo = isZaloWebView();
   const [opening, setOpening] = useState(false);
   const [error, setError] = useState('');
   const [sheetVisible, setSheetVisible] = useState(false);
+
+  // autoOpen: sau khi đồng bộ profile xong, tự mở diễn đàn ngay
+  useEffect(() => {
+    if (autoOpen && inZalo && !opening) {
+      openForum();
+    }
+    // Chỉ chạy khi autoOpen chuyển thành true
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoOpen]);
 
   useEffect(() => () => {
     const pending = request.current;
@@ -43,8 +62,10 @@ function OpenForumButton({ url }) {
     }, 30000);
 
     try {
-      // Luôn truyền shareProfile=true: tự đồng ý chia sẻ profile Zalo
-      // để backend cấp vé đăng nhập ngay, không cần thêm bước xác nhận.
+      // Luôn truyền shareProfile=true khi trong Zalo:
+      // - Backend không hỏi consent nữa
+      // - Tài khoản Discourse được tạo tự động nếu chưa có
+      // - Webview mở thẳng vào đúng URL đích
       await openDiscourse(url, controller.signal, true);
     } catch (err) {
       if (request.current === controller) {
@@ -62,7 +83,7 @@ function OpenForumButton({ url }) {
   function handleClick() {
     setError('');
     if (inZalo) {
-      // Trong Zalo: đăng nhập tự động, không hỏi xác nhận
+      // Trong Zalo: tự đăng nhập, không hiện sheet hỏi xác nhận
       openForum();
     } else {
       // Ngoài Zalo (trình duyệt): hiện sheet xác nhận mở URL ngoài
@@ -82,7 +103,7 @@ function OpenForumButton({ url }) {
         {opening ? 'Đang mở diễn đàn…' : 'Mở diễn đàn'}
       </button>
 
-      {/* Sheet chỉ dùng ngoài Zalo để xác nhận mở URL */}
+      {/* Sheet chỉ hiện ngoài Zalo để xác nhận mở URL ngoài */}
       <Sheet
         visible={sheetVisible}
         onClose={() => setSheetVisible(false)}
@@ -112,13 +133,13 @@ function OpenForumButton({ url }) {
   );
 }
 
-export function ForumEntry({ topicId }) {
+export function ForumEntry({ topicId, autoOpen = false }) {
   const result = useForum(forumWebViewEnabled ? forumLinkUrl : null);
   if (!forumWebViewEnabled) return null;
   const homepage = discourseUrl(result.data?.url) ?? discourseUrl(defaultForumUrl);
   const url = homepage && (topicId ? new URL(`/t/${topicId}`, homepage).href : homepage.href);
   return url
-    ? <OpenForumButton key={url} url={url} />
+    ? <OpenForumButton key={url} url={url} autoOpen={autoOpen} />
     : <p role="status">Ban Quản trị chưa cấu hình liên kết diễn đàn.</p>;
 }
 

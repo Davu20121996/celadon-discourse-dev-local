@@ -36,7 +36,7 @@ export function useResidentSession() {
           member: current.member ? { ...profile.member, ...current.member } : profile.member,
         }));
       } catch {
-        if (! signal.aborted) setSession(current => current.status === 'loading' ? { status: 'failed' } : current);
+        if (!signal.aborted) setSession(current => current.status === 'loading' ? { status: 'failed' } : current);
       } finally {
         clearTimeout(timeout);
       }
@@ -76,7 +76,15 @@ export function useResidentSession() {
             member: { ...current.member, ...member },
           }));
         }
-        setProfileAction({ phoneNotice, error: profileNotice });
+
+        // Sau khi đồng bộ profile thành công (forum_profile_synced = true),
+        // bật cờ autoOpenForum để ForumEntry tự mở diễn đàn ngay.
+        const justSynced = !sharingPhone && member?.forum_profile_synced === true;
+        setProfileAction({
+          phoneNotice,
+          error: profileNotice,
+          autoOpenForum: justSynced,
+        });
       }
     } catch {
       if (!signal.aborted) setProfileAction(sharingPhone
