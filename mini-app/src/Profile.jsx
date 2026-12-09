@@ -12,7 +12,7 @@ const sessionMessages = {
 };
 
 export function Profile({ session }) {
-  const { saving, error, phoneNotice, autoOpenForum, member, cancelProfileSync, syncProfile } = session;
+  const { saving, error, phoneNotice, member, cancelProfileSync, syncProfile } = session;
   const [settingsError, setSettingsError] = useState('');
   const [consent, setConsent] = useState(null);
   const isPhoneConsent = consent === 'phone';
@@ -28,10 +28,19 @@ export function Profile({ session }) {
   }
 
   const forumAvailable = session.status === 'verified' && session.forumProfileAvailable !== false;
+  // profileSynced=true → openDiscourse gọi shareProfile=false
+  //   → Zalo KHÔNG hỏi quyền ảnh/tên, mở thẳng webview vào Discourse.
+  // profileSynced=false → shareProfile=true
+  //   → Zalo hỏi quyền ảnh/tên (bắt buộc lần đầu), backend tạo tài khoản Discourse.
+  const profileSynced = Boolean(member?.forum_profile_synced);
 
   return (
     <>
-      <section className="surface profile-summary" aria-labelledby="profile-title" aria-busy={session.status === 'loading'}>
+      <section
+        className="surface profile-summary"
+        aria-labelledby="profile-title"
+        aria-busy={session.status === 'loading'}
+      >
         <AccountAvatar member={session.member} />
         <div>
           <h2 id="profile-title">{session.member?.display_name ?? 'Hồ sơ cư dân'}</h2>
@@ -40,7 +49,9 @@ export function Profile({ session }) {
       </section>
 
       {session.status === 'failed' && !saving && (
-        <button type="button" className="secondary-button" onClick={session.retry}>Thử lại</button>
+        <button type="button" className="secondary-button" onClick={session.retry}>
+          Thử lại
+        </button>
       )}
 
       {session.status === 'verified' && session.forumProfileAvailable === false && (
@@ -48,9 +59,14 @@ export function Profile({ session }) {
       )}
 
       {forumAvailable && (
-        <section className="surface flow-card" aria-labelledby="forum-profile-heading" aria-busy={saving === 'profile'}>
+        <section
+          className="surface flow-card"
+          aria-labelledby="forum-profile-heading"
+          aria-busy={saving === 'profile'}
+        >
           <h2 id="forum-profile-heading">Hồ sơ diễn đàn</h2>
-          {member?.forum_profile_synced ? (
+
+          {profileSynced ? (
             <p>Hồ sơ đã đồng bộ với diễn đàn.</p>
           ) : (
             <p role="status">
@@ -59,37 +75,45 @@ export function Profile({ session }) {
                 : 'Chia sẻ tên và ảnh Zalo để tạo hồ sơ diễn đàn.'}
             </p>
           )}
+
           {member?.display_name && !member.avatar && (
             <p>Zalo chưa trả ảnh đại diện. Bạn có thể thử cập nhật lại.</p>
           )}
 
-          {/* Nút đồng bộ / cập nhật profile Zalo */}
           <button
             type="button"
             className="secondary-button"
             disabled={Boolean(saving)}
             onClick={() => setConsent('profile')}
           >
-            {member?.forum_profile_synced
-              ? (member.avatar ? 'Cập nhật tên và ảnh Zalo' : 'Lấy ảnh đại diện từ Zalo')
-              : member?.display_name ? 'Thử đồng bộ hồ sơ diễn đàn' : 'Xác thực hồ sơ với Zalo'}
+            {profileSynced
+              ? (member?.avatar ? 'Cập nhật tên và ảnh Zalo' : 'Lấy ảnh đại diện từ Zalo')
+              : member?.display_name
+                ? 'Thử đồng bộ hồ sơ diễn đàn'
+                : 'Xác thực hồ sơ với Zalo'}
           </button>
 
           {/*
-            ForumEntry với autoOpen=autoOpenForum:
-            - Khi người dùng vừa đồng bộ profile thành công, autoOpenForum = true
-              → ForumEntry tự gọi openDiscourse ngay, không cần bấm thêm nút
-            - Các lần sau autoOpenForum = false, nút "Mở diễn đàn" hiển thị bình thường
+            profileSynced=true  → "Mở diễn đàn" gọi shareProfile=false
+                                   Zalo không hỏi quyền, mở thẳng Discourse
+            profileSynced=false → "Mở diễn đàn" gọi shareProfile=true
+                                   Zalo hỏi quyền ảnh/tên (lần đầu, bắt buộc),
+                                   backend tạo tài khoản Discourse, rồi mở
           */}
-          <ForumEntry autoOpen={Boolean(autoOpenForum)} />
+          <ForumEntry profileSynced={profileSynced} />
         </section>
       )}
 
-      {/* ForumEntry dự phòng khi chưa verified hoặc forum không sẵn */}
-      {(session.status !== 'verified' || session.forumProfileAvailable === false) && <ForumEntry />}
+      {(session.status !== 'verified' || session.forumProfileAvailable === false) && (
+        <ForumEntry profileSynced={false} />
+      )}
 
       {session.status === 'verified' && (
-        <section className="surface flow-card" aria-labelledby="zalo-phone-heading" aria-busy={saving === 'phone'}>
+        <section
+          className="surface flow-card"
+          aria-labelledby="zalo-phone-heading"
+          aria-busy={saving === 'phone'}
+        >
           <h2 id="zalo-phone-heading">Số điện thoại Zalo</h2>
           {member?.phone_verified ? (
             <p>Số điện thoại {member.phone_masked} đã xác minh với Ban Quản trị.</p>
@@ -110,7 +134,7 @@ export function Profile({ session }) {
         </section>
       )}
 
-      {/* Sheet xác nhận chia sẻ thông tin Zalo (tên/ảnh hoặc số điện thoại) */}
+      {/* Sheet xác nhận chia sẻ thông tin Zalo */}
       <Sheet
         visible={Boolean(consent)}
         onClose={closeConsent}
@@ -122,14 +146,20 @@ export function Profile({ session }) {
             : 'Tên và ảnh đại diện Zalo sẽ được dùng để đồng bộ hồ sơ của bạn với diễn đàn Diamond A6.'}
         </p>
         <div className="sheet-actions">
-          <button type="button" className="secondary-button" onClick={closeConsent}>Để sau</button>
-          <button type="button" className="primary-action" onClick={confirmConsent}>Đồng ý chia sẻ</button>
+          <button type="button" className="secondary-button" onClick={closeConsent}>
+            Để sau
+          </button>
+          <button type="button" className="primary-action" onClick={confirmConsent}>
+            Đồng ý chia sẻ
+          </button>
         </div>
       </Sheet>
 
       {saving && (
         <p role="status">
-          {saving === 'phone' ? 'Đang xác minh số điện thoại với Zalo.' : 'Đang đồng bộ hồ sơ diễn đàn.'}
+          {saving === 'phone'
+            ? 'Đang xác minh số điện thoại với Zalo.'
+            : 'Đang đồng bộ hồ sơ diễn đàn.'}
         </p>
       )}
       {error && <p role="alert">{error}</p>}
@@ -141,7 +171,9 @@ export function Profile({ session }) {
           disabled={Boolean(saving)}
           onClick={() => {
             setSettingsError('');
-            openZaloPermissionSettings().catch(() => setSettingsError('Chưa mở được Cài đặt quyền Zalo.'));
+            openZaloPermissionSettings().catch(
+              () => setSettingsError('Chưa mở được Cài đặt quyền Zalo.')
+            );
           }}
         >
           Cài đặt quyền Zalo

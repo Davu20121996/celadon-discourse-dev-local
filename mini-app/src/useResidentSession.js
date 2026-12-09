@@ -77,13 +77,9 @@ export function useResidentSession() {
           }));
         }
 
-        // Sau khi đồng bộ profile thành công (forum_profile_synced = true),
-        // bật cờ autoOpenForum để ForumEntry tự mở diễn đàn ngay.
-        const justSynced = !sharingPhone && member?.forum_profile_synced === true;
         setProfileAction({
           phoneNotice,
           error: profileNotice,
-          autoOpenForum: justSynced,
         });
       }
     } catch {

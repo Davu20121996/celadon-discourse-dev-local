@@ -20,24 +20,20 @@ export function useForumUrl(topicId) {
 /**
  * Nút "Mở diễn đàn".
  *
- * Trong Zalo: gọi thẳng openDiscourse(shareProfile=true) — không hiện sheet, không hỏi xác nhận.
- * Ngoài Zalo: hiện Sheet xác nhận trước khi mở URL bên ngoài.
+ * profileSynced=true  → profile đã có, gọi openDiscourse(shareProfile=false)
+ *                       Zalo KHÔNG hỏi quyền ảnh/tên, mở thẳng webview.
+ * profileSynced=false → lần đầu, cần shareProfile=true để backend tạo tk Discourse
+ *                       Zalo sẽ hỏi quyền ảnh/tên (native sheet, bắt buộc).
+ *
+ * Trong Zalo: không hiện sheet xác nhận, chạy thẳng.
+ * Ngoài Zalo: hiện Sheet xác nhận trước khi mở URL ngoài.
  */
-function OpenForumButton({ url, autoOpen = false }) {
+function OpenForumButton({ url, profileSynced = false }) {
   const request = useRef(null);
   const inZalo = isZaloWebView();
   const [opening, setOpening] = useState(false);
   const [error, setError] = useState('');
   const [sheetVisible, setSheetVisible] = useState(false);
-
-  // autoOpen: sau khi đồng bộ profile xong, tự mở diễn đàn ngay
-  useEffect(() => {
-    if (autoOpen && inZalo && !opening) {
-      openForum();
-    }
-    // Chỉ chạy khi autoOpen chuyển thành true
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [autoOpen]);
 
   useEffect(() => () => {
     const pending = request.current;
@@ -62,11 +58,10 @@ function OpenForumButton({ url, autoOpen = false }) {
     }, 30000);
 
     try {
-      // Luôn truyền shareProfile=true khi trong Zalo:
-      // - Backend không hỏi consent nữa
-      // - Tài khoản Discourse được tạo tự động nếu chưa có
-      // - Webview mở thẳng vào đúng URL đích
-      await openDiscourse(url, controller.signal, true);
+      // Nếu profile chưa sync: shareProfile=true → backend tạo tài khoản Discourse
+      //   và ghi nhận consent, Zalo hỏi quyền ảnh/tên (bắt buộc lần đầu).
+      // Nếu đã sync: shareProfile=false → không hỏi quyền, mở thẳng.
+      await openDiscourse(url, controller.signal, !profileSynced);
     } catch (err) {
       if (request.current === controller) {
         setError(err.message);
@@ -83,10 +78,8 @@ function OpenForumButton({ url, autoOpen = false }) {
   function handleClick() {
     setError('');
     if (inZalo) {
-      // Trong Zalo: tự đăng nhập, không hiện sheet hỏi xác nhận
       openForum();
     } else {
-      // Ngoài Zalo (trình duyệt): hiện sheet xác nhận mở URL ngoài
       setSheetVisible(true);
     }
   }
@@ -133,13 +126,13 @@ function OpenForumButton({ url, autoOpen = false }) {
   );
 }
 
-export function ForumEntry({ topicId, autoOpen = false }) {
+export function ForumEntry({ topicId, profileSynced = false }) {
   const result = useForum(forumWebViewEnabled ? forumLinkUrl : null);
   if (!forumWebViewEnabled) return null;
   const homepage = discourseUrl(result.data?.url) ?? discourseUrl(defaultForumUrl);
   const url = homepage && (topicId ? new URL(`/t/${topicId}`, homepage).href : homepage.href);
   return url
-    ? <OpenForumButton key={url} url={url} autoOpen={autoOpen} />
+    ? <OpenForumButton key={url} url={url} profileSynced={profileSynced} />
     : <p role="status">Ban Quản trị chưa cấu hình liên kết diễn đàn.</p>;
 }
 
