@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 
 import { forumFeedUrl, forumTopicUrl } from './community';
-import { ForumInteractions } from './ForumInteractions';
+import { ForumDiscussion } from './ForumDiscussion';
 import { Icon } from './icons';
 
 function useForum(url) {
@@ -124,7 +124,7 @@ export function ForumTopic({ selector, fallbackId }) {
           <h2>{topic.title}</h2>
           <p className="forum-meta">{[topic.author, topic.replies + ' phản hồi'].filter(Boolean).join(' · ')}</p>
           {topic.body ? <p className="forum-copy">{topic.body}</p> : <p>Bài viết này chưa có nội dung văn bản.</p>}
-          <ForumInteractions key={topic.id} topicId={topic.id} />
+          <ForumDiscussion key={topic.id} topicId={topic.id} />
         </>
       ) : (
         <ForumStatus result={result} message="Bài viết này chưa có bản đọc trong Mini App." />

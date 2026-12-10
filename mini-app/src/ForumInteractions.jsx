@@ -19,16 +19,20 @@ function receiptMessage(entry) {
   if (pending(entry)) return comment ? 'Đã nhận bình luận. Đang chờ gửi lên diễn đàn.' : 'Đang gửi lượt thả tim…';
   if (entry.status === 'sent') return comment ? 'Bình luận đã đăng lên diễn đàn.' : 'Đã thả tim.';
   if (entry.status === 'moderation') return 'Bình luận đang chờ Ban Quản trị diễn đàn duyệt.';
+  if (entry.error === 'reply_target_unavailable') return 'Bình luận gốc đã thay đổi hoặc không còn hiển thị.';
+  if (entry.error === 'topic_closed') return 'Chủ đề đã đóng bình luận.';
   if (entry.error === 'delivery_unconfirmed') return `Chưa xác nhận bình luận đã đăng. Mã tra cứu ${entry.id}.`;
   return comment ? `Gửi bình luận thất bại. Mã tra cứu ${entry.id}.` : `Thả tim thất bại. Mã tra cứu ${entry.id}.`;
 }
 
-export function ForumInteractions({ topicId }) {
+export function ForumInteractions({ topicId, replyTo, closed, onSelectReply, onClearReply, onCommentSent }) {
   const inZalo = isZaloWebView();
   const commentId = useId();
   const visibilityId = useId();
   const request = useRef(null);
   const retry = useRef(null);
+  const editor = useRef(null);
+  const seenComments = useRef(new Set());
   const [check, setCheck] = useState(0);
   const [account, setAccount] = useState('checking');
   const [consent, setConsent] = useState(false);
@@ -41,6 +45,17 @@ export function ForumInteractions({ topicId }) {
   const waiting = entries.some(pending);
 
   useEffect(() => () => request.current?.abort(), []);
+
+  useEffect(() => {
+    if (replyTo && account === 'ready') editor.current?.focus({ preventScroll: true });
+  }, [replyTo, account]);
+
+  useEffect(() => {
+    const posted = entries.filter(entry => entry.kind === 'comment' && entry.status === 'sent' && !seenComments.current.has(entry.id));
+    if (!posted.length) return;
+    posted.forEach(entry => seenComments.current.add(entry.id));
+    onCommentSent();
+  }, [entries, onCommentSent]);
 
   useEffect(() => {
     if (!inZalo) return;
@@ -97,6 +112,7 @@ export function ForumInteractions({ topicId }) {
     } catch (error) {
       if (request.current === controller) {
         if (error.code === 'forum_account_required') setAccount('required');
+        else if (['forum_reply_target_unavailable', 'forum_topic_closed'].includes(error.code)) setNotice(error.message);
         else setNotice('Chưa nhận được phản hồi từ máy chủ. Bạn có thể thử lại.');
       }
     } finally {
@@ -122,23 +138,34 @@ export function ForumInteractions({ topicId }) {
 
   function submit(kind) {
     const body = kind === 'comment' ? draft.trim() : null;
-    if (kind === 'comment' && !body) return;
+    const parentId = kind === 'comment' ? replyTo?.id : undefined;
+    if (kind === 'comment' && (!body || closed)) return;
     return run(async (signal) => {
-      if (retry.current?.kind !== kind || retry.current?.body !== body) {
-        retry.current = { kind, body, requestId: newRequestId() };
+      if (retry.current?.kind !== kind || retry.current?.body !== body || retry.current?.parentId !== parentId) {
+        retry.current = { kind, body, parentId, requestId: newRequestId() };
       }
       const { data } = await forumInteractionRequest(`${topicId}/actions`, signal, {
         kind, request_id: retry.current.requestId, ...(body ? { body } : {}),
+        ...(parentId ? { reply_to_post_id: parentId } : {}),
       });
       if (signal.aborted) return;
       setEntries(current => [data, ...current.filter(entry => entry.id !== data.id)]);
       retry.current = null;
-      if (kind === 'comment') setDraft('');
+      if (kind === 'comment') {
+        setDraft('');
+        onClearReply(parentId);
+      }
     });
   }
 
   return (
     <section className="forum-interactions" aria-label="Tương tác bài viết">
+      {replyTo && !closed && (
+        <div className="forum-reply-target">
+          <strong>Đang trả lời {replyTo.author || 'bình luận đã chọn'}</strong>
+          <button type="button" className="text-button" disabled={busy} onClick={() => onClearReply(replyTo.id)}>Bỏ chọn</button>
+        </div>
+      )}
       {!inZalo ? <p>Mở Mini App trong Zalo để bình luận và thả tim.</p> : account === 'checking' ? (
         <p role="status">Đang kiểm tra tài khoản diễn đàn…</p>
       ) : account === 'failed' ? (
@@ -168,16 +195,23 @@ export function ForumInteractions({ topicId }) {
             {heart?.status === 'sent' ? 'Đã thả tim' : 'Thả tim bài viết'}
           </button>
           {heart && heart.status !== 'sent' && <p role="status">{receiptMessage(heart)}</p>}
-          <form className="forum-comment-form" onSubmit={event => { event.preventDefault(); submit('comment'); }}>
-            <label htmlFor={commentId}>Bình luận</label>
-            <p className="forum-meta" id={visibilityId}>Bình luận hiển thị trên diễn đàn dưới tên tài khoản của bạn.</p>
-            <textarea id={commentId} aria-describedby={visibilityId} rows={4} maxLength={5000} required value={draft}
-              onChange={event => setDraft(event.target.value)} disabled={busy} />
-            <button className="secondary-button" type="submit" disabled={busy || !draft.trim()}>Gửi bình luận</button>
-          </form>
+          {closed ? <p>Chủ đề đã đóng bình luận.</p> : (
+            <form className="forum-comment-form" onSubmit={event => { event.preventDefault(); submit('comment'); }}>
+              <label htmlFor={commentId}>{replyTo ? 'Nội dung trả lời' : 'Bình luận chủ đề'}</label>
+              <p className="forum-meta" id={visibilityId}>Bình luận hiển thị trên diễn đàn dưới tên tài khoản của bạn.</p>
+              <textarea ref={editor} id={commentId} aria-describedby={visibilityId} rows={4} maxLength={5000} required value={draft}
+                onChange={event => setDraft(event.target.value)} disabled={busy} />
+              <button className="secondary-button" type="submit" disabled={busy || !draft.trim()}>
+                {replyTo ? 'Gửi trả lời' : 'Gửi bình luận'}
+              </button>
+            </form>
+          )}
           {comment && <p role="status">{receiptMessage(comment)}</p>}
-          {comment?.draft && !draft && (
-            <button className="secondary-button" type="button" onClick={() => setDraft(comment.draft)}>Khôi phục bình luận</button>
+          {comment?.draft && !draft && !closed && (
+            <button className="secondary-button" type="button" onClick={() => {
+              setDraft(comment.draft);
+              onSelectReply(comment.reply_to_post_id);
+            }}>Khôi phục bình luận</button>
           )}
         </>
       )}

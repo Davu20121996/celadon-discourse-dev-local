@@ -13,18 +13,20 @@ Trình duyệt dùng để xem giao diện. Dùng bản Testing trong Zalo trên
 
 - Khi mở trong Zalo, Mini App lấy access token bằng `getAccessToken()` và gửi tới `POST /api/v1/auth/zalo/miniapp/session` ngay tại màn hình đang mở. Laravel xác minh mã định danh bằng App Secret của Zalo App cha (`ZALO_MINIAPP_APP_SECRET`, hoặc `ZALO_APP_SECRET` khi dùng chung ứng dụng cha).
 - Trong **Cá nhân**, cư dân xác nhận riêng việc chia sẻ tên và ảnh để đồng bộ hồ sơ. Mục **Chia sẻ số điện thoại** là tùy chọn. Mini App hiện hộp xác nhận trước khi gọi `getPhoneNumber`. Laravel đổi token và ghi nhận việc đồng ý chia sẻ sau khi Zalo xác minh số. Số đã xác minh trong luồng cũ cần xác nhận chia sẻ lại trước khi hiển thị trên Mini App hoặc danh bạ diễn đàn. [Quyền tên và ảnh](https://docs.zaloplatforms.com/docs/MA/api/user/user-information/getUserInfo) · [Quyền số điện thoại](https://docs.zaloplatforms.com/docs/MA/api/user/user-information/getPhoneNumber)
-- Cư dân xem bài viết công khai, bình luận và thả tim ngay trong Mini App. Hệ thống tra tài khoản Discourse theo danh tính Zalo đã xác minh. Nếu chưa có tài khoản, nút **Đăng nhập bằng Zalo** xin tên và ảnh để tạo tài khoản.
+- Cư dân xem bài viết và các bình luận công khai ngay trong Mini App. Nút **Trả lời** trên mỗi bình luận chọn đúng bình luận gốc. Hệ thống tra tài khoản Discourse theo danh tính Zalo đã xác minh trước khi cho gửi hoặc thả tim. Nếu chưa có tài khoản, nút **Đăng nhập bằng Zalo** xin tên và ảnh để tạo tài khoản.
 - Sau khi gửi, Mini App hiển thị tình trạng nhận vào hàng đợi, đăng thành công, chờ duyệt hoặc lỗi. Cư dân có thể khôi phục nội dung bình luận lỗi còn trong thời hạn lưu.
 - Khai báo domain HTTPS của Laravel trong API Domains và đăng ký quyền `getPhoneNumber` trong mục Cấp quyền trên Zalo Developer Console. [Chính sách kiểm duyệt Zalo](https://miniapp.zaloplatforms.com/documents/zalo-mini-app-censorship-policy/)
 
 ## API tương tác diễn đàn
+
+`GET /api/v1/forum/topics/{topic}/comments` trả danh sách bình luận công khai theo thứ tự của Discourse, tải nhóm mới nhất trước. Gửi `before` trả về trong kết quả để tải nhóm cũ hơn. Bình luận chỉ chờ trong hàng đợi hoặc đang chờ kiểm duyệt chưa hiển thị trong danh sách công khai.
 
 Các endpoint `POST` dưới `/api/v1/auth/zalo/miniapp/forum` nhận `access_token` từ Zalo SDK.
 
 | Đường dẫn | Dữ liệu và kết quả |
 | --- | --- |
 | `/account` | Trả `registered` theo tài khoản Discourse gắn với danh tính Zalo. |
-| `/{topic}/actions` | Nhận `request_id` dạng UUID, `kind` là `comment` hoặc `heart`, và `body` cho bình luận. Trả `202` kèm mã theo dõi. Dùng lại `request_id` khi chưa nhận được phản hồi để tránh ghi hai lần. |
+| `/{topic}/actions` | Nhận `request_id` dạng UUID, `kind` là `comment` hoặc `heart`, và `body` cho bình luận. Để trả lời một bình luận cụ thể, gửi `reply_to_post_id` từ danh sách công khai. Trả `202` kèm mã theo dõi. Dùng lại `request_id` khi chưa nhận được phản hồi để tránh ghi hai lần. |
 | `/{topic}/status` | Trả trạng thái gần nhất của các thao tác do chính cư dân đã yêu cầu trên chủ đề. |
 
 Backend dùng ID chủ đề do API bài viết trả về. Với lượt thả tim, backend lấy ID bài đầu tiên của chủ đề từ Discourse. Sau khi ghi hàng đợi, worker gửi thay mặt đúng tài khoản. Khi phản hồi đăng bình luận bị gián đoạn, worker kiểm tra lại trên Discourse trước khi ghi kết quả. Trong **Admin Laravel → Nhật ký tương tác diễn đàn**, có thể tra theo ID chủ đề, trạng thái và mã yêu cầu. Scheduler xóa bản ghi đã xử lý quá 3 ngày.

@@ -27,6 +27,8 @@ export const forumInteractionUrl = (path) => serviceUrl(backendUrl, '/api/v1/aut
 export const forumTopicUrl = (selector, fallbackId) => serviceUrl(backendUrl,
   '/api/v1/forum/topics' + (selector ? '/' + encodeURIComponent(selector) : ''),
   fallbackId ? { topic_id: fallbackId } : {});
+export const forumCommentsUrl = (topicId, before) => serviceUrl(backendUrl,
+  '/api/v1/forum/topics/' + encodeURIComponent(topicId) + '/comments', before ? { before } : {});
 export const forumFeedUrl = (page, categoryKey) => serviceUrl(backendUrl,
   categoryKey ? '/api/v1/forum/categories/' + encodeURIComponent(categoryKey) + '/topics' : '/api/v1/forum/topics',
   { page });

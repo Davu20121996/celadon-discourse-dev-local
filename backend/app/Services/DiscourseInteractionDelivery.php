@@ -38,12 +38,12 @@ final class DiscourseInteractionDelivery
             throw new ForumDeliveryException('account_required');
         }
         $actor = $this->directory->findByExternalId($identity->user->bridge_subject);
-        if (self::id($actor['id'] ?? null) !== $entry->discourse_user_id || ($actor['active'] ?? true) === false) {
+        if (DiscoursePublicReader::id($actor['id'] ?? null) !== $entry->discourse_user_id || ($actor['active'] ?? true) === false) {
             throw new ForumDeliveryException('account_required');
         }
 
         $topic = $this->reader->topic($forum, $entry->topic_id);
-        if (self::id($this->reader->firstPost($topic)['id'] ?? null) !== $entry->first_post_id) {
+        if (DiscoursePublicReader::id($this->reader->firstPost($topic)['id'] ?? null) !== $entry->first_post_id) {
             throw new ForumDeliveryException('topic_unavailable');
         }
 
@@ -51,15 +51,24 @@ final class DiscourseInteractionDelivery
         $client = Http::baseUrl($forum)->acceptJson()->withoutRedirecting()->connectTimeout(3)->timeout(6)
             ->withHeaders(['Api-Key' => $key, 'Api-Username' => $actor['username']]);
 
-        return $entry->kind === 'heart' ? $this->heart($client, $entry) : $this->comment($client, $entry);
+        if ($entry->kind === 'heart') {
+            return $this->heart($client, $entry);
+        }
+
+        $result = $this->comment($client, $entry, $forum, $topic);
+        if ($result[0] === 'sent') {
+            $this->reader->forgetTopic($forum, $entry->topic_id);
+        }
+
+        return $result;
     }
 
     private function heart(PendingRequest $client, ForumInteraction $entry): array
     {
         $path = '/posts/'.$entry->first_post_id.'.json';
         $post = $this->request($client, 'GET', $path);
-        if (self::id($post['id'] ?? null) !== $entry->first_post_id
-            || self::id($post['topic_id'] ?? null) !== $entry->topic_id) {
+        if (DiscoursePublicReader::id($post['id'] ?? null) !== $entry->first_post_id
+            || DiscoursePublicReader::id($post['topic_id'] ?? null) !== $entry->topic_id) {
             throw new ForumDeliveryException('topic_unavailable');
         }
 
@@ -68,7 +77,7 @@ final class DiscourseInteractionDelivery
                 $updated = $this->request($client, 'POST', '/post_actions.json', ['json' => [
                     'id' => (int) $entry->first_post_id, 'post_action_type_id' => 2,
                 ]]);
-                if (self::id($updated['id'] ?? null) !== $entry->first_post_id) {
+                if (DiscoursePublicReader::id($updated['id'] ?? null) !== $entry->first_post_id) {
                     throw new ForumDeliveryException('invalid_response', retryable: true);
                 }
             } catch (ForumDeliveryException $error) {
@@ -88,13 +97,13 @@ final class DiscourseInteractionDelivery
             (int) ($action['id'] ?? 0) === 2 && ($action['acted'] ?? false) === true);
     }
 
-    private function comment(PendingRequest $client, ForumInteraction $entry): array
+    private function comment(PendingRequest $client, ForumInteraction $entry, string $forum, array $publicTopic): array
     {
         $topicPath = '/t/'.$entry->topic_id;
         $marker = '<!-- miniapp:'.$entry->id.' -->';
         $topic = $this->request($client, 'GET', $topicPath.'.json');
-        $stream = $topic['post_stream']['stream'] ?? null;
-        if (! is_array($stream) || ! in_array($entry->first_post_id, array_map([self::class, 'id'], $stream), true)) {
+        $stream = $this->reader->postIds($topic);
+        if (! in_array($entry->first_post_id, $stream, true)) {
             throw new ForumDeliveryException('topic_unavailable');
         }
 
@@ -102,12 +111,12 @@ final class DiscourseInteractionDelivery
             $later = array_values(array_filter($stream, fn ($id) => (int) $id > (int) $entry->after_post_id));
             foreach (array_chunk(array_slice($later, 0, 80), 20) as $batch) {
                 $result = $this->request($client, 'GET', $topicPath.'/posts.json', [
-                    'query' => ['post_ids' => $batch, 'include_raw' => 'true'],
+                    'query' => DiscoursePublicReader::postIdsQuery($batch).'&include_raw=true',
                 ]);
                 foreach ($result['post_stream']['posts'] ?? [] as $post) {
-                    if (self::id($post['user_id'] ?? null) === $entry->discourse_user_id
+                    if (DiscoursePublicReader::id($post['user_id'] ?? null) === $entry->discourse_user_id
                         && str_ends_with(trim((string) ($post['raw'] ?? '')), $marker)
-                        && ($id = self::id($post['id'] ?? null)) !== null) {
+                        && ($id = DiscoursePublicReader::id($post['id'] ?? null)) !== null) {
                         return ['sent', $id];
                     }
                 }
@@ -116,12 +125,22 @@ final class DiscourseInteractionDelivery
             throw new ForumDeliveryException('delivery_unconfirmed', retryable: true);
         }
 
+        if ($this->reader->discussionClosed($topic)) {
+            throw new ForumDeliveryException('topic_closed');
+        }
+        $payload = ['topic_id' => (int) $entry->topic_id, 'raw' => $entry->body."\n\n".$marker];
+        if ($entry->reply_to_post_id !== null) {
+            $parent = $this->reader->replyTarget($forum, $publicTopic, $entry->reply_to_post_id, fresh: true);
+            if ($parent === null) {
+                throw new ForumDeliveryException('reply_target_unavailable');
+            }
+            $payload['reply_to_post_number'] = (int) $parent['post_number'];
+        }
+
         // Save the point of comparison before making a write that can time out after committing.
         $entry->update(['after_post_id' => (string) max(array_map('intval', $stream))]);
         try {
-            $post = $this->request($client, 'POST', '/posts.json', ['json' => [
-                'topic_id' => (int) $entry->topic_id, 'raw' => $entry->body."\n\n".$marker,
-            ]]);
+            $post = $this->request($client, 'POST', '/posts.json', ['json' => $payload]);
         } catch (ForumDeliveryException $error) {
             if ($error->getMessage() === 'http_429') {
                 $entry->update(['after_post_id' => null]);
@@ -132,9 +151,9 @@ final class DiscourseInteractionDelivery
         if (($post['action'] ?? null) === 'enqueued') {
             return ['moderation', null];
         }
-        $postId = self::id($post['id'] ?? null);
-        if ($postId === null || self::id($post['topic_id'] ?? null) !== $entry->topic_id
-            || self::id($post['user_id'] ?? null) !== $entry->discourse_user_id) {
+        $postId = DiscoursePublicReader::id($post['id'] ?? null);
+        if ($postId === null || DiscoursePublicReader::id($post['topic_id'] ?? null) !== $entry->topic_id
+            || DiscoursePublicReader::id($post['user_id'] ?? null) !== $entry->discourse_user_id) {
             throw new ForumDeliveryException('delivery_unconfirmed', retryable: true);
         }
 
@@ -162,9 +181,4 @@ final class DiscourseInteractionDelivery
         return $data;
     }
 
-    public static function id(mixed $value): ?string
-    {
-        return (is_int($value) || is_string($value)) && preg_match('/\A[1-9][0-9]{0,18}\z/', (string) $value)
-            && filter_var($value, FILTER_VALIDATE_INT) !== false ? (string) $value : null;
-    }
 }

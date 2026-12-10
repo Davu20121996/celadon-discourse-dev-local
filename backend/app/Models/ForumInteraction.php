@@ -29,6 +29,7 @@ final class ForumInteraction extends Model
             'kind' => $this->kind,
             'status' => $this->status,
             'post_id' => $this->discourse_post_id,
+            'reply_to_post_id' => $this->reply_to_post_id,
             'error' => $this->status === 'failed' ? $this->last_error : null,
             'draft' => $this->status === 'failed' && $this->kind === 'comment' ? $this->body : null,
         ];

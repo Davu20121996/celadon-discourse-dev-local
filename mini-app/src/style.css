@@ -824,6 +824,25 @@ h1, h2, p { margin: 0; }
 .forum-status .secondary-button { width: fit-content; }
 .forum-categories { display: grid; gap: 10px; min-width: 0; }
 .forum-topic { display: grid; gap: 14px; }
+.forum-discussion { display: grid; min-width: 0; gap: 10px; border-top: 1px solid var(--line); padding-top: 10px; }
+.forum-discussion-heading, .forum-reply-target { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.forum-discussion-heading h3 { margin: 0; font-size: 1.1rem; }
+.forum-discussion .text-button { min-height: 40px; font-weight: 650; }
+.forum-load-earlier { justify-self: start; }
+.forum-comment-list { display: grid; margin: 0; padding: 0; list-style: none; }
+.forum-comment {
+  display: grid; grid-template-columns: 36px minmax(0, 1fr); align-items: start; gap: 10px;
+  padding: 12px 0 6px; border-top: 1px solid var(--line);
+}
+.forum-comment .account-avatar { width: 36px; height: 36px; font-size: 13px; }
+.forum-comment-content { display: grid; gap: 5px; overflow-wrap: anywhere; }
+.forum-comment-header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 9px; }
+.forum-comment-header time, .forum-comment-context { color: #6f5b79; font-size: 12px; }
+.forum-comment-context, .forum-comment-reply { display: flex; align-items: center; gap: 5px; }
+.forum-comment-context svg, .forum-comment-reply svg { width: 16px; height: 16px; }
+.forum-comment-body { white-space: pre-wrap; }
+.forum-comment-reply { justify-self: start; }
+.forum-reply-target { border-left: 3px solid var(--plum); padding-inline: 9px; background: #f8f3fb; }
 .forum-interactions { display: grid; gap: 10px; border-top: 1px solid var(--line); padding-top: 14px; }
 .forum-interactions p { overflow-wrap: anywhere; }
 .forum-comment-form { display: grid; gap: 8px; }

@@ -118,6 +118,43 @@ final class MiniAppForumInteractionTest extends TestCase
         $this->assertCount(1, $writes);
     }
 
+    public function test_reply_uses_the_verified_public_comment_number_in_the_same_topic(): void
+    {
+        $parent = ['id' => 40, 'topic_id' => 42, 'post_number' => 6, 'post_type' => 1, 'cooked' => 'Public comment'];
+        $hidden = ['id' => 41, 'topic_id' => 42, 'post_number' => 7, 'post_type' => 1, 'hidden' => true, 'cooked' => 'Hidden'];
+        $topic = $this->topic([15, 40, 41]);
+        $topic['post_stream']['posts'][] = $parent;
+        $topic['post_stream']['posts'][] = $hidden;
+        Http::fake([
+            'https://graph.zalo.me/v2.0/me?fields=id' => Http::response(['id' => 'resident']),
+            self::FORUM.'/u/by-external/*' => Http::response(['user' => ['id' => 92, 'username' => 'resident']]),
+            self::FORUM.'/t/42.json' => Http::response($topic),
+            self::FORUM.'/t/42/posts.json*' => fn () => Http::response(['post_stream' => ['posts' => [$parent]]]),
+            self::FORUM.'/posts.json' => function (Request $request) {
+                $this->assertTrue($request->hasHeader('Api-Username', 'resident'));
+                $this->assertSame(42, $request['topic_id']);
+                $this->assertSame(6, $request['reply_to_post_number']);
+
+                return Http::response(['id' => 89, 'topic_id' => 42, 'user_id' => 92]);
+            },
+        ]);
+        $form = ['access_token' => 'zalo-test-token', 'kind' => 'comment', 'body' => 'Phản hồi của cư dân.'];
+        $url = self::API.'/42/actions';
+        foreach (['41', '109'] as $unavailableId) {
+            $this->postJson($url, $form + ['request_id' => (string) Str::uuid(), 'reply_to_post_id' => $unavailableId])
+                ->assertUnprocessable()->assertJsonPath('error', 'forum_reply_target_unavailable');
+        }
+        $this->assertDatabaseEmpty('jobs');
+        $receipt = ['request_id' => (string) Str::uuid(), 'reply_to_post_id' => '40'];
+        $this->postJson($url, $form + $receipt + ['reply_to_post_number' => 999])->assertAccepted()
+            ->assertJsonPath('data.reply_to_post_id', '40');
+        $this->postJson($url, $form + ['request_id' => $receipt['request_id']])->assertConflict();
+
+        $this->work();
+        $this->assertDatabaseHas('forum_interactions', ['reply_to_post_id' => '40', 'status' => 'sent', 'discourse_post_id' => '89']);
+        $this->assertDatabaseEmpty('jobs');
+    }
+
     public function test_admin_log_hides_comment_content_and_prunes_only_finalized_rows_after_three_days(): void
     {
         config(['auth.backend_admin.enabled' => true, 'auth.backend_admin.email' => 'admin@example.test',

@@ -1,0 +1,157 @@
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
+
+import { forumCommentsUrl } from './community';
+import { ForumInteractions } from './ForumInteractions';
+import { AccountAvatar, Icon } from './icons';
+
+const commentDate = new Intl.DateTimeFormat('vi-VN', {
+  day: 'numeric', month: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Ho_Chi_Minh',
+});
+
+export function ForumDiscussion({ topicId }) {
+  const headingId = useId();
+  const composer = useRef(null);
+  const request = useRef(null);
+  const [discussion, setDiscussion] = useState({ comments: [], before: null, loadedEarlier: false });
+  const [loading, setLoading] = useState('latest');
+  const [notice, setNotice] = useState('');
+  const [replyTo, setReplyTo] = useState(null);
+
+  const load = useCallback(async (before, quiet = false, reset = false) => {
+    if (request.current) {
+      if (quiet || before) return;
+      request.current.abort();
+    }
+    const controller = new AbortController();
+    request.current = controller;
+    const timeout = setTimeout(() => controller.abort(), 12000);
+    if (!quiet) {
+      setLoading(before ? 'earlier' : 'latest');
+      setNotice('');
+    }
+
+    try {
+      const url = forumCommentsUrl(topicId, before);
+      if (!url) throw new Error('Invalid discussion URL');
+      const response = await fetch(url, {
+        headers: { Accept: 'application/json' }, credentials: 'omit', cache: 'no-store', signal: controller.signal,
+      });
+      if (controller.signal.aborted) return;
+      if (response.status === 409 && before) {
+        setDiscussion(current => ({ ...current, before: null, loadedEarlier: false }));
+        setNotice('Danh sách bình luận đã thay đổi. Hãy bấm Làm mới.');
+        return;
+      }
+      if (response.status === 403 || response.status === 404) {
+        setDiscussion({ comments: [], before: null, closed: true, loadedEarlier: false });
+        setNotice('Phần thảo luận của bài viết hiện không khả dụng.');
+        return;
+      }
+      if (!response.ok) throw new Error('Discussion unavailable');
+      const data = await response.json();
+      if (controller.signal.aborted) return;
+      if (!Array.isArray(data.comments)) throw new Error('Invalid discussion response');
+
+      setDiscussion(current => {
+        if (before) {
+          const shown = new Set(current.comments.map(post => post.id));
+          return { ...data, comments: [...data.comments.filter(post => !shown.has(post.id)), ...current.comments], loadedEarlier: true };
+        }
+        if (!reset && current.loadedEarlier && data.before && data.comments.length > 0) {
+          const firstNumber = data.comments[0].number;
+          return { ...data, comments: [...current.comments.filter(post => post.number < firstNumber), ...data.comments],
+            before: current.before, loadedEarlier: true };
+        }
+        return { ...data, loadedEarlier: false };
+      });
+      setNotice('');
+    } catch {
+      if (request.current === controller && !quiet) setNotice('Chưa tải được bình luận. Vui lòng thử lại.');
+    } finally {
+      clearTimeout(timeout);
+      if (request.current === controller) {
+        request.current = null;
+        setLoading(null);
+      }
+    }
+  }, [topicId]);
+
+  useEffect(() => {
+    load();
+    const refresh = setInterval(() => {
+      if (document.visibilityState !== 'hidden') load(undefined, true);
+    }, 30000);
+    return () => {
+      clearInterval(refresh);
+      const pending = request.current;
+      request.current = null;
+      pending?.abort();
+    };
+  }, [load]);
+
+  const refreshAfterComment = useCallback(() => load(), [load]);
+  const commentsByNumber = new Map(discussion.comments.map(comment => [comment.number, comment]));
+
+  function selectReply(postId) {
+    const post = discussion.comments.find(comment => comment.id === postId);
+    setReplyTo(postId ? { ...post, id: postId } : null);
+    if (postId) composer.current?.scrollIntoView({ block: 'nearest' });
+  }
+
+  function clearReply(postId) {
+    setReplyTo(current => current?.id === postId ? null : current);
+  }
+
+  return (
+    <section className="forum-discussion" aria-labelledby={headingId}>
+      <div className="forum-discussion-heading">
+        <h3 id={headingId}>Thảo luận</h3>
+        <button type="button" className="text-button" disabled={Boolean(loading)} onClick={() => load(undefined, false, true)}>
+          Làm mới
+        </button>
+      </div>
+      {notice && <p role="status">{notice}</p>}
+      {discussion.before && (
+        <button type="button" className="text-button forum-load-earlier" disabled={Boolean(loading)} onClick={() => load(discussion.before)}>
+          {loading === 'earlier' ? 'Đang tải…' : 'Xem bình luận trước'}
+        </button>
+      )}
+      {loading === 'latest' && discussion.comments.length === 0 && <p role="status">Đang tải bình luận…</p>}
+      {!loading && !notice && !discussion.comments.length && !discussion.before && <p>Chưa có bình luận.</p>}
+      {discussion.comments.length > 0 && (
+        <ol className="forum-comment-list">
+          {discussion.comments.map(comment => {
+            const parent = commentsByNumber.get(comment.reply_to_number);
+            const replyLabel = parent?.author || (comment.reply_to_username ? `@${comment.reply_to_username}` : `#${comment.reply_to_number}`);
+            const date = comment.created_at && !Number.isNaN(Date.parse(comment.created_at)) ? new Date(comment.created_at) : null;
+            return (
+              <li className="forum-comment" key={comment.id}>
+                <AccountAvatar member={{ display_name: comment.author, avatar: comment.avatar }} />
+                <div className="forum-comment-content">
+                  <header className="forum-comment-header">
+                    <strong>{comment.author || 'Thành viên'}</strong>
+                    {date && <time dateTime={comment.created_at}>{commentDate.format(date)}</time>}
+                  </header>
+                  {comment.reply_to_number > 1 && (
+                    <p className="forum-comment-context"><Icon name="reply" /> Trả lời {replyLabel}</p>
+                  )}
+                  {comment.body && <p className="forum-comment-body">{comment.body}</p>}
+                  {!discussion.closed && (
+                    <button className="text-button forum-comment-reply" type="button" onClick={() => selectReply(comment.id)}
+                      aria-label={`Trả lời ${comment.author || 'thành viên'} ở bình luận ${comment.number}`}>
+                      <Icon name="reply" /> Trả lời
+                    </button>
+                  )}
+                </div>
+              </li>
+            );
+          })}
+        </ol>
+      )}
+      <div ref={composer} className="forum-composer">
+        <ForumInteractions topicId={topicId} replyTo={replyTo} onSelectReply={selectReply} onClearReply={clearReply}
+          closed={discussion.closed} onCommentSent={refreshAfterComment} />
+      </div>
+    </section>
+  );
+}

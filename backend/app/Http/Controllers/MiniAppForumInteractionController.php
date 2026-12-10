@@ -37,12 +37,14 @@ final class MiniAppForumInteractionController extends Controller
             'request_id' => ['required', 'uuid'],
             'kind' => ['required', 'in:comment,heart'],
             'body' => ['required_if:kind,comment', 'prohibited_if:kind,heart', 'string', 'max:5000'],
+            'reply_to_post_id' => ['nullable', 'prohibited_if:kind,heart', 'string', 'regex:/\A[1-9][0-9]{0,18}\z/'],
         ]);
         $resident = $this->resident($request);
         $identityId = $resident->identity->id;
         $receipt = ['external_identity_id' => $identityId, 'request_id' => $data['request_id']];
         $existing = ForumInteraction::query()->where($receipt)->first();
-        $this->verifyReceipt($existing, $topic, $data['kind']);
+        $replyTo = $data['reply_to_post_id'] ?? null;
+        $this->verifyReceipt($existing, $topic, $data['kind'], $replyTo);
         if ($existing !== null) {
             return response()->json(['data' => $existing->publicStatus()], 202);
         }
@@ -54,19 +56,26 @@ final class MiniAppForumInteractionController extends Controller
             return response()->json(['error' => 'forum_account_required'], 409);
         }
         $publicTopic = $reader->topic($forum, $topic);
-        $firstPostId = DiscourseInteractionDelivery::id($reader->firstPost($publicTopic)['id'] ?? null);
+        $firstPostId = DiscoursePublicReader::id($reader->firstPost($publicTopic)['id'] ?? null);
         abort_if($firstPostId === null, 404, 'Không tìm được bài viết gốc.');
+        if ($data['kind'] === 'comment' && $reader->discussionClosed($publicTopic)) {
+            return response()->json(['error' => 'forum_topic_closed'], 409);
+        }
+        if ($replyTo !== null && $reader->replyTarget($forum, $publicTopic, $replyTo) === null) {
+            return response()->json(['error' => 'forum_reply_target_unavailable'], 422);
+        }
 
-        $entry = DB::transaction(function () use ($receipt, $identityId, $resident, $forum, $accountId, $topic, $firstPostId, $data): ForumInteraction {
+        $entry = DB::transaction(function () use ($receipt, $identityId, $resident, $forum, $accountId, $topic, $firstPostId, $replyTo, $data): ForumInteraction {
             $identity = ExternalIdentity::query()->where('user_id', $resident->user->id)->lockForUpdate()->find($identityId);
             abort_if($identity === null, 409, 'Danh tính Zalo đã thay đổi.');
 
             $entry = ForumInteraction::query()->firstOrCreate($receipt, [
                 'forum_key' => hash('sha256', $forum), 'discourse_user_id' => $accountId,
                 'topic_id' => $topic, 'first_post_id' => $firstPostId,
+                'reply_to_post_id' => $replyTo,
                 'kind' => $data['kind'], 'body' => $data['body'] ?? null,
             ]);
-            $this->verifyReceipt($entry, $topic, $data['kind']);
+            $this->verifyReceipt($entry, $topic, $data['kind'], $replyTo);
             if ($entry->wasRecentlyCreated) {
                 // The database job and its receipt commit together.
                 Queue::connection('database')->push(new DeliverForumInteraction($entry->id), queue: ForumInteraction::QUEUE);
@@ -101,11 +110,12 @@ final class MiniAppForumInteractionController extends Controller
 
     private function accountId(?array $account): ?string
     {
-        return ($account['active'] ?? true) === false ? null : DiscourseInteractionDelivery::id($account['id'] ?? null);
+        return ($account['active'] ?? true) === false ? null : DiscoursePublicReader::id($account['id'] ?? null);
     }
 
-    private function verifyReceipt(?ForumInteraction $entry, string $topic, string $kind): void
+    private function verifyReceipt(?ForumInteraction $entry, string $topic, string $kind, ?string $replyTo): void
     {
-        abort_if($entry !== null && ($entry->topic_id !== $topic || $entry->kind !== $kind), 409, 'Mã yêu cầu đã được sử dụng.');
+        abort_if($entry !== null && ($entry->topic_id !== $topic || $entry->kind !== $kind || $entry->reply_to_post_id !== $replyTo),
+            409, 'Mã yêu cầu đã được sử dụng.');
     }
 }

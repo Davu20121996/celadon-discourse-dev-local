@@ -141,4 +141,49 @@ final class PublicForumTest extends TestCase
 
         Http::assertSentCount(1);
     }
+
+    public function test_public_discussion_pages_visible_comments_and_preserves_reply_context(): void
+    {
+        config(['bridge.discourse.callback' => 'https://forum.example.test/session/sso_login']);
+        $first = ['id' => 100, 'topic_id' => 15, 'post_number' => 1, 'post_type' => 1, 'cooked' => 'Original post'];
+        $posts = collect(range(101, 114))->mapWithKeys(fn ($id) => [$id => [
+            'id' => $id, 'topic_id' => 15, 'post_number' => $id - 99, 'post_type' => 1,
+            'name' => 'Cư dân '.$id, 'username' => 'resident', 'cooked' => '<p>Bình luận '.$id.'</p>',
+            'avatar_template' => '/letter_avatar_proxy/v4/letter/c/123/{size}.png',
+        ]])->all();
+        $posts[103]['cooked'] = '<p>Phản hồi&nbsp;hiển thị</p><script>secret()</script>';
+        $posts[103]['reply_to_post_number'] = 2;
+        $posts[103]['reply_to_user'] = ['username' => 'parent', 'email' => 'private@example.test'];
+        $posts[104]['hidden'] = true;
+        $posts[105]['topic_id'] = 29;
+        $posts[106]['post_type'] = 3;
+        $posts[107]['avatar_template'] = 'https://other.example.test/{size}.png';
+        Http::preventStrayRequests();
+        Http::fake([
+            'https://forum.example.test/t/15.json' => Http::response([
+                'id' => 15, 'title' => 'Public conversation', 'post_stream' => [
+                    'stream' => range(100, 114), 'posts' => [$first, $posts[101], $posts[102]],
+                ],
+            ]),
+            'https://forum.example.test/t/15/posts.json*' => function (Request $request) use ($posts) {
+                $this->assertFalse($request->hasHeader('Api-Key'));
+                $this->assertFalse($request->hasHeader('Cookie'));
+                $query = parse_url($request->url(), PHP_URL_QUERY);
+                $this->assertStringStartsWith('post_ids%5B%5D=103&post_ids%5B%5D=104', $query);
+                parse_str($query, $params);
+
+                return Http::response(['post_stream' => ['posts' => array_values(array_intersect_key($posts, array_flip($params['post_ids'])))]]);
+            },
+        ]);
+
+        $this->getJson('/api/v1/forum/topics/15/comments')->assertOk()->assertJsonCount(9, 'comments')
+            ->assertJsonPath('comments.0.id', '103')->assertJsonPath('comments.0.body', 'Phản hồi hiển thị')
+            ->assertJsonPath('comments.0.reply_to_number', 2)->assertJsonPath('comments.0.reply_to_username', 'parent')
+            ->assertJsonPath('comments.0.avatar', 'https://forum.example.test/letter_avatar_proxy/v4/letter/c/123/80.png')
+            ->assertJsonPath('comments.1.avatar', null)->assertJsonPath('before', '103')
+            ->assertDontSee('private@example.test')->assertDontSee('secret()')->assertDontSee('Bình luận 104');
+        $this->getJson('/api/v1/forum/topics/15/comments?before=103')->assertOk()->assertJsonCount(2, 'comments')
+            ->assertJsonPath('comments.0.id', '101')->assertJsonPath('before', null);
+        $this->getJson('/api/v1/forum/topics/15/comments?before=999')->assertConflict()->assertJsonPath('error', 'comment_cursor_expired');
+    }
 }

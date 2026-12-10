@@ -49,7 +49,10 @@
                                             <td>{{ $entry->created_at->timezone('Asia/Ho_Chi_Minh')->format('d/m H:i:s') }}</td>
                                             <td>{{ $entry->topic_id }}</td>
                                             <td>{{ $entry->discourse_user_id }}</td>
-                                            <td>{{ $entry->kind === 'comment' ? 'Bình luận' : 'Thả tim' }}</td>
+                                            <td>
+                                                {{ $entry->kind === 'heart' ? 'Thả tim' : ($entry->reply_to_post_id ? 'Trả lời' : 'Bình luận') }}
+                                                @if ($entry->reply_to_post_id) <small> #{{ $entry->reply_to_post_id }}</small> @endif
+                                            </td>
                                             <td>{{ $labels[$entry->status] ?? $entry->status }}</td>
                                             <td>{{ $entry->attempts }}</td>
                                             <td>{{ $entry->last_error ?? '—' }}</td>

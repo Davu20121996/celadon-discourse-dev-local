@@ -38,6 +38,12 @@ async function postZaloAccessToken(url, signal, data = {}, { accessToken, accept
     if (body?.error === 'forum_account_required') {
       throw new MiniAppApiError('Hãy đăng nhập diễn đàn để tiếp tục.', body.error);
     }
+    if (body?.error === 'forum_reply_target_unavailable') {
+      throw new MiniAppApiError('Bình luận gốc không còn hiển thị. Hãy làm mới danh sách.', body.error);
+    }
+    if (body?.error === 'forum_topic_closed') {
+      throw new MiniAppApiError('Chủ đề đã đóng bình luận.', body.error);
+    }
     if (['invalid_credentials', 'forum_profile_unavailable', 'forum_login_failed'].includes(body?.error) && typeof body.message === 'string') {
       throw new MiniAppApiError(body.message);
     }
