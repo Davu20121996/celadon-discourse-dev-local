@@ -15,29 +15,57 @@ export function Profile({ session }) {
   const { saving, error, phoneNotice, member, cancelProfileSync, syncProfile } = session;
   const [settingsError, setSettingsError] = useState('');
   const [sheetVisible, setSheetVisible] = useState(false);
+  // Preview info hiện trong sheet trước khi authorize
+  const [preview, setPreview] = useState({ avatar: null, phone: null, loading: false });
 
   useEffect(() => cancelProfileSync, [cancelProfileSync]);
 
   const forumAvailable = session.status === 'verified' && session.forumProfileAvailable !== false;
   const profileSynced = Boolean(member?.forum_profile_synced);
-  const phoneVerified = Boolean(member?.phone_verified);
   const isSaving = Boolean(saving);
 
-  // Bấm nút bất kỳ → mở PermissionSheet trước
-  // Người dùng bấm "Đồng ý" trong sheet → Zalo native authorize → đồng bộ
-  function handleShareInfo() {
+  // Bấm nút → load preview avatar + SĐT → mở sheet
+  async function handleShareInfo() {
+    setPreview({ avatar: null, phone: null, loading: true });
     setSheetVisible(true);
+
+    try {
+      const { getUserInfo, getPhoneNumber } = await import('zmp-sdk');
+
+      // Lấy avatar preview (không autoRequest — chỉ lấy nếu đã cấp quyền)
+      let avatar = member?.avatar ?? null;
+      try {
+        const { userInfo } = await getUserInfo({ autoRequestPermission: false, avatarType: 'normal' });
+        if (userInfo?.avatar) avatar = userInfo.avatar;
+      } catch { /* chưa cấp quyền — dùng avatar cũ từ session */ }
+
+      // Lấy SĐT preview — chỉ hiện số masked nếu đã cấp quyền
+      let phone = member?.phone_masked ?? null;
+      try {
+        const { token } = await getPhoneNumber();
+        // token là mã đổi, không phải số rõ — hiện placeholder nếu user đã có SĐT
+        if (token) phone = phone ?? '•••••••••';
+      } catch { /* chưa cấp quyền — không hiện số */ }
+
+      setPreview({ avatar, phone, loading: false });
+    } catch {
+      setPreview({ avatar: member?.avatar ?? null, phone: member?.phone_masked ?? null, loading: false });
+    }
   }
 
   function handleConfirm() {
     setSheetVisible(false);
-    // Luôn dùng 'full': xin quyền avatar+tên+SĐT gộp 1 lần qua authorize()
+    setPreview({ avatar: null, phone: null, loading: false });
     syncProfile('full');
+  }
+
+  function handleClose() {
+    setSheetVisible(false);
+    setPreview({ avatar: null, phone: null, loading: false });
   }
 
   return (
     <>
-      {/* Thông tin tài khoản */}
       <section
         className="surface profile-summary"
         aria-labelledby="profile-title"
@@ -60,7 +88,6 @@ export function Profile({ session }) {
         <p role="status">Tính năng đồng bộ hồ sơ diễn đàn hiện chưa sẵn sàng.</p>
       )}
 
-      {/* Section hồ sơ diễn đàn */}
       {forumAvailable && (
         <section
           className="surface flow-card"
@@ -72,7 +99,7 @@ export function Profile({ session }) {
           {profileSynced ? (
             <>
               <p>Hồ sơ đã đồng bộ với diễn đàn.</p>
-              {phoneVerified
+              {member?.phone_verified
                 ? <p>Số điện thoại {member.phone_masked} đã xác minh.</p>
                 : <p>Chưa có số điện thoại. Bạn có thể cập nhật để Ban Quản trị đối chiếu.</p>}
             </>
@@ -84,16 +111,13 @@ export function Profile({ session }) {
             </p>
           )}
 
-          {/* 1 nút duy nhất — luôn mở PermissionSheet trước */}
           <button
             type="button"
             className="secondary-button"
             disabled={isSaving}
             onClick={handleShareInfo}
           >
-            {isSaving
-              ? 'Đang xử lý…'
-              : profileSynced ? 'Cập nhật thông tin' : 'Chia sẻ thông tin'}
+            {isSaving ? 'Đang xử lý…' : profileSynced ? 'Cập nhật thông tin' : 'Chia sẻ thông tin'}
           </button>
 
           {phoneNotice && <p role="status">{phoneNotice}</p>}
@@ -106,22 +130,17 @@ export function Profile({ session }) {
         <ForumEntry profileSynced={false} />
       )}
 
-      {/*
-        PermissionSheet — hiện trước khi xin quyền Zalo.
-        Người dùng đọc giải thích → bấm "Đồng ý" → Zalo native authorize() chạy.
-        Tuân thủ chính sách Zalo: không xin quyền ngay khi mở app,
-        chỉ xin khi người dùng bấm nút hành động và đã thấy giải thích.
-      */}
       <PermissionSheet
         visible={sheetVisible}
-        onClose={() => setSheetVisible(false)}
+        onClose={handleClose}
         onConfirm={handleConfirm}
         loading={isSaving}
+        previewLoading={preview.loading}
+        userAvatar={preview.avatar}
+        userPhone={preview.phone}
       />
 
-      {isSaving && (
-        <p role="status">Đang đồng bộ hồ sơ diễn đàn…</p>
-      )}
+      {isSaving && <p role="status">Đang đồng bộ hồ sơ diễn đàn…</p>}
       {error && <p role="alert">{error}</p>}
 
       {session.status !== 'preview' && (
