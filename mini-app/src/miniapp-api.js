@@ -234,13 +234,12 @@ export async function openZaloPermissionSettings() {
 /**
  * Lấy preview thông tin Zalo đã cấp quyền — KHÔNG trigger native sheet.
  * Dùng để hiện trong PermissionSheet trước khi user bấm Đồng ý.
- * Trả về { avatar, name, hasPhone } — tất cả đều optional.
+ * Trả về { avatar, name } — phone KHÔNG lấy ở đây (getPhoneNumber luôn trigger sheet).
  */
 export async function previewZaloInfo() {
   const { getUserInfo } = await import('zmp-sdk');
   let avatar = null;
   let name = null;
-  let hasPhone = false;
 
   try {
     // autoRequestPermission: false — chỉ đọc nếu đã cấp, không hỏi
@@ -248,13 +247,13 @@ export async function previewZaloInfo() {
     if (userInfo?.name?.trim()) name = userInfo.name.trim();
     if (typeof userInfo?.avatar === 'string' && userInfo.avatar) avatar = userInfo.avatar;
   } catch {
-    // Chưa cấp quyền hoặc lỗi — không hiện gì
+    // Chưa cấp quyền — không hiện gì
   }
 
-  // Không gọi getPhoneNumber ở đây — sẽ trigger native sheet Zalo
-  // Chỉ dùng số đã có từ session (truyền từ ngoài vào)
+  // getPhoneNumber KHÔNG gọi ở đây vì luôn trigger native Zalo sheet
+  // Số điện thoại preview lấy từ member.phone_masked truyền vào từ ngoài
 
-  return { avatar, name, hasPhone };
+  return { avatar, name };
 }
 
 /**

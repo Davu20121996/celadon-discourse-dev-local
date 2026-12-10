@@ -24,11 +24,13 @@ export function Profile({ session }) {
   const isSaving = Boolean(saving);
 
   async function handleOpenSheet() {
-    setPreview({ avatar: null, phone: null, loading: true });
+    setPreview({ avatar: null, phone: null, name: null, loading: true });
     setSheetVisible(true);
-    const info = await previewZaloInfo().catch(() => ({ avatar: null }));
+    const info = await previewZaloInfo().catch(() => ({ avatar: null, name: null }));
     setPreview({
       avatar: info.avatar ?? member?.avatar ?? null,
+      name: info.name ?? member?.display_name ?? null,
+      // Số điện thoại chỉ lấy từ session đã xác minh — getPhoneNumber luôn trigger sheet Zalo
       phone: member?.phone_masked ?? null,
       loading: false,
     });
@@ -141,6 +143,7 @@ export function Profile({ session }) {
         loading={isSaving}
         previewLoading={preview.loading}
         userAvatar={preview.avatar}
+        userName={preview.name}
         userPhone={preview.phone}
       />
 
