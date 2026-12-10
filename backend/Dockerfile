@@ -4,7 +4,7 @@ FROM php:8.2-fpm-bookworm AS app
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends libpq-dev unzip \
-    && docker-php-ext-install -j"$(nproc)" pdo_pgsql opcache \
+    && docker-php-ext-install -j"$(nproc)" pdo_pgsql opcache pcntl \
     && pecl install redis-6.3.0 </dev/null \
     && docker-php-ext-enable redis \
     && rm -rf /var/lib/apt/lists/* /tmp/pear

@@ -1,4 +1,4 @@
-import { discourseLaunchUrl, miniAppDiscourseUrl, miniAppProfileUrl, miniAppSessionUrl } from './community';
+import { forumInteractionUrl, miniAppProfileUrl, miniAppSessionUrl } from './community';
 
 class MiniAppApiError extends Error {
   constructor(message, code) {
@@ -9,49 +9,6 @@ class MiniAppApiError extends Error {
 
 export function isZaloWebView() {
   return /zalo/i.test(navigator.userAgent) && /android|iphone|ipad|ipod/i.test(navigator.userAgent);
-}
-
-export function discourseUrl(link) {
-  try {
-    const url = new URL(link);
-    if (url.protocol === 'https:' && !url.username && !url.password && !url.search && !url.hash
-      && /^\/(?:latest|t\/[1-9]\d{0,18})$/.test(url.pathname)) return url;
-  } catch {
-    return null;
-  }
-  return null;
-}
-
-export async function openDiscourse(link, signal, shareProfile = false) {
-  const url = discourseUrl(link);
-  if (!url) throw new Error('Liên kết diễn đàn không hợp lệ.');
-
-  try {
-    if (isZaloWebView()) {
-      if (shareProfile && ! await getApprovedZaloProfile(signal)) return;
-      const handoff = await postZaloAccessToken(miniAppDiscourseUrl, signal, {
-        return_path: url.pathname, ...(shareProfile ? { share_forum_profile: true } : {}),
-      });
-      const launch = new URL(handoff?.launch_url);
-      const expected = new URL(discourseLaunchUrl);
-      if (launch.origin !== expected.origin || launch.pathname !== expected.pathname || launch.username
-        || launch.password || launch.search || !/^#[A-Za-z0-9_-]{43}$/.test(launch.hash)) {
-        throw new Error('Invalid Discourse handoff');
-      }
-      const { openWebview } = await import('zmp-sdk');
-      if (!signal.aborted) {
-        await openWebview({ url: launch.href, config: { style: 'normal' } });
-      }
-    } else if (!signal.aborted) {
-      window.location.assign(url.href);
-    }
-  } catch (error) {
-    if (error instanceof MiniAppApiError) throw error;
-    const code = Number(error?.code);
-    throw new Error(Number.isInteger(code)
-      ? `Zalo chưa mở được diễn đàn (mã ${code}). Vui lòng báo Ban Quản trị.`
-      : 'Chưa mở được diễn đàn. Vui lòng thử lại.');
-  }
 }
 
 async function getMiniAppAccessToken(signal) {
@@ -78,8 +35,8 @@ async function postZaloAccessToken(url, signal, data = {}, { accessToken, accept
   });
   const body = await response.json().catch(() => null);
   if (!response.ok && !(acceptPendingProfile && body?.data?.forum_profile_synced === false)) {
-    if (body?.error === 'forum_profile_consent_required') {
-      throw new MiniAppApiError('Hãy đồng ý chia sẻ hồ sơ Zalo để đăng nhập diễn đàn.', body.error);
+    if (body?.error === 'forum_account_required') {
+      throw new MiniAppApiError('Hãy đăng nhập diễn đàn để tiếp tục.', body.error);
     }
     if (['invalid_credentials', 'forum_profile_unavailable', 'forum_login_failed'].includes(body?.error) && typeof body.message === 'string') {
       throw new MiniAppApiError(body.message);
@@ -103,6 +60,10 @@ export async function verifyMiniAppSession(signal) {
       ...sharedPhone(profile), forum_profile_synced: Boolean(response.forum_profile) } : null,
     forumProfileAvailable: response.forum_profile_available === true,
   };
+}
+
+export async function forumInteractionRequest(path, signal, payload) {
+  return postZaloAccessToken(forumInteractionUrl(path), signal, payload);
 }
 
 function sharedPhone(data) {

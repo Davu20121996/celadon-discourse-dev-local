@@ -1,5 +1,4 @@
 import { useEffect, useState } from 'react';
-import { ForumEntry } from './Forum';
 import { AccountAvatar } from './icons';
 import { openZaloPermissionSettings, previewZaloInfo } from './miniapp-api';
 import { PermissionSheet } from './Sheet';
@@ -91,46 +90,12 @@ export function Profile({ session }) {
             </p>
           )}
 
-          {!profileSynced ? (
-            /*
-              Chưa có thông tin:
-              - Ẩn "Cập nhật thông tin"
-              - Nút "Thông tin cá nhân" → bấm → PermissionSheet → Đồng ý → xin quyền → đồng bộ
-              - Ẩn "Mở diễn đàn" riêng (tích hợp vào nút Thông tin cá nhân)
-            */
-            <button
-              type="button"
-              className="secondary-button"
-              disabled={isSaving}
-              onClick={handleOpenSheet}
-            >
-              {isSaving ? 'Đang xử lý…' : '👤 Thông tin cá nhân'}
-            </button>
-          ) : (
-            /*
-              Đã có thông tin:
-              - Hiện "Cập nhật thông tin" → bấm → PermissionSheet → xin quyền → cập nhật
-              - Hiện "Mở diễn đàn" riêng (profileSynced=true → không hỏi quyền)
-            */
-            <>
-              <button
-                type="button"
-                className="secondary-button"
-                disabled={isSaving}
-                onClick={handleOpenSheet}
-              >
-                {isSaving ? 'Đang xử lý…' : 'Cập nhật thông tin'}
-              </button>
-              <ForumEntry profileSynced={true} />
-            </>
-          )}
+          <button type="button" className="secondary-button" disabled={isSaving} onClick={handleOpenSheet}>
+            {isSaving ? 'Đang xử lý…' : profileSynced ? 'Cập nhật thông tin' : 'Thông tin cá nhân'}
+          </button>
 
           {phoneNotice && <p role="status">{phoneNotice}</p>}
         </section>
-      )}
-
-      {(session.status !== 'verified' || session.forumProfileAvailable === false) && (
-        <ForumEntry profileSynced={false} />
       )}
 
       <PermissionSheet

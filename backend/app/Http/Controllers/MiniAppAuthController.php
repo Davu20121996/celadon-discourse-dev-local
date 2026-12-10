@@ -88,16 +88,15 @@ class MiniAppAuthController extends Controller
         abort_if(config('bridge.mock_mode'), 404);
         $data = $request->validate([
             'access_token' => ['required', 'string', 'min:8', 'max:2048'],
-            'phone_token' => ['nullable', 'string', 'min:8', 'max:2048'],
-            'share_phone' => ['sometimes', 'boolean'],
+            'phone_token' => ['required_if:phone_only,true', 'nullable', 'string', 'min:8', 'max:2048'],
+            'share_phone' => ['accepted_if:phone_only,true'],
             'phone_only' => ['sometimes', 'boolean', 'prohibited_if:forum_profile,true'],
             'forum_profile' => ['sometimes', 'boolean'],
         ]);
         $phoneOnly = $request->boolean('phone_only');
         $forumProfile = $request->boolean('forum_profile');
-        // Khi forum_profile=true và có phone_token: tạo tài khoản Discourse + lưu SĐT cùng lúc (1 request)
-        $phoneToken = $data['phone_token'] ?? null;
         $sharePhone = $request->boolean('share_phone');
+        $phoneToken = $forumProfile && ! $sharePhone ? null : ($data['phone_token'] ?? null);
         $useZaloSession = config('bridge.discourse.use_miniapp_zalo_session');
         if ($forumProfile && ! $useZaloSession) {
             return response()->json([

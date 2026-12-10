@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="vi">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Nhật ký tương tác diễn đàn · Celadon Admin</title>
+    <link rel="stylesheet" href="/backend-admin.css?v={{ filemtime(public_path('backend-admin.css')) }}">
+</head>
+<body class="admin-body">
+    @php($labels = ['queued' => 'Chờ gửi', 'processing' => 'Đang gửi', 'sent' => 'Đã gửi', 'moderation' => 'Chờ duyệt trên Discourse', 'failed' => 'Gửi lỗi'])
+    <div class="admin-shell">
+        @include('backend-admin-nav')
+        <div class="admin-main">
+            <header class="topbar">
+                <div class="topbar-heading">
+                    <h1>Nhật ký tương tác diễn đàn</h1>
+                    <p class="topbar-subtitle">Bình luận và lượt thả tim từ Mini App. Nhật ký được giữ 3 ngày sau khi xử lý xong.</p>
+                </div>
+            </header>
+            <main class="admin-content">
+                <section class="card settings-card" aria-label="Nhật ký gửi Discourse">
+                    <div class="panel-body">
+                        <form method="get" class="form-stack" action="{{ route('admin.forum-interactions', absolute: false) }}">
+                            <div class="field">
+                                <label for="forum-log-topic">ID chủ đề</label>
+                                <input id="forum-log-topic" name="topic" value="{{ $filters['topic'] ?? '' }}" inputmode="numeric" pattern="[1-9][0-9]{0,18}">
+                            </div>
+                            <div class="field">
+                                <label for="forum-log-status">Trạng thái</label>
+                                <select id="forum-log-status" name="status">
+                                    <option value="">Tất cả</option>
+                                    @foreach ($labels as $value => $label)
+                                        <option value="{{ $value }}" @selected(($filters['status'] ?? null) === $value)>{{ $label }}</option>
+                                    @endforeach
+                                </select>
+                            </div>
+                            <div class="field">
+                                <label for="forum-log-receipt">Mã yêu cầu</label>
+                                <input id="forum-log-receipt" name="receipt" value="{{ $filters['receipt'] ?? '' }}" maxlength="36">
+                            </div>
+                            <div class="actions"><button type="submit">Lọc nhật ký</button></div>
+                        </form>
+                        <div style="overflow-x: auto; margin-top: 1rem">
+                            <table style="width: 100%; text-align: left; border-spacing: 0.65rem">
+                                <thead><tr><th>Nhận lúc (VN)</th><th>Chủ đề</th><th>Tài khoản Discourse</th><th>Thao tác</th><th>Trạng thái</th><th>Số lần thử</th><th>Mã lỗi</th><th>Mã yêu cầu</th></tr></thead>
+                                <tbody>
+                                    @forelse ($entries as $entry)
+                                        <tr>
+                                            <td>{{ $entry->created_at->timezone('Asia/Ho_Chi_Minh')->format('d/m H:i:s') }}</td>
+                                            <td>{{ $entry->topic_id }}</td>
+                                            <td>{{ $entry->discourse_user_id }}</td>
+                                            <td>{{ $entry->kind === 'comment' ? 'Bình luận' : 'Thả tim' }}</td>
+                                            <td>{{ $labels[$entry->status] ?? $entry->status }}</td>
+                                            <td>{{ $entry->attempts }}</td>
+                                            <td>{{ $entry->last_error ?? '—' }}</td>
+                                            <td><code>{{ $entry->id }}</code></td>
+                                        </tr>
+                                    @empty
+                                        <tr><td colspan="8">Chưa có thao tác khớp bộ lọc.</td></tr>
+                                    @endforelse
+                                </tbody>
+                            </table>
+                        </div>
+                        <nav class="actions" aria-label="Phân trang nhật ký">
+                            @if ($entries->previousPageUrl()) <a href="{{ $entries->previousPageUrl() }}">Trang trước</a> @endif
+                            @if ($entries->nextPageUrl()) <a href="{{ $entries->nextPageUrl() }}">Trang sau</a> @endif
+                        </nav>
+                    </div>
+                </section>
+            </main>
+        </div>
+    </div>
+</body>
+</html>

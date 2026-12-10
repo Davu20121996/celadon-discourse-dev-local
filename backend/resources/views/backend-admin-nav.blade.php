@@ -61,6 +61,11 @@
                 {!! $icons['users'] !!}
                 <span>Quản trị viên Discourse</span>
             </a>
+            <a class="nav-link {{ $routeName === 'admin.forum-interactions' ? 'is-active' : '' }}"
+                href="{{ route('admin.forum-interactions', absolute: false) }}" @if ($routeName === 'admin.forum-interactions') aria-current="page" @endif>
+                {!! $icons['chat'] !!}
+                <span>Nhật ký tương tác diễn đàn</span>
+            </a>
         </div>
     </nav>
 

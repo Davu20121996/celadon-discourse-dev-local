@@ -4,11 +4,9 @@ namespace App\Http\Controllers;
 
 use App\Models\ServiceConnection;
 use App\Services\DiscourseMiniAppSettings;
-use Illuminate\Http\Client\ConnectionException;
+use App\Services\DiscoursePublicReader;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Cache;
-use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
 
 final class PublicForumController extends Controller
@@ -16,6 +14,8 @@ final class PublicForumController extends Controller
     private const PAGE_SIZE = 8;
 
     private const MAX_PAGE = 1000;
+
+    public function __construct(private readonly DiscoursePublicReader $reader) {}
 
     public function link(): JsonResponse
     {
@@ -47,13 +47,13 @@ final class PublicForumController extends Controller
         }
 
         $query = http_build_query(['page' => $page - 1, 'per_page' => self::PAGE_SIZE]);
-        $list = $this->fetch(DiscourseMiniAppSettings::current()['base_url'], $path.'?'.$query)['topic_list'] ?? null;
+        $list = $this->reader->fetch(DiscourseMiniAppSettings::current()['base_url'], $path.'?'.$query)['topic_list'] ?? null;
         $topics = $list['topics'] ?? null;
         abort_unless(is_array($topics), 503);
 
         $rows = [];
         foreach ($topics as $topic) {
-            if (! is_array($topic) || ! $this->canPreview($topic)) {
+            if (! is_array($topic) || ! $this->reader->canPreview($topic)) {
                 continue;
             }
             $rows[] = [
@@ -83,11 +83,8 @@ final class PublicForumController extends Controller
         abort_unless(is_string($id) && preg_match('/\A[1-9][0-9]{0,18}\z/', $id), 404);
 
         $path = '/t/'.$id;
-        $topic = $this->fetch($settings['base_url'], $path.'.json');
-        abort_unless($this->canPreview($topic) && (string) $topic['id'] === $id, 404);
-        $posts = $topic['post_stream']['posts'] ?? [];
-        $first = collect(is_array($posts) ? $posts : [])->first(fn ($post) => is_array($post)
-            && (int) ($post['post_number'] ?? 0) === 1);
+        $topic = $this->reader->topic($settings['base_url'], $id);
+        $first = $this->reader->firstPost($topic);
         abort_unless(is_array($first) && is_string($first['cooked'] ?? null), 404);
 
         return response()->json(['topic' => [
@@ -98,36 +95,6 @@ final class PublicForumController extends Controller
             'body' => $this->text($first['cooked'], 12000),
             'replies' => max(0, (int) ($topic['posts_count'] ?? 1) - 1),
         ]]);
-    }
-
-    private function fetch(string $baseUrl, string $path): array
-    {
-        abort_unless(ServiceConnection::validHttpsOrigin($baseUrl), 503);
-
-        return Cache::remember('forum-public:'.hash('sha256', $baseUrl.$path), 30, function () use ($baseUrl, $path): array {
-            try {
-                // Read as a guest so Discourse remains responsible for visibility.
-                $response = Http::acceptJson()->withoutRedirecting()->connectTimeout(3)->timeout(5)
-                    ->get(rtrim($baseUrl, '/').$path);
-            } catch (ConnectionException) {
-                abort(503);
-            }
-
-            abort_if($response->redirect() || in_array($response->status(), [401, 403, 404], true), 404);
-            $data = $response->json();
-            abort_unless($response->ok() && is_array($data), 503);
-
-            return $data;
-        });
-    }
-
-    private function canPreview(array $topic): bool
-    {
-        $id = $topic['id'] ?? null;
-
-        return (is_int($id) || is_string($id)) && preg_match('/\A[1-9][0-9]{0,18}\z/', (string) $id)
-            && is_string($topic['title'] ?? null) && ($topic['visible'] ?? true) !== false
-            && ($topic['archetype'] ?? null) !== 'private_message';
     }
 
     private function text(mixed $value, int $limit): string

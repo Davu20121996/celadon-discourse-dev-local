@@ -25,6 +25,12 @@ Với stack đang chạy, giữ đúng `DB_DATABASE`, `DB_USERNAME`, `DB_PASSWOR
 2. Stack dùng mạng Docker có sẵn `diamonda6_net`. Reverse proxy hoặc container `cloudflared` trên cùng mạng dùng `http://mini-app-a6a-web:80` để trỏ đến service `web`. Docker Compose đặt tên container theo tên stack. Proxy chạy ngoài Docker dùng `BRIDGE_HTTP_BIND:BRIDGE_HTTP_PORT`. Giữ header `Host` của domain và kiểm tra `/up` qua HTTPS trả HTTP 200 trước khi mở `/admin`.
 3. Điền các biến của luồng tích hợp đang dùng. URL callback phải khớp với domain công khai đã đăng ký. Với API server-to-server, dùng URL mà container Laravel truy cập được trên máy chủ mới. Sau khi cập nhật biến, deploy lại để tạo container với cấu hình mới.
 
+### Bình luận và thả tim từ Mini App
+
+Deploy cả `forum-worker` và `scheduler` cùng backend. Worker đọc hàng đợi PostgreSQL `forum-interactions`. Scheduler dọn nhật ký đã xử lý xong sau 3 ngày. Xem nhật ký tại **Admin Laravel → Nhật ký tương tác diễn đàn**.
+
+Kết nối Discourse hiện có phải đọc được tài khoản theo mã liên kết. Để tạo tài khoản từ Mini App, kết nối quản trị cần gọi được `POST /admin/users/sync_sso`. Để tải chủ đề, đăng bình luận và thả tim dưới tên cư dân, đặt `DISCOURSE_INTERACTIONS_API_KEY` bằng key Discourse loại **All Users** có các quyền tương ứng. Nếu biến này để trống, worker dùng API key đã lưu trong **Kết nối Discourse**. Kiểm tra quyền gọi `POST /post_actions.json` khi chọn scope cho key. [Tài liệu API Discourse](https://docs.discourse.org/)
+
 ### Lưu nội dung Mini App
 
 Khi chưa cấu hình R2, **Admin Laravel → Chỉnh giao diện Mini App** lưu chữ, logo, ảnh nền và ảnh slide vào cơ sở dữ liệu. Bản triển khai chạy migration để tạo bảng lưu nội dung. Mini App đọc các thay đổi qua API khi tải trang chủ.

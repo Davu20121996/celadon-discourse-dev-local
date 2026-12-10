@@ -1,0 +1,111 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Auth\Zalo\ZaloUpstreamException;
+use App\Jobs\DeliverForumInteraction;
+use App\Models\ExternalIdentity;
+use App\Models\ForumInteraction;
+use App\Services\DiscourseInteractionDelivery;
+use App\Services\DiscourseMiniAppSettings;
+use App\Services\DiscoursePublicReader;
+use App\Services\DiscourseUserDirectory;
+use App\Services\IdentityLinkResult;
+use App\Services\ZaloMiniAppService;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Queue;
+
+final class MiniAppForumInteractionController extends Controller
+{
+    public function __construct(private readonly ZaloMiniAppService $miniapp) {}
+
+    public function account(Request $request, DiscourseUserDirectory $directory, DiscourseInteractionDelivery $delivery): JsonResponse
+    {
+        $resident = $this->resident($request);
+        $delivery->forum();
+        $account = $directory->findByExternalId($resident->user->bridge_subject);
+
+        return response()->json(['registered' => $this->accountId($account) !== null]);
+    }
+
+    public function store(Request $request, string $topic, DiscourseUserDirectory $directory,
+        DiscourseInteractionDelivery $delivery, DiscoursePublicReader $reader): JsonResponse
+    {
+        $data = $request->validate([
+            'request_id' => ['required', 'uuid'],
+            'kind' => ['required', 'in:comment,heart'],
+            'body' => ['required_if:kind,comment', 'prohibited_if:kind,heart', 'string', 'max:5000'],
+        ]);
+        $resident = $this->resident($request);
+        $identityId = $resident->identity->id;
+        $receipt = ['external_identity_id' => $identityId, 'request_id' => $data['request_id']];
+        $existing = ForumInteraction::query()->where($receipt)->first();
+        $this->verifyReceipt($existing, $topic, $data['kind']);
+        if ($existing !== null) {
+            return response()->json(['data' => $existing->publicStatus()], 202);
+        }
+
+        $forum = $delivery->forum();
+        $account = $directory->findByExternalId($resident->user->bridge_subject);
+        $accountId = $this->accountId($account);
+        if ($accountId === null) {
+            return response()->json(['error' => 'forum_account_required'], 409);
+        }
+        $publicTopic = $reader->topic($forum, $topic);
+        $firstPostId = DiscourseInteractionDelivery::id($reader->firstPost($publicTopic)['id'] ?? null);
+        abort_if($firstPostId === null, 404, 'Không tìm được bài viết gốc.');
+
+        $entry = DB::transaction(function () use ($receipt, $identityId, $resident, $forum, $accountId, $topic, $firstPostId, $data): ForumInteraction {
+            $identity = ExternalIdentity::query()->where('user_id', $resident->user->id)->lockForUpdate()->find($identityId);
+            abort_if($identity === null, 409, 'Danh tính Zalo đã thay đổi.');
+
+            $entry = ForumInteraction::query()->firstOrCreate($receipt, [
+                'forum_key' => hash('sha256', $forum), 'discourse_user_id' => $accountId,
+                'topic_id' => $topic, 'first_post_id' => $firstPostId,
+                'kind' => $data['kind'], 'body' => $data['body'] ?? null,
+            ]);
+            $this->verifyReceipt($entry, $topic, $data['kind']);
+            if ($entry->wasRecentlyCreated) {
+                // The database job and its receipt commit together.
+                Queue::connection('database')->push(new DeliverForumInteraction($entry->id), queue: ForumInteraction::QUEUE);
+            }
+
+            return $entry;
+        }, 3);
+
+        return response()->json(['data' => $entry->publicStatus()], 202);
+    }
+
+    public function status(Request $request, string $topic): JsonResponse
+    {
+        $resident = $this->resident($request);
+        $forumKey = hash('sha256', rtrim(DiscourseMiniAppSettings::current()['base_url'], '/'));
+        $rows = ForumInteraction::query()->where('external_identity_id', $resident->identity->id)
+            ->where('forum_key', $forumKey)->where('topic_id', $topic)->latest()->limit(20)->get();
+
+        return response()->json(['data' => $rows->map->publicStatus()]);
+    }
+
+    private function resident(Request $request): IdentityLinkResult
+    {
+        abort_if(config('bridge.mock_mode'), 404);
+        $data = $request->validate(['access_token' => ['required', 'string', 'min:8', 'max:2048']]);
+        try {
+            return $this->miniapp->authenticate($data['access_token'], identityOnly: true);
+        } catch (ZaloUpstreamException) {
+            abort(401, 'Không xác minh được danh tính Zalo.');
+        }
+    }
+
+    private function accountId(?array $account): ?string
+    {
+        return ($account['active'] ?? true) === false ? null : DiscourseInteractionDelivery::id($account['id'] ?? null);
+    }
+
+    private function verifyReceipt(?ForumInteraction $entry, string $topic, string $kind): void
+    {
+        abort_if($entry !== null && ($entry->topic_id !== $topic || $entry->kind !== $kind), 409, 'Mã yêu cầu đã được sử dụng.');
+    }
+}

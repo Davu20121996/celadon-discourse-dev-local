@@ -2,11 +2,11 @@ name: zalo-connect-bridge
 
 services:
   app:
-    build:
+    build: &backend-build
       context: ./backend
       target: app
     restart: unless-stopped
-    environment:
+    environment: &backend-environment
       APP_NAME: ${APP_NAME-Zalo Authen}
       APP_ENV: ${APP_ENV:-local}
       APP_DEBUG: ${APP_DEBUG:-false}
@@ -59,6 +59,7 @@ services:
       FORUM_BASE_URL: ${FORUM_BASE_URL-}
       DISCOURSE_API_KEY: ${DISCOURSE_API_KEY-}
       DISCOURSE_API_USERNAME: ${DISCOURSE_API_USERNAME-}
+      DISCOURSE_INTERACTIONS_API_KEY: ${DISCOURSE_INTERACTIONS_API_KEY-}
       DISCOURSE_CONNECT_SECRET: ${DISCOURSE_CONNECT_SECRET-}
       DISCOURSE_CONNECT_CALLBACK: ${DISCOURSE_CONNECT_CALLBACK-}
       DISCOURSE_CONNECT_REQUIRE_AUTHENTIK: ${DISCOURSE_CONNECT_REQUIRE_AUTHENTIK:-true}
@@ -100,6 +101,24 @@ services:
       timeout: 4s
       retries: 15
       start_period: 15s
+
+  forum-worker:
+    build: *backend-build
+    restart: unless-stopped
+    environment: *backend-environment
+    command: ["php", "artisan", "queue:work", "database", "--queue=forum-interactions", "--sleep=2", "--timeout=65", "--max-time=3600"]
+    depends_on:
+      app:
+        condition: service_healthy
+
+  scheduler:
+    build: *backend-build
+    restart: unless-stopped
+    environment: *backend-environment
+    command: ["php", "artisan", "schedule:work"]
+    depends_on:
+      app:
+        condition: service_healthy
 
   web:
     build:

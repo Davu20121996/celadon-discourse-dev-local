@@ -25,6 +25,7 @@ class AppServiceProvider extends ServiceProvider
 
         RateLimiter::for('zalo-oauth', fn (Request $request) => Limit::perMinute(20)->by($request->ip()));
         RateLimiter::for('miniapp', fn (Request $request) => Limit::perMinute(30)->by($request->ip()));
+        RateLimiter::for('miniapp-forum', fn (Request $request) => Limit::perMinute(90)->by($request->route()->uri().'|'.$request->ip()));
         RateLimiter::for('miniapp-enrollment', fn (Request $request) => Limit::perMinute(6)->by($request->route()->uri().'|'.$request->ip()));
     }
 }

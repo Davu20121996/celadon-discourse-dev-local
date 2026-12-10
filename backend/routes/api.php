@@ -5,6 +5,7 @@ use App\Http\Controllers\GlpiSsoController;
 use App\Http\Controllers\MiniAppAuthController;
 use App\Http\Controllers\MiniAppContentController;
 use App\Http\Controllers\MiniAppEnrollmentController;
+use App\Http\Controllers\MiniAppForumInteractionController;
 use App\Http\Controllers\MiniAppIdentityLinkController;
 use App\Http\Controllers\PublicForumController;
 use App\Http\Controllers\ZaloMiniAppWebhookController;
@@ -39,6 +40,12 @@ Route::prefix('v1/auth/zalo/miniapp')->group(function (): void {
 
     Route::post('/discourse', [DiscourseConnectController::class, 'issue'])->middleware('throttle:miniapp');
     Route::post('/glpi', [GlpiSsoController::class, 'issue'])->middleware('throttle:miniapp');
+
+    Route::prefix('forum')->middleware('throttle:miniapp-forum')->group(function (): void {
+        Route::post('/account', [MiniAppForumInteractionController::class, 'account']);
+        Route::post('/{topic}/actions', [MiniAppForumInteractionController::class, 'store'])->where('topic', '[1-9][0-9]{0,18}');
+        Route::post('/{topic}/status', [MiniAppForumInteractionController::class, 'status'])->where('topic', '[1-9][0-9]{0,18}');
+    });
 
     Route::middleware('throttle:miniapp-enrollment')->group(function (): void {
         Route::post('/link-code', [MiniAppIdentityLinkController::class, 'issue']);

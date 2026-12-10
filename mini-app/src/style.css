@@ -824,6 +824,16 @@ h1, h2, p { margin: 0; }
 .forum-status .secondary-button { width: fit-content; }
 .forum-categories { display: grid; gap: 10px; min-width: 0; }
 .forum-topic { display: grid; gap: 14px; }
+.forum-interactions { display: grid; gap: 10px; border-top: 1px solid var(--line); padding-top: 14px; }
+.forum-interactions p { overflow-wrap: anywhere; }
+.forum-comment-form { display: grid; gap: 8px; }
+.forum-comment-form label { font-weight: 700; }
+.forum-comment-form textarea {
+  width: 100%; box-sizing: border-box; min-height: 90px; padding: 10px; resize: vertical;
+  border: 1px solid var(--line); border-radius: 10px; color: var(--ink); background: #fff;
+  font: inherit;
+}
+.forum-heart span { font-size: 1.3em; color: var(--plum); }
 .forum-topic h2 { font-size: clamp(20px, 5.6vw, 25px); }
 .forum-topic .forum-meta { color: #6f5b79; font-size: 13px; }
 .forum-topic .forum-copy {

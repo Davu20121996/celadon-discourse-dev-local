@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\AdminDiscourseRoleController;
+use App\Http\Controllers\AdminForumInteractionController;
 use App\Http\Controllers\AdminMiniAppSettingsController;
 use App\Http\Controllers\AdminServiceConnectionController;
 use App\Http\Controllers\AuthentikOAuthController;
@@ -28,6 +29,7 @@ Route::prefix('admin')->name('admin.')->middleware(EnsureBackendAdminEnabled::cl
         Route::get('/discourse-categories', [BackendAdminController::class, 'index'])
             ->middleware('throttle:15,1')->name('discourse-categories');
         Route::get('/discourse-admins', [AdminDiscourseRoleController::class, 'index'])->name('discourse-admins');
+        Route::get('/forum-interactions', [AdminForumInteractionController::class, 'index'])->name('forum-interactions');
         Route::post('/discourse-admins/find', [AdminDiscourseRoleController::class, 'find'])
             ->middleware('throttle:20,1')->name('discourse-admins.find');
         Route::post('/discourse-admins/provision', [AdminDiscourseRoleController::class, 'provisionDirectoryUser'])
