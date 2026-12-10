@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { ForumEntry } from './Forum';
 import { AccountAvatar } from './icons';
 import { openZaloPermissionSettings } from './miniapp-api';
-import { Sheet } from './Sheet';
+import { PermissionSheet, Sheet } from './Sheet';
 
 const sessionMessages = {
   loading: 'Đang xác minh tài khoản cư dân.',
@@ -118,40 +118,16 @@ export function Profile({ session }) {
         <ForumEntry profileSynced={false} />
       )}
 
-      {/* Sheet xác nhận chia sẻ thông tin (lần đầu) */}
-      <Sheet
+      {/* PermissionSheet — xin quyền avatar, tên, SĐT theo Zalo design guideline */}
+      <PermissionSheet
         visible={sheetVisible}
         onClose={() => setSheetVisible(false)}
-        title="Chia sẻ thông tin Zalo?"
-      >
-        <p>
-          Tên, ảnh đại diện và số điện thoại Zalo sẽ được dùng để tạo tài khoản
-          diễn đàn Diamond A6 và đối chiếu hồ sơ cư dân.
-        </p>
-        <p style={{ fontSize: '13px', color: '#7a6490' }}>
-          Zalo sẽ hỏi quyền truy cập tên/ảnh và số điện thoại. Số điện thoại là tùy chọn.
-        </p>
-        <div className="sheet-actions">
-          <button
-            type="button"
-            className="secondary-button"
-            onClick={() => setSheetVisible(false)}
-          >
-            Để sau
-          </button>
-          <button
-            type="button"
-            className="primary-action"
-            disabled={Boolean(saving)}
-            onClick={() => {
-              setSheetVisible(false);
-              syncProfile('full');
-            }}
-          >
-            Đồng ý chia sẻ
-          </button>
-        </div>
-      </Sheet>
+        onConfirm={() => {
+          setSheetVisible(false);
+          syncProfile('full');
+        }}
+        loading={saving === 'full'}
+      />
 
       {saving && (
         <p role="status">

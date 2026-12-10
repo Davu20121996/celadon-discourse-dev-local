@@ -145,38 +145,21 @@ export async function syncForumProfile(signal) {
 }
 
 /**
- * Chia sẻ toàn bộ thông tin trong 1 lần:
- * - getUserInfo → lấy tên + ảnh Zalo (Zalo hiện native sheet hỏi quyền)
- * - getPhoneNumber → lấy số điện thoại (Zalo hiện native sheet hỏi số điện thoại)
- * - Gửi 1 request tạo tài khoản Discourse + lưu số điện thoại cùng lúc
- *
- * Zalo sẽ hiện 2 native sheet liên tiếp (ảnh/tên rồi số điện thoại).
- * Số điện thoại là tùy chọn — nếu user từ chối vẫn tạo được tài khoản.
+ * Chia sẻ toàn bộ thông tin trong 1 lần dùng requestZaloPermissions():
+ * - authorize gộp scope.userInfo + scope.userPhonenumber → Zalo hiện 1 sheet
+ * - Gửi 1 request backend tạo tài khoản Discourse + lưu SĐT
  */
 export async function syncFullProfile(signal) {
   try {
-    // Bước 1: lấy ảnh + tên (Zalo hỏi quyền native)
-    const userInfo = await getApprovedZaloProfile(signal);
-    if (!userInfo) return null;
+    const perms = await requestZaloPermissions(signal);
+    if (!perms) return null;
 
-    // Bước 2: lấy số điện thoại (Zalo hỏi native sheet — tùy chọn)
-    let phoneToken = null;
-    let accessToken = null;
-    try {
-      const { getPhoneNumber } = await import('zmp-sdk');
-      const { getAccessToken } = await import('zmp-sdk');
-      accessToken = await getAccessToken();
-      if (!signal.aborted) {
-        const { token } = await getPhoneNumber();
-        if (typeof token === 'string' && token.trim()) phoneToken = token;
-      }
-    } catch {
-      // Người dùng từ chối chia sẻ số điện thoại — tiếp tục không có số
-    }
+    const { userInfo, phoneToken, accessToken } = perms;
+    const zaloAvatar = typeof userInfo.avatar === 'string'
+      && /^https:\/\/(?:[\w-]+\.)+(?:zadn\.vn|zalo\.me)\//i.test(userInfo.avatar)
+      ? userInfo.avatar : undefined;
 
-    if (signal.aborted) return null;
-
-    // Bước 3: 1 request duy nhất — tạo tài khoản Discourse + lưu số điện thoại
+    // 1 request duy nhất: tạo tài khoản Discourse + lưu SĐT (nếu có)
     const payload = {
       forum_profile: true,
       ...(phoneToken ? { phone_token: phoneToken, share_phone: true } : {}),
@@ -187,9 +170,6 @@ export async function syncFullProfile(signal) {
     );
     if (typeof data?.forum_profile_synced !== 'boolean') throw new Error('Forum profile verification is incomplete');
     const { display_name, avatar, forum_profile_synced, forum_profile_error } = data;
-    const zaloAvatar = typeof userInfo.avatar === 'string'
-      && /^https:\/\/(?:[\w-]+\.)+(?:zadn\.vn|zalo\.me)\//i.test(userInfo.avatar)
-      ? userInfo.avatar : undefined;
     return {
       member: { display_name, avatar: avatar ?? zaloAvatar, ...sharedPhone(data), forum_profile_synced },
       forumError: forum_profile_error,
@@ -249,6 +229,46 @@ function zaloPhoneNotice(code) {
 export async function openZaloPermissionSettings() {
   const { openPermissionSetting } = await import('zmp-sdk');
   await openPermissionSetting();
+}
+
+/**
+ * Xin quyền avatar+tên và số điện thoại trong 1 lần dùng authorize().
+ * Zalo hiện 1 sheet gộp cả 2 scope thay vì 2 popup riêng.
+ * Trả về { userInfo, phoneToken } — phoneToken có thể null nếu user từ chối SĐT.
+ */
+export async function requestZaloPermissions(signal) {
+  const { authorize, getUserInfo, getPhoneNumber, getAccessToken } = await import('zmp-sdk');
+
+  // Gộp 2 scope: userInfo (tên+ảnh) + userPhonenumber (SĐT)
+  // Zalo hiện 1 native sheet cho cả 2
+  try {
+    await authorize(['scope.userInfo', 'scope.userPhonenumber']);
+  } catch {
+    // Một số phiên bản Zalo cũ không hỗ trợ authorize — fallback sang getUserInfo
+  }
+
+  if (signal.aborted) return null;
+
+  // Lấy userInfo sau khi đã authorize
+  const { userInfo } = await getUserInfo({ autoRequestPermission: false, avatarType: 'normal' });
+  if (!userInfo?.name?.trim()) throw new MiniAppApiError('Chưa lấy được tên từ Zalo. Vui lòng thử lại.');
+
+  if (signal.aborted) return null;
+
+  // Lấy accessToken và phoneToken (tùy chọn — user có thể từ chối SĐT)
+  let phoneToken = null;
+  let accessToken = null;
+  try {
+    accessToken = await getAccessToken();
+    if (!signal.aborted) {
+      const { token } = await getPhoneNumber();
+      if (typeof token === 'string' && token.trim()) phoneToken = token;
+    }
+  } catch {
+    // User từ chối SĐT — vẫn tiếp tục không có số
+  }
+
+  return { userInfo, phoneToken, accessToken };
 }
 
 export async function scanMiniAppQr(signal) {
