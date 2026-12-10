@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { ForumEntry } from './Forum';
 import { AccountAvatar } from './icons';
-import { openZaloPermissionSettings } from './miniapp-api';
+import { openZaloPermissionSettings, previewZaloInfo } from './miniapp-api';
 import { PermissionSheet } from './Sheet';
 
 const sessionMessages = {
@@ -15,7 +15,6 @@ export function Profile({ session }) {
   const { saving, error, phoneNotice, member, cancelProfileSync, syncProfile } = session;
   const [settingsError, setSettingsError] = useState('');
   const [sheetVisible, setSheetVisible] = useState(false);
-  // Preview info hiện trong sheet trước khi authorize
   const [preview, setPreview] = useState({ avatar: null, phone: null, loading: false });
 
   useEffect(() => cancelProfileSync, [cancelProfileSync]);
@@ -24,38 +23,26 @@ export function Profile({ session }) {
   const profileSynced = Boolean(member?.forum_profile_synced);
   const isSaving = Boolean(saving);
 
-  // Bấm nút → load preview avatar + SĐT → mở sheet
   async function handleShareInfo() {
+    // Hiện sheet ngay, load preview ở nền — KHÔNG trigger native Zalo sheet
     setPreview({ avatar: null, phone: null, loading: true });
     setSheetVisible(true);
 
-    try {
-      const { getUserInfo, getPhoneNumber } = await import('zmp-sdk');
+    // previewZaloInfo chỉ đọc quyền đã có, không hỏi user
+    const info = await previewZaloInfo().catch(() => ({ avatar: null, name: null }));
 
-      // Lấy avatar preview (không autoRequest — chỉ lấy nếu đã cấp quyền)
-      let avatar = member?.avatar ?? null;
-      try {
-        const { userInfo } = await getUserInfo({ autoRequestPermission: false, avatarType: 'normal' });
-        if (userInfo?.avatar) avatar = userInfo.avatar;
-      } catch { /* chưa cấp quyền — dùng avatar cũ từ session */ }
-
-      // Lấy SĐT preview — chỉ hiện số masked nếu đã cấp quyền
-      let phone = member?.phone_masked ?? null;
-      try {
-        const { token } = await getPhoneNumber();
-        // token là mã đổi, không phải số rõ — hiện placeholder nếu user đã có SĐT
-        if (token) phone = phone ?? '•••••••••';
-      } catch { /* chưa cấp quyền — không hiện số */ }
-
-      setPreview({ avatar, phone, loading: false });
-    } catch {
-      setPreview({ avatar: member?.avatar ?? null, phone: member?.phone_masked ?? null, loading: false });
-    }
+    setPreview({
+      avatar: info.avatar ?? member?.avatar ?? null,
+      // Số điện thoại chỉ lấy từ session đã xác minh — không gọi getPhoneNumber ở đây
+      phone: member?.phone_masked ?? null,
+      loading: false,
+    });
   }
 
   function handleConfirm() {
     setSheetVisible(false);
     setPreview({ avatar: null, phone: null, loading: false });
+    // Lúc này mới gọi authorize() → native Zalo sheet → đồng bộ
     syncProfile('full');
   }
 
@@ -121,7 +108,6 @@ export function Profile({ session }) {
           </button>
 
           {phoneNotice && <p role="status">{phoneNotice}</p>}
-
           <ForumEntry profileSynced={profileSynced} />
         </section>
       )}
@@ -130,6 +116,13 @@ export function Profile({ session }) {
         <ForumEntry profileSynced={false} />
       )}
 
+      {/*
+        Flow đúng:
+        1. Bấm nút → handleShareInfo → previewZaloInfo (không hỏi quyền) → Sheet hiện
+        2. Bấm "Đồng ý" → handleConfirm → syncProfile('full')
+           → requestZaloPermissions → authorize() → Zalo native sheet
+           → getUserInfo(autoRequestPermission:true) → getPhoneNumber → đồng bộ
+      */}
       <PermissionSheet
         visible={sheetVisible}
         onClose={handleClose}

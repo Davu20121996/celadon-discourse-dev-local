@@ -232,30 +232,57 @@ export async function openZaloPermissionSettings() {
 }
 
 /**
- * Xin quyền avatar+tên và số điện thoại trong 1 lần dùng authorize().
- * Zalo hiện 1 sheet gộp cả 2 scope thay vì 2 popup riêng.
- * Trả về { userInfo, phoneToken } — phoneToken có thể null nếu user từ chối SĐT.
+ * Lấy preview thông tin Zalo đã cấp quyền — KHÔNG trigger native sheet.
+ * Dùng để hiện trong PermissionSheet trước khi user bấm Đồng ý.
+ * Trả về { avatar, name, hasPhone } — tất cả đều optional.
+ */
+export async function previewZaloInfo() {
+  const { getUserInfo } = await import('zmp-sdk');
+  let avatar = null;
+  let name = null;
+  let hasPhone = false;
+
+  try {
+    // autoRequestPermission: false — chỉ đọc nếu đã cấp, không hỏi
+    const { userInfo } = await getUserInfo({ autoRequestPermission: false, avatarType: 'normal' });
+    if (userInfo?.name?.trim()) name = userInfo.name.trim();
+    if (typeof userInfo?.avatar === 'string' && userInfo.avatar) avatar = userInfo.avatar;
+  } catch {
+    // Chưa cấp quyền hoặc lỗi — không hiện gì
+  }
+
+  // Không gọi getPhoneNumber ở đây — sẽ trigger native sheet Zalo
+  // Chỉ dùng số đã có từ session (truyền từ ngoài vào)
+
+  return { avatar, name, hasPhone };
+}
+
+/**
+ * Xin quyền avatar+tên và số điện thoại sau khi user bấm Đồng ý.
+ * Dùng authorize() để gộp 2 scope → Zalo hiện 1 sheet native.
+ * Sau authorize dùng autoRequestPermission: true để đảm bảo lấy được data.
  */
 export async function requestZaloPermissions(signal) {
   const { authorize, getUserInfo, getPhoneNumber, getAccessToken } = await import('zmp-sdk');
 
-  // Gộp 2 scope: userInfo (tên+ảnh) + userPhonenumber (SĐT)
-  // Zalo hiện 1 native sheet cho cả 2
+  // Gộp 2 scope: tên+ảnh và SĐT — Zalo hiện 1 sheet native cho cả 2
   try {
     await authorize(['scope.userInfo', 'scope.userPhonenumber']);
   } catch {
-    // Một số phiên bản Zalo cũ không hỗ trợ authorize — fallback sang getUserInfo
+    // Zalo cũ không hỗ trợ authorize — fallback, getUserInfo sẽ tự hỏi
   }
 
   if (signal.aborted) return null;
 
-  // Lấy userInfo sau khi đã authorize
-  const { userInfo } = await getUserInfo({ autoRequestPermission: false, avatarType: 'normal' });
-  if (!userInfo?.name?.trim()) throw new MiniAppApiError('Chưa lấy được tên từ Zalo. Vui lòng thử lại.');
+  // autoRequestPermission: true đảm bảo lấy được tên/ảnh sau authorize
+  const { userInfo } = await getUserInfo({ autoRequestPermission: true, avatarType: 'normal' });
+  if (!userInfo?.name?.trim()) {
+    throw new MiniAppApiError('Chưa lấy được tên từ Zalo. Vui lòng kiểm tra Cài đặt quyền Zalo.');
+  }
 
   if (signal.aborted) return null;
 
-  // Lấy accessToken và phoneToken (tùy chọn — user có thể từ chối SĐT)
+  // Lấy accessToken + phoneToken (tùy chọn)
   let phoneToken = null;
   let accessToken = null;
   try {
@@ -265,7 +292,7 @@ export async function requestZaloPermissions(signal) {
       if (typeof token === 'string' && token.trim()) phoneToken = token;
     }
   } catch {
-    // User từ chối SĐT — vẫn tiếp tục không có số
+    // User từ chối SĐT — tiếp tục không có số
   }
 
   return { userInfo, phoneToken, accessToken };
