@@ -51,6 +51,14 @@ class MiniAppAuthController extends Controller
                     // The Discourse directory may be unavailable while the signed login remains usable.
                 }
             }
+
+            // Nếu đã từng sync nhưng Discourse user không còn tồn tại (bị xoá),
+            // reset flag để user có thể đồng bộ lại từ đầu.
+            if (! $hasForumProfile && $result->identity->forum_profile_synced_at !== null) {
+                $result->identity->forceFill(['forum_profile_synced_at' => null])->save();
+                $result->user->forceFill(['forum_access_granted_at' => null])->save();
+            }
+
             $hasZaloProfile = $result->identity->forum_profile_synced_at !== null || $result->identity->avatar_url !== null;
             $sharedPhone = $result->identity->hasSharedMiniAppPhone();
             $profile = [
