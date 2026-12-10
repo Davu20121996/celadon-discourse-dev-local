@@ -59,6 +59,7 @@ return [
         'base_url' => env('FORUM_BASE_URL'),
         'api_key' => env('DISCOURSE_API_KEY'),
         'api_username' => env('DISCOURSE_API_USERNAME'),
+        'provisioning_api_key' => env('DISCOURSE_PROVISION_API_KEY'),
         'interactions_api_key' => env('DISCOURSE_INTERACTIONS_API_KEY'),
     ],
 

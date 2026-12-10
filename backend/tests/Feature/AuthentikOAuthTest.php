@@ -53,6 +53,7 @@ class AuthentikOAuthTest extends TestCase
         Http::fake([
             'https://forum.example.test/session/sso' => Http::response('', 302),
             'https://forum.example.test/u/by-external/*' => Http::response(['user' => ['id' => 42, 'username' => 'zalo-resident']]),
+            'https://forum.example.test/groups/visitor.json' => Http::response([], 404),
             'https://oauth.zaloapp.com/v4/access_token' => Http::response(['access_token' => 'test-zalo-token']),
             'https://graph.zalo.me/v2.0/me*' => Http::response(['id' => 'zalo-test-subject', 'name' => 'Test User']),
             $baseUrl.'/api/v3/core/users/*' => function (Request $request) use (&$provisioned) {

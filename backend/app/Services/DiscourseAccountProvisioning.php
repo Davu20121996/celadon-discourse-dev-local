@@ -21,11 +21,12 @@ final class DiscourseAccountProvisioning
         return $email !== null && ! str_ends_with(strtolower($email), '.invalid') ? $email : null;
     }
 
-    private function client(): ?PendingRequest
+    private function client(bool $provisioning = false): ?PendingRequest
     {
         $settings = ServiceConnection::settings('discourse');
         $baseUrl = $settings['base_url'];
-        $key = $settings['credentials']['api_key'] ?? '';
+        $key = ($provisioning ? config('services.discourse.provisioning_api_key') : null)
+            ?: ($settings['credentials']['api_key'] ?? '');
         $apiUsername = $settings['credentials']['api_username'] ?? '';
         if (! ServiceConnection::validBaseUrl($baseUrl) || $key === '' || $apiUsername === '') {
             Log::warning('discourse.provisioning.not_configured');
@@ -61,7 +62,11 @@ final class DiscourseAccountProvisioning
                 }
             }
 
-            $response = $client->post('/users.json', $this->userPayload($user, $user->email));
+            $writer = $this->client(provisioning: true);
+            if ($writer === null) {
+                return false;
+            }
+            $response = $writer->post('/users.json', $this->userPayload($user, $user->email));
 
             if ($response->successful() && $response->json('success') === true && (int) $response->json('user_id') > 0) {
                 return true;
@@ -104,7 +109,9 @@ final class DiscourseAccountProvisioning
             }
             abort_if($existing === null, 502, 'Không kiểm tra được email trên diễn đàn. Hãy thử lại.');
             if ($existing === false) {
-                $response = $client->post('/users.json', $payload);
+                $writer = $this->client(provisioning: true);
+                abort_if($writer === null, 503, 'Chưa cấu hình API cấp tài khoản Discourse.');
+                $response = $writer->post('/users.json', $payload);
                 if ($response->successful() && $response->json('success') === true) {
                     $id = DiscoursePublicReader::id($response->json('user_id'));
                 }
@@ -152,7 +159,7 @@ final class DiscourseAccountProvisioning
 
         $context = 'POST /users.json trả HTTP '.$status.'.';
         if ($response->unauthorized() || $response->forbidden() || $response->notFound()) {
-            abort(409, $context.' Kiểm tra URL diễn đàn và quyền tạo người dùng của API Key/API Username.');
+            abort(409, $context.' Kiểm tra quyền users.create của khóa cấp tài khoản và API Username.');
         }
         if ($status === 429 || $status >= 500 || $response->redirect()) {
             abort($status === 429 ? 429 : 502, $context.' Discourse chưa xử lý xong yêu cầu.');

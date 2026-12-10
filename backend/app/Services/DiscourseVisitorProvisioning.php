@@ -118,7 +118,7 @@ final class DiscourseVisitorProvisioning
         abort_if($discourseId === null, 502, 'Discourse chưa xác nhận mã tài khoản.');
         $entry->update(['discourse_user_id' => $discourseId]);
         if ($existing === null) {
-            $this->directory->assignVisitor($discourseId);
+            $this->directory->assignVisitor($discourseId, $account['username']);
         }
 
         DB::transaction(function () use ($entry, $user, $discourseId, $account): void {

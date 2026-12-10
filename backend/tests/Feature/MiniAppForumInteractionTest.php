@@ -40,7 +40,8 @@ final class MiniAppForumInteractionTest extends TestCase
     public function test_api_account_queue_uses_zalo_consent_without_email_and_recovers_an_unconfirmed_creation(): void
     {
         config(['bridge.discourse.provision_via_api' => true, 'bridge.discourse.use_miniapp_zalo_session' => false,
-            'bridge.discourse.secret' => '', 'services.authentik.provision_users' => false, 'mail.default' => 'log']);
+            'bridge.discourse.secret' => '', 'services.authentik.provision_users' => false, 'mail.default' => 'log',
+            'services.discourse.provisioning_api_key' => 'provisioning-key']);
         $forumUser = null;
         $profileReads = 0;
         Http::fake([
@@ -52,12 +53,14 @@ final class MiniAppForumInteractionTest extends TestCase
             'https://graph.zalo.me/v2.0/me/info' => Http::response(['data' => ['number' => '0912345678']]),
             self::FORUM.'/u/by-external/*' => Http::response([], 404),
             self::FORUM.'/admin/users/list/all.json*' => function (Request $request) use (&$forumUser) {
+                $this->assertTrue($request->hasHeader('Api-Key', 'directory-key'));
                 parse_str(parse_url($request->url(), PHP_URL_QUERY) ?? '', $query);
                 $found = $forumUser !== null && ($query['filter'] ?? null) === $forumUser['username'];
 
                 return Http::response(['users' => $found ? [$forumUser] : []]);
             },
             self::FORUM.'/users.json' => function (Request $request) use (&$forumUser) {
+                $this->assertTrue($request->hasHeader('Api-Key', 'provisioning-key'));
                 $this->assertTrue($request->hasHeader('Api-Username', 'directory-user'));
                 $this->assertMatchesRegularExpression('/\Aminiapp-[a-f0-9]{48}@zalo\.invalid\z/', $request['email']);
                 $this->assertNotSame(User::sole()->email, $request['email']);
@@ -67,15 +70,30 @@ final class MiniAppForumInteractionTest extends TestCase
 
                 return Http::response(['success' => true, 'active' => true]);
             },
-            self::FORUM.'/admin/users/92.json' => function () use (&$forumUser, &$profileReads) {
+            self::FORUM.'/admin/users/92.json' => function (Request $request) use (&$forumUser, &$profileReads) {
+                $this->assertTrue($request->hasHeader('Api-Key', 'directory-key'));
+
                 return ++$profileReads === 1 ? Http::response([], 503) : Http::response($forumUser);
             },
-            self::FORUM.'/groups/visitor.json' => Http::response(['group' => ['id' => 71, 'name' => 'visitor']]),
-            self::FORUM.'/admin/users/92/groups.json' => function (Request $request) {
-                $this->assertSame('POST', $request->method());
-                $this->assertSame(['group_id' => 71], $request->data());
+            self::FORUM.'/groups/visitor.json' => function (Request $request) {
+                $this->assertTrue($request->hasHeader('Api-Key', 'directory-key'));
 
-                return Http::response('', 200);
+                return Http::response(['group' => ['id' => 71, 'name' => 'visitor']]);
+            },
+            self::FORUM.'/groups/71/members.json' => function (Request $request) {
+                $this->assertSame('PUT', $request->method());
+                $this->assertTrue($request->hasHeader('Api-Key', 'provisioning-key'));
+                $this->assertTrue($request->hasHeader('Api-Username', 'directory-user'));
+                $this->assertSame(['user_ids' => '92', 'notify_users' => false], $request->data());
+
+                return Http::response(['errors' => ['Already a member']], 422);
+            },
+            self::FORUM.'/groups/visitor/members.json*' => function (Request $request) use (&$forumUser) {
+                $this->assertTrue($request->hasHeader('Api-Key', 'directory-key'));
+                parse_str(parse_url($request->url(), PHP_URL_QUERY) ?? '', $query);
+                $this->assertSame($forumUser['username'], $query['filter'] ?? null);
+
+                return Http::response(['members' => [['id' => 92, 'username' => $forumUser['username']]]]);
             },
             self::FORUM.'/t/42.json' => Http::response($this->topic()),
             self::FORUM.'/posts.json' => function (Request $request) {
@@ -122,7 +140,7 @@ final class MiniAppForumInteractionTest extends TestCase
             'user_id' => User::sole()->id, 'service' => 'discourse', 'instance_key' => hash('sha256', self::FORUM), 'remote_id' => '92',
         ]);
         $this->assertCount(1, Http::recorded(fn (Request $request) => $request->url() === self::FORUM.'/users.json'));
-        $this->assertCount(1, Http::recorded(fn (Request $request) => $request->url() === self::FORUM.'/admin/users/92/groups.json'));
+        $this->assertCount(1, Http::recorded(fn (Request $request) => $request->url() === self::FORUM.'/groups/71/members.json'));
 
         $this->postJson(self::API.'/account', $credentials)->assertOk()
             ->assertJsonPath('registered', true)->assertJsonPath('forum_enrollment.id', $id);

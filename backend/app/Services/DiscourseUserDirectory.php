@@ -119,7 +119,7 @@ final class DiscourseUserDirectory
         return $account['id'];
     }
 
-    public function assignVisitor(string $userId): void
+    public function assignVisitor(string $userId, string $username): void
     {
         $group = $this->send('GET', '/groups/visitor.json');
         if ($group->notFound()) {
@@ -130,11 +130,27 @@ final class DiscourseUserDirectory
         abort_unless($groupId !== null && Str::lower((string) $group->json('group.name')) === 'visitor'
             && $group->json('group.automatic') !== true, 409, 'Discourse chưa xác nhận nhóm tùy chỉnh visitor.');
 
-        $response = $this->send('POST', '/admin/users/'.$userId.'/groups.json', ['json' => ['group_id' => (int) $groupId]]);
+        abort_if(DiscoursePublicReader::id($userId) === null, 502, 'Chưa xác nhận ID tài khoản để gán nhóm visitor.');
+        $response = $this->send('PUT', '/groups/'.$groupId.'/members.json', [
+            'json' => ['user_ids' => $userId, 'notify_users' => false],
+        ], apiKey: config('services.discourse.provisioning_api_key'));
         abort_if($response->unauthorized() || $response->forbidden(), 409,
-            'Discourse từ chối quyền API khi gán nhóm visitor (HTTP '.$response->status().').');
-        abort_unless($response->successful() && ! filled($response->json('errors')) && $response->json('success') !== false, 502,
-            'Discourse chưa xác nhận gán nhóm visitor (HTTP '.$response->status().').');
+            'Discourse từ chối quyền groups.manage_groups khi gán visitor (HTTP '.$response->status().').');
+
+        $usernames = $response->json('usernames');
+        if ($response->successful() && is_array($usernames) && in_array($username, $usernames, true)) {
+            return;
+        }
+
+        // A retry can reach Discourse after the previous attempt already added this ID.
+        $members = $this->send('GET', '/groups/visitor/members.json', ['query' => ['filter' => $username]]);
+        $this->ensureOk($members, 'kiểm tra thành viên visitor');
+        $rows = $members->json('members');
+        if (is_array($rows) && collect($rows)->contains(fn ($member) => DiscoursePublicReader::id($member['id'] ?? null) === $userId)) {
+            return;
+        }
+
+        abort(502, 'Discourse chưa xác nhận gán nhóm visitor (HTTP '.$response->status().').');
     }
 
     public function findByExternalId(string $subject): ?array
@@ -195,7 +211,7 @@ final class DiscourseUserDirectory
             if ($visitor) {
                 // Tài khoản đã tồn tại — thử gán group visitor nếu chưa có
                 // (trường hợp group được tạo sau khi tài khoản đã có)
-                $this->assignVisitor((string) ($account['id'] ?? ''));
+                $this->assignVisitor((string) ($account['id'] ?? ''), $account['username']);
             }
             if ($refreshAvatar && $avatar !== null) {
                 $this->syncProfile($profile, $secret, $avatar, allowMissingEndpoint: $visitor);
@@ -274,7 +290,7 @@ final class DiscourseUserDirectory
         ];
     }
 
-    private function send(string $method, string $path, array $options = []): Response
+    private function send(string $method, string $path, array $options = [], ?string $apiKey = null): Response
     {
         $baseUrl = $this->baseUrl();
         abort_if($baseUrl === null, 503, 'Lưu URL gốc, API Key và API Username trong mục Kết nối Discourse.');
@@ -283,7 +299,8 @@ final class DiscourseUserDirectory
             str_starts_with($path, '/u/by-external/') => 'lookup_external_id',
             $path === '/admin/users/list/all.json' => isset($options['query']['email']) ? 'lookup_email' : 'list_users',
             $path === '/groups/visitor.json' => 'lookup_visitor_group',
-            str_ends_with($path, '/groups.json') => 'assign_visitor_group',
+            $path === '/groups/visitor/members.json' => 'lookup_visitor_members',
+            str_starts_with($path, '/groups/') && $method === 'PUT' => 'assign_visitor_group',
             $path === '/admin/users/sync_sso' => 'sync_sso',
             default => 'manage_user',
         };
@@ -291,7 +308,7 @@ final class DiscourseUserDirectory
         try {
             $response = Http::acceptJson()->withoutRedirecting()->connectTimeout(3)->timeout(6)
                 ->withHeaders([
-                    'Api-Key' => $this->connection['credentials']['api_key'],
+                    'Api-Key' => $apiKey ?: $this->connection['credentials']['api_key'],
                     'Api-Username' => $this->connection['credentials']['api_username'],
                 ])->send($method, $baseUrl.$path, $options);
         } catch (ConnectionException) {

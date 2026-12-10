@@ -546,6 +546,7 @@ class MiniAppEnrollmentTest extends TestCase
             'https://forum.example.test/u/by-external/*' => function () use (&$forumAvailable) {
                 return $forumAvailable ? Http::response(['user' => ['id' => 42, 'username' => 'zalo-resident']]) : Http::response([], 403);
             },
+            'https://forum.example.test/groups/visitor.json' => Http::response([], 404),
             'https://forum.example.test/admin/users/sync_sso' => Http::response(['id' => 42, 'username' => 'zalo-resident']),
             'https://graph.zalo.me/v2.0/me*' => function (Request $request) use (&$displayName, $avatar) {
                 return $request->hasHeader('access_token', 'miniapp-token-same-resident')

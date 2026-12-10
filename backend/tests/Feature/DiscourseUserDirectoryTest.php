@@ -92,6 +92,12 @@ final class DiscourseUserDirectoryTest extends TestCase
                 return $account === null ? Http::response([], 404) : Http::response(['user' => $account]);
             },
             self::FORUM.'/groups/visitor.json' => Http::response(['group' => ['id' => 9, 'name' => 'Visitor']]),
+            self::FORUM.'/groups/9/members.json' => function (Request $request) use (&$account) {
+                $this->assertSame('PUT', $request->method());
+                $this->assertSame('42', $request['user_ids']);
+
+                return Http::response(['success' => 'OK', 'usernames' => [$account['username']]]);
+            },
             self::FORUM.'/admin/users/list/all.json*' => function (Request $request) use (&$account, &$matchingEmail, $wrappedDirectory) {
                 parse_str(parse_url($request->url(), PHP_URL_QUERY), $query);
                 if (! isset($query['email'])) {
