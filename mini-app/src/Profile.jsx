@@ -82,9 +82,6 @@ export function Profile({ session }) {
           {profileSynced ? (
             <>
               <p>Hồ sơ đã đồng bộ với diễn đàn.</p>
-              {member?.phone_verified
-                ? <p>Số điện thoại {member.phone_masked} đã xác minh.</p>
-                : <p>Chưa có số điện thoại. Bạn có thể cập nhật để Ban Quản trị đối chiếu.</p>}
             </>
           ) : (
             <p role="status">
