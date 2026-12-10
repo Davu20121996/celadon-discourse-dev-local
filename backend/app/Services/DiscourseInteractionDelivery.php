@@ -15,6 +15,7 @@ final class DiscourseInteractionDelivery
     public function __construct(
         private readonly DiscourseUserDirectory $directory,
         private readonly DiscoursePublicReader $reader,
+        private readonly DiscourseVisitorProvisioning $visitors,
     ) {}
 
     public function forum(): string
@@ -37,7 +38,7 @@ final class DiscourseInteractionDelivery
         if ($identity?->user === null) {
             throw new ForumDeliveryException('account_required');
         }
-        $actor = $this->directory->findByExternalId($identity->user->bridge_subject);
+        $actor = $this->visitors->accountFor($identity, $identity->user, $forum);
         if (DiscoursePublicReader::id($actor['id'] ?? null) !== $entry->discourse_user_id || ($actor['active'] ?? true) === false) {
             throw new ForumDeliveryException('account_required');
         }

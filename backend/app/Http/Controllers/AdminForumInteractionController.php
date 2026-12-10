@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\ForumAccountRequest;
 use App\Models\ForumInteraction;
 use Illuminate\Contracts\View\View;
 use Illuminate\Http\Request;
@@ -21,7 +22,11 @@ final class AdminForumInteractionController extends Controller
             ->when($filters['receipt'] ?? null, fn ($query, $receipt) => $query->whereKey($receipt))
             ->where(fn ($query) => $query->whereNull('finished_at')->orWhere('finished_at', '>=', now()->subDays(3)))
             ->latest()->orderByDesc('id')->simplePaginate(25)->withQueryString();
+        $accounts = ForumAccountRequest::query()
+            ->when($filters['receipt'] ?? null, fn ($query, $receipt) => $query->whereKey($receipt))
+            ->where(fn ($query) => $query->whereNull('finished_at')->orWhere('finished_at', '>=', now()->subDays(3)))
+            ->latest()->orderByDesc('id')->simplePaginate(25, pageName: 'account_page')->withQueryString();
 
-        return view('backend-admin-forum-interactions', compact('entries', 'filters'));
+        return view('backend-admin-forum-interactions', compact('accounts', 'entries', 'filters'));
     }
 }

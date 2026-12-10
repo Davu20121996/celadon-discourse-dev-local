@@ -1,6 +1,7 @@
 <?php
 
 use App\Models\BackendAdmin;
+use App\Models\ForumAccountRequest;
 use App\Models\ForumInteraction;
 use Illuminate\Foundation\Inspiring;
 use Illuminate\Support\Facades\Artisan;
@@ -12,8 +13,10 @@ use Illuminate\Support\Str;
 Artisan::command('forum:prune-interactions', function (): void {
     $cutoff = now()->subDays(3);
     ForumInteraction::query()->where('finished_at', '<=', $cutoff)->delete();
-    DB::table('failed_jobs')->where('queue', ForumInteraction::QUEUE)->where('failed_at', '<=', $cutoff)->delete();
-})->purpose('Remove finalized forum interaction logs after three days');
+    ForumAccountRequest::query()->where('finished_at', '<=', $cutoff)->delete();
+    DB::table('failed_jobs')->whereIn('queue', [ForumInteraction::QUEUE, ForumAccountRequest::QUEUE])
+        ->where('failed_at', '<=', $cutoff)->delete();
+})->purpose('Remove finalized forum logs after three days');
 
 Schedule::command('forum:prune-interactions')->hourly()->withoutOverlapping();
 

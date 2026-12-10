@@ -113,7 +113,7 @@ export function ForumFeed({ categoryKey, page, onPage, onTopic, headingLabel }) 
   );
 }
 
-export function ForumTopic({ selector, fallbackId }) {
+export function ForumTopic({ selector, fallbackId, onEnrollmentChanged }) {
   const result = useForum(forumTopicUrl(selector, fallbackId));
   const topic = result.data?.topic;
 
@@ -124,7 +124,7 @@ export function ForumTopic({ selector, fallbackId }) {
           <h2>{topic.title}</h2>
           <p className="forum-meta">{[topic.author, topic.replies + ' phản hồi'].filter(Boolean).join(' · ')}</p>
           {topic.body ? <p className="forum-copy">{topic.body}</p> : <p>Bài viết này chưa có nội dung văn bản.</p>}
-          <ForumDiscussion key={topic.id} topicId={topic.id} />
+          <ForumDiscussion key={topic.id} topicId={topic.id} onEnrollmentChanged={onEnrollmentChanged} />
         </>
       ) : (
         <ForumStatus result={result} message="Bài viết này chưa có bản đọc trong Mini App." />

@@ -27,9 +27,11 @@ Với stack đang chạy, giữ đúng `DB_DATABASE`, `DB_USERNAME`, `DB_PASSWOR
 
 ### Bình luận và thả tim từ Mini App
 
-Deploy cả `forum-worker` và `scheduler` cùng backend. Worker đọc hàng đợi PostgreSQL `forum-interactions`. Scheduler dọn nhật ký đã xử lý xong sau 3 ngày. Xem nhật ký tại **Admin Laravel → Nhật ký tương tác diễn đàn**.
+Deploy cả `forum-worker` và `scheduler` cùng backend. Worker đọc hai hàng đợi PostgreSQL `forum-accounts` và `forum-interactions`. Mini App theo dõi yêu cầu cấp tài khoản ở chế độ `api` và chỉ mở tương tác khi Discourse xác nhận tài khoản đang hoạt động. Scheduler dọn nhật ký đã xử lý xong sau 3 ngày. Xem nhật ký tại **Admin Laravel → Nhật ký tương tác diễn đàn**.
 
-Kết nối Discourse hiện có phải đọc được tài khoản theo mã liên kết. Để tạo tài khoản từ Mini App, kết nối quản trị cần gọi được `POST /admin/users/sync_sso`. Để tải chủ đề, đăng bình luận và thả tim dưới tên cư dân, đặt `DISCOURSE_INTERACTIONS_API_KEY` bằng key Discourse loại **All Users** có các quyền tương ứng. Nếu biến này để trống, worker dùng API key đã lưu trong **Kết nối Discourse**. Kiểm tra quyền gọi `POST /post_actions.json` khi chọn scope cho key. [Tài liệu API Discourse](https://docs.discourse.org/)
+Khi DiscourseConnect tắt, đặt `DISCOURSE_MINIAPP_MODE=api`. Trong **Kết nối Discourse**, dùng tài khoản quản trị và API key có quyền `POST /users.json`, `GET /admin/users/list/all.json`, `GET /admin/users/{id}.json` và tra cứu mã liên kết cũ. Giữ cùng URL diễn đàn ở **Kết nối Discourse** và **Discourse Mini App**. Backend dùng lại `discourse_user_contacts` cho tài khoản đã liên kết. Cấu hình SMTP (`MAIL_MAILER=smtp` và các biến `MAIL_*`) để cư dân mới xác minh email trong Mini App. Chính sách đăng ký và duyệt của Discourse vẫn áp dụng. Chế độ `zalo` tiếp tục dùng `POST /admin/users/sync_sso` khi DiscourseConnect được bật.
+
+Để tải chủ đề, đăng bình luận và thả tim dưới tên cư dân, đặt `DISCOURSE_INTERACTIONS_API_KEY` bằng key Discourse loại **All Users** có các quyền tương ứng. Nếu biến này để trống, worker dùng API key đã lưu trong **Kết nối Discourse**. Kiểm tra quyền gọi `POST /post_actions.json` khi chọn scope cho key. [Tài liệu API Discourse](https://docs.discourse.org/)
 
 ### Lưu nội dung Mini App
 

@@ -6,6 +6,7 @@ use App\Auth\Zalo\ZaloUpstreamException;
 use App\Models\DiscourseUserContact;
 use App\Services\AuditLogger;
 use App\Services\AuthentikUserProvisioning;
+use App\Services\DiscourseAccountProvisioning;
 use App\Services\DiscourseMiniAppSettings;
 use App\Services\DiscourseVisitorProvisioning;
 use App\Services\ZaloMiniAppService;
@@ -38,12 +39,13 @@ class MiniAppAuthController extends Controller
 
         $state = ['verified' => true];
         if ($request->boolean('include_forum_profile')) {
-            $state['forum_profile_available'] = config('bridge.discourse.use_miniapp_zalo_session');
-            $hasForumProfile = $result->identity->forum_profile_synced_at !== null && DiscourseUserContact::query()
+            $apiMode = config('bridge.discourse.provision_via_api');
+            $state['forum_profile_available'] = $apiMode || config('bridge.discourse.use_miniapp_zalo_session');
+            $hasForumProfile = ($apiMode || $result->identity->forum_profile_synced_at !== null) && DiscourseUserContact::query()
                 ->where('forum_key', hash('sha256', DiscourseMiniAppSettings::current()['base_url']))
                 ->where('zalo_identity_id', $result->identity->id)
                 ->exists();
-            if (! $hasForumProfile && $state['forum_profile_available'] && $result->identity->forum_profile_synced_at !== null
+            if (! $apiMode && ! $hasForumProfile && $state['forum_profile_available'] && $result->identity->forum_profile_synced_at !== null
                 && $result->user->forum_access_granted_at !== null) {
                 try {
                     $hasForumProfile = $visitors->recoverBrowserContact($result);
@@ -54,9 +56,16 @@ class MiniAppAuthController extends Controller
 
             // Nếu đã từng sync nhưng Discourse user không còn tồn tại (bị xoá),
             // reset flag để user có thể đồng bộ lại từ đầu.
-            if (! $hasForumProfile && $result->identity->forum_profile_synced_at !== null) {
+            if (! $apiMode && ! $hasForumProfile && $result->identity->forum_profile_synced_at !== null) {
                 $result->identity->forceFill(['forum_profile_synced_at' => null])->save();
                 $result->user->forceFill(['forum_access_granted_at' => null])->save();
+            }
+
+            if ($apiMode) {
+                $state['forum_profile_api_mode'] = true;
+                $state['forum_email_required'] = ! $hasForumProfile
+                    && DiscourseAccountProvisioning::verifiedEmail($result->user) === null;
+                $state['forum_enrollment'] = $visitors->latestAccountRequest($result->identity)?->publicStatus();
             }
 
             $hasZaloProfile = $result->identity->forum_profile_synced_at !== null || $result->identity->avatar_url !== null;
@@ -98,7 +107,8 @@ class MiniAppAuthController extends Controller
         $sharePhone = $request->boolean('share_phone');
         $phoneToken = $forumProfile && ! $sharePhone ? null : ($data['phone_token'] ?? null);
         $useZaloSession = config('bridge.discourse.use_miniapp_zalo_session');
-        if ($forumProfile && ! $useZaloSession) {
+        $apiMode = config('bridge.discourse.provision_via_api');
+        if ($forumProfile && ! ($apiMode || $useZaloSession)) {
             return response()->json([
                 'error' => 'forum_profile_unavailable',
                 'message' => 'Máy chủ chưa bật đồng bộ hồ sơ Zalo với diễn đàn. Vui lòng báo Ban Quản trị.',
@@ -130,16 +140,22 @@ class MiniAppAuthController extends Controller
 
         $authentikSynced = null;
         $forumError = null;
+        $enrollment = null;
         $status = 200;
         if ($forumProfile) {
-            $step = 'authentik';
+            $step = $apiMode ? 'discourse' : 'authentik';
             try {
-                abort_unless($provisioning->enabled(), 503, 'Máy chủ chưa bật cấp tài khoản Authentik. Vui lòng báo Ban Quản trị.');
-                $authentikSynced = $provisioning->ensureUser($result->user, requireActive: true);
-                abort_unless($authentikSynced, 503, 'Authentik chưa xác nhận được tài khoản đang hoạt động. Vui lòng báo Ban Quản trị.');
-                $step = 'discourse';
-                $this->miniapp->recordForumProfileConsent($result);
-                $visitors->ensureVisitor($result, refreshAvatar: true);
+                if ($apiMode) {
+                    $enrollment = $visitors->queueApiAccount($result);
+                    $status = 202;
+                } else {
+                    abort_unless($provisioning->enabled(), 503, 'Máy chủ chưa bật cấp tài khoản Authentik. Vui lòng báo Ban Quản trị.');
+                    $authentikSynced = $provisioning->ensureUser($result->user, requireActive: true);
+                    abort_unless($authentikSynced, 503, 'Authentik chưa xác nhận được tài khoản đang hoạt động. Vui lòng báo Ban Quản trị.');
+                    $step = 'discourse';
+                    $this->miniapp->recordForumProfileConsent($result);
+                    $visitors->ensureVisitor($result, refreshAvatar: true);
+                }
             } catch (HttpExceptionInterface $exception) {
                 $status = $exception->getStatusCode();
                 $forumError = $exception->getMessage();
@@ -165,9 +181,10 @@ class MiniAppAuthController extends Controller
                 'created' => $result->created,
                 ...($forumProfile ? [
                     'phone_shared' => $showPhone,
-                    'forum_profile_synced' => $forumError === null,
+                    'forum_profile_synced' => $status === 200 && $forumError === null,
                     'forum_profile_error' => $forumError,
                     'avatar' => $result->identity->avatar_url,
+                    ...($apiMode ? ['forum_enrollment' => $enrollment?->publicStatus()] : []),
                 ] : []),
                 'registration_complete' => true,
                 'discourse_requires_authentik' => config('bridge.discourse.provision_via_api')

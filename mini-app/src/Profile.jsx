@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import { AccountAvatar } from './icons';
-import { openZaloPermissionSettings, previewZaloInfo } from './miniapp-api';
-import { PermissionSheet } from './Sheet';
+import { ForumEmailSheet } from './ForumEmailSheet';
+import { isForumEnrollmentPending, openZaloPermissionSettings, previewZaloInfo } from './miniapp-api';
+import { PermissionSheet, Sheet } from './Sheet';
 
 const sessionMessages = {
   loading: 'Đang xác minh tài khoản cư dân.',
@@ -14,6 +15,7 @@ export function Profile({ session }) {
   const { saving, error, phoneNotice, member, cancelProfileSync, syncProfile } = session;
   const [settingsError, setSettingsError] = useState('');
   const [sheetVisible, setSheetVisible] = useState(false);
+  const [verifyEmail, setVerifyEmail] = useState(false);
   const [preview, setPreview] = useState({ avatar: null, phone: null, loading: false });
 
   useEffect(() => cancelProfileSync, [cancelProfileSync]);
@@ -21,8 +23,18 @@ export function Profile({ session }) {
   const forumAvailable = session.status === 'verified' && session.forumProfileAvailable !== false;
   const profileSynced = Boolean(member?.forum_profile_synced);
   const isSaving = Boolean(saving);
+  const enrollmentPending = isForumEnrollmentPending(session.forumEnrollment);
+  const enrollmentError = session.forumEnrollment?.status === 'failed' ? session.forumEnrollment.message : null;
 
   async function handleOpenSheet() {
+    if (session.forumEmailRequired) {
+      setVerifyEmail(true);
+      return;
+    }
+    if (session.forumApiMode) {
+      setSheetVisible(true);
+      return;
+    }
     setPreview({ avatar: null, phone: null, name: null, loading: true });
     setSheetVisible(true);
     const info = await previewZaloInfo().catch(() => ({ avatar: null, name: null }));
@@ -38,7 +50,7 @@ export function Profile({ session }) {
   function handleConfirm() {
     setSheetVisible(false);
     setPreview({ avatar: null, phone: null, loading: false });
-    syncProfile('full');
+    syncProfile(session.forumApiMode ? 'profile' : 'full');
   }
 
   function handleClose() {
@@ -74,11 +86,13 @@ export function Profile({ session }) {
         <section
           className="surface flow-card"
           aria-labelledby="forum-profile-heading"
-          aria-busy={isSaving}
+          aria-busy={isSaving || enrollmentPending}
         >
           <h2 id="forum-profile-heading">Hồ sơ diễn đàn</h2>
 
-          {profileSynced ? (
+          {enrollmentPending ? (
+            <p role="status">Đã nhận yêu cầu. Đang chờ cấp tài khoản diễn đàn…</p>
+          ) : profileSynced ? (
             <>
               <p>Hồ sơ đã đồng bộ với diễn đàn.</p>
             </>
@@ -90,15 +104,29 @@ export function Profile({ session }) {
             </p>
           )}
 
-          <button type="button" className="secondary-button" disabled={isSaving} onClick={handleOpenSheet}>
-            {isSaving ? 'Đang xử lý…' : profileSynced ? 'Cập nhật thông tin' : 'Thông tin cá nhân'}
-          </button>
+          {!enrollmentPending && (
+            <button type="button" className="secondary-button" disabled={isSaving} onClick={handleOpenSheet}>
+              {isSaving ? 'Đang xử lý…' : enrollmentError ? 'Thử lại' : profileSynced ? 'Cập nhật thông tin' : 'Thông tin cá nhân'}
+            </button>
+          )}
 
           {phoneNotice && <p role="status">{phoneNotice}</p>}
         </section>
       )}
 
-      <PermissionSheet
+      {verifyEmail && <ForumEmailSheet onClose={() => setVerifyEmail(false)} onVerified={() => {
+        setVerifyEmail(false);
+        session.updateForumEnrollment();
+        setSheetVisible(true);
+      }} />}
+
+      {session.forumApiMode ? <Sheet visible={sheetVisible} title="Hồ sơ diễn đàn" onClose={handleClose}>
+        <p>Chia sẻ tên và ảnh đại diện Zalo để đồng bộ hồ sơ.</p>
+        <div className="forum-dialog-actions">
+          <button type="button" className="secondary-button" onClick={handleClose}>Để sau</button>
+          <button type="button" className="secondary-button" onClick={handleConfirm}>Đồng ý</button>
+        </div>
+      </Sheet> : <PermissionSheet
         visible={sheetVisible}
         onClose={handleClose}
         onConfirm={handleConfirm}
@@ -107,10 +135,15 @@ export function Profile({ session }) {
         userAvatar={preview.avatar}
         userName={preview.name}
         userPhone={preview.phone}
-      />
+      />}
 
       {isSaving && <p role="status">Đang đồng bộ hồ sơ diễn đàn…</p>}
-      {error && <p role="alert">{error}</p>}
+      {!isSaving && !enrollmentPending && (error || session.forumError || enrollmentError) && (
+        <p role="alert">
+          {error || session.forumError || enrollmentError}
+          {enrollmentError && <> Mã tra cứu {session.forumEnrollment.id}.</>}
+        </p>
+      )}
 
       {session.status !== 'preview' && (
         <button

@@ -3,10 +3,14 @@
 namespace Tests\Feature;
 
 use App\Models\BackendAdmin;
+use App\Models\DiscourseUserContact;
+use App\Models\ExternalIdentity;
+use App\Models\ForumAccountRequest;
 use App\Models\ForumInteraction;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Str;
 use Tests\TestCase;
 
@@ -30,6 +34,113 @@ final class MiniAppForumInteractionTest extends TestCase
             'services.discourse.interactions_api_key' => 'writer-key',
         ]);
         Http::preventStrayRequests();
+    }
+
+    public function test_api_account_queue_recovers_an_unconfirmed_creation_without_duplicating_the_account(): void
+    {
+        config(['bridge.discourse.provision_via_api' => true, 'bridge.discourse.use_miniapp_zalo_session' => false,
+            'bridge.discourse.secret' => '', 'services.authentik.provision_users' => false, 'mail.default' => 'array']);
+        $forumUser = null;
+        $profileReads = 0;
+        Http::fake([
+            'https://graph.zalo.me/v2.0/me*' => fn (Request $request) => Http::response([
+                'id' => $request->hasHeader('access_token', 'another-resident') ? 'other-zalo-user' : 'zalo-resident',
+                'name' => 'Cư dân',
+            ]),
+            self::FORUM.'/u/by-external/*' => Http::response([], 404),
+            self::FORUM.'/admin/users/list/all.json*' => function () use (&$forumUser) {
+                return Http::response(['users' => $forumUser === null ? [] : [$forumUser]]);
+            },
+            self::FORUM.'/users.json' => function (Request $request) use (&$forumUser) {
+                $this->assertTrue($request->hasHeader('Api-Username', 'directory-user'));
+                $this->assertSame('resident@example.test', $request['email']);
+                $this->assertTrue($request['active']);
+                $this->assertArrayNotHasKey('approved', $request->data());
+                $forumUser = ['id' => 92, 'email' => $request['email'], 'username' => $request['username'], 'active' => true, 'admin' => false];
+
+                return Http::response(['success' => true, 'active' => true]);
+            },
+            self::FORUM.'/admin/users/92.json' => function () use (&$forumUser, &$profileReads) {
+                return ++$profileReads === 1 ? Http::response([], 503) : Http::response($forumUser);
+            },
+            self::FORUM.'/t/42.json' => Http::response($this->topic()),
+            self::FORUM.'/posts.json' => function (Request $request) {
+                $this->assertTrue($request->hasHeader('Api-Username', 'updated-resident'));
+
+                return Http::response(['id' => 77, 'topic_id' => 42, 'user_id' => 92]);
+            },
+        ]);
+        $code = '';
+        Mail::shouldReceive('raw')->once()->withArgs(function (string $body) use (&$code): bool {
+            preg_match('/[A-Za-z0-9_-]{43}/', $body, $match);
+            $code = $match[0] ?? '';
+
+            return $code !== '';
+        });
+
+        $credentials = ['access_token' => 'zalo-test-token'];
+        $miniApp = '/api/v1/auth/zalo/miniapp';
+        $profile = $credentials + ['forum_profile' => true];
+        $this->postJson(self::API.'/account', $credentials)->assertOk()->assertJsonPath('email_required', true);
+        $this->postJson($miniApp, $profile)->assertConflict()->assertJsonPath('data.forum_profile_synced', false);
+        Http::assertNotSent(fn (Request $request) => $request->url() === self::FORUM.'/users.json');
+        $this->postJson($miniApp.'/register', $credentials + ['email' => 'resident@example.test'])->assertAccepted();
+        $this->postJson($miniApp.'/verify-email', $credentials + ['verification_code' => $code])->assertOk();
+        $id = $this->postJson($miniApp, $profile)->assertAccepted()->assertJsonPath('data.forum_profile_synced', false)
+            ->assertJsonPath('data.forum_enrollment.status', 'queued')->json('data.forum_enrollment.id');
+        $this->postJson($miniApp, $profile)->assertAccepted()->assertJsonPath('data.forum_enrollment.id', $id);
+        $this->assertDatabaseCount('jobs', 1);
+        $this->assertDatabaseHas('jobs', ['queue' => ForumAccountRequest::QUEUE]);
+        $this->assertDatabaseEmpty('discourse_user_contacts');
+        $this->postJson($miniApp.'/session', $credentials + ['include_forum_profile' => true])->assertOk()
+            ->assertJsonPath('forum_enrollment.id', $id)->assertJsonPath('forum_profile', null);
+        $this->postJson(self::API.'/account', $credentials)->assertOk()
+            ->assertJsonPath('registered', false)->assertJsonPath('forum_enrollment.status', 'queued');
+        $this->postJson(self::API.'/42/actions', $credentials + ['request_id' => (string) Str::uuid(), 'kind' => 'heart'])
+            ->assertConflict()->assertJsonPath('error', 'forum_account_required');
+        Http::assertNotSent(fn (Request $request) => $request->url() === self::FORUM.'/users.json');
+
+        $this->work(ForumAccountRequest::QUEUE);
+        $this->assertDatabaseHas('forum_account_requests', ['id' => $id, 'status' => 'queued', 'attempts' => 1, 'finished_at' => null]);
+        $this->travel(11)->seconds();
+        $this->work(ForumAccountRequest::QUEUE);
+        $this->assertDatabaseHas('forum_account_requests', ['id' => $id, 'status' => 'ready', 'attempts' => 2, 'discourse_user_id' => '92']);
+        $this->assertDatabaseEmpty('jobs');
+        $this->assertDatabaseHas('discourse_user_contacts', [
+            'forum_key' => hash('sha256', self::FORUM), 'discourse_user_id' => '92', 'zalo_identity_id' => ExternalIdentity::sole()->id,
+        ]);
+        $this->assertCount(1, Http::recorded(fn (Request $request) => $request->url() === self::FORUM.'/users.json'));
+
+        $this->postJson(self::API.'/account', $credentials)->assertOk()
+            ->assertJsonPath('registered', true)->assertJsonPath('forum_enrollment.id', $id);
+        $this->postJson(self::API.'/account', ['access_token' => 'another-resident'])->assertOk()
+            ->assertJsonPath('registered', false)->assertJsonMissingPath('forum_enrollment');
+        $this->postJson(self::API.'/42/actions', $credentials + ['request_id' => (string) Str::uuid(), 'kind' => 'comment',
+            'body' => 'Bình luận dùng tài khoản tạo từ Mini App.'])->assertAccepted();
+        $forumUser['username'] = 'updated-resident';
+        $this->work();
+        $this->assertDatabaseHas('forum_interactions', ['status' => 'sent', 'discourse_user_id' => '92']);
+        Http::assertNotSent(fn (Request $request) => str_contains($request->url(), 'sync_sso') || str_contains($request->url(), '/session/sso'));
+    }
+
+    public function test_existing_mapping_works_in_api_mode_without_requiring_email_or_creating_another_account(): void
+    {
+        config(['bridge.discourse.provision_via_api' => true, 'bridge.discourse.use_miniapp_zalo_session' => false]);
+        Http::fake([
+            'https://graph.zalo.me/v2.0/me*' => Http::response(['id' => 'zalo-resident']),
+            self::FORUM.'/admin/users/92.json' => Http::response(['id' => 92, 'username' => 'resident', 'admin' => false]),
+        ]);
+        $credentials = ['access_token' => 'zalo-test-token'];
+        $this->postJson('/api/v1/auth/zalo/miniapp/session', $credentials)->assertOk();
+        DiscourseUserContact::create([
+            'forum_key' => hash('sha256', self::FORUM), 'discourse_user_id' => '92', 'zalo_identity_id' => ExternalIdentity::sole()->id,
+        ]);
+
+        $this->postJson(self::API.'/account', $credentials)->assertOk()
+            ->assertJsonPath('registered', true)->assertJsonPath('email_required', false);
+        $this->postJson('/api/v1/auth/zalo/miniapp/session', $credentials + ['include_forum_profile' => true])->assertOk()
+            ->assertJsonPath('forum_profile_available', true)->assertJsonPath('forum_email_required', false);
+        Http::assertNotSent(fn (Request $request) => $request->method() === 'POST' || str_contains($request->url(), 'by-external'));
     }
 
     public function test_verified_resident_can_queue_comments_and_hearts_under_their_discourse_account(): void
@@ -167,14 +278,22 @@ final class MiniAppForumInteractionTest extends TestCase
         $old = ForumInteraction::create($base + ['request_id' => (string) Str::uuid(), 'status' => 'sent', 'finished_at' => now()->subDays(4)]);
         $recent = ForumInteraction::create($base + ['request_id' => (string) Str::uuid(), 'status' => 'failed', 'finished_at' => now()->subDays(2)]);
         $pending = ForumInteraction::create($base + ['request_id' => (string) Str::uuid(), 'created_at' => now()->subDays(4)]);
+        $account = ['forum_key' => hash('sha256', self::FORUM)];
+        $oldAccount = ForumAccountRequest::create($account + ['status' => 'ready', 'finished_at' => now()->subDays(4)]);
+        $recentAccount = ForumAccountRequest::create($account + ['status' => 'failed', 'finished_at' => now()->subDays(2)]);
+        $pendingAccount = ForumAccountRequest::create($account + ['created_at' => now()->subDays(4)]);
 
         $this->get('/admin/forum-interactions')->assertRedirect('/admin/login');
         $this->actingAs(BackendAdmin::sole(), 'backend_admin')->get('/admin/forum-interactions?topic=42&status=failed&receipt='.$recent->id)
             ->assertOk()->assertSee($recent->id)->assertDontSee($base['body'])->assertDontSee($pending->id);
+        $this->get('/admin/forum-interactions?receipt='.$recentAccount->id)->assertOk()->assertSee($recentAccount->id);
         $this->artisan('forum:prune-interactions')->assertSuccessful();
         $this->assertModelMissing($old);
         $this->assertModelExists($recent);
         $this->assertModelExists($pending);
+        $this->assertModelMissing($oldAccount);
+        $this->assertModelExists($recentAccount);
+        $this->assertModelExists($pendingAccount);
     }
 
     private function topic(array $postIds = [15]): array
@@ -184,9 +303,9 @@ final class MiniAppForumInteractionTest extends TestCase
         ]];
     }
 
-    private function work(): void
+    private function work(string $queue = ForumInteraction::QUEUE): void
     {
-        $this->artisan('queue:work', ['connection' => 'database', '--queue' => ForumInteraction::QUEUE, '--once' => true, '--sleep' => 0])
+        $this->artisan('queue:work', ['connection' => 'database', '--queue' => $queue, '--once' => true, '--sleep' => 0])
             ->assertSuccessful();
     }
 }

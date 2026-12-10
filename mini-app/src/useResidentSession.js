@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-import { isZaloWebView, shareZaloPhone, syncForumProfile, syncFullProfile, verifyMiniAppSession } from './miniapp-api';
+import { isForumEnrollmentPending, isZaloWebView, shareZaloPhone, syncForumProfile, syncFullProfile, verifyMiniAppSession } from './miniapp-api';
 
-export function useResidentSession() {
+export function useResidentSession(profileVisible) {
   const inZalo = isZaloWebView();
   const [session, setSession] = useState(() => ({ status: inZalo ? 'loading' : 'preview' }));
   const [attempt, setAttempt] = useState(0);
   const [profileAction, setProfileAction] = useState({});
   const profileRequest = useRef(null);
+  const waitingForAccount = isForumEnrollmentPending(session.forumEnrollment);
 
   const cancelProfileSync = useCallback(() => {
     const pending = profileRequest.current;
@@ -33,6 +34,9 @@ export function useResidentSession() {
           ...current,
           status: 'verified',
           forumProfileAvailable: current.forumProfileAvailable ?? profile.forumProfileAvailable,
+          forumApiMode: profile.forumApiMode,
+          forumEmailRequired: current.forumEmailRequired ?? profile.forumEmailRequired,
+          forumEnrollment: current.forumEnrollment ?? profile.forumEnrollment,
           member: current.member ? { ...profile.member, ...current.member } : profile.member,
         }));
       } catch {
@@ -48,6 +52,41 @@ export function useResidentSession() {
       controller.abort();
     };
   }, [inZalo, attempt]);
+
+  useEffect(() => {
+    if (!profileVisible || !waitingForAccount) return;
+    let stopped = false;
+    let controller;
+    let timer;
+
+    async function refresh() {
+      controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 12000);
+      let done = false;
+      try {
+        const profile = await verifyMiniAppSession(controller.signal);
+        if (stopped) return;
+        done = !isForumEnrollmentPending(profile.forumEnrollment);
+        setSession(current => ({
+          ...current,
+          ...profile,
+          forumError: profile.forumEnrollment?.status === 'failed' ? profile.forumEnrollment.message : undefined,
+        }));
+      } catch {
+        // The job stays queued on the server while the Mini App reconnects.
+      } finally {
+        clearTimeout(timeout);
+        if (!stopped && !done) timer = setTimeout(refresh, 8000);
+      }
+    }
+
+    timer = setTimeout(refresh, 2500);
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+      controller?.abort();
+    };
+  }, [profileVisible, waitingForAccount]);
 
   async function syncProfile(mode) {
     if (!inZalo || session.status !== 'verified' || profileRequest.current) return;
@@ -83,11 +122,12 @@ export function useResidentSession() {
       }
 
       if (result && !signal.aborted) {
-        const { member, phoneNotice, profileNotice, forumError } = result;
+        const { member, phoneNotice, profileNotice, forumError, forumEnrollment } = result;
         if (member) {
           setSession(current => ({
             ...current,
             forumError: sharingPhone ? current.forumError : forumError,
+            forumEnrollment: sharingPhone ? current.forumEnrollment : forumEnrollment,
             member: { ...current.member, ...member },
           }));
         }
@@ -103,10 +143,22 @@ export function useResidentSession() {
     }
   }
 
+  const updateForumEnrollment = useCallback((member, enrollment) => {
+    setSession(current => ({
+      ...current,
+      forumEmailRequired: false,
+      forumEnrollment: enrollment ?? current.forumEnrollment,
+      member: member ? { ...current.member, ...member } : enrollment?.status === 'ready'
+        ? { ...current.member, forum_profile_synced: true } : current.member,
+      forumError: undefined,
+    }));
+  }, []);
+
   return {
     ...session,
     ...profileAction,
     syncProfile,
+    updateForumEnrollment,
     cancelProfileSync,
     retry: () => {
       setSession({ status: 'loading' });

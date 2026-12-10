@@ -82,7 +82,18 @@ final class DiscourseUserDirectory
 
     public function user(string $id): array
     {
+        $user = $this->findUser($id);
+        abort_if($user === null, 502, 'Discourse không tìm thấy tài khoản hoặc API được yêu cầu.');
+
+        return $user;
+    }
+
+    public function findUser(string $id): ?array
+    {
         $response = $this->send('GET', '/admin/users/'.$id.'.json');
+        if ($response->notFound()) {
+            return null;
+        }
         $this->ensureOk($response);
         $data = $response->json();
         $user = $this->parseUser($data);
@@ -90,6 +101,7 @@ final class DiscourseUserDirectory
 
         return $user + [
             'external_id' => data_get($data, 'single_sign_on_record.external_id'),
+            'moderator' => ($data['moderator'] ?? false) === true,
             'can_grant_admin' => $data['can_grant_admin'] ?? null,
         ];
     }

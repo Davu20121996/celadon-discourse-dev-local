@@ -1,4 +1,4 @@
-import { forumInteractionUrl, miniAppProfileUrl, miniAppSessionUrl } from './community';
+import { forumInteractionUrl, miniAppEnrollmentUrl, miniAppProfileUrl, miniAppSessionUrl } from './community';
 
 class MiniAppApiError extends Error {
   constructor(message, code) {
@@ -11,6 +11,10 @@ export function isZaloWebView() {
   return /zalo/i.test(navigator.userAgent) && /android|iphone|ipad|ipod/i.test(navigator.userAgent);
 }
 
+export function isForumEnrollmentPending(enrollment) {
+  return enrollment?.status === 'queued' || enrollment?.status === 'processing';
+}
+
 async function getMiniAppAccessToken(signal) {
   const { getAccessToken } = await import('zmp-sdk');
   const accessToken = await getAccessToken();
@@ -20,7 +24,7 @@ async function getMiniAppAccessToken(signal) {
   return accessToken;
 }
 
-async function postZaloAccessToken(url, signal, data = {}, { accessToken, acceptPendingProfile = false } = {}) {
+async function postZaloAccessToken(url, signal, data = {}, { accessToken, acceptPendingProfile = false, enrollment = false } = {}) {
   if (!url) throw new Error('Mini App identity API is unavailable.');
   const token = accessToken ?? await getMiniAppAccessToken(signal);
 
@@ -35,6 +39,10 @@ async function postZaloAccessToken(url, signal, data = {}, { accessToken, accept
   });
   const body = await response.json().catch(() => null);
   if (!response.ok && !(acceptPendingProfile && body?.data?.forum_profile_synced === false)) {
+    if (enrollment) {
+      const message = typeof body?.message === 'string' && response.status < 500 ? body.message : null;
+      throw new MiniAppApiError(message || 'Chưa xử lý được yêu cầu xác minh email. Vui lòng thử lại hoặc báo Ban Quản trị.');
+    }
     if (body?.error === 'forum_account_required') {
       throw new MiniAppApiError('Hãy đăng nhập diễn đàn để tiếp tục.', body.error);
     }
@@ -65,11 +73,25 @@ export async function verifyMiniAppSession(signal) {
     member: profile ? { display_name: profile.display_name, avatar: profile.avatar,
       ...sharedPhone(profile), forum_profile_synced: Boolean(response.forum_profile) } : null,
     forumProfileAvailable: response.forum_profile_available === true,
+    forumApiMode: response.forum_profile_api_mode === true,
+    forumEmailRequired: response.forum_email_required === true,
+    forumEnrollment: response.forum_enrollment,
   };
 }
 
 export async function forumInteractionRequest(path, signal, payload) {
   return postZaloAccessToken(forumInteractionUrl(path), signal, payload);
+}
+
+export async function requestForumEmailCode(email, signal) {
+  const response = await postZaloAccessToken(miniAppEnrollmentUrl('register'), signal, { email }, { enrollment: true });
+  if (response?.status !== 'verification_sent') throw new Error('Chưa xác nhận gửi mã.');
+}
+
+export async function verifyForumEmailCode(code, signal) {
+  const response = await postZaloAccessToken(miniAppEnrollmentUrl('verify-email'), signal,
+    { verification_code: code }, { enrollment: true });
+  if (response?.status !== 'registered') throw new Error('Chưa xác nhận được email.');
 }
 
 function sharedPhone(data) {
@@ -100,10 +122,11 @@ export async function syncForumProfile(signal) {
     const { data } = await postZaloAccessToken(miniAppProfileUrl, signal,
       { forum_profile: true }, { acceptPendingProfile: true });
     if (typeof data?.forum_profile_synced !== 'boolean') throw new Error('Forum profile verification is incomplete');
-    const { display_name, avatar, forum_profile_synced, forum_profile_error } = data;
+    const { display_name, avatar, forum_profile_synced, forum_profile_error, forum_enrollment } = data;
     return {
       member: { display_name, avatar: avatar ?? zaloAvatar, ...sharedPhone(data), forum_profile_synced },
       forumError: forum_profile_error,
+      forumEnrollment: forum_enrollment,
     };
   } catch (error) {
     return { profileNotice: error instanceof MiniAppApiError ? error.message
@@ -136,10 +159,11 @@ export async function syncFullProfile(signal) {
       { acceptPendingProfile: true, ...(accessToken ? { accessToken } : {}) },
     );
     if (typeof data?.forum_profile_synced !== 'boolean') throw new Error('Forum profile verification is incomplete');
-    const { display_name, avatar, forum_profile_synced, forum_profile_error } = data;
+    const { display_name, avatar, forum_profile_synced, forum_profile_error, forum_enrollment } = data;
     return {
       member: { display_name, avatar: avatar ?? zaloAvatar, ...sharedPhone(data), forum_profile_synced },
       forumError: forum_profile_error,
+      forumEnrollment: forum_enrollment,
     };
   } catch (error) {
     return {

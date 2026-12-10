@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\ServiceConnection;
 use App\Models\User;
+use App\Support\DiscourseConnectPayload;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Support\Facades\Http;
@@ -12,7 +13,14 @@ use Illuminate\Support\Str;
 
 final class DiscourseAccountProvisioning
 {
-    public function ensureUser(User $user): bool
+    public static function verifiedEmail(User $user): ?string
+    {
+        $email = DiscourseConnectPayload::verifiedEmail($user);
+
+        return $email !== null && ! str_ends_with(strtolower($email), '.invalid') ? $email : null;
+    }
+
+    private function client(): ?PendingRequest
     {
         $settings = ServiceConnection::settings('discourse');
         $baseUrl = $settings['base_url'];
@@ -21,16 +29,24 @@ final class DiscourseAccountProvisioning
         if (! ServiceConnection::validBaseUrl($baseUrl) || $key === '' || $apiUsername === '') {
             Log::warning('discourse.provisioning.not_configured');
 
+            return null;
+        }
+
+        return Http::baseUrl($baseUrl)->acceptJson()->withoutRedirecting()->connectTimeout(3)->timeout(6)
+            ->withHeaders(['Api-Key' => $key, 'Api-Username' => $apiUsername]);
+    }
+
+    public function ensureUser(User $user): bool
+    {
+        $client = $this->client();
+        if ($client === null) {
             return false;
         }
 
-        $client = Http::baseUrl($baseUrl)->acceptJson()->withoutRedirecting()->connectTimeout(3)->timeout(6)
-            ->withHeaders(['Api-Key' => $key, 'Api-Username' => $apiUsername]);
-
         try {
-            $existing = $this->hasVerifiedEmail($client, $user->email);
+            $existing = $this->findEmailAccount($client, $user->email);
             if ($existing !== false) {
-                return $existing === true;
+                return is_array($existing);
             }
 
             if ($user->forum_access_granted_at !== null) {
@@ -44,13 +60,7 @@ final class DiscourseAccountProvisioning
                 }
             }
 
-            $response = $client->post('/users.json', [
-                'name' => Str::limit($user->name, 100, ''),
-                'email' => $user->email,
-                'username' => 'zalo_'.substr(hash('sha256', $user->bridge_subject), 0, 14),
-                'password' => Str::random(48),
-                'active' => true,
-            ]);
+            $response = $client->post('/users.json', $this->userPayload($user, $user->email));
 
             if ($response->successful() && $response->json('success') === true && (int) $response->json('user_id') > 0) {
                 return true;
@@ -60,7 +70,7 @@ final class DiscourseAccountProvisioning
 
             // A concurrent request may have created the user using the same verified email.
             return ($response->successful() || in_array($response->status(), [400, 409, 422], true))
-                && $this->hasVerifiedEmail($client, $user->email) === true;
+                && is_array($this->findEmailAccount($client, $user->email));
         } catch (ConnectionException) {
             Log::warning('discourse.provisioning.connection_failed');
 
@@ -68,11 +78,64 @@ final class DiscourseAccountProvisioning
         }
     }
 
-    /** Return null if the API does not provide an authoritative response. */
-    private function hasVerifiedEmail(PendingRequest $client, string $email): ?bool
+    public function ensureMiniAppUser(User $user, DiscourseUserDirectory $directory): array
     {
-        $response = $client->get('/admin/users/list/all.json', ['filter' => $email, 'show_emails' => 'true']);
-        $users = $response->json();
+        $email = self::verifiedEmail($user);
+        abort_if($email === null, 409, 'Hãy xác minh email trước khi tạo tài khoản diễn đàn.');
+        $client = $this->client();
+        abort_if($client === null, 503, 'Chưa cấu hình API quản trị Discourse.');
+        $payload = $this->userPayload($user, $email);
+        $id = null;
+
+        try {
+            $existing = $this->findEmailAccount($client, $email);
+            abort_if($existing === null, 502, 'Không kiểm tra được email trên diễn đàn. Hãy thử lại.');
+            if ($existing === false) {
+                $response = $client->post('/users.json', $payload);
+                if ($response->successful() && $response->json('success') === true) {
+                    $id = DiscoursePublicReader::id($response->json('user_id'));
+                }
+                if ($id === null) {
+                    Log::warning('discourse.provisioning.create_unconfirmed', ['status' => $response->status()]);
+                    $existing = $this->findEmailAccount($client, $email);
+                }
+            }
+
+            if (is_array($existing)) {
+                abort_unless(($existing['username'] ?? null) === $payload['username'], 409,
+                    'Email đã thuộc tài khoản diễn đàn khác. Vui lòng báo Ban Quản trị để liên kết.');
+                $id = DiscoursePublicReader::id($existing['id'] ?? null);
+            }
+            abort_if($id === null, 502, 'Discourse chưa xác nhận tạo tài khoản. Hãy thử lại hoặc báo Ban Quản trị.');
+            $account = $directory->findUser($id);
+            abort_unless($account !== null && $account['username'] === $payload['username'], 502,
+                'Discourse chưa xác nhận đúng tài khoản vừa tạo.');
+            abort_if($account['admin'] || $account['moderator'] || filled($account['external_id']), 409,
+                'Tài khoản đã có liên kết hoặc quyền quản trị. Vui lòng báo Ban Quản trị.');
+
+            return $account;
+        } catch (ConnectionException) {
+            Log::warning('discourse.provisioning.connection_failed');
+            abort(503, 'Không nhận được phản hồi từ Discourse. Hãy thử lại.');
+        }
+    }
+
+    private function userPayload(User $user, string $email): array
+    {
+        return [
+            'name' => Str::limit($user->name, 100, ''),
+            'email' => $email,
+            'username' => DiscourseConnectPayload::username($user->bridge_subject),
+            'password' => Str::random(48),
+            'active' => true,
+        ];
+    }
+
+    /** Return null if the API does not provide an authoritative response. */
+    private function findEmailAccount(PendingRequest $client, string $email): array|false|null
+    {
+        $response = $client->get('/admin/users/list/all.json', ['email' => $email, 'show_emails' => 'true']);
+        $users = $response->json('users') ?? $response->json();
         if (! $response->ok() || ! is_array($users) || ! array_is_list($users)) {
             Log::warning('discourse.provisioning.lookup_failed', ['status' => $response->status()]);
 
@@ -80,9 +143,13 @@ final class DiscourseAccountProvisioning
         }
 
         foreach ($users as $user) {
-            if (is_array($user) && (int) ($user['id'] ?? 0) > 0
-                && is_string($user['email'] ?? null) && strcasecmp($user['email'], $email) === 0) {
-                return true;
+            if (! is_array($user) || ! is_string($user['email'] ?? null)) {
+                Log::warning('discourse.provisioning.lookup_email_missing');
+
+                return null;
+            }
+            if (strcasecmp($user['email'], $email) === 0) {
+                return DiscoursePublicReader::id($user['id'] ?? null) !== null ? $user : null;
             }
         }
 

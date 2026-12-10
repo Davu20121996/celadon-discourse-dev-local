@@ -9,7 +9,8 @@ use App\Models\ForumInteraction;
 use App\Services\DiscourseInteractionDelivery;
 use App\Services\DiscourseMiniAppSettings;
 use App\Services\DiscoursePublicReader;
-use App\Services\DiscourseUserDirectory;
+use App\Services\DiscourseAccountProvisioning;
+use App\Services\DiscourseVisitorProvisioning;
 use App\Services\IdentityLinkResult;
 use App\Services\ZaloMiniAppService;
 use Illuminate\Http\JsonResponse;
@@ -21,16 +22,28 @@ final class MiniAppForumInteractionController extends Controller
 {
     public function __construct(private readonly ZaloMiniAppService $miniapp) {}
 
-    public function account(Request $request, DiscourseUserDirectory $directory, DiscourseInteractionDelivery $delivery): JsonResponse
+    public function account(Request $request, DiscourseVisitorProvisioning $visitors, DiscourseInteractionDelivery $delivery): JsonResponse
     {
         $resident = $this->resident($request);
-        $delivery->forum();
-        $account = $directory->findByExternalId($resident->user->bridge_subject);
+        $enrollment = config('bridge.discourse.provision_via_api') ? $visitors->latestAccountRequest($resident->identity) : null;
+        if ($enrollment !== null && $enrollment->finished_at === null) {
+            return response()->json([
+                'registered' => false, 'account_inactive' => false, 'email_required' => false,
+                'forum_enrollment' => $enrollment->publicStatus(),
+            ])->header('Cache-Control', 'no-store');
+        }
+        $account = $visitors->accountFor($resident->identity, $resident->user, $delivery->forum());
 
-        return response()->json(['registered' => $this->accountId($account) !== null]);
+        return response()->json([
+            'registered' => $this->accountId($account) !== null,
+            'account_inactive' => $account !== null && $this->accountId($account) === null,
+            'email_required' => $account === null && config('bridge.discourse.provision_via_api')
+                && DiscourseAccountProvisioning::verifiedEmail($resident->user) === null,
+            ...($enrollment === null ? [] : ['forum_enrollment' => $enrollment->publicStatus()]),
+        ])->header('Cache-Control', 'no-store');
     }
 
-    public function store(Request $request, string $topic, DiscourseUserDirectory $directory,
+    public function store(Request $request, string $topic, DiscourseVisitorProvisioning $visitors,
         DiscourseInteractionDelivery $delivery, DiscoursePublicReader $reader): JsonResponse
     {
         $data = $request->validate([
@@ -50,7 +63,7 @@ final class MiniAppForumInteractionController extends Controller
         }
 
         $forum = $delivery->forum();
-        $account = $directory->findByExternalId($resident->user->bridge_subject);
+        $account = $visitors->accountFor($resident->identity, $resident->user, $forum);
         $accountId = $this->accountId($account);
         if ($accountId === null) {
             return response()->json(['error' => 'forum_account_required'], 409);

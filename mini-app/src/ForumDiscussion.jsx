@@ -8,7 +8,7 @@ const commentDate = new Intl.DateTimeFormat('vi-VN', {
   day: 'numeric', month: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Ho_Chi_Minh',
 });
 
-export function ForumDiscussion({ topicId }) {
+export function ForumDiscussion({ topicId, onEnrollmentChanged }) {
   const headingId = useId();
   const composer = useRef(null);
   const request = useRef(null);
@@ -102,7 +102,7 @@ export function ForumDiscussion({ topicId }) {
     setReplyTo(current => current?.id === postId ? null : current);
   }
 
-  return (
+  const comments = (
     <section className="forum-discussion" aria-labelledby={headingId}>
       <div className="forum-discussion-heading">
         <h3 id={headingId}>Thảo luận</h3>
@@ -148,10 +148,14 @@ export function ForumDiscussion({ topicId }) {
           })}
         </ol>
       )}
-      <div ref={composer} className="forum-composer">
-        <ForumInteractions topicId={topicId} replyTo={replyTo} onSelectReply={selectReply} onClearReply={clearReply}
-          closed={discussion.closed} onCommentSent={refreshAfterComment} />
-      </div>
     </section>
+  );
+
+  return (
+    <ForumInteractions topicId={topicId} replyTo={replyTo} onSelectReply={selectReply} onClearReply={clearReply}
+      composerRef={composer} onEnrollmentChanged={onEnrollmentChanged}
+      closed={discussion.closed} onCommentSent={refreshAfterComment}>
+      {comments}
+    </ForumInteractions>
   );
 }

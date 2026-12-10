@@ -1,6 +1,8 @@
 import { useEffect, useId, useRef, useState } from 'react';
 
-import { forumInteractionRequest, isZaloWebView, syncForumProfile } from './miniapp-api';
+import { forumInteractionRequest, isForumEnrollmentPending, isZaloWebView, syncForumProfile } from './miniapp-api';
+import { ForumEmailSheet } from './ForumEmailSheet';
+import { Icon } from './icons';
 import { Sheet } from './Sheet';
 
 const pending = (entry) => entry && ['queued', 'processing'].includes(entry.status);
@@ -25,7 +27,7 @@ function receiptMessage(entry) {
   return comment ? `Gửi bình luận thất bại. Mã tra cứu ${entry.id}.` : `Thả tim thất bại. Mã tra cứu ${entry.id}.`;
 }
 
-export function ForumInteractions({ topicId, replyTo, closed, onSelectReply, onClearReply, onCommentSent }) {
+export function ForumInteractions({ topicId, replyTo, closed, onSelectReply, onClearReply, onCommentSent, onEnrollmentChanged, composerRef, children }) {
   const inZalo = isZaloWebView();
   const commentId = useId();
   const visibilityId = useId();
@@ -33,15 +35,18 @@ export function ForumInteractions({ topicId, replyTo, closed, onSelectReply, onC
   const retry = useRef(null);
   const editor = useRef(null);
   const seenComments = useRef(new Set());
-  const [check, setCheck] = useState(0);
   const [account, setAccount] = useState('checking');
   const [consent, setConsent] = useState(false);
+  const [emailRequired, setEmailRequired] = useState(false);
+  const [verifyEmail, setVerifyEmail] = useState(false);
   const [busy, setBusy] = useState(false);
   const [draft, setDraft] = useState('');
   const [entries, setEntries] = useState([]);
   const [notice, setNotice] = useState('');
+  const [heartNotice, setHeartNotice] = useState('');
   const comment = entries.find(entry => entry.kind === 'comment');
   const heart = entries.find(entry => entry.kind === 'heart');
+  const heartSent = heart?.status === 'sent';
   const waiting = entries.some(pending);
 
   useEffect(() => () => request.current?.abort(), []);
@@ -58,20 +63,50 @@ export function ForumInteractions({ topicId, replyTo, closed, onSelectReply, onC
   }, [entries, onCommentSent]);
 
   useEffect(() => {
-    if (!inZalo) return;
-    const controller = new AbortController();
-    const { signal } = controller;
-    const timeout = setTimeout(() => controller.abort(), 15000);
-    forumInteractionRequest('account', signal).then(result => {
-      if (!signal.aborted) setAccount(result.registered ? 'ready' : 'required');
-    }).catch(() => {
-      if (!signal.aborted || signal.reason?.name === 'AbortError') setAccount('failed');
-    }).finally(() => clearTimeout(timeout));
+    if (!inZalo || !['checking', 'pending'].includes(account)) return;
+    let stopped = false;
+    let controller;
+    let timer;
+    async function refresh() {
+      controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 15000);
+      let keepPolling = false;
+      try {
+        const result = await forumInteractionRequest('account', controller.signal);
+        if (stopped) return;
+        const enrollment = result.forum_enrollment;
+        if (isForumEnrollmentPending(enrollment)) {
+          setAccount('pending');
+          onEnrollmentChanged(undefined, enrollment);
+          keepPolling = true;
+          return;
+        }
+
+        setEmailRequired(result.email_required === true);
+        setAccount(result.registered ? 'ready' : result.account_inactive ? 'inactive' : 'required');
+        if (enrollment?.status === 'ready' && result.registered) onEnrollmentChanged(undefined, enrollment);
+        if (enrollment?.status === 'failed' && !result.registered) {
+          onEnrollmentChanged(undefined, enrollment);
+          setNotice(`${enrollment.message || 'Chưa cấp được tài khoản diễn đàn.'} Mã tra cứu ${enrollment.id}.`);
+        }
+      } catch {
+        if (stopped) return;
+        if (account === 'pending') keepPolling = true;
+        else setAccount('failed');
+      } finally {
+        clearTimeout(timeout);
+        if (!stopped && keepPolling) timer = setTimeout(refresh, 8000);
+      }
+    }
+
+    if (account === 'pending') timer = setTimeout(refresh, 2500);
+    else refresh();
     return () => {
-      clearTimeout(timeout);
-      controller.abort('unmounted');
+      stopped = true;
+      clearTimeout(timer);
+      controller?.abort();
     };
-  }, [inZalo, check]);
+  }, [inZalo, account, onEnrollmentChanged]);
 
   useEffect(() => {
     if (account !== 'ready') return;
@@ -100,18 +135,20 @@ export function ForumInteractions({ topicId, replyTo, closed, onSelectReply, onC
     };
   }, [account, topicId, waiting]);
 
-  async function run(action) {
+  async function run(action, kind) {
     if (request.current) return;
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 55000);
     request.current = controller;
     setBusy(true);
-    setNotice('');
+    if (kind === 'heart') setHeartNotice('');
+    else setNotice('');
     try {
       await action(controller.signal);
     } catch (error) {
       if (request.current === controller) {
         if (error.code === 'forum_account_required') setAccount('required');
+        else if (kind === 'heart') setHeartNotice('Chưa xác nhận được lượt thả tim. Vui lòng thử lại.');
         else if (['forum_reply_target_unavailable', 'forum_topic_closed'].includes(error.code)) setNotice(error.message);
         else setNotice('Chưa nhận được phản hồi từ máy chủ. Bạn có thể thử lại.');
       }
@@ -124,14 +161,30 @@ export function ForumInteractions({ topicId, replyTo, closed, onSelectReply, onC
     }
   }
 
+  function openEnrollment() {
+    if (emailRequired) setVerifyEmail(true);
+    else setConsent(true);
+  }
+
   function signIn() {
     setConsent(false);
     return run(async (signal) => {
       const result = await syncForumProfile(signal);
       if (signal.aborted) return;
+      if (isForumEnrollmentPending(result?.forumEnrollment)) {
+        onEnrollmentChanged(result.member, result.forumEnrollment);
+        setAccount('pending');
+        return;
+      }
       const verified = await forumInteractionRequest('account', signal);
       if (signal.aborted) return;
-      if (verified.registered) setAccount('ready');
+      if (isForumEnrollmentPending(verified.forum_enrollment)) {
+        onEnrollmentChanged(result?.member, verified.forum_enrollment);
+        setAccount('pending');
+      } else if (verified.registered) {
+        setAccount('ready');
+        onEnrollmentChanged(result?.member?.forum_profile_synced ? result.member : undefined, verified.forum_enrollment);
+      } else if (verified.account_inactive) setAccount('inactive');
       else setNotice(result?.profileNotice || result?.forumError || 'Chưa xác nhận được tài khoản diễn đàn. Vui lòng thử lại.');
     });
   }
@@ -155,11 +208,11 @@ export function ForumInteractions({ topicId, replyTo, closed, onSelectReply, onC
         setDraft('');
         onClearReply(parentId);
       }
-    });
+    }, kind);
   }
 
-  return (
-    <section className="forum-interactions" aria-label="Tương tác bài viết">
+  const composer = (
+    <section ref={composerRef} className="forum-composer forum-interactions" aria-label="Viết bình luận">
       {replyTo && !closed && (
         <div className="forum-reply-target">
           <strong>Đang trả lời {replyTo.author || 'bình luận đã chọn'}</strong>
@@ -168,17 +221,27 @@ export function ForumInteractions({ topicId, replyTo, closed, onSelectReply, onC
       )}
       {!inZalo ? <p>Mở Mini App trong Zalo để bình luận và thả tim.</p> : account === 'checking' ? (
         <p role="status">Đang kiểm tra tài khoản diễn đàn…</p>
-      ) : account === 'failed' ? (
+      ) : account === 'pending' ? (
+        <p role="status">Đã nhận yêu cầu. Đang chờ cấp tài khoản diễn đàn…</p>
+      ) : ['failed', 'inactive'].includes(account) ? (
         <>
-          <p role="status">Chưa kiểm tra được tài khoản diễn đàn.</p>
-          <button className="secondary-button" type="button" onClick={() => { setAccount('checking'); setCheck(value => value + 1); }}>Thử lại</button>
+          <p role="status">{account === 'inactive'
+            ? 'Tài khoản diễn đàn chưa hoạt động. Vui lòng liên hệ Ban Quản trị.'
+            : 'Chưa kiểm tra được tài khoản diễn đàn.'}</p>
+          <button className="secondary-button" type="button" onClick={() => { setNotice(''); setAccount('checking'); }}>Thử lại</button>
         </>
       ) : account === 'required' ? (
         <>
           <p>Đăng nhập diễn đàn bằng Zalo để bình luận và thả tim.</p>
-          <button className="secondary-button" type="button" disabled={busy} onClick={() => setConsent(true)}>
+          <button className="secondary-button" type="button" disabled={busy} onClick={openEnrollment}>
             {busy ? 'Đang đăng nhập…' : 'Đăng nhập bằng Zalo'}
           </button>
+          {verifyEmail && <ForumEmailSheet onClose={() => setVerifyEmail(false)} onVerified={() => {
+            setVerifyEmail(false);
+            setEmailRequired(false);
+            onEnrollmentChanged();
+            setConsent(true);
+          }} />}
           {consent && <Sheet visible title="Đăng nhập diễn đàn" onClose={() => setConsent(false)}>
             <p>Chia sẻ tên và ảnh đại diện Zalo để tạo tài khoản diễn đàn.</p>
             <div className="forum-dialog-actions">
@@ -189,12 +252,6 @@ export function ForumInteractions({ topicId, replyTo, closed, onSelectReply, onC
         </>
       ) : (
         <>
-          <button className="secondary-button forum-heart" type="button" onClick={() => submit('heart')}
-            disabled={busy || pending(heart) || heart?.status === 'sent'} aria-pressed={heart?.status === 'sent'}>
-            <span aria-hidden="true">{heart?.status === 'sent' ? '♥' : '♡'}</span>
-            {heart?.status === 'sent' ? 'Đã thả tim' : 'Thả tim bài viết'}
-          </button>
-          {heart && heart.status !== 'sent' && <p role="status">{receiptMessage(heart)}</p>}
           {closed ? <p>Chủ đề đã đóng bình luận.</p> : (
             <form className="forum-comment-form" onSubmit={event => { event.preventDefault(); submit('comment'); }}>
               <label htmlFor={commentId}>{replyTo ? 'Nội dung trả lời' : 'Bình luận chủ đề'}</label>
@@ -217,5 +274,22 @@ export function ForumInteractions({ topicId, replyTo, closed, onSelectReply, onC
       )}
       {notice && <p role="alert">{notice}</p>}
     </section>
+  );
+
+  return (
+    <>
+      <div className="forum-post-actions">
+        {(heartNotice || (heart && !heartSent)) && (
+          <span className="forum-heart-status" role="status">{heartNotice || receiptMessage(heart)}</span>
+        )}
+        <button className="forum-heart" type="button" aria-label="Thả tim bài viết" aria-pressed={heartSent}
+          disabled={!inZalo || !['ready', 'required'].includes(account) || busy || pending(heart) || heartSent}
+          onClick={() => account === 'required' ? openEnrollment() : submit('heart')}>
+          <Icon name="heart" />
+        </button>
+      </div>
+      {children}
+      {composer}
+    </>
   );
 }

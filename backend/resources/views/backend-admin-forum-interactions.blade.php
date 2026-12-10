@@ -14,7 +14,7 @@
             <header class="topbar">
                 <div class="topbar-heading">
                     <h1>Nhật ký tương tác diễn đàn</h1>
-                    <p class="topbar-subtitle">Bình luận và lượt thả tim từ Mini App. Nhật ký được giữ 3 ngày sau khi xử lý xong.</p>
+                    <p class="topbar-subtitle">Cấp tài khoản, gửi bình luận và thả tim từ Mini App. Nhật ký được giữ 3 ngày sau khi xử lý xong.</p>
                 </div>
             </header>
             <main class="admin-content">
@@ -67,6 +67,35 @@
                         <nav class="actions" aria-label="Phân trang nhật ký">
                             @if ($entries->previousPageUrl()) <a href="{{ $entries->previousPageUrl() }}">Trang trước</a> @endif
                             @if ($entries->nextPageUrl()) <a href="{{ $entries->nextPageUrl() }}">Trang sau</a> @endif
+                        </nav>
+                    </div>
+                </section>
+                <section class="card settings-card" aria-labelledby="forum-account-log">
+                    <div class="panel-body">
+                        <h2 id="forum-account-log">Cấp tài khoản Discourse</h2>
+                        @php($accountLabels = ['queued' => 'Đang chờ', 'processing' => 'Đang xử lý', 'ready' => 'Đã liên kết', 'failed' => 'Thất bại'])
+                        <div style="overflow-x: auto">
+                            <table style="width: 100%; text-align: left; border-spacing: 0.65rem">
+                                <thead><tr><th>Nhận lúc (VN)</th><th>ID Discourse</th><th>Trạng thái</th><th>Số lần thử</th><th>Kết quả xử lý</th><th>Mã yêu cầu</th></tr></thead>
+                                <tbody>
+                                    @forelse ($accounts as $account)
+                                        <tr>
+                                            <td>{{ $account->created_at->timezone('Asia/Ho_Chi_Minh')->format('d/m H:i:s') }}</td>
+                                            <td>{{ $account->discourse_user_id ?? '—' }}</td>
+                                            <td>{{ $accountLabels[$account->status] }}</td>
+                                            <td>{{ $account->attempts }}</td>
+                                            <td>{{ $account->last_error ?? '—' }}</td>
+                                            <td><code>{{ $account->id }}</code></td>
+                                        </tr>
+                                    @empty
+                                        <tr><td colspan="6">Chưa có yêu cầu cấp tài khoản.</td></tr>
+                                    @endforelse
+                                </tbody>
+                            </table>
+                        </div>
+                        <nav class="actions" aria-label="Phân trang cấp tài khoản">
+                            @if ($accounts->previousPageUrl()) <a href="{{ $accounts->previousPageUrl() }}#forum-account-log">Trang trước</a> @endif
+                            @if ($accounts->nextPageUrl()) <a href="{{ $accounts->nextPageUrl() }}#forum-account-log">Trang sau</a> @endif
                         </nav>
                     </div>
                 </section>
