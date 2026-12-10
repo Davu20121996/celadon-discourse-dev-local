@@ -27,6 +27,8 @@ Với stack đang chạy, giữ đúng `DB_DATABASE`, `DB_USERNAME`, `DB_PASSWOR
 
 ### Bình luận và thả tim từ Mini App
 
+Laravel đọc bài viết và bình luận công khai qua API JSON của Discourse. Mini App tự tải lại bình luận khi đang xem chủ đề. Webhook Discourse chỉ cần cho các tích hợp nhận sự kiện chủ động.
+
 Deploy cả `forum-worker` và `scheduler` cùng backend. Worker đọc hai hàng đợi PostgreSQL `forum-accounts` và `forum-interactions`. Mini App theo dõi yêu cầu cấp tài khoản ở chế độ `api` và chỉ mở tương tác khi Discourse xác nhận tài khoản đang hoạt động. Scheduler dọn nhật ký đã xử lý xong sau 3 ngày. Xem nhật ký tại **Admin Laravel → Nhật ký tương tác diễn đàn**.
 
 Khi DiscourseConnect tắt, đặt `DISCOURSE_MINIAPP_MODE=api`. Trong **Kết nối Discourse**, dùng tài khoản quản trị và API key có quyền `POST /users.json`, `GET /admin/users/list/all.json`, `GET /admin/users/{id}.json` và tra cứu mã liên kết cũ. Giữ cùng URL diễn đàn ở **Kết nối Discourse** và **Discourse Mini App**. Backend dùng lại `discourse_user_contacts` cho tài khoản đã liên kết. Cấu hình SMTP (`MAIL_MAILER=smtp` và các biến `MAIL_*`) để cư dân mới xác minh email trong Mini App. Chính sách đăng ký và duyệt của Discourse vẫn áp dụng. Chế độ `zalo` tiếp tục dùng `POST /admin/users/sync_sso` khi DiscourseConnect được bật.
