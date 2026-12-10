@@ -1,8 +1,7 @@
 import { useEffect, useState } from 'react';
 import { AccountAvatar } from './icons';
-import { ForumEmailSheet } from './ForumEmailSheet';
-import { isForumEnrollmentPending, openZaloPermissionSettings, previewZaloInfo } from './miniapp-api';
-import { PermissionSheet, Sheet } from './Sheet';
+import { isForumEnrollmentPending, openZaloPermissionSettings } from './miniapp-api';
+import { PermissionSheet } from './Sheet';
 
 const sessionMessages = {
   loading: 'Đang xác minh tài khoản cư dân.',
@@ -15,8 +14,6 @@ export function Profile({ session }) {
   const { saving, error, phoneNotice, member, cancelProfileSync, syncProfile } = session;
   const [settingsError, setSettingsError] = useState('');
   const [sheetVisible, setSheetVisible] = useState(false);
-  const [verifyEmail, setVerifyEmail] = useState(false);
-  const [preview, setPreview] = useState({ avatar: null, phone: null, loading: false });
 
   useEffect(() => cancelProfileSync, [cancelProfileSync]);
 
@@ -26,36 +23,9 @@ export function Profile({ session }) {
   const enrollmentPending = isForumEnrollmentPending(session.forumEnrollment);
   const enrollmentError = session.forumEnrollment?.status === 'failed' ? session.forumEnrollment.message : null;
 
-  async function handleOpenSheet() {
-    if (session.forumEmailRequired) {
-      setVerifyEmail(true);
-      return;
-    }
-    if (session.forumApiMode) {
-      setSheetVisible(true);
-      return;
-    }
-    setPreview({ avatar: null, phone: null, name: null, loading: true });
-    setSheetVisible(true);
-    const info = await previewZaloInfo().catch(() => ({ avatar: null, name: null }));
-    setPreview({
-      avatar: info.avatar ?? member?.avatar ?? null,
-      name: info.name ?? member?.display_name ?? null,
-      // Số điện thoại chỉ lấy từ session đã xác minh — getPhoneNumber luôn trigger sheet Zalo
-      phone: member?.phone_masked ?? null,
-      loading: false,
-    });
-  }
-
-  function handleConfirm() {
+  function handleConfirm(sharePhone) {
     setSheetVisible(false);
-    setPreview({ avatar: null, phone: null, loading: false });
-    syncProfile(session.forumApiMode ? 'profile' : 'full');
-  }
-
-  function handleClose() {
-    setSheetVisible(false);
-    setPreview({ avatar: null, phone: null, loading: false });
+    syncProfile({ sharePhone });
   }
 
   return (
@@ -105,7 +75,7 @@ export function Profile({ session }) {
           )}
 
           {!enrollmentPending && (
-            <button type="button" className="secondary-button" disabled={isSaving} onClick={handleOpenSheet}>
+            <button type="button" className="secondary-button" disabled={isSaving} onClick={() => setSheetVisible(true)}>
               {isSaving ? 'Đang xử lý…' : enrollmentError ? 'Thử lại' : profileSynced ? 'Cập nhật thông tin' : 'Thông tin cá nhân'}
             </button>
           )}
@@ -114,27 +84,12 @@ export function Profile({ session }) {
         </section>
       )}
 
-      {verifyEmail && <ForumEmailSheet onClose={() => setVerifyEmail(false)} onVerified={() => {
-        setVerifyEmail(false);
-        session.updateForumEnrollment();
-        setSheetVisible(true);
-      }} />}
-
-      {session.forumApiMode ? <Sheet visible={sheetVisible} title="Hồ sơ diễn đàn" onClose={handleClose}>
-        <p>Chia sẻ tên và ảnh đại diện Zalo để đồng bộ hồ sơ.</p>
-        <div className="forum-dialog-actions">
-          <button type="button" className="secondary-button" onClick={handleClose}>Để sau</button>
-          <button type="button" className="secondary-button" onClick={handleConfirm}>Đồng ý</button>
-        </div>
-      </Sheet> : <PermissionSheet
-        visible={sheetVisible}
-        onClose={handleClose}
+      {sheetVisible && <PermissionSheet
+        onClose={() => setSheetVisible(false)}
         onConfirm={handleConfirm}
-        loading={isSaving}
-        previewLoading={preview.loading}
-        userAvatar={preview.avatar}
-        userName={preview.name}
-        userPhone={preview.phone}
+        userAvatar={member?.avatar}
+        userName={member?.display_name}
+        userPhone={member?.phone_masked}
       />}
 
       {isSaving && <p role="status">Đang đồng bộ hồ sơ diễn đàn…</p>}

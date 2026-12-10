@@ -847,13 +847,6 @@ h1, h2, p { margin: 0; }
 .forum-interactions p { overflow-wrap: anywhere; }
 .forum-comment-form { display: grid; gap: 8px; }
 .forum-comment-form label { font-weight: 700; }
-.forum-email-form input {
-  width: 100%; box-sizing: border-box; padding: 10px;
-  border: 1px solid var(--line); border-radius: 10px; color: var(--ink); background: #fff;
-  font: inherit;
-}
-.forum-email-form p { overflow-wrap: anywhere; }
-.forum-dialog-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .forum-comment-form textarea {
   width: 100%; box-sizing: border-box; min-height: 90px; padding: 10px; resize: vertical;
   border: 1px solid var(--line); border-radius: 10px; color: var(--ink); background: #fff;
@@ -1074,6 +1067,15 @@ h1, h2, p { margin: 0; }
   display: flex;
   flex-direction: column;
   gap: 2px;
+}
+
+.perm-sheet-phone { cursor: pointer; }
+.perm-sheet-phone input {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  margin: 0 0 0 auto;
+  accent-color: var(--plum);
 }
 
 .perm-sheet-item-label {

@@ -6,7 +6,6 @@ use App\Auth\Zalo\ZaloUpstreamException;
 use App\Models\DiscourseUserContact;
 use App\Services\AuditLogger;
 use App\Services\AuthentikUserProvisioning;
-use App\Services\DiscourseAccountProvisioning;
 use App\Services\DiscourseMiniAppSettings;
 use App\Services\DiscourseVisitorProvisioning;
 use App\Services\ZaloMiniAppService;
@@ -63,8 +62,7 @@ class MiniAppAuthController extends Controller
 
             if ($apiMode) {
                 $state['forum_profile_api_mode'] = true;
-                $state['forum_email_required'] = ! $hasForumProfile
-                    && DiscourseAccountProvisioning::verifiedEmail($result->user) === null;
+                $state['forum_email_required'] = false;
                 $state['forum_enrollment'] = $visitors->latestAccountRequest($result->identity)?->publicStatus();
             }
 

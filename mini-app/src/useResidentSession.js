@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-import { isForumEnrollmentPending, isZaloWebView, shareZaloPhone, syncForumProfile, syncFullProfile, verifyMiniAppSession } from './miniapp-api';
+import { isForumEnrollmentPending, isZaloWebView, syncForumProfile, verifyMiniAppSession } from './miniapp-api';
 
 export function useResidentSession(profileVisible) {
   const inZalo = isZaloWebView();
@@ -34,8 +34,6 @@ export function useResidentSession(profileVisible) {
           ...current,
           status: 'verified',
           forumProfileAvailable: current.forumProfileAvailable ?? profile.forumProfileAvailable,
-          forumApiMode: profile.forumApiMode,
-          forumEmailRequired: current.forumEmailRequired ?? profile.forumEmailRequired,
           forumEnrollment: current.forumEnrollment ?? profile.forumEnrollment,
           member: current.member ? { ...profile.member, ...current.member } : profile.member,
         }));
@@ -88,55 +86,38 @@ export function useResidentSession(profileVisible) {
     };
   }, [profileVisible, waitingForAccount]);
 
-  async function syncProfile(mode) {
+  async function syncProfile({ sharePhone }) {
     if (!inZalo || session.status !== 'verified' || profileRequest.current) return;
-
-    // mode: 'full' = chia sẻ tên+ảnh+số điện thoại cùng lúc (1 button)
-    // mode: 'profile' = chỉ chia sẻ tên+ảnh
-    // mode: 'phone'   = chỉ chia sẻ số điện thoại (đã sync profile rồi)
-    const sharingPhone = mode === 'phone';
-    const sharingFull = mode === 'full';
 
     const controller = new AbortController();
     const { signal } = controller;
     profileRequest.current = controller;
-    setProfileAction({ saving: mode });
+    setProfileAction({ saving: true });
 
     const timeout = window.setTimeout(() => {
       if (profileRequest.current !== controller) return;
       profileRequest.current = null;
       controller.abort();
-      setProfileAction(sharingPhone
-        ? { phoneNotice: 'Xác minh số điện thoại mất nhiều thời gian. Vui lòng thử lại.' }
-        : { error: 'Đồng bộ hồ sơ mất nhiều thời gian. Vui lòng thử lại.' });
+      setProfileAction({ error: 'Đồng bộ hồ sơ mất nhiều thời gian. Vui lòng thử lại.' });
     }, 60000);
 
     try {
-      let result;
-      if (sharingPhone) {
-        result = await shareZaloPhone(signal);
-      } else if (sharingFull) {
-        result = await syncFullProfile(signal);
-      } else {
-        result = await syncForumProfile(signal);
-      }
+      const result = await syncForumProfile(signal, { sharePhone });
 
       if (result && !signal.aborted) {
         const { member, phoneNotice, profileNotice, forumError, forumEnrollment } = result;
         if (member) {
           setSession(current => ({
             ...current,
-            forumError: sharingPhone ? current.forumError : forumError,
-            forumEnrollment: sharingPhone ? current.forumEnrollment : forumEnrollment,
+            forumError,
+            forumEnrollment: forumEnrollment ?? current.forumEnrollment,
             member: { ...current.member, ...member },
           }));
         }
         setProfileAction({ phoneNotice, error: profileNotice });
       }
     } catch {
-      if (!signal.aborted) setProfileAction(sharingPhone
-        ? { phoneNotice: 'Chưa mở được yêu cầu chia sẻ số điện thoại.' }
-        : { error: 'Chưa mở được yêu cầu chia sẻ hồ sơ Zalo.' });
+      if (!signal.aborted) setProfileAction({ error: 'Chưa mở được yêu cầu chia sẻ hồ sơ Zalo.' });
     } finally {
       window.clearTimeout(timeout);
       if (profileRequest.current === controller) profileRequest.current = null;
@@ -146,7 +127,6 @@ export function useResidentSession(profileVisible) {
   const updateForumEnrollment = useCallback((member, enrollment) => {
     setSession(current => ({
       ...current,
-      forumEmailRequired: false,
       forumEnrollment: enrollment ?? current.forumEnrollment,
       member: member ? { ...current.member, ...member } : enrollment?.status === 'ready'
         ? { ...current.member, forum_profile_synced: true } : current.member,

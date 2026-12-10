@@ -9,7 +9,6 @@ use App\Models\ForumInteraction;
 use App\Services\DiscourseInteractionDelivery;
 use App\Services\DiscourseMiniAppSettings;
 use App\Services\DiscoursePublicReader;
-use App\Services\DiscourseAccountProvisioning;
 use App\Services\DiscourseVisitorProvisioning;
 use App\Services\IdentityLinkResult;
 use App\Services\ZaloMiniAppService;
@@ -37,8 +36,7 @@ final class MiniAppForumInteractionController extends Controller
         return response()->json([
             'registered' => $this->accountId($account) !== null,
             'account_inactive' => $account !== null && $this->accountId($account) === null,
-            'email_required' => $account === null && config('bridge.discourse.provision_via_api')
-                && DiscourseAccountProvisioning::verifiedEmail($resident->user) === null,
+            'email_required' => false,
             ...($enrollment === null ? [] : ['forum_enrollment' => $enrollment->publicStatus()]),
         ])->header('Cache-Control', 'no-store');
     }

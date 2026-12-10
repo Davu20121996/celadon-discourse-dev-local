@@ -1,9 +1,8 @@
 import { useEffect, useId, useRef, useState } from 'react';
 
 import { forumInteractionRequest, isForumEnrollmentPending, isZaloWebView, syncForumProfile } from './miniapp-api';
-import { ForumEmailSheet } from './ForumEmailSheet';
 import { Icon } from './icons';
-import { Sheet } from './Sheet';
+import { PermissionSheet } from './Sheet';
 
 const pending = (entry) => entry && ['queued', 'processing'].includes(entry.status);
 
@@ -37,8 +36,6 @@ export function ForumInteractions({ topicId, replyTo, closed, onSelectReply, onC
   const seenComments = useRef(new Set());
   const [account, setAccount] = useState('checking');
   const [consent, setConsent] = useState(false);
-  const [emailRequired, setEmailRequired] = useState(false);
-  const [verifyEmail, setVerifyEmail] = useState(false);
   const [busy, setBusy] = useState(false);
   const [draft, setDraft] = useState('');
   const [entries, setEntries] = useState([]);
@@ -82,7 +79,6 @@ export function ForumInteractions({ topicId, replyTo, closed, onSelectReply, onC
           return;
         }
 
-        setEmailRequired(result.email_required === true);
         setAccount(result.registered ? 'ready' : result.account_inactive ? 'inactive' : 'required');
         if (enrollment?.status === 'ready' && result.registered) onEnrollmentChanged(undefined, enrollment);
         if (enrollment?.status === 'failed' && !result.registered) {
@@ -161,16 +157,12 @@ export function ForumInteractions({ topicId, replyTo, closed, onSelectReply, onC
     }
   }
 
-  function openEnrollment() {
-    if (emailRequired) setVerifyEmail(true);
-    else setConsent(true);
-  }
-
-  function signIn() {
+  function signIn(sharePhone) {
     setConsent(false);
     return run(async (signal) => {
-      const result = await syncForumProfile(signal);
+      const result = await syncForumProfile(signal, { sharePhone });
       if (signal.aborted) return;
+      if (result?.phoneNotice) setNotice(result.phoneNotice);
       if (isForumEnrollmentPending(result?.forumEnrollment)) {
         onEnrollmentChanged(result.member, result.forumEnrollment);
         setAccount('pending');
@@ -233,22 +225,10 @@ export function ForumInteractions({ topicId, replyTo, closed, onSelectReply, onC
       ) : account === 'required' ? (
         <>
           <p>Đăng nhập diễn đàn bằng Zalo để bình luận và thả tim.</p>
-          <button className="secondary-button" type="button" disabled={busy} onClick={openEnrollment}>
+          <button className="secondary-button" type="button" disabled={busy} onClick={() => setConsent(true)}>
             {busy ? 'Đang đăng nhập…' : 'Đăng nhập bằng Zalo'}
           </button>
-          {verifyEmail && <ForumEmailSheet onClose={() => setVerifyEmail(false)} onVerified={() => {
-            setVerifyEmail(false);
-            setEmailRequired(false);
-            onEnrollmentChanged();
-            setConsent(true);
-          }} />}
-          {consent && <Sheet visible title="Đăng nhập diễn đàn" onClose={() => setConsent(false)}>
-            <p>Chia sẻ tên và ảnh đại diện Zalo để tạo tài khoản diễn đàn.</p>
-            <div className="forum-dialog-actions">
-              <button className="secondary-button" type="button" onClick={() => setConsent(false)}>Để sau</button>
-              <button className="secondary-button" type="button" onClick={signIn}>Đồng ý</button>
-            </div>
-          </Sheet>}
+          {consent && <PermissionSheet onClose={() => setConsent(false)} onConfirm={signIn} />}
         </>
       ) : (
         <>
@@ -284,7 +264,7 @@ export function ForumInteractions({ topicId, replyTo, closed, onSelectReply, onC
         )}
         <button className="forum-heart" type="button" aria-label="Thả tim bài viết" aria-pressed={heartSent}
           disabled={!inZalo || !['ready', 'required'].includes(account) || busy || pending(heart) || heartSent}
-          onClick={() => account === 'required' ? openEnrollment() : submit('heart')}>
+          onClick={() => account === 'required' ? setConsent(true) : submit('heart')}>
           <Icon name="heart" />
         </button>
       </div>

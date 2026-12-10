@@ -84,10 +84,6 @@ final class DiscourseVisitorProvisioning
     public function queueApiAccount(IdentityLinkResult $result): ForumAccountRequest
     {
         $forum = $this->forum(requireConnect: false);
-        if (DiscourseAccountProvisioning::verifiedEmail($result->user) === null) {
-            abort_if($this->accountFor($result->identity, $result->user, $forum) === null, 409,
-                'Hãy xác minh email trước khi tạo tài khoản diễn đàn.');
-        }
 
         return DB::transaction(function () use ($result, $forum): ForumAccountRequest {
             $identity = ExternalIdentity::query()->where('user_id', $result->user->id)->lockForUpdate()->find($result->identity->id);

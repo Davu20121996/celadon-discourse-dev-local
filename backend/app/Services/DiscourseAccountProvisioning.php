@@ -13,7 +13,7 @@ use Illuminate\Support\Str;
 
 final class DiscourseAccountProvisioning
 {
-    public static function verifiedEmail(User $user): ?string
+    private function verifiedEmail(User $user): ?string
     {
         $email = DiscourseConnectPayload::verifiedEmail($user);
 
@@ -80,15 +80,23 @@ final class DiscourseAccountProvisioning
 
     public function ensureMiniAppUser(User $user, DiscourseUserDirectory $directory): array
     {
-        $email = self::verifiedEmail($user);
-        abort_if($email === null, 409, 'Hãy xác minh email trước khi tạo tài khoản diễn đàn.');
+        // Discourse requires an address. The reserved domain has no mailbox and the
+        // alias stays stable across retries without changing the resident's email.
+        $key = (string) config('app.key');
+        abort_if($key === '', 503, 'Máy chủ chưa cấu hình khóa ứng dụng.');
+        $alias = 'miniapp-'.substr(hash_hmac('sha256', 'discourse:'.$user->bridge_subject, $key), 0, 48).'@zalo.invalid';
+        $email = $this->verifiedEmail($user) ?? $alias;
         $client = $this->client();
         abort_if($client === null, 503, 'Chưa cấu hình API quản trị Discourse.');
         $payload = $this->userPayload($user, $email);
         $id = null;
 
         try {
-            $existing = $this->findEmailAccount($client, $email);
+            // A prior request may have created the account before a real email was verified.
+            $existing = $this->findEmailAccount($client, $alias);
+            if ($existing === false && $email !== $alias) {
+                $existing = $this->findEmailAccount($client, $email);
+            }
             abort_if($existing === null, 502, 'Không kiểm tra được email trên diễn đàn. Hãy thử lại.');
             if ($existing === false) {
                 $response = $client->post('/users.json', $payload);
@@ -98,6 +106,8 @@ final class DiscourseAccountProvisioning
                 if ($id === null) {
                     Log::warning('discourse.provisioning.create_unconfirmed', ['status' => $response->status()]);
                     $existing = $this->findEmailAccount($client, $email);
+                    abort_if($existing === false && $email === $alias && filled($response->json('errors.email')), 409,
+                        'Discourse từ chối địa chỉ hệ thống @zalo.invalid. Ban Quản trị cần kiểm tra chính sách đăng ký của diễn đàn.');
                 }
             }
 

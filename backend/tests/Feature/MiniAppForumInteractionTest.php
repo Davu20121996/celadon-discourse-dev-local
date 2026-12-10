@@ -7,10 +7,10 @@ use App\Models\DiscourseUserContact;
 use App\Models\ExternalIdentity;
 use App\Models\ForumAccountRequest;
 use App\Models\ForumInteraction;
+use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
-use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Str;
 use Tests\TestCase;
 
@@ -36,24 +36,30 @@ final class MiniAppForumInteractionTest extends TestCase
         Http::preventStrayRequests();
     }
 
-    public function test_api_account_queue_recovers_an_unconfirmed_creation_without_duplicating_the_account(): void
+    public function test_api_account_queue_uses_zalo_consent_without_email_and_recovers_an_unconfirmed_creation(): void
     {
         config(['bridge.discourse.provision_via_api' => true, 'bridge.discourse.use_miniapp_zalo_session' => false,
-            'bridge.discourse.secret' => '', 'services.authentik.provision_users' => false, 'mail.default' => 'array']);
+            'bridge.discourse.secret' => '', 'services.authentik.provision_users' => false, 'mail.default' => 'log']);
         $forumUser = null;
         $profileReads = 0;
         Http::fake([
-            'https://graph.zalo.me/v2.0/me*' => fn (Request $request) => Http::response([
+            'https://graph.zalo.me/v2.0/me?*' => fn (Request $request) => Http::response([
                 'id' => $request->hasHeader('access_token', 'another-resident') ? 'other-zalo-user' : 'zalo-resident',
                 'name' => 'Cư dân',
+                'picture' => ['data' => ['url' => 'https://avatar.zadn.vn/resident.jpg']],
             ]),
+            'https://graph.zalo.me/v2.0/me/info' => Http::response(['data' => ['number' => '0912345678']]),
             self::FORUM.'/u/by-external/*' => Http::response([], 404),
-            self::FORUM.'/admin/users/list/all.json*' => function () use (&$forumUser) {
-                return Http::response(['users' => $forumUser === null ? [] : [$forumUser]]);
+            self::FORUM.'/admin/users/list/all.json*' => function (Request $request) use (&$forumUser) {
+                parse_str(parse_url($request->url(), PHP_URL_QUERY) ?? '', $query);
+                $found = $forumUser !== null && ($query['email'] ?? null) === $forumUser['email'];
+
+                return Http::response(['users' => $found ? [$forumUser] : []]);
             },
             self::FORUM.'/users.json' => function (Request $request) use (&$forumUser) {
                 $this->assertTrue($request->hasHeader('Api-Username', 'directory-user'));
-                $this->assertSame('resident@example.test', $request['email']);
+                $this->assertMatchesRegularExpression('/\Aminiapp-[a-f0-9]{48}@zalo\.invalid\z/', $request['email']);
+                $this->assertNotSame(User::sole()->email, $request['email']);
                 $this->assertTrue($request['active']);
                 $this->assertArrayNotHasKey('approved', $request->data());
                 $forumUser = ['id' => 92, 'email' => $request['email'], 'username' => $request['username'], 'active' => true, 'admin' => false];
@@ -70,24 +76,18 @@ final class MiniAppForumInteractionTest extends TestCase
                 return Http::response(['id' => 77, 'topic_id' => 42, 'user_id' => 92]);
             },
         ]);
-        $code = '';
-        Mail::shouldReceive('raw')->once()->withArgs(function (string $body) use (&$code): bool {
-            preg_match('/[A-Za-z0-9_-]{43}/', $body, $match);
-            $code = $match[0] ?? '';
-
-            return $code !== '';
-        });
-
         $credentials = ['access_token' => 'zalo-test-token'];
         $miniApp = '/api/v1/auth/zalo/miniapp';
         $profile = $credentials + ['forum_profile' => true];
-        $this->postJson(self::API.'/account', $credentials)->assertOk()->assertJsonPath('email_required', true);
-        $this->postJson($miniApp, $profile)->assertConflict()->assertJsonPath('data.forum_profile_synced', false);
-        Http::assertNotSent(fn (Request $request) => $request->url() === self::FORUM.'/users.json');
-        $this->postJson($miniApp.'/register', $credentials + ['email' => 'resident@example.test'])->assertAccepted();
-        $this->postJson($miniApp.'/verify-email', $credentials + ['verification_code' => $code])->assertOk();
-        $id = $this->postJson($miniApp, $profile)->assertAccepted()->assertJsonPath('data.forum_profile_synced', false)
+        $this->postJson(self::API.'/account', $credentials)->assertOk()->assertJsonPath('email_required', false);
+        $this->assertDatabaseEmpty('jobs');
+        $id = $this->postJson($miniApp, $profile + ['phone_token' => 'unrequested-token'])->assertAccepted()
+            ->assertJsonPath('data.forum_profile_synced', false)->assertJsonPath('data.forum_email_verified', false)
+            ->assertJsonPath('data.avatar', 'https://avatar.zadn.vn/resident.jpg')->assertJsonPath('data.phone_shared', false)
             ->assertJsonPath('data.forum_enrollment.status', 'queued')->json('data.forum_enrollment.id');
+        Http::assertNotSent(fn (Request $request) => str_contains($request->url(), '/me/info'));
+        $this->postJson($miniApp, $credentials + ['phone_only' => true, 'share_phone' => true, 'phone_token' => 'shared-phone-token'])
+            ->assertOk()->assertJsonPath('data.phone_shared', true)->assertJsonPath('data.phone_masked', '••••••678');
         $this->postJson($miniApp, $profile)->assertAccepted()->assertJsonPath('data.forum_enrollment.id', $id);
         $this->assertDatabaseCount('jobs', 1);
         $this->assertDatabaseHas('jobs', ['queue' => ForumAccountRequest::QUEUE]);
@@ -106,6 +106,7 @@ final class MiniAppForumInteractionTest extends TestCase
         $this->work(ForumAccountRequest::QUEUE);
         $this->assertDatabaseHas('forum_account_requests', ['id' => $id, 'status' => 'ready', 'attempts' => 2, 'discourse_user_id' => '92']);
         $this->assertDatabaseEmpty('jobs');
+        $this->assertNull(User::sole()->email_verified_at);
         $this->assertDatabaseHas('discourse_user_contacts', [
             'forum_key' => hash('sha256', self::FORUM), 'discourse_user_id' => '92', 'zalo_identity_id' => ExternalIdentity::sole()->id,
         ]);
