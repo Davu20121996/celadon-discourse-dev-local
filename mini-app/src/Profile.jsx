@@ -23,17 +23,12 @@ export function Profile({ session }) {
   const profileSynced = Boolean(member?.forum_profile_synced);
   const isSaving = Boolean(saving);
 
-  async function handleShareInfo() {
-    // Hiện sheet ngay, load preview ở nền — KHÔNG trigger native Zalo sheet
+  async function handleOpenSheet() {
     setPreview({ avatar: null, phone: null, loading: true });
     setSheetVisible(true);
-
-    // previewZaloInfo chỉ đọc quyền đã có, không hỏi user
-    const info = await previewZaloInfo().catch(() => ({ avatar: null, name: null }));
-
+    const info = await previewZaloInfo().catch(() => ({ avatar: null }));
     setPreview({
       avatar: info.avatar ?? member?.avatar ?? null,
-      // Số điện thoại chỉ lấy từ session đã xác minh — không gọi getPhoneNumber ở đây
       phone: member?.phone_masked ?? null,
       loading: false,
     });
@@ -42,7 +37,6 @@ export function Profile({ session }) {
   function handleConfirm() {
     setSheetVisible(false);
     setPreview({ avatar: null, phone: null, loading: false });
-    // Lúc này mới gọi authorize() → native Zalo sheet → đồng bộ
     syncProfile('full');
   }
 
@@ -98,17 +92,41 @@ export function Profile({ session }) {
             </p>
           )}
 
-          <button
-            type="button"
-            className="secondary-button"
-            disabled={isSaving}
-            onClick={handleShareInfo}
-          >
-            {isSaving ? 'Đang xử lý…' : profileSynced ? 'Cập nhật thông tin' : 'Chia sẻ thông tin'}
-          </button>
+          {!profileSynced ? (
+            /*
+              Chưa có thông tin:
+              - Ẩn "Cập nhật thông tin"
+              - Nút "Thông tin cá nhân" → bấm → PermissionSheet → Đồng ý → xin quyền → đồng bộ
+              - Ẩn "Mở diễn đàn" riêng (tích hợp vào nút Thông tin cá nhân)
+            */
+            <button
+              type="button"
+              className="secondary-button"
+              disabled={isSaving}
+              onClick={handleOpenSheet}
+            >
+              {isSaving ? 'Đang xử lý…' : '👤 Thông tin cá nhân'}
+            </button>
+          ) : (
+            /*
+              Đã có thông tin:
+              - Hiện "Cập nhật thông tin" → bấm → PermissionSheet → xin quyền → cập nhật
+              - Hiện "Mở diễn đàn" riêng (profileSynced=true → không hỏi quyền)
+            */
+            <>
+              <button
+                type="button"
+                className="secondary-button"
+                disabled={isSaving}
+                onClick={handleOpenSheet}
+              >
+                {isSaving ? 'Đang xử lý…' : 'Cập nhật thông tin'}
+              </button>
+              <ForumEntry profileSynced={true} />
+            </>
+          )}
 
           {phoneNotice && <p role="status">{phoneNotice}</p>}
-          <ForumEntry profileSynced={profileSynced} />
         </section>
       )}
 
@@ -116,13 +134,6 @@ export function Profile({ session }) {
         <ForumEntry profileSynced={false} />
       )}
 
-      {/*
-        Flow đúng:
-        1. Bấm nút → handleShareInfo → previewZaloInfo (không hỏi quyền) → Sheet hiện
-        2. Bấm "Đồng ý" → handleConfirm → syncProfile('full')
-           → requestZaloPermissions → authorize() → Zalo native sheet
-           → getUserInfo(autoRequestPermission:true) → getPhoneNumber → đồng bộ
-      */}
       <PermissionSheet
         visible={sheetVisible}
         onClose={handleClose}
