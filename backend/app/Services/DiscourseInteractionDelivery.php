@@ -143,6 +143,9 @@ final class DiscourseInteractionDelivery
         try {
             $post = $this->request($client, 'POST', '/posts.json', ['json' => $payload]);
         } catch (ForumDeliveryException $error) {
+            if ($error->getMessage() === 'http_422') {
+                throw new ForumDeliveryException('comment_rejected_http_422');
+            }
             if ($error->getMessage() === 'http_429') {
                 $entry->update(['after_post_id' => null]);
             }
@@ -171,6 +174,12 @@ final class DiscourseInteractionDelivery
 
         if (! $response->successful()) {
             $status = $response->status();
+            if ($response->unauthorized() || $response->forbidden()) {
+                $keySource = config('services.discourse.interactions_api_key') ? 'interactions' : 'connection';
+
+                throw new ForumDeliveryException("http_{$status} {$method} {$path} ({$keySource})");
+            }
+
             throw new ForumDeliveryException('http_'.$status, retryable: $status === 429 || $status >= 500);
         }
 

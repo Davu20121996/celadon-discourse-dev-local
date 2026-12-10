@@ -48,6 +48,9 @@ async function postZaloAccessToken(url, signal, data = {}, { accessToken, accept
     if (body?.error === 'forum_topic_closed') {
       throw new MiniAppApiError('Chủ đề đã đóng bình luận.', body.error);
     }
+    if (body?.error === 'forum_comment_too_short' && typeof body.message === 'string') {
+      throw new MiniAppApiError(body.message, body.error);
+    }
     if (['invalid_credentials', 'forum_profile_unavailable', 'forum_login_failed'].includes(body?.error) && typeof body.message === 'string') {
       throw new MiniAppApiError(body.message);
     }

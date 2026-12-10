@@ -5,6 +5,7 @@ import { Icon } from './icons';
 import { PermissionSheet } from './Sheet';
 
 const pending = (entry) => entry && ['queued', 'processing'].includes(entry.status);
+const defaultMinCommentLength = 20;
 
 function newRequestId() {
   const bytes = crypto.getRandomValues(new Uint8Array(16));
@@ -22,14 +23,18 @@ function receiptMessage(entry) {
   if (entry.status === 'moderation') return 'Bình luận đang chờ Ban Quản trị diễn đàn duyệt.';
   if (entry.error === 'reply_target_unavailable') return 'Bình luận gốc đã thay đổi hoặc không còn hiển thị.';
   if (entry.error === 'topic_closed') return 'Chủ đề đã đóng bình luận.';
-  if (entry.error === 'delivery_unconfirmed') return `Chưa xác nhận bình luận đã đăng. Mã tra cứu ${entry.id}.`;
-  return comment ? `Gửi bình luận thất bại. Mã tra cứu ${entry.id}.` : `Thả tim thất bại. Mã tra cứu ${entry.id}.`;
+  if (comment && ['comment_rejected_http_422', 'http_422'].includes(entry.error)) {
+    return 'Diễn đàn từ chối bình luận. Hãy khôi phục bản nháp và chỉnh sửa trước khi gửi lại.';
+  }
+  if (entry.error === 'delivery_unconfirmed') return 'Chưa xác nhận bình luận đã đăng.';
+  return comment ? 'Gửi bình luận thất bại.' : 'Thả tim thất bại.';
 }
 
 export function ForumInteractions({ topicId, replyTo, closed, onSelectReply, onClearReply, onCommentSent, onEnrollmentChanged, composerRef, children }) {
   const inZalo = isZaloWebView();
   const commentId = useId();
   const visibilityId = useId();
+  const lengthHintId = useId();
   const request = useRef(null);
   const retry = useRef(null);
   const editor = useRef(null);
@@ -38,6 +43,7 @@ export function ForumInteractions({ topicId, replyTo, closed, onSelectReply, onC
   const [consent, setConsent] = useState(false);
   const [busy, setBusy] = useState(false);
   const [draft, setDraft] = useState('');
+  const [minCommentLength, setMinCommentLength] = useState(defaultMinCommentLength);
   const [entries, setEntries] = useState([]);
   const [notice, setNotice] = useState('');
   const [heartNotice, setHeartNotice] = useState('');
@@ -45,6 +51,9 @@ export function ForumInteractions({ topicId, replyTo, closed, onSelectReply, onC
   const heart = entries.find(entry => entry.kind === 'heart');
   const heartSent = heart?.status === 'sent';
   const waiting = entries.some(pending);
+  const commentLength = [...draft.trim()].length;
+  const charactersRemaining = minCommentLength - commentLength;
+  const showLengthHint = minCommentLength > 1 && charactersRemaining > 0;
 
   useEffect(() => () => request.current?.abort(), []);
 
@@ -71,6 +80,7 @@ export function ForumInteractions({ topicId, replyTo, closed, onSelectReply, onC
       try {
         const result = await forumInteractionRequest('account', controller.signal);
         if (stopped) return;
+        setMinCommentLength(result.min_comment_length ?? defaultMinCommentLength);
         const enrollment = result.forum_enrollment;
         if (isForumEnrollmentPending(enrollment)) {
           setAccount('pending');
@@ -145,7 +155,7 @@ export function ForumInteractions({ topicId, replyTo, closed, onSelectReply, onC
       if (request.current === controller) {
         if (error.code === 'forum_account_required') setAccount('required');
         else if (kind === 'heart') setHeartNotice('Chưa xác nhận được lượt thả tim. Vui lòng thử lại.');
-        else if (['forum_reply_target_unavailable', 'forum_topic_closed'].includes(error.code)) setNotice(error.message);
+        else if (['forum_reply_target_unavailable', 'forum_topic_closed', 'forum_comment_too_short'].includes(error.code)) setNotice(error.message);
         else setNotice('Chưa nhận được phản hồi từ máy chủ. Bạn có thể thử lại.');
       }
     } finally {
@@ -170,6 +180,7 @@ export function ForumInteractions({ topicId, replyTo, closed, onSelectReply, onC
       }
       const verified = await forumInteractionRequest('account', signal);
       if (signal.aborted) return;
+      setMinCommentLength(verified.min_comment_length ?? defaultMinCommentLength);
       if (isForumEnrollmentPending(verified.forum_enrollment)) {
         onEnrollmentChanged(result?.member, verified.forum_enrollment);
         setAccount('pending');
@@ -184,7 +195,7 @@ export function ForumInteractions({ topicId, replyTo, closed, onSelectReply, onC
   function submit(kind) {
     const body = kind === 'comment' ? draft.trim() : null;
     const parentId = kind === 'comment' ? replyTo?.id : undefined;
-    if (kind === 'comment' && (!body || closed)) return;
+    if (kind === 'comment' && (charactersRemaining > 0 || closed)) return;
     return run(async (signal) => {
       if (retry.current?.kind !== kind || retry.current?.body !== body || retry.current?.parentId !== parentId) {
         retry.current = { kind, body, parentId, requestId: newRequestId() };
@@ -235,10 +246,19 @@ export function ForumInteractions({ topicId, replyTo, closed, onSelectReply, onC
           {closed ? <p>Chủ đề đã đóng bình luận.</p> : (
             <form className="forum-comment-form" onSubmit={event => { event.preventDefault(); submit('comment'); }}>
               <label htmlFor={commentId}>{replyTo ? 'Nội dung trả lời' : 'Bình luận chủ đề'}</label>
-              <p className="forum-meta" id={visibilityId}>Bình luận hiển thị trên diễn đàn dưới tên tài khoản của bạn.</p>
-              <textarea ref={editor} id={commentId} aria-describedby={visibilityId} rows={4} maxLength={5000} required value={draft}
+              <p className="forum-meta" id={visibilityId}>
+                Bình luận hiển thị trên diễn đàn dưới tên tài khoản của bạn.
+              </p>
+              <textarea ref={editor} id={commentId} aria-describedby={showLengthHint ? `${visibilityId} ${lengthHintId}` : visibilityId}
+                rows={4} maxLength={5000} required value={draft}
                 onChange={event => setDraft(event.target.value)} disabled={busy} />
-              <button className="secondary-button" type="submit" disabled={busy || !draft.trim()}>
+              {showLengthHint && (
+                <p className="forum-meta" id={lengthHintId}>
+                  Bình luận cần ít nhất {minCommentLength} ký tự.
+                  {draft.length > 0 && <> Còn thiếu {charactersRemaining} ký tự.</>}
+                </p>
+              )}
+              <button className="secondary-button" type="submit" disabled={busy || charactersRemaining > 0}>
                 {replyTo ? 'Gửi trả lời' : 'Gửi bình luận'}
               </button>
             </form>

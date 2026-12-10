@@ -61,6 +61,7 @@ return [
         'api_username' => env('DISCOURSE_API_USERNAME'),
         'provisioning_api_key' => env('DISCOURSE_PROVISION_API_KEY'),
         'interactions_api_key' => env('DISCOURSE_INTERACTIONS_API_KEY'),
+        'min_comment_length' => max(1, min(5000, (int) env('DISCOURSE_MIN_COMMENT_LENGTH', 20))),
     ],
 
     'glpi' => [

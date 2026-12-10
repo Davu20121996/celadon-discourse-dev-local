@@ -309,9 +309,13 @@ final class MiniAppForumInteractionTest extends TestCase
             },
         ]);
         $credentials = ['access_token' => 'zalo-test-token'];
-        $this->postJson(self::API.'/account', $credentials)->assertOk()->assertJsonPath('registered', true);
+        $this->postJson(self::API.'/account', $credentials)->assertOk()->assertJsonPath('registered', true)
+            ->assertJsonPath('min_comment_length', 20);
         $form = $credentials + ['request_id' => (string) Str::uuid(), 'kind' => 'comment', 'body' => $raw, 'username' => 'admin'];
         $url = self::API.'/42/actions';
+        $this->postJson($url, array_replace($form, ['body' => 'Cảm ơn']))->assertUnprocessable()
+            ->assertJsonPath('error', 'forum_comment_too_short');
+        $this->assertDatabaseEmpty('jobs');
         $receipt = $this->postJson($url, $form)->assertAccepted()->assertJsonPath('data.status', 'queued')->json('data.id');
         $this->postJson($url, $form)->assertAccepted()->assertJsonPath('data.id', $receipt);
         $this->postJson($url, $credentials + ['request_id' => (string) Str::uuid(), 'kind' => 'heart'])->assertAccepted();
@@ -326,6 +330,54 @@ final class MiniAppForumInteractionTest extends TestCase
         $this->assertDatabaseHas('forum_interactions', ['id' => $receipt, 'status' => 'sent', 'discourse_post_id' => '77']);
         $this->assertDatabaseHas('forum_interactions', ['kind' => 'heart', 'status' => 'sent', 'discourse_post_id' => '15']);
         $this->postJson(self::API.'/42/status', $credentials)->assertOk()->assertJsonCount(2, 'data')->assertDontSee($raw);
+    }
+
+    public function test_comment_rejected_by_discourse_keeps_the_draft_for_the_resident(): void
+    {
+        Http::fake([
+            'https://graph.zalo.me/v2.0/me?fields=id' => Http::response(['id' => 'resident']),
+            self::FORUM.'/u/by-external/*' => Http::response(['user' => ['id' => 92, 'username' => 'resident']]),
+            self::FORUM.'/t/42.json' => Http::response($this->topic()),
+            self::FORUM.'/posts.json' => Http::response(['errors' => ['private upstream detail']], 422),
+        ]);
+        $credentials = ['access_token' => 'zalo-test-token'];
+        $body = 'Bình luận chờ được cư dân chỉnh sửa.';
+        $id = $this->postJson(self::API.'/42/actions', $credentials + [
+            'request_id' => (string) Str::uuid(), 'kind' => 'comment', 'body' => $body,
+        ])->assertAccepted()->json('data.id');
+        $this->work();
+
+        $this->postJson(self::API.'/42/status', $credentials)->assertOk()
+            ->assertJsonPath('data.0.id', $id)->assertJsonPath('data.0.status', 'failed')
+            ->assertJsonPath('data.0.error', 'comment_rejected_http_422')->assertJsonPath('data.0.draft', $body)
+            ->assertDontSee('private upstream detail');
+        $this->assertDatabaseEmpty('jobs');
+    }
+
+    public function test_heart_denied_by_discourse_records_the_endpoint_and_key_source(): void
+    {
+        Http::fake([
+            'https://graph.zalo.me/v2.0/me?fields=id' => Http::response(['id' => 'resident']),
+            self::FORUM.'/u/by-external/*' => Http::response(['user' => ['id' => 92, 'username' => 'resident']]),
+            self::FORUM.'/t/42.json' => Http::response($this->topic()),
+            self::FORUM.'/posts/15.json' => Http::response(['id' => 15, 'topic_id' => 42, 'actions_summary' => []]),
+            self::FORUM.'/post_actions.json' => function (Request $request) {
+                $this->assertTrue($request->hasHeader('Api-Key', 'writer-key'));
+                $this->assertTrue($request->hasHeader('Api-Username', 'resident'));
+
+                return Http::response(['errors' => ['private upstream detail']], 403);
+            },
+        ]);
+        $this->postJson(self::API.'/42/actions', [
+            'access_token' => 'zalo-test-token', 'request_id' => (string) Str::uuid(), 'kind' => 'heart',
+        ])->assertAccepted();
+        $this->work();
+
+        $this->assertDatabaseHas('forum_interactions', [
+            'kind' => 'heart', 'status' => 'failed', 'attempts' => 1,
+            'last_error' => 'http_403 POST /post_actions.json (interactions)',
+        ]);
+        $this->assertDatabaseEmpty('jobs');
     }
 
     public function test_account_gate_and_private_topic_never_enqueue(): void

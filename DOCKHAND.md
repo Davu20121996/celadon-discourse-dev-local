@@ -45,7 +45,11 @@ Bảng `service_account_links` lưu ID tài khoản theo `user_id`, dịch vụ 
 
 Để đồng bộ Authentik từ Mini App, bật `AUTHENTIK_PROVISION_USERS=true` và kiểm tra URL cùng API token ở **Admin Laravel → Kết nối Authentik**. Worker kiểm tra tài khoản khi cư dân đã đồng ý mở Mini App hoặc gửi lại yêu cầu đồng bộ hồ sơ. Khi Authentik xác nhận tài khoản cũ đã bị xóa, worker tạo lại tài khoản external rồi cập nhật ID, với cùng danh tính Zalo. Tài khoản Authentik bị vô hiệu hóa vẫn giữ nguyên trạng thái.
 
-Để tải chủ đề, đăng bình luận và thả tim dưới tên cư dân, đặt `DISCOURSE_INTERACTIONS_API_KEY` bằng key Discourse loại **All Users** có các quyền tương ứng. Nếu biến này để trống, worker dùng API key đã lưu trong **Kết nối Discourse**. Kiểm tra quyền gọi `POST /post_actions.json` khi chọn scope cho key. [Tài liệu API Discourse](https://docs.discourse.org/)
+Để đăng bình luận và thả tim dưới tên cư dân bằng API mặc định của Discourse, tạo một khóa riêng với **Cấp độ người dùng → Tất cả người dùng (All Users)** và **Phạm vi → Toàn cầu (Global)**. Luồng này gọi `POST /posts.json` và `POST /post_actions.json` bằng tên từng cư dân. Đặt khóa vào **Dockhand → Environment → `DISCOURSE_INTERACTIONS_API_KEY`** dưới dạng **Secret** rồi triển khai lại `forum-worker` để container nhận biến mới. [Tài liệu API Discourse](https://docs.discourse.org/)
+
+Nhật ký lỗi quyền `401/403` hiển thị phương thức, đường dẫn API và nguồn khóa. `interactions` là khóa trong `DISCOURSE_INTERACTIONS_API_KEY`. `connection` là khóa trong **Kết nối Discourse**, được dùng khi biến trên để trống.
+
+Đặt `DISCOURSE_MIN_COMMENT_LENGTH` bằng giá trị **Min post length** của Discourse nếu diễn đàn dùng mức khác mặc định 20 ký tự. Mini App đọc giới hạn qua backend và kiểm tra trước khi đưa bình luận vào hàng đợi.
 
 ### Lưu nội dung Mini App
 

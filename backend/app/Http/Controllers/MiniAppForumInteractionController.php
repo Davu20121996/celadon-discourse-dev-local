@@ -42,6 +42,7 @@ final class MiniAppForumInteractionController extends Controller
             'registered' => $this->accountId($account) !== null,
             'account_inactive' => $account !== null && $this->accountId($account) === null,
             'email_required' => false,
+            'min_comment_length' => config('services.discourse.min_comment_length'),
             ...($enrollment === null ? [] : ['forum_enrollment' => $enrollment->publicStatus()]),
         ])->header('Cache-Control', 'no-store');
     }
@@ -63,6 +64,14 @@ final class MiniAppForumInteractionController extends Controller
         $this->verifyReceipt($existing, $topic, $data['kind'], $replyTo);
         if ($existing !== null) {
             return response()->json(['data' => $existing->publicStatus()], 202);
+        }
+
+        $minimum = config('services.discourse.min_comment_length');
+        if ($data['kind'] === 'comment' && mb_strlen($data['body']) < $minimum) {
+            return response()->json([
+                'error' => 'forum_comment_too_short',
+                'message' => 'Bình luận cần ít nhất '.$minimum.' ký tự.',
+            ], 422);
         }
 
         $forum = $delivery->forum();
