@@ -20,12 +20,13 @@ class MiniAppAuthController extends Controller
         private readonly AuditLogger $audit,
     ) {}
 
-    public function session(Request $request, DiscourseVisitorProvisioning $visitors): JsonResponse
+    public function session(Request $request, DiscourseVisitorProvisioning $visitors, AuthentikUserProvisioning $provisioning): JsonResponse
     {
         abort_if(config('bridge.mock_mode'), 404);
         $data = $request->validate([
             'access_token' => ['required', 'string', 'min:8', 'max:2048'],
             'include_forum_profile' => ['sometimes', 'boolean'],
+            'reconcile_authentik' => ['sometimes', 'boolean'],
         ]);
 
         try {
@@ -34,6 +35,10 @@ class MiniAppAuthController extends Controller
             $this->audit->log('miniapp.rejected', null, ['reason' => 'upstream']);
 
             return response()->json(['error' => 'invalid_credentials'], 401);
+        }
+
+        if ($request->boolean('reconcile_authentik') && $result->identity->forum_profile_synced_at !== null) {
+            $provisioning->queueMiniAppAccount($result);
         }
 
         $state = ['verified' => true];
@@ -145,6 +150,7 @@ class MiniAppAuthController extends Controller
             try {
                 if ($apiMode) {
                     $enrollment = $visitors->queueApiAccount($result);
+                    $provisioning->queueMiniAppAccount($result);
                     $status = 202;
                 } else {
                     abort_unless($provisioning->enabled(), 503, 'Máy chủ chưa bật cấp tài khoản Authentik. Vui lòng báo Ban Quản trị.');

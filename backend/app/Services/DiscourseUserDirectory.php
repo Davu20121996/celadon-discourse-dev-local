@@ -119,6 +119,24 @@ final class DiscourseUserDirectory
         return $account['id'];
     }
 
+    public function assignVisitor(string $userId): void
+    {
+        $group = $this->send('GET', '/groups/visitor.json');
+        if ($group->notFound()) {
+            return;
+        }
+        $this->ensureOk($group, 'đọc nhóm visitor');
+        $groupId = DiscoursePublicReader::id($group->json('group.id'));
+        abort_unless($groupId !== null && Str::lower((string) $group->json('group.name')) === 'visitor'
+            && $group->json('group.automatic') !== true, 409, 'Discourse chưa xác nhận nhóm tùy chỉnh visitor.');
+
+        $response = $this->send('POST', '/admin/users/'.$userId.'/groups.json', ['json' => ['group_id' => (int) $groupId]]);
+        abort_if($response->unauthorized() || $response->forbidden(), 409,
+            'Discourse từ chối quyền API khi gán nhóm visitor (HTTP '.$response->status().').');
+        abort_unless($response->successful() && ! filled($response->json('errors')) && $response->json('success') !== false, 502,
+            'Discourse chưa xác nhận gán nhóm visitor (HTTP '.$response->status().').');
+    }
+
     public function findByExternalId(string $subject): ?array
     {
         $response = $this->send('GET', '/u/by-external/'.rawurlencode($subject).'.json');
@@ -258,6 +276,7 @@ final class DiscourseUserDirectory
             str_starts_with($path, '/u/by-external/') => 'lookup_external_id',
             $path === '/admin/users/list/all.json' => isset($options['query']['email']) ? 'lookup_email' : 'list_users',
             $path === '/groups/visitor.json' => 'lookup_visitor_group',
+            str_ends_with($path, '/groups.json') => 'assign_visitor_group',
             $path === '/admin/users/sync_sso' => 'sync_sso',
             default => 'manage_user',
         };

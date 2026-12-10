@@ -29,7 +29,7 @@ export function useResidentSession(profileVisible) {
 
     async function loadSession() {
       try {
-        const profile = await verifyMiniAppSession(signal);
+        const profile = await verifyMiniAppSession(signal, { reconcileAuthentik: true });
         if (!signal.aborted) setSession(current => ({
           ...current,
           status: 'verified',

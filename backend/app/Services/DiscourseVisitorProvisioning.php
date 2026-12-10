@@ -6,6 +6,7 @@ use App\Jobs\ProvisionForumAccount;
 use App\Models\DiscourseUserContact;
 use App\Models\ExternalIdentity;
 use App\Models\ForumAccountRequest;
+use App\Models\ServiceAccountLink;
 use App\Models\User;
 use App\Support\DiscourseConnectPayload;
 use Illuminate\Support\Facades\DB;
@@ -71,6 +72,7 @@ final class DiscourseVisitorProvisioning
             $contact = $this->linkContact($forum, $discourseId, $identity);
             abort_unless($contact->zalo_identity_id === $identity->id, 409,
                 'Tài khoản diễn đàn đã liên kết với danh tính Zalo khác.');
+            ServiceAccountLink::remember($user, 'discourse', $forum, $discourseId, null);
         }, 3);
     }
 
@@ -110,11 +112,16 @@ final class DiscourseVisitorProvisioning
         $forum = $this->queuedForum($entry);
         $identity = $this->queuedIdentity($entry);
         $user = $identity->user;
-        $account = $this->accountFor($identity, $user, $forum) ?? $this->provisioning->ensureMiniAppUser($user, $this->directory);
+        $existing = $this->accountFor($identity, $user, $forum);
+        $account = $existing ?? $this->provisioning->ensureMiniAppUser($user, $this->directory);
         $discourseId = DiscoursePublicReader::id($account['id'] ?? null);
         abort_if($discourseId === null, 502, 'Discourse chưa xác nhận mã tài khoản.');
+        $entry->update(['discourse_user_id' => $discourseId]);
+        if ($existing === null) {
+            $this->directory->assignVisitor($discourseId);
+        }
 
-        DB::transaction(function () use ($entry, $user, $discourseId): void {
+        DB::transaction(function () use ($entry, $user, $discourseId, $account): void {
             $forum = $this->queuedForum($entry);
             $identity = $this->queuedIdentity($entry, lock: true);
             $currentUser = User::query()->lockForUpdate()->findOrFail($identity->user_id);
@@ -125,6 +132,7 @@ final class DiscourseVisitorProvisioning
             $contact = $this->linkContact($forum, $discourseId, $identity);
             abort_unless($contact->zalo_identity_id === $identity->id, 409,
                 'Tài khoản diễn đàn đã liên kết với danh tính Zalo khác.');
+            ServiceAccountLink::remember($currentUser, 'discourse', $forum, $discourseId, $account['username']);
 
             DiscourseUserContact::query()->where('forum_key', $contact->forum_key)->where('zalo_identity_id', $identity->id)
                 ->whereKeyNot($contact->id)->update(['zalo_identity_id' => null]);
@@ -142,14 +150,19 @@ final class DiscourseVisitorProvisioning
             return false;
         }
 
-        return DB::transaction(function () use ($result, $forum, $discourseId): bool {
+        return DB::transaction(function () use ($result, $forum, $discourseId, $account): bool {
             $identity = ExternalIdentity::query()->where('user_id', $result->user->id)
                 ->whereNotNull('forum_profile_synced_at')->lockForUpdate()->find($result->identity->id);
             if ($identity === null) {
                 return false;
             }
 
-            return $this->linkContact($forum, $discourseId, $identity)->zalo_identity_id === $identity->id;
+            $linked = $this->linkContact($forum, $discourseId, $identity)->zalo_identity_id === $identity->id;
+            if ($linked) {
+                ServiceAccountLink::remember($result->user, 'discourse', $forum, $discourseId, $account['username']);
+            }
+
+            return $linked;
         }, 3);
     }
 

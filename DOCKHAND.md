@@ -35,6 +35,14 @@ Khi DiscourseConnect tắt, đặt `DISCOURSE_MINIAPP_MODE=api`. Trong **Kết n
 
 Sau khi cư dân đồng ý chia sẻ hồ sơ Zalo, worker cấp tài khoản để tương tác trong Mini App. Nếu hồ sơ chưa có email cá nhân đã xác minh, backend dùng địa chỉ hệ thống riêng thuộc `zalo.invalid` cho Discourse. Danh tính cư dân được xác minh bằng Zalo. Số điện thoại là quyền tùy chọn. Chính sách đăng ký và duyệt của Discourse vẫn áp dụng, bao gồm các giới hạn miền email nếu diễn đàn có cấu hình. Chế độ `zalo` tiếp tục dùng `POST /admin/users/sync_sso` khi DiscourseConnect được bật.
 
+Tạo nhóm tùy chỉnh `visitor` trong **Discourse → Nhóm → Nhóm mới** nếu cần phân nhóm cư dân đăng ký từ Mini App. Worker dùng `GET /groups/visitor.json` để tìm nhóm và `POST /admin/users/{id}/groups.json` để gán tài khoản mới qua API. Nhật ký hiển thị ID đã xác nhận để quản trị viên phân biệt lỗi tạo tài khoản và lỗi gán nhóm. Nếu cần duyệt thủ công, dùng hàng đợi duyệt trong Discourse hoặc API `PUT /admin/users/{id}/approve.json` với quyền quản trị phù hợp.
+
+### Liên kết tài khoản các hệ thống
+
+Bảng `service_account_links` lưu ID tài khoản theo `user_id`, dịch vụ và máy chủ. Zalo tiếp tục dùng `external_identities` với cùng `user_id`. Migration nhập liên kết Discourse sẵn có từ `discourse_user_contacts`.
+
+Để đồng bộ Authentik từ Mini App, bật `AUTHENTIK_PROVISION_USERS=true` và kiểm tra URL cùng API token ở **Admin Laravel → Kết nối Authentik**. Worker kiểm tra tài khoản khi cư dân đã đồng ý mở Mini App hoặc gửi lại yêu cầu đồng bộ hồ sơ. Khi Authentik xác nhận tài khoản cũ đã bị xóa, worker tạo lại tài khoản external rồi cập nhật ID, với cùng danh tính Zalo. Tài khoản Authentik bị vô hiệu hóa vẫn giữ nguyên trạng thái.
+
 Để tải chủ đề, đăng bình luận và thả tim dưới tên cư dân, đặt `DISCOURSE_INTERACTIONS_API_KEY` bằng key Discourse loại **All Users** có các quyền tương ứng. Nếu biến này để trống, worker dùng API key đã lưu trong **Kết nối Discourse**. Kiểm tra quyền gọi `POST /post_actions.json` khi chọn scope cho key. [Tài liệu API Discourse](https://docs.discourse.org/)
 
 ### Lưu nội dung Mini App

@@ -7,6 +7,7 @@ use App\Models\DiscourseUserContact;
 use App\Models\ExternalIdentity;
 use App\Models\ForumAccountRequest;
 use App\Models\ForumInteraction;
+use App\Models\ServiceAccountLink;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
@@ -52,7 +53,7 @@ final class MiniAppForumInteractionTest extends TestCase
             self::FORUM.'/u/by-external/*' => Http::response([], 404),
             self::FORUM.'/admin/users/list/all.json*' => function (Request $request) use (&$forumUser) {
                 parse_str(parse_url($request->url(), PHP_URL_QUERY) ?? '', $query);
-                $found = $forumUser !== null && ($query['email'] ?? null) === $forumUser['email'];
+                $found = $forumUser !== null && ($query['filter'] ?? null) === $forumUser['username'];
 
                 return Http::response(['users' => $found ? [$forumUser] : []]);
             },
@@ -68,6 +69,13 @@ final class MiniAppForumInteractionTest extends TestCase
             },
             self::FORUM.'/admin/users/92.json' => function () use (&$forumUser, &$profileReads) {
                 return ++$profileReads === 1 ? Http::response([], 503) : Http::response($forumUser);
+            },
+            self::FORUM.'/groups/visitor.json' => Http::response(['group' => ['id' => 71, 'name' => 'visitor']]),
+            self::FORUM.'/admin/users/92/groups.json' => function (Request $request) {
+                $this->assertSame('POST', $request->method());
+                $this->assertSame(['group_id' => 71], $request->data());
+
+                return Http::response('', 200);
             },
             self::FORUM.'/t/42.json' => Http::response($this->topic()),
             self::FORUM.'/posts.json' => function (Request $request) {
@@ -110,7 +118,11 @@ final class MiniAppForumInteractionTest extends TestCase
         $this->assertDatabaseHas('discourse_user_contacts', [
             'forum_key' => hash('sha256', self::FORUM), 'discourse_user_id' => '92', 'zalo_identity_id' => ExternalIdentity::sole()->id,
         ]);
+        $this->assertDatabaseHas('service_account_links', [
+            'user_id' => User::sole()->id, 'service' => 'discourse', 'instance_key' => hash('sha256', self::FORUM), 'remote_id' => '92',
+        ]);
         $this->assertCount(1, Http::recorded(fn (Request $request) => $request->url() === self::FORUM.'/users.json'));
+        $this->assertCount(1, Http::recorded(fn (Request $request) => $request->url() === self::FORUM.'/admin/users/92/groups.json'));
 
         $this->postJson(self::API.'/account', $credentials)->assertOk()
             ->assertJsonPath('registered', true)->assertJsonPath('forum_enrollment.id', $id);
@@ -122,6 +134,85 @@ final class MiniAppForumInteractionTest extends TestCase
         $this->work();
         $this->assertDatabaseHas('forum_interactions', ['status' => 'sent', 'discourse_user_id' => '92']);
         Http::assertNotSent(fn (Request $request) => str_contains($request->url(), 'sync_sso') || str_contains($request->url(), '/session/sso'));
+    }
+
+    public function test_api_account_queue_records_denied_creation_without_treating_it_as_pending_approval(): void
+    {
+        config(['bridge.discourse.provision_via_api' => true, 'services.authentik.provision_users' => false]);
+        Http::fake([
+            'https://graph.zalo.me/v2.0/me?*' => Http::response(['id' => 'zalo-resident', 'name' => 'Cư dân']),
+            self::FORUM.'/u/by-external/*' => Http::response([], 404),
+            self::FORUM.'/admin/users/list/all.json*' => Http::response([]),
+            self::FORUM.'/users.json' => Http::response(['errors' => ['secret upstream detail']], 403),
+        ]);
+        $this->postJson('/api/v1/auth/zalo/miniapp', ['access_token' => 'zalo-test-token', 'forum_profile' => true])->assertAccepted();
+        $this->work(ForumAccountRequest::QUEUE);
+
+        $request = ForumAccountRequest::sole();
+        $this->assertSame('failed', $request->status);
+        $this->assertNull($request->discourse_user_id);
+        $this->assertStringContainsString('POST /users.json trả HTTP 403', $request->last_error);
+        $this->assertStringNotContainsString('secret upstream detail', $request->last_error);
+        $this->assertDatabaseEmpty('jobs');
+        $this->assertDatabaseEmpty('service_account_links');
+    }
+
+    public function test_opening_miniapp_recreates_a_missing_authentik_account_for_the_same_consented_resident(): void
+    {
+        $authentik = 'https://auth.example.test';
+        $usersEndpoint = $authentik.'/api/v3/core/users/';
+        config(['bridge.discourse.provision_via_api' => true, 'services.authentik.provision_users' => true,
+            'services.authentik.base_url' => $authentik, 'services.authentik.provision_token' => 'provision-test-key']);
+        $remote = null;
+        Http::fake([
+            'https://graph.zalo.me/v2.0/me?fields=id' => Http::response(['id' => 'zalo-resident']),
+            $usersEndpoint.'501/' => function () use (&$remote) {
+                return $remote === null ? Http::response([], 404) : Http::response($remote);
+            },
+            $usersEndpoint.'502/' => fn () => Http::response(['pk' => 502, 'username' => 'renamed', 'is_active' => false,
+                'attributes' => ['zalo_bridge_sub' => User::sole()->bridge_subject]]),
+            $usersEndpoint.'*' => function (Request $request) use (&$remote) {
+                if ($request->method() === 'GET') {
+                    return Http::response(['results' => $remote === null ? [] : [$remote]]);
+                }
+                $this->assertSame('external', $request['type']);
+                $this->assertSame(User::sole()->bridge_subject, $request['attributes']['zalo_bridge_sub']);
+                $remote = $request->data() + ['pk' => 502, 'is_active' => true];
+
+                return Http::response($remote, 201);
+            },
+        ]);
+
+        $session = ['access_token' => 'zalo-test-token', 'include_forum_profile' => true, 'reconcile_authentik' => true];
+        $sessionUrl = '/api/v1/auth/zalo/miniapp/session';
+        $this->postJson($sessionUrl, $session)->assertOk();
+        $this->assertDatabaseEmpty('jobs');
+
+        $identity = ExternalIdentity::sole();
+        $identity->forceFill(['forum_profile_synced_at' => now()])->save();
+        $user = $identity->user;
+        $remote = ['pk' => 501, 'username' => 'zalo-'.$user->bridge_subject, 'is_active' => true,
+            'attributes' => ['zalo_bridge_sub' => $user->bridge_subject]];
+        $this->postJson($sessionUrl, $session)->assertOk();
+        $this->postJson($sessionUrl, $session)->assertOk();
+        $this->assertDatabaseCount('jobs', 1);
+        $this->work(ForumAccountRequest::QUEUE);
+        $link = ServiceAccountLink::sole();
+        $this->assertSame('501', $link->remote_id);
+
+        $remote = null;
+        $this->postJson($sessionUrl, $session)->assertOk();
+        $this->work(ForumAccountRequest::QUEUE);
+        $this->assertSame('502', $link->fresh()->remote_id);
+        $this->assertDatabaseCount('users', 1);
+        $this->assertDatabaseCount('external_identities', 1);
+
+        $this->postJson($sessionUrl, $session)->assertOk();
+        $this->work(ForumAccountRequest::QUEUE);
+        $this->assertSame('renamed', $link->fresh()->remote_username);
+        $this->assertCount(1, Http::recorded(fn (Request $request) => $request->url() === $usersEndpoint && $request->method() === 'POST'));
+        Http::assertNotSent(fn (Request $request) => $request->method() === 'PATCH');
+        $this->assertDatabaseEmpty('jobs');
     }
 
     public function test_existing_mapping_works_in_api_mode_without_requiring_email_or_creating_another_account(): void

@@ -39,6 +39,11 @@ class User extends Authenticatable
         return $this->hasMany(ExternalIdentity::class);
     }
 
+    public function serviceAccountLinks(): HasMany
+    {
+        return $this->hasMany(ServiceAccountLink::class);
+    }
+
     /**
      * Get the attributes that should be cast.
      *

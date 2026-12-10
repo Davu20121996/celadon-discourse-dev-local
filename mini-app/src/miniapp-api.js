@@ -59,8 +59,11 @@ async function postZaloAccessToken(url, signal, data = {}, { accessToken, accept
   return body;
 }
 
-export async function verifyMiniAppSession(signal) {
-  const response = await postZaloAccessToken(miniAppSessionUrl, signal, { include_forum_profile: true });
+export async function verifyMiniAppSession(signal, { reconcileAuthentik = false } = {}) {
+  const response = await postZaloAccessToken(miniAppSessionUrl, signal, {
+    include_forum_profile: true,
+    ...(reconcileAuthentik ? { reconcile_authentik: true } : {}),
+  });
   if (response?.verified !== true) {
     throw new Error('Mini App session verification failed.');
   }

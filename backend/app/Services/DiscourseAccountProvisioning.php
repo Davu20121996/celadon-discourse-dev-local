@@ -7,6 +7,7 @@ use App\Models\User;
 use App\Support\DiscourseConnectPayload;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\PendingRequest;
+use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
@@ -89,11 +90,15 @@ final class DiscourseAccountProvisioning
         $client = $this->client();
         abort_if($client === null, 503, 'Chưa cấu hình API quản trị Discourse.');
         $payload = $this->userPayload($user, $email);
+        $username = $payload['username'];
         $id = null;
 
         try {
             // A prior request may have created the account before a real email was verified.
             $existing = $this->findEmailAccount($client, $alias);
+            if ($existing === false) {
+                $existing = $this->findEmailAccount($client, $email, $username, $alias);
+            }
             if ($existing === false && $email !== $alias) {
                 $existing = $this->findEmailAccount($client, $email);
             }
@@ -104,10 +109,13 @@ final class DiscourseAccountProvisioning
                     $id = DiscoursePublicReader::id($response->json('user_id'));
                 }
                 if ($id === null) {
-                    Log::warning('discourse.provisioning.create_unconfirmed', ['status' => $response->status()]);
                     $existing = $this->findEmailAccount($client, $email);
-                    abort_if($existing === false && $email === $alias && filled($response->json('errors.email')), 409,
-                        'Discourse từ chối địa chỉ hệ thống @zalo.invalid. Ban Quản trị cần kiểm tra chính sách đăng ký của diễn đàn.');
+                    if ($existing === false) {
+                        $existing = $this->findEmailAccount($client, $email, $username, $alias);
+                    }
+                    if (! is_array($existing)) {
+                        $this->reportUnconfirmedCreate($response, $existing === null);
+                    }
                 }
             }
 
@@ -130,6 +138,37 @@ final class DiscourseAccountProvisioning
         }
     }
 
+    private function reportUnconfirmedCreate(Response $response, bool $lookupUnavailable): never
+    {
+        $status = $response->status();
+        $fields = [
+            'email' => 'email', 'primary_email' => 'email', 'username' => 'tên đăng nhập',
+            'name' => 'họ tên', 'password' => 'mật khẩu', 'user_fields' => 'thông tin đăng ký bắt buộc',
+            'invite_code' => 'mã mời', 'captcha' => 'CAPTCHA',
+        ];
+        $errors = $response->json('errors');
+        $rejectedFields = is_array($errors) ? array_unique(array_intersect_key($fields, $errors)) : [];
+        Log::warning('discourse.provisioning.create_unconfirmed', ['status' => $status, 'fields' => array_keys($rejectedFields)]);
+
+        $context = 'POST /users.json trả HTTP '.$status.'.';
+        if ($response->unauthorized() || $response->forbidden() || $response->notFound()) {
+            abort(409, $context.' Kiểm tra URL diễn đàn và quyền tạo người dùng của API Key/API Username.');
+        }
+        if ($status === 429 || $status >= 500 || $response->redirect()) {
+            abort($status === 429 ? 429 : 502, $context.' Discourse chưa xử lý xong yêu cầu.');
+        }
+        if ($rejectedFields !== []) {
+            abort(409, $context.' Discourse từ chối trường '.implode(', ', $rejectedFields).'. Kiểm tra cài đặt đăng ký.');
+        }
+        if ($response->clientError() || $response->json('success') === false) {
+            abort(409, $context.' Discourse từ chối đăng ký. Kiểm tra cấu hình đăng ký hoặc trường bắt buộc.');
+        }
+
+        abort(502, $context.($lookupUnavailable
+            ? ' API quản trị chưa tra được tài khoản để xác nhận ID.'
+            : ' Chưa tìm được tài khoản khớp tên đăng nhập và email để xác nhận ID.'));
+    }
+
     private function userPayload(User $user, string $email): array
     {
         return [
@@ -142,9 +181,10 @@ final class DiscourseAccountProvisioning
     }
 
     /** Return null if the API does not provide an authoritative response. */
-    private function findEmailAccount(PendingRequest $client, string $email): array|false|null
+    private function findEmailAccount(PendingRequest $client, string $email, ?string $username = null, ?string $alias = null): array|false|null
     {
-        $response = $client->get('/admin/users/list/all.json', ['email' => $email, 'show_emails' => 'true']);
+        $query = $username === null ? ['email' => $email] : ['filter' => $username];
+        $response = $client->get('/admin/users/list/all.json', $query + ['show_emails' => 'true']);
         $users = $response->json('users') ?? $response->json();
         if (! $response->ok() || ! is_array($users) || ! array_is_list($users)) {
             Log::warning('discourse.provisioning.lookup_failed', ['status' => $response->status()]);
@@ -153,14 +193,18 @@ final class DiscourseAccountProvisioning
         }
 
         foreach ($users as $user) {
+            if ($username !== null && ($user['username'] ?? null) !== $username) {
+                continue;
+            }
             if (! is_array($user) || ! is_string($user['email'] ?? null)) {
                 Log::warning('discourse.provisioning.lookup_email_missing');
 
                 return null;
             }
-            if (strcasecmp($user['email'], $email) === 0) {
+            if (strcasecmp($user['email'], $email) === 0 || ($alias !== null && strcasecmp($user['email'], $alias) === 0)) {
                 return DiscoursePublicReader::id($user['id'] ?? null) !== null ? $user : null;
             }
+            abort_if($username !== null, 409, 'Tên đăng nhập dự kiến đã thuộc tài khoản diễn đàn khác. Vui lòng báo Ban Quản trị.');
         }
 
         return false;

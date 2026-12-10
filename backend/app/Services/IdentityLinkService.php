@@ -130,6 +130,7 @@ class IdentityLinkService
         $users = User::query()->whereKey($owners)->orderBy('id')->lockForUpdate()->get();
         $identityIds = $identities->pluck('id');
         $protected = $users->filter(fn (User $user) => $user->forum_access_granted_at !== null || $user->email_verified_at !== null
+            || $user->serviceAccountLinks()->exists()
             || $user->externalIdentities()->whereNotIn('id', $identityIds)->exists()
             || DB::table('miniapp_enrollments')->where('user_id', $user->id)->exists()
             || DiscourseAdminRole::query()->where('user_id', $user->id)->exists());
