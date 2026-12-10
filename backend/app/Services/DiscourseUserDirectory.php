@@ -191,8 +191,15 @@ final class DiscourseUserDirectory
                 }
             }
             $account = $this->syncProfile($profile, $secret, $avatar);
-        } elseif ($refreshAvatar && $avatar !== null) {
-            $this->syncProfile($profile, $secret, $avatar, allowMissingEndpoint: $visitor);
+        } else {
+            if ($visitor) {
+                // Tài khoản đã tồn tại — thử gán group visitor nếu chưa có
+                // (trường hợp group được tạo sau khi tài khoản đã có)
+                $this->assignVisitor((string) ($account['id'] ?? ''));
+            }
+            if ($refreshAvatar && $avatar !== null) {
+                $this->syncProfile($profile, $secret, $avatar, allowMissingEndpoint: $visitor);
+            }
         }
 
         $username = $account['username'] ?? null;
