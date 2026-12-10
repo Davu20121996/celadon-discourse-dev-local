@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { ForumEntry } from './Forum';
 import { AccountAvatar } from './icons';
 import { openZaloPermissionSettings } from './miniapp-api';
-import { PermissionSheet, Sheet } from './Sheet';
+import { PermissionSheet } from './Sheet';
 
 const sessionMessages = {
   loading: 'Đang xác minh tài khoản cư dân.',
@@ -21,12 +21,23 @@ export function Profile({ session }) {
   const forumAvailable = session.status === 'verified' && session.forumProfileAvailable !== false;
   const profileSynced = Boolean(member?.forum_profile_synced);
   const phoneVerified = Boolean(member?.phone_verified);
-  // Lần đầu: chưa sync profile → hiện nút "Chia sẻ thông tin" (gộp ảnh+tên+SĐT)
-  // Đã sync:  hiện nút cập nhật riêng
-  const isFirstTime = forumAvailable && !profileSynced;
+  const isSaving = Boolean(saving);
+
+  // Bấm nút bất kỳ → mở PermissionSheet trước
+  // Người dùng bấm "Đồng ý" trong sheet → Zalo native authorize → đồng bộ
+  function handleShareInfo() {
+    setSheetVisible(true);
+  }
+
+  function handleConfirm() {
+    setSheetVisible(false);
+    // Luôn dùng 'full': xin quyền avatar+tên+SĐT gộp 1 lần qua authorize()
+    syncProfile('full');
+  }
 
   return (
     <>
+      {/* Thông tin tài khoản */}
       <section
         className="surface profile-summary"
         aria-labelledby="profile-title"
@@ -39,7 +50,7 @@ export function Profile({ session }) {
         </div>
       </section>
 
-      {session.status === 'failed' && !saving && (
+      {session.status === 'failed' && !isSaving && (
         <button type="button" className="secondary-button" onClick={session.retry}>
           Thử lại
         </button>
@@ -49,11 +60,12 @@ export function Profile({ session }) {
         <p role="status">Tính năng đồng bộ hồ sơ diễn đàn hiện chưa sẵn sàng.</p>
       )}
 
+      {/* Section hồ sơ diễn đàn */}
       {forumAvailable && (
         <section
           className="surface flow-card"
           aria-labelledby="forum-profile-heading"
-          aria-busy={Boolean(saving)}
+          aria-busy={isSaving}
         >
           <h2 id="forum-profile-heading">Hồ sơ diễn đàn</h2>
 
@@ -62,7 +74,7 @@ export function Profile({ session }) {
               <p>Hồ sơ đã đồng bộ với diễn đàn.</p>
               {phoneVerified
                 ? <p>Số điện thoại {member.phone_masked} đã xác minh.</p>
-                : <p>Chưa có số điện thoại. Bạn có thể chia sẻ để Ban Quản trị đối chiếu.</p>}
+                : <p>Chưa có số điện thoại. Bạn có thể cập nhật để Ban Quản trị đối chiếu.</p>}
             </>
           ) : (
             <p role="status">
@@ -72,44 +84,20 @@ export function Profile({ session }) {
             </p>
           )}
 
-          {/* Nút hành động tuỳ trạng thái */}
-          {isFirstTime ? (
-            /* Lần đầu: 1 nút gộp — chia sẻ ảnh+tên+SĐT, tạo tài khoản Discourse */
-            <button
-              type="button"
-              className="secondary-button"
-              disabled={Boolean(saving)}
-              onClick={() => setSheetVisible(true)}
-            >
-              {saving ? 'Đang tạo tài khoản diễn đàn…' : 'Chia sẻ thông tin'}
-            </button>
-          ) : profileSynced ? (
-            /* Đã sync: 1 nút "Cập nhật thông tin" → gọi Zalo native sheet SĐT */
-            <>
-              <button
-                type="button"
-                className="secondary-button"
-                disabled={Boolean(saving)}
-                onClick={() => syncProfile('phone')}
-              >
-                {saving ? 'Đang cập nhật…' : 'Cập nhật thông tin'}
-              </button>
-            </>
-          ) : (
-            /* Có tên nhưng chưa sync forum: thử đồng bộ lại */
-            <button
-              type="button"
-              className="secondary-button"
-              disabled={Boolean(saving)}
-              onClick={() => setSheetVisible(true)}
-            >
-              Thử đồng bộ hồ sơ diễn đàn
-            </button>
-          )}
+          {/* 1 nút duy nhất — luôn mở PermissionSheet trước */}
+          <button
+            type="button"
+            className="secondary-button"
+            disabled={isSaving}
+            onClick={handleShareInfo}
+          >
+            {isSaving
+              ? 'Đang xử lý…'
+              : profileSynced ? 'Cập nhật thông tin' : 'Chia sẻ thông tin'}
+          </button>
 
           {phoneNotice && <p role="status">{phoneNotice}</p>}
 
-          {/* Nút mở diễn đàn — profileSynced=true thì không hỏi quyền Zalo nữa */}
           <ForumEntry profileSynced={profileSynced} />
         </section>
       )}
@@ -118,23 +106,21 @@ export function Profile({ session }) {
         <ForumEntry profileSynced={false} />
       )}
 
-      {/* PermissionSheet — xin quyền avatar, tên, SĐT theo Zalo design guideline */}
+      {/*
+        PermissionSheet — hiện trước khi xin quyền Zalo.
+        Người dùng đọc giải thích → bấm "Đồng ý" → Zalo native authorize() chạy.
+        Tuân thủ chính sách Zalo: không xin quyền ngay khi mở app,
+        chỉ xin khi người dùng bấm nút hành động và đã thấy giải thích.
+      */}
       <PermissionSheet
         visible={sheetVisible}
         onClose={() => setSheetVisible(false)}
-        onConfirm={() => {
-          setSheetVisible(false);
-          syncProfile('full');
-        }}
-        loading={saving === 'full'}
+        onConfirm={handleConfirm}
+        loading={isSaving}
       />
 
-      {saving && (
-        <p role="status">
-          {saving === 'phone'
-            ? 'Đang xác minh số điện thoại với Zalo.'
-            : 'Đang đồng bộ hồ sơ diễn đàn…'}
-        </p>
+      {isSaving && (
+        <p role="status">Đang đồng bộ hồ sơ diễn đàn…</p>
       )}
       {error && <p role="alert">{error}</p>}
 
@@ -142,7 +128,7 @@ export function Profile({ session }) {
         <button
           type="button"
           className="text-button"
-          disabled={Boolean(saving)}
+          disabled={isSaving}
           onClick={() => {
             setSettingsError('');
             openZaloPermissionSettings().catch(
