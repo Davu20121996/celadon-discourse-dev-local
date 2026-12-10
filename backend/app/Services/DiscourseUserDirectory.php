@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Exceptions\DiscourseApiAccessDenied;
 use App\Models\ServiceConnection;
 use App\Models\User;
 use App\Support\DiscourseConnectPayload;
@@ -326,8 +327,11 @@ final class DiscourseUserDirectory
     private function ensureOk(Response $response, ?string $operation = null): void
     {
         $context = $operation === null ? '' : ' khi '.$operation;
+        if ($response->unauthorized() || $response->forbidden()) {
+            throw new DiscourseApiAccessDenied('Discourse từ chối quyền API (HTTP '.$response->status().')'.$context.'. Vui lòng báo Ban Quản trị.');
+        }
+
         abort_unless($response->ok(), 502, match ($response->status()) {
-            401, 403 => 'Discourse từ chối quyền API (HTTP '.$response->status().')'.$context.'. Vui lòng báo Ban Quản trị.',
             404 => 'Discourse không tìm thấy tài khoản hoặc API được yêu cầu.',
             429 => 'Discourse đang giới hạn số lượt gọi. Hãy thử lại sau.',
             default => 'Discourse trả HTTP '.$response->status().$context.'. Hãy kiểm tra lại kết nối và trạng thái tài khoản.',

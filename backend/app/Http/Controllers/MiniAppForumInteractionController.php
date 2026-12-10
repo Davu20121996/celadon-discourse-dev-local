@@ -16,6 +16,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
+use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 
 final class MiniAppForumInteractionController extends Controller
 {
@@ -25,13 +26,17 @@ final class MiniAppForumInteractionController extends Controller
     {
         $resident = $this->resident($request);
         $enrollment = config('bridge.discourse.provision_via_api') ? $visitors->latestAccountRequest($resident->identity) : null;
-        if ($enrollment !== null && $enrollment->finished_at === null) {
-            return response()->json([
-                'registered' => false, 'account_inactive' => false, 'email_required' => false,
-                'forum_enrollment' => $enrollment->publicStatus(),
-            ])->header('Cache-Control', 'no-store');
+        $account = null;
+        if ($enrollment === null || $enrollment->finished_at !== null) {
+            try {
+                $account = $visitors->accountFor($resident->identity, $resident->user, $delivery->forum());
+            } catch (HttpExceptionInterface $error) {
+                if ($enrollment?->status !== 'failed' || $error->getStatusCode() < 500) {
+                    throw $error;
+                }
+                // Return the recorded failure so the Mini App can stop polling and offer a retry.
+            }
         }
-        $account = $visitors->accountFor($resident->identity, $resident->user, $delivery->forum());
 
         return response()->json([
             'registered' => $this->accountId($account) !== null,

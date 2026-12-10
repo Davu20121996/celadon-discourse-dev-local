@@ -175,6 +175,35 @@ final class MiniAppForumInteractionTest extends TestCase
         $this->assertDatabaseEmpty('service_account_links');
     }
 
+    public function test_api_account_queue_stops_retrying_when_discourse_denies_the_link_lookup(): void
+    {
+        config(['bridge.discourse.provision_via_api' => true, 'services.authentik.provision_users' => false]);
+        Http::fake([
+            'https://graph.zalo.me/v2.0/me?*' => Http::response(['id' => 'zalo-resident', 'name' => 'Cư dân']),
+            self::FORUM.'/u/by-external/*' => Http::response(['errors' => ['secret upstream detail']], 403),
+        ]);
+        $credentials = ['access_token' => 'zalo-test-token'];
+        $this->postJson('/api/v1/auth/zalo/miniapp', $credentials + ['forum_profile' => true])->assertAccepted();
+        $this->work(ForumAccountRequest::QUEUE);
+
+        $request = ForumAccountRequest::sole();
+        $this->assertSame('failed', $request->status);
+        $this->assertSame(1, $request->attempts);
+        $this->assertNotNull($request->finished_at);
+        $this->assertNull($request->discourse_user_id);
+        $this->assertStringContainsString('HTTP 403', $request->last_error);
+        $this->assertStringNotContainsString('secret upstream detail', $request->last_error);
+        $this->assertDatabaseEmpty('jobs');
+        Http::assertNotSent(fn (Request $request) => $request->url() === self::FORUM.'/users.json');
+        $this->postJson(self::API.'/account', $credentials)->assertOk()
+            ->assertJsonPath('registered', false)->assertJsonPath('forum_enrollment.status', 'failed');
+
+        $retryId = $this->postJson('/api/v1/auth/zalo/miniapp', $credentials + ['forum_profile' => true])->assertAccepted()
+            ->assertJsonPath('data.forum_enrollment.status', 'queued')->json('data.forum_enrollment.id');
+        $this->assertNotSame($request->id, $retryId);
+        $this->assertDatabaseCount('jobs', 1);
+    }
+
     public function test_opening_miniapp_recreates_a_missing_authentik_account_for_the_same_consented_resident(): void
     {
         $authentik = 'https://auth.example.test';

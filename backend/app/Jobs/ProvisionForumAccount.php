@@ -2,6 +2,7 @@
 
 namespace App\Jobs;
 
+use App\Exceptions\DiscourseApiAccessDenied;
 use App\Models\ForumAccountRequest;
 use App\Services\DiscourseVisitorProvisioning;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -47,7 +48,8 @@ final class ProvisionForumAccount implements ShouldQueue
             $entry->update(['discourse_user_id' => $id, 'status' => 'ready', 'last_error' => null, 'finished_at' => now()]);
         } catch (HttpExceptionInterface $error) {
             $status = $error->getStatusCode();
-            $retry = ($status >= 500 || $status === 429) && $this->attempts() < $this->tries;
+            $retry = ! ($error instanceof DiscourseApiAccessDenied)
+                && ($status >= 500 || $status === 429) && $this->attempts() < $this->tries;
             $entry->update([
                 'status' => $retry ? 'queued' : 'failed',
                 'last_error' => Str::limit($error->getMessage(), 255, ''),
