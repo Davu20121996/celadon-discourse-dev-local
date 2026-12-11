@@ -876,6 +876,33 @@ h1, h2, p { margin: 0; }
 .forum-comment-context svg, .forum-comment-reply svg { width: 16px; height: 16px; }
 .forum-comment-body { white-space: pre-wrap; }
 .forum-comment-reply { justify-self: start; }
+.forum-comment-thread { grid-column: 1 / -1; min-width: 0; }
+.forum-discussion > .forum-comment-list > .forum-comment > .forum-comment-thread { grid-column: 2; }
+.forum-comment-thread > summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 40px;
+  padding-inline: 12px;
+  border-radius: 999px;
+  background: #f3eaf7;
+  color: #503057;
+  font-size: 13px;
+  font-weight: 650;
+  cursor: pointer;
+}
+.forum-comment-thread > summary::-webkit-details-marker { display: none; }
+.forum-comment-thread > summary svg { width: 14px; height: 14px; transform: rotate(90deg); }
+.forum-comment-thread[open] > summary svg { transform: rotate(-90deg); }
+.forum-comment-thread > .forum-comment-list {
+  margin-top: 6px;
+  padding-inline-start: 10px;
+  border-inline-start: 2px solid #e4d9e9;
+}
+.forum-comment-thread .forum-comment-thread > .forum-comment-list {
+  padding-inline-start: 0;
+  border-inline-start: 0;
+}
 .forum-reply-target { border-left: 3px solid var(--plum); padding-inline: 9px; background: #f8f3fb; }
 .forum-interactions { display: grid; gap: 10px; border-top: 1px solid var(--line); padding-top: 14px; }
 .forum-interactions p { overflow-wrap: anywhere; }
@@ -886,6 +913,23 @@ h1, h2, p { margin: 0; }
   border: 1px solid var(--line); border-radius: 10px; color: var(--ink); background: #fff;
   font: inherit;
 }
+.forum-comment-length {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  color: #6f5b79;
+  font-size: 13px;
+}
+.forum-comment-length-error {
+  display: grid;
+  gap: 3px;
+  padding: 10px 12px;
+  border: 1px solid #e4cedf;
+  border-radius: 10px;
+  background: #faf0f7;
+  color: #713653;
+}
+.forum-comment-form textarea[aria-invalid="true"] { border-color: #a76686; }
 .forum-post-actions { display: flex; justify-content: flex-end; align-items: center; gap: 8px; }
 .forum-heart-status { min-width: 0; color: #6f5b79; font-size: 13px; overflow-wrap: anywhere; }
 .forum-heart {

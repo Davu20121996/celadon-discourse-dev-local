@@ -59,7 +59,8 @@ export function ForumInteractions({ topicId, replyTo, closed, onSelectReply, onC
   const commentBlocked = canComment !== true;
   const commentLength = [...draft.trim()].length;
   const charactersRemaining = minCommentLength - commentLength;
-  const showLengthHint = minCommentLength > 1 && charactersRemaining > 0;
+  const [lengthChecked, setLengthChecked] = useState(false);
+  const lengthInvalid = lengthChecked && charactersRemaining > 0;
 
   useEffect(() => () => request.current?.abort(), []);
 
@@ -216,7 +217,14 @@ export function ForumInteractions({ topicId, replyTo, closed, onSelectReply, onC
   function submit(kind) {
     const body = kind === 'comment' ? draft.trim() : null;
     const parentId = kind === 'comment' ? replyTo?.id : undefined;
-    if (kind === 'comment' && (charactersRemaining > 0 || closed || commentBlocked)) return;
+    if (kind === 'comment') {
+      if (closed || commentBlocked) return;
+      if (charactersRemaining > 0) {
+        setLengthChecked(true);
+        editor.current?.focus();
+        return;
+      }
+    }
     return run(async (signal) => {
       if (retry.current?.kind !== kind || retry.current?.body !== body || retry.current?.parentId !== parentId) {
         retry.current = { kind, body, parentId, requestId: newRequestId() };
@@ -230,6 +238,7 @@ export function ForumInteractions({ topicId, replyTo, closed, onSelectReply, onC
       retry.current = null;
       if (kind === 'comment') {
         setDraft('');
+        setLengthChecked(false);
         onClearReply(parentId);
       }
     }, kind);
@@ -278,16 +287,24 @@ export function ForumInteractions({ topicId, replyTo, closed, onSelectReply, onC
               <p className="forum-meta" id={visibilityId}>
                 Bình luận hiển thị trên diễn đàn dưới tên tài khoản của bạn.
               </p>
-              <textarea ref={editor} id={commentId} aria-describedby={showLengthHint ? `${visibilityId} ${lengthHintId}` : visibilityId}
-                rows={4} maxLength={5000} required value={draft}
+              <textarea ref={editor} id={commentId} aria-describedby={`${visibilityId} ${lengthHintId}`}
+                aria-invalid={lengthInvalid} aria-required="true" rows={4} maxLength={5000} value={draft}
                 onChange={event => setDraft(event.target.value)} disabled={busy} />
-              {showLengthHint && (
-                <p className="forum-meta" id={lengthHintId}>
-                  Bình luận cần ít nhất {minCommentLength} ký tự.
-                  {draft.length > 0 && <> Còn thiếu {charactersRemaining} ký tự.</>}
-                </p>
-              )}
-              <button className="secondary-button" type="submit" disabled={busy || charactersRemaining > 0}>
+              <div className={lengthInvalid ? 'forum-comment-length forum-comment-length-error' : 'forum-comment-length'}
+                id={lengthHintId} aria-live="polite">
+                {lengthInvalid ? (
+                  <>
+                    <strong>{replyTo ? 'Phản hồi' : 'Bình luận'} chưa đủ ký tự</strong>
+                    <span>Bạn viết thêm {charactersRemaining} ký tự để đủ tối thiểu {minCommentLength} ký tự nhé.</span>
+                  </>
+                ) : (
+                  <>
+                    <span>Tối thiểu {minCommentLength} ký tự</span>
+                    <span>{commentLength}/{minCommentLength}</span>
+                  </>
+                )}
+              </div>
+              <button className="secondary-button" type="submit" disabled={busy}>
                 {replyTo ? 'Gửi trả lời' : 'Gửi bình luận'}
               </button>
             </form>

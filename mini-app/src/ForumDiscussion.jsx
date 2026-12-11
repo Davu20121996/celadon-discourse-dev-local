@@ -91,6 +91,15 @@ export function ForumDiscussion({ topicId, onEnrollmentChanged }) {
 
   const refreshAfterComment = useCallback(() => load(), [load]);
   const commentsByNumber = new Map(discussion.comments.map(comment => [comment.number, comment]));
+  const repliesByNumber = new Map();
+  const rootComments = discussion.comments.filter(comment => {
+    const parent = commentsByNumber.get(comment.reply_to_number);
+    if (!parent || parent.number >= comment.number) return true;
+    const replies = repliesByNumber.get(parent.number) ?? [];
+    replies.push(comment);
+    repliesByNumber.set(parent.number, replies);
+    return false;
+  });
 
   function selectReply(postId) {
     const post = discussion.comments.find(comment => comment.id === postId);
@@ -100,6 +109,43 @@ export function ForumDiscussion({ topicId, onEnrollmentChanged }) {
 
   function clearReply(postId) {
     setReplyTo(current => current?.id === postId ? null : current);
+  }
+
+  function renderComment(comment, canComment, nested = false) {
+    const replies = repliesByNumber.get(comment.number) ?? [];
+    const parent = commentsByNumber.get(comment.reply_to_number);
+    const replyLabel = parent?.author || (comment.reply_to_username ? `@${comment.reply_to_username}` : `#${comment.reply_to_number}`);
+    const date = comment.created_at && !Number.isNaN(Date.parse(comment.created_at)) ? new Date(comment.created_at) : null;
+
+    return (
+      <li className="forum-comment" key={comment.id}>
+        <AccountAvatar member={{ display_name: comment.author, avatar: comment.avatar }} />
+        <div className="forum-comment-content">
+          <header className="forum-comment-header">
+            <strong>{comment.author || 'Thành viên'}</strong>
+            {date && <time dateTime={comment.created_at}>{commentDate.format(date)}</time>}
+          </header>
+          {!nested && comment.reply_to_number > 1 && (
+            <p className="forum-comment-context"><Icon name="reply" /> Trả lời {replyLabel}</p>
+          )}
+          {comment.body && <p className="forum-comment-body">{comment.body}</p>}
+          {!discussion.closed && canComment && (
+            <button className="text-button forum-comment-reply" type="button" onClick={() => selectReply(comment.id)}
+              aria-label={`Trả lời ${comment.author || 'thành viên'} ở bình luận ${comment.number}`}>
+              <Icon name="reply" /> Trả lời
+            </button>
+          )}
+        </div>
+        {replies.length > 0 && (
+          <details className="forum-comment-thread">
+            <summary>{replies.length} phản hồi <Icon name="chevron" /></summary>
+            <ol className="forum-comment-list">
+              {replies.map(reply => renderComment(reply, canComment, true))}
+            </ol>
+          </details>
+        )}
+      </li>
+    );
   }
 
   const comments = (canComment, refreshPermissions) => (
@@ -123,32 +169,7 @@ export function ForumDiscussion({ topicId, onEnrollmentChanged }) {
       {!loading && !notice && !discussion.comments.length && !discussion.before && <p>Chưa có bình luận.</p>}
       {discussion.comments.length > 0 && (
         <ol className="forum-comment-list">
-          {discussion.comments.map(comment => {
-            const parent = commentsByNumber.get(comment.reply_to_number);
-            const replyLabel = parent?.author || (comment.reply_to_username ? `@${comment.reply_to_username}` : `#${comment.reply_to_number}`);
-            const date = comment.created_at && !Number.isNaN(Date.parse(comment.created_at)) ? new Date(comment.created_at) : null;
-            return (
-              <li className="forum-comment" key={comment.id}>
-                <AccountAvatar member={{ display_name: comment.author, avatar: comment.avatar }} />
-                <div className="forum-comment-content">
-                  <header className="forum-comment-header">
-                    <strong>{comment.author || 'Thành viên'}</strong>
-                    {date && <time dateTime={comment.created_at}>{commentDate.format(date)}</time>}
-                  </header>
-                  {comment.reply_to_number > 1 && (
-                    <p className="forum-comment-context"><Icon name="reply" /> Trả lời {replyLabel}</p>
-                  )}
-                  {comment.body && <p className="forum-comment-body">{comment.body}</p>}
-                  {!discussion.closed && canComment && (
-                    <button className="text-button forum-comment-reply" type="button" onClick={() => selectReply(comment.id)}
-                      aria-label={`Trả lời ${comment.author || 'thành viên'} ở bình luận ${comment.number}`}>
-                      <Icon name="reply" /> Trả lời
-                    </button>
-                  )}
-                </div>
-              </li>
-            );
-          })}
+          {rootComments.map(comment => renderComment(comment, canComment))}
         </ol>
       )}
     </section>

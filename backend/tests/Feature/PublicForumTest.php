@@ -95,7 +95,7 @@ final class PublicForumTest extends TestCase
             'https://forum.example.test/c/community/management/18/l/top.json?page=1&per_page=8&period=weekly' => Http::response([
                 'topic_list' => ['topics' => [['id' => 75, 'title' => 'Repairs']]],
             ]),
-            'https://forum.example.test/c/community/management/meetings/19/l/top.json?page=0&per_page=8&period=weekly' => Http::response([
+            'https://forum.example.test/c/community/management/meetings/19/l/latest.json?page=0&per_page=8' => Http::response([
                 'topic_list' => ['topics' => [['id' => 80, 'title' => 'Next meeting']]],
             ]),
             'https://forum.example.test/c/operations/20/l/latest.json?page=0&per_page=8' => Http::response(['secret' => 'Private report'], 403),
@@ -107,7 +107,8 @@ final class PublicForumTest extends TestCase
         $this->getJson('/api/v1/forum/categories/management/topics?page=2')->assertOk()->assertJsonCount(1, 'topics')
             ->assertJsonPath('topics.0.title', 'Repairs')->assertJsonPath('has_next', false);
         $this->getJson('/api/v1/forum/categories/management/topics?subcategory=19')->assertOk()
-            ->assertJsonPath('category_name', 'Meetings')->assertJsonPath('topics.0.title', 'Next meeting');
+            ->assertJsonPath('category_name', 'Meetings')->assertJsonPath('hot', false)
+            ->assertJsonPath('topics.0.title', 'Next meeting');
         $this->getJson('/api/v1/forum/categories/management/topics?subcategory=21')->assertNotFound();
         $this->getJson('/api/v1/forum/categories/operations/topics')->assertNotFound()->assertDontSee('Private report');
         $this->getJson('/api/v1/forum/categories/law/topics')->assertOk()->assertJsonPath('configured', false);

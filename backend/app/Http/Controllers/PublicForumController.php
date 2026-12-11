@@ -78,7 +78,7 @@ final class PublicForumController extends Controller
                 $children[] = ['id' => (string) $id, 'name' => $this->text($row['name'], 100)];
             }
         }
-        $hot = $children !== [] || $selected !== $parent;
+        $hot = $children !== [];
         $metadata = ['subcategories' => $children, 'hot' => $hot,
             'category_name' => $selected === $parent ? null : $this->text($tree[$selected]['name'] ?? '', 100)];
 
