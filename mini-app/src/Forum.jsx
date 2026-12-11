@@ -60,9 +60,9 @@ function ForumStatus({ result, message }) {
   );
 }
 
-export function ForumFeed({ categoryKey, page, onPage, onTopic, headingLabel }) {
+export function ForumFeed({ categoryKey, subcategory, page, onPage, onTopic, onSubcategory, headingLabel }) {
   const heading = useRef(null);
-  const result = useForum(forumFeedUrl(page, categoryKey));
+  const result = useForum(forumFeedUrl(page, categoryKey, subcategory));
   const topics = result.data?.topics;
   const hasNext = result.data?.has_next === true;
   const configured = result.data?.configured !== false;
@@ -77,8 +77,18 @@ export function ForumFeed({ categoryKey, page, onPage, onTopic, headingLabel }) 
 
   return (
     <section className="surface forum-feed" aria-labelledby="forum-feed-title">
+      {onSubcategory && result.data?.subcategories?.length > 0 && (
+        <nav className="category-grid forum-subcategories" aria-label="Chuyên mục con">
+          {result.data.subcategories.map(({ id, name }) => (
+            <button type="button" className="category-card tone-amethyst" key={id} onClick={() => onSubcategory(id)}>
+              <span className="category-icon"><Icon name="message" /></span><span>{name}</span>
+            </button>
+          ))}
+        </nav>
+      )}
       <h2 id="forum-feed-title" ref={heading} tabIndex={-1}>
-        {headingLabel ?? (categoryKey ? 'Tất cả chủ đề' : 'Chủ đề mới nhất')}
+        {headingLabel ?? (result.data?.hot ? 'Chủ đề nổi bật' : categoryKey ? 'Tất cả chủ đề' : 'Chủ đề mới nhất')}
+        {result.data?.category_name && <> · {result.data.category_name}</>}
       </h2>
       {topics?.length ? (
         <ul className="forum-list">

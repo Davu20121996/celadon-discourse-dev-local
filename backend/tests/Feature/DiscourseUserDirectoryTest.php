@@ -4,6 +4,8 @@ namespace Tests\Feature;
 
 use App\Models\BackendAdmin;
 use App\Models\DiscourseUserContact;
+use App\Models\ExternalIdentity;
+use App\Models\ForumAccountRequest;
 use App\Models\User;
 use App\Support\DiscourseConnectPayload;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -278,6 +280,34 @@ final class DiscourseUserDirectoryTest extends TestCase
         Http::assertSent(fn (Request $request) => $request['page'] === 2 && ! isset($request['filter'])
             && $request['show_emails'] === 'false' && $request->hasHeader('Api-Key', 'test-api-key')
             && $request->hasHeader('Api-Username', 'test-api-user'));
+    }
+
+    public function test_an_admin_can_queue_a_refresh_for_a_consented_zalo_account(): void
+    {
+        config(['bridge.discourse.provision_via_api' => true]);
+        Http::fake([
+            self::FORUM.'/admin/users/42.json' => Http::response($this->resident()),
+            self::FORUM.'/admin/users/list/all.json*' => Http::response([$this->resident()]),
+        ]);
+        $user = User::factory()->create();
+        $identity = ExternalIdentity::create(['user_id' => $user->id, 'provider' => 'zalo',
+            'app_scope' => config('bridge.zalo.miniapp_app_scope'), 'external_subject' => 'resident-zalo']);
+        $forumKey = hash('sha256', self::FORUM);
+        DiscourseUserContact::create(['forum_key' => $forumKey, 'discourse_user_id' => '42', 'zalo_identity_id' => $identity->id]);
+        $path = '/admin/discourse-admins/users/42/sync-profile';
+        $form = ['forum_key' => $forumKey, 'username' => 'resident'];
+
+        $this->post($path, $form)->assertRedirect('/admin/login');
+        $this->actingAs(BackendAdmin::sole(), 'backend_admin');
+        $this->post($path, $form)->assertSessionHasErrors('directory_user');
+        $this->assertDatabaseEmpty('jobs');
+        $identity->forceFill(['forum_profile_synced_at' => now()])->save();
+        $this->get('/admin/discourse-admins')->assertOk()->assertSee('Đồng bộ tên và ảnh');
+        $this->post($path, $form)->assertSessionHas('status');
+        $this->post($path, $form)->assertSessionHas('status');
+        $this->assertDatabaseCount('jobs', 1);
+        $this->assertDatabaseHas('jobs', ['queue' => ForumAccountRequest::QUEUE]);
+        $this->assertDatabaseHas('forum_account_requests', ['external_identity_id' => $identity->id, 'forum_key' => $forumKey]);
     }
 
     public function test_a_contact_phone_is_encrypted_and_cannot_be_saved_to_a_stale_target(): void

@@ -8,6 +8,7 @@ use App\Services\DiscoursePublicReader;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Str;
+use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 
 final class PublicForumController extends Controller
 {
@@ -35,12 +36,66 @@ final class PublicForumController extends Controller
     public function category(Request $request, string $category): JsonResponse
     {
         abort_unless(in_array($category, DiscourseMiniAppSettings::categoryKeys(), true), 404);
-        $path = DiscourseMiniAppSettings::current()['categories'][$category] ?? null;
+        $settings = DiscourseMiniAppSettings::current();
+        $path = $settings['categories'][$category] ?? null;
+        $data = $request->validate(['subcategory' => ['sometimes', 'string', 'regex:/\A[1-9][0-9]{0,18}\z/']]);
+        if ($path === null) {
+            return $this->feed($request, null);
+        }
+        $parent = basename($path);
+        $slugPath = substr($path, 0, strrpos($path, '/'));
+        $selected = $data['subcategory'] ?? $parent;
+        $children = [];
+        try {
+            $rows = $this->reader->fetch($settings['base_url'], '/site.json')['categories'] ?? [];
+        } catch (HttpExceptionInterface) {
+            $rows = [];
+        }
+        $tree = [];
+        foreach (is_array($rows) ? $rows : [] as $row) {
+            if (! is_array($row) || ($row['read_restricted'] ?? false) || ! is_string($row['slug'] ?? null)) {
+                continue;
+            }
+            $id = DiscoursePublicReader::id($row['id'] ?? null);
+            if ($id !== null) {
+                $tree[$id] = $row;
+            }
+        }
+        if ($selected !== $parent) {
+            $ancestors = [];
+            $current = $selected;
+            while ($current !== $parent && isset($tree[$current]) && ! isset($ancestors[$current])) {
+                $row = $tree[$current];
+                $ancestors[$current] = rawurlencode($row['slug']);
+                $current = DiscoursePublicReader::id($row['parent_category_id'] ?? null);
+            }
+            abort_unless($current === $parent, 404);
+            $path = DiscourseMiniAppSettings::categoryPath($slugPath.'/'.implode('/', array_reverse($ancestors)).'/'.$selected, $settings['base_url']);
+            abort_if($path === null, 404);
+        }
+        foreach ($tree as $id => $row) {
+            if (DiscoursePublicReader::id($row['parent_category_id'] ?? null) === $selected && is_string($row['name'] ?? null)) {
+                $children[] = ['id' => (string) $id, 'name' => $this->text($row['name'], 100)];
+            }
+        }
+        $hot = $children !== [] || $selected !== $parent;
+        $metadata = ['subcategories' => $children, 'hot' => $hot,
+            'category_name' => $selected === $parent ? null : $this->text($tree[$selected]['name'] ?? '', 100)];
 
-        return $this->feed($request, $path === null ? null : $path.'/l/latest.json');
+        if ($hot) {
+            try {
+                return $this->feed($request, $path.'/l/top.json', ['period' => 'weekly'], $metadata);
+            } catch (HttpExceptionInterface $error) {
+                if ($error->getStatusCode() !== 404) {
+                    throw $error;
+                }
+            }
+        }
+
+        return $this->feed($request, $path.'/l/latest.json', metadata: array_replace($metadata, ['hot' => false]));
     }
 
-    private function feed(Request $request, ?string $path): JsonResponse
+    private function feed(Request $request, ?string $path, array $filters = [], array $metadata = []): JsonResponse
     {
         $validated = $request->validate(['page' => ['sometimes', 'integer', 'min:1', 'max:'.self::MAX_PAGE]]);
         $page = (int) ($validated['page'] ?? 1);
@@ -48,7 +103,7 @@ final class PublicForumController extends Controller
             return response()->json(['topics' => [], 'page' => $page, 'has_next' => false, 'configured' => false]);
         }
 
-        $query = http_build_query(['page' => $page - 1, 'per_page' => self::PAGE_SIZE]);
+        $query = http_build_query(['page' => $page - 1, 'per_page' => self::PAGE_SIZE] + $filters);
         $list = $this->reader->fetch(DiscourseMiniAppSettings::current()['base_url'], $path.'?'.$query)['topic_list'] ?? null;
         $topics = $list['topics'] ?? null;
         abort_unless(is_array($topics), 503);
@@ -71,6 +126,7 @@ final class PublicForumController extends Controller
             'topics' => $rows,
             'page' => $page,
             'has_next' => $page < self::MAX_PAGE && is_string($more) && $more !== '',
+            ...$metadata,
         ]);
     }
 

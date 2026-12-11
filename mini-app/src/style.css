@@ -532,6 +532,7 @@ h1, h2, p { margin: 0; }
 }
 
 .home-content .category-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.forum-subcategories { grid-template-columns: repeat(3, minmax(0, 1fr)); margin-bottom: 14px; }
 
 .category-icon {
   display: grid;

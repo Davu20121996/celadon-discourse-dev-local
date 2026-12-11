@@ -11,6 +11,8 @@ use App\Services\AuthentikUserProvisioning;
 use App\Services\AuthentikWebLogin;
 use App\Services\DiscourseMiniAppSettings;
 use App\Services\DiscourseUserDirectory;
+use App\Services\DiscourseVisitorProvisioning;
+use App\Services\IdentityLinkResult;
 use Illuminate\Contracts\View\View;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\RedirectResponse;
@@ -190,6 +192,27 @@ final class AdminDiscourseRoleController extends Controller
             };
 
             return $return->with('status', $message);
+        } catch (HttpException $exception) {
+            return $return->withErrors(['directory_user' => $exception->getMessage()]);
+        }
+    }
+
+    public function syncDirectoryProfile(Request $request, string $user, DiscourseUserDirectory $directory,
+        DiscourseVisitorProvisioning $visitors): RedirectResponse
+    {
+        $return = redirect()->route('admin.discourse-admins', $this->directoryFilters($request));
+        try {
+            abort_unless(config('bridge.discourse.provision_via_api'), 409, 'Cần bật cấp tài khoản Discourse qua API.');
+            $account = $this->directoryUser($request, $directory, $user);
+            $identity = DiscourseUserContact::query()->where([
+                'forum_key' => $account['forum_key'], 'discourse_user_id' => $user,
+            ])->first()?->zaloIdentity;
+            abort_unless($identity?->user !== null && $identity->provider === 'zalo'
+                && $identity->app_scope === config('bridge.zalo.miniapp_app_scope') && $identity->forum_profile_synced_at !== null,
+                409, 'Tài khoản chưa có hồ sơ Zalo Mini App đã được đồng ý chia sẻ.');
+            $entry = $visitors->queueApiAccount(new IdentityLinkResult($identity->user, $identity, false));
+
+            return $return->with('status', 'Đã đưa hồ sơ Zalo vào hàng đợi. Mã yêu cầu '.$entry->id.'.');
         } catch (HttpException $exception) {
             return $return->withErrors(['directory_user' => $exception->getMessage()]);
         }

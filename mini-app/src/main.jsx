@@ -108,13 +108,15 @@ function App() {
   const isFeed = ['forum', 'category', 'notifications'].includes(page);
   const feedCategory = page === 'notifications' ? 'management' : category?.key;
   const feedPath = category ? 'category/' + category.key : page;
+  const requestedSubcategory = params.get('subcategory');
+  const subcategory = category && /^[1-9][0-9]{0,18}$/.test(requestedSubcategory ?? '') ? requestedSubcategory : null;
   const requestedPage = Number(params.get('page'));
   const feedPage = Number.isInteger(requestedPage) && requestedPage > 0 && requestedPage <= 1000 ? requestedPage : 1;
   const from = params.get('from') ?? '';
-  const fromFeed = /^(forum|notifications|category\/[a-z0-9-]{1,60})(\?page=[1-9][0-9]*)?$/.test(from);
+  const fromFeed = /^(forum|notifications|category\/[a-z0-9-]{1,60})(\?(subcategory=[1-9][0-9]{0,18}(&page=[1-9][0-9]*)?|page=[1-9][0-9]*))?$/.test(from);
   const back = page === 'topic' ? (fromFeed ? from : 'forum')
     : page === 'profile' && /^topic\/[a-z0-9-]{1,60}(\?.*)?$/.test(from) ? from
-      : category && category.key !== 'management' ? 'forum' : 'home';
+      : subcategory ? feedPath : category && category.key !== 'management' ? 'forum' : 'home';
   const backLabel = back.startsWith('category/') ? 'Về chuyên mục'
     : back.startsWith('forum') ? 'Về diễn đàn'
       : back.startsWith('notifications') ? 'Về thông báo'
@@ -151,7 +153,11 @@ function App() {
   }
 
   function feedRoute(nextPage) {
-    return feedPath + (nextPage > 1 ? '?page=' + nextPage : '');
+    const feedParams = new URLSearchParams();
+    if (subcategory) feedParams.set('subcategory', subcategory);
+    if (nextPage > 1) feedParams.set('page', String(nextPage));
+    const query = feedParams.toString();
+    return feedPath + (query ? '?' + query : '');
   }
 
   function showTopic(id, source) {
@@ -228,7 +234,8 @@ function App() {
                     <CategoryGrid onCategory={showCategory} />
                   </section>
                 )}
-                <ForumFeed key={feedPath} categoryKey={feedCategory} page={feedPage}
+                <ForumFeed key={feedRoute(1)} categoryKey={feedCategory} subcategory={subcategory} page={feedPage}
+                  onSubcategory={category ? id => navigate(feedPath + '?subcategory=' + id) : undefined}
                   headingLabel={page === 'notifications' ? 'Thông báo Ban Quản trị' : undefined}
                   onPage={nextPage => navigate(feedRoute(nextPage))}
                   onTopic={id => showTopic(id, feedRoute(feedPage))} />

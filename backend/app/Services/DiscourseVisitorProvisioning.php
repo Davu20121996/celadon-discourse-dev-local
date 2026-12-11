@@ -165,6 +165,10 @@ final class DiscourseVisitorProvisioning
             abort_if($account === null, 409, 'Không tìm thấy tài khoản đã liên kết trên Discourse.');
         }
         $username = $this->provisioning->syncMiniAppProfile($forum, $account, $user, $identity->avatar_url);
+        if ($username !== $account['username']) {
+            $confirmed = $this->directory->findUser($discourseId);
+            abort_unless(($confirmed['username'] ?? null) === $username, 502, 'Discourse chưa xác nhận tên đăng nhập mới.');
+        }
         ServiceAccountLink::query()->forAccount('discourse', $forum)->where('user_id', $user->id)
             ->where('remote_id', $discourseId)->update([
                 'remote_username' => $username,

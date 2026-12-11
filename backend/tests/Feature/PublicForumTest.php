@@ -82,26 +82,38 @@ final class PublicForumTest extends TestCase
         ]);
         Http::preventStrayRequests();
         Http::fake([
-            'https://forum.example.test/c/community/management/18/l/latest.json?page=0&per_page=8' => Http::response([
+            'https://forum.example.test/site.json' => Http::response(['categories' => [
+                ['id' => 19, 'parent_category_id' => 18, 'slug' => 'meetings', 'name' => 'Meetings'],
+                ['id' => 21, 'parent_category_id' => 18, 'slug' => 'private', 'name' => 'Private', 'read_restricted' => true],
+                ['id' => 22, 'parent_category_id' => 20, 'slug' => 'other', 'name' => 'Other', 'read_restricted' => true],
+            ]]),
+            'https://forum.example.test/c/community/management/18/l/top.json?page=0&per_page=8&period=weekly' => Http::response([
                 'topic_list' => ['more_topics_url' => '/c/community/management/18/l/latest?page=1', 'topics' => [
                     ['id' => 15, 'title' => 'Notice'], ['id' => 42, 'title' => 'Meeting minutes', 'posts_count' => 5],
                 ]],
             ]),
-            'https://forum.example.test/c/community/management/18/l/latest.json?page=1&per_page=8' => Http::response([
+            'https://forum.example.test/c/community/management/18/l/top.json?page=1&per_page=8&period=weekly' => Http::response([
                 'topic_list' => ['topics' => [['id' => 75, 'title' => 'Repairs']]],
+            ]),
+            'https://forum.example.test/c/community/management/meetings/19/l/top.json?page=0&per_page=8&period=weekly' => Http::response([
+                'topic_list' => ['topics' => [['id' => 80, 'title' => 'Next meeting']]],
             ]),
             'https://forum.example.test/c/operations/20/l/latest.json?page=0&per_page=8' => Http::response(['secret' => 'Private report'], 403),
         ]);
 
         $this->getJson('/api/v1/forum/categories/management/topics')->assertOk()->assertJsonCount(2, 'topics')
-            ->assertJsonPath('topics.1.title', 'Meeting minutes')->assertJsonPath('has_next', true);
+            ->assertJsonPath('topics.1.title', 'Meeting minutes')->assertJsonPath('has_next', true)
+            ->assertJsonPath('hot', true)->assertJsonPath('subcategories', [['id' => '19', 'name' => 'Meetings']]);
         $this->getJson('/api/v1/forum/categories/management/topics?page=2')->assertOk()->assertJsonCount(1, 'topics')
             ->assertJsonPath('topics.0.title', 'Repairs')->assertJsonPath('has_next', false);
+        $this->getJson('/api/v1/forum/categories/management/topics?subcategory=19')->assertOk()
+            ->assertJsonPath('category_name', 'Meetings')->assertJsonPath('topics.0.title', 'Next meeting');
+        $this->getJson('/api/v1/forum/categories/management/topics?subcategory=21')->assertNotFound();
         $this->getJson('/api/v1/forum/categories/operations/topics')->assertNotFound()->assertDontSee('Private report');
         $this->getJson('/api/v1/forum/categories/law/topics')->assertOk()->assertJsonPath('configured', false);
         $this->getJson('/api/v1/forum/categories/banner-pool/topics')->assertNotFound();
 
-        Http::assertSentCount(3);
+        Http::assertSentCount(5);
     }
 
     public function test_configured_banner_loads_only_the_first_post_as_text(): void

@@ -79,6 +79,16 @@
                                                 <a href="{{ $directoryUrl.'/admin/users/'.$account['id'].'/'.rawurlencode($account['username']) }}" target="_blank" rel="noopener noreferrer">{{ $displayName }}</a>
                                             @endif
                                             <span class="directory-username">{{ '@'.$account['username'] }}</span>
+                                            @if (! $account['system'] && $zalo?->provider === 'zalo'
+                                                && $zalo->app_scope === config('bridge.zalo.miniapp_app_scope')
+                                                && $zalo->forum_profile_synced_at && config('bridge.discourse.provision_via_api'))
+                                                <form method="post" action="{{ route('admin.discourse-admins.users.sync-profile', $accountParams, absolute: false) }}">
+                                                    @csrf
+                                                    <input type="hidden" name="forum_key" value="{{ $directoryKey }}">
+                                                    <input type="hidden" name="username" value="{{ $account['username'] }}">
+                                                    <button type="submit" class="secondary">Đồng bộ tên và ảnh</button>
+                                                </form>
+                                            @endif
                                             @if ($zalo?->hasSharedMiniAppPhone() && $zalo->phone_encrypted)
                                                 <span class="directory-username">Số Zalo đã xác minh · {{ $zalo->phone_encrypted }}</span>
                                             @elseif ($zalo)

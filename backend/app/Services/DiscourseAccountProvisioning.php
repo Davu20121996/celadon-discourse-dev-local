@@ -170,8 +170,13 @@ final class DiscourseAccountProvisioning
             if ($updateName) {
                 $this->ensureProfileUpdated($client->put($profile.'.json', ['name' => $name]), 'cập nhật tên');
             }
+            if ($updateUsername) {
+                $username = $this->updateMiniAppUsername(clone $client, $profile, $preferred, $alternative);
+                $profile = '/u/'.rawurlencode($username);
+                $client->replaceHeaders(['Api-Username' => $username]);
+            }
             if ($avatar === null) {
-                return $updateUsername ? $this->updateMiniAppUsername($client, $profile, $preferred, $alternative) : $username;
+                return $username;
             }
 
             $image = Http::withoutRedirecting()->connectTimeout(3)->timeout(8)
@@ -206,7 +211,7 @@ final class DiscourseAccountProvisioning
                 'type' => 'uploaded', 'upload_id' => (int) $uploadId,
             ]), 'đặt ảnh đại diện');
 
-            return $updateUsername ? $this->updateMiniAppUsername($client, $profile, $preferred, $alternative) : $username;
+            return $username;
         } catch (ConnectionException) {
             abort(502, 'Chưa kết nối được để đồng bộ hồ sơ. Hãy thử lại.');
         }
