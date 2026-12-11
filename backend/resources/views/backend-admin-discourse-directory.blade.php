@@ -79,6 +79,9 @@
                                                 <a href="{{ $directoryUrl.'/admin/users/'.$account['id'].'/'.rawurlencode($account['username']) }}" target="_blank" rel="noopener noreferrer">{{ $displayName }}</a>
                                             @endif
                                             <span class="directory-username">{{ '@'.$account['username'] }}</span>
+                                            @if ($syncNotice = $directorySyncNotices->get($account['id'])?->profile_notice_sent_at)
+                                                <span class="directory-username">Đã gửi thông báo đồng bộ · {{ $syncNotice->timezone('Asia/Ho_Chi_Minh')->format('d/m/Y H:i') }}</span>
+                                            @endif
                                             @if (! $account['system'] && $zalo?->provider === 'zalo'
                                                 && $zalo->app_scope === config('bridge.zalo.miniapp_app_scope')
                                                 && $zalo->forum_profile_synced_at && config('bridge.discourse.provision_via_api'))

@@ -192,6 +192,11 @@ final class MiniAppForumInteractionTest extends TestCase
         $this->assertSame($forumUser['username'], ServiceAccountLink::sole()->remote_username);
         $this->assertNotNull(ServiceAccountLink::sole()->profile_synced_at);
         $this->postJson($miniApp.'/session', $openApp)->assertOk()->assertJsonPath('forum_enrollment.id', $refreshId);
+        $this->assertNull(ServiceAccountLink::sole()->profile_notice_sent_at);
+        $noticeRequest = $openApp + ['request_sync_notice' => true];
+        $this->postJson($miniApp.'/session', $noticeRequest)->assertOk()->assertJsonPath('show_forum_sync_notice', true);
+        $this->assertNotNull(ServiceAccountLink::sole()->profile_notice_sent_at);
+        $this->postJson($miniApp.'/session', $noticeRequest)->assertOk()->assertJsonPath('show_forum_sync_notice', false);
         $this->assertDatabaseEmpty('jobs');
         $this->assertCount(1, Http::recorded(fn (Request $request) => $request->url() === self::FORUM.'/users.json'));
         $this->postJson(self::API.'/account', ['access_token' => 'another-resident'])->assertOk()

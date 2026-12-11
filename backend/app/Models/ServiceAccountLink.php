@@ -11,7 +11,7 @@ final class ServiceAccountLink extends Model
 
     protected function casts(): array
     {
-        return ['verified_at' => 'datetime', 'profile_synced_at' => 'datetime'];
+        return ['verified_at' => 'datetime', 'profile_synced_at' => 'datetime', 'profile_notice_sent_at' => 'datetime'];
     }
 
     public static function instanceKey(string $baseUrl): string
@@ -38,6 +38,7 @@ final class ServiceAccountLink extends Model
         $link = self::query()->firstOrCreate($scope + ['user_id' => $user->id], $values);
         if ($link->remote_id !== $remoteId) {
             $link->profile_synced_at = null;
+            $link->profile_notice_sent_at = null;
         }
         $link->fill($values)->save();
     }

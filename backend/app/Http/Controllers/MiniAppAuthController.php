@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Auth\Zalo\ZaloUpstreamException;
 use App\Models\DiscourseUserContact;
+use App\Models\ServiceAccountLink;
 use App\Services\AuditLogger;
 use App\Services\AuthentikUserProvisioning;
 use App\Services\DiscourseMiniAppSettings;
@@ -27,6 +28,7 @@ class MiniAppAuthController extends Controller
             'access_token' => ['required', 'string', 'min:8', 'max:2048'],
             'include_forum_profile' => ['sometimes', 'boolean'],
             'reconcile_authentik' => ['sometimes', 'boolean'],
+            'request_sync_notice' => ['sometimes', 'boolean'],
         ]);
 
         try {
@@ -55,9 +57,10 @@ class MiniAppAuthController extends Controller
         $state = ['verified' => true];
         if ($request->boolean('include_forum_profile')) {
             $apiMode = config('bridge.discourse.provision_via_api');
+            $forum = DiscourseMiniAppSettings::current()['base_url'];
             $state['forum_profile_available'] = $apiMode || config('bridge.discourse.use_miniapp_zalo_session');
             $hasForumProfile = ($apiMode || $result->identity->forum_profile_synced_at !== null) && DiscourseUserContact::query()
-                ->where('forum_key', hash('sha256', DiscourseMiniAppSettings::current()['base_url']))
+                ->where('forum_key', hash('sha256', $forum))
                 ->where('zalo_identity_id', $result->identity->id)
                 ->exists();
             if (! $apiMode && ! $hasForumProfile && $state['forum_profile_available'] && $result->identity->forum_profile_synced_at !== null
@@ -80,6 +83,12 @@ class MiniAppAuthController extends Controller
                 $state['forum_profile_api_mode'] = true;
                 $state['forum_email_required'] = false;
                 $state['forum_enrollment'] = $visitors->latestAccountRequest($result->identity)?->publicStatus();
+            }
+            if ($hasForumProfile && $request->boolean('request_sync_notice')
+                && ($state['forum_enrollment']['status'] ?? 'ready') === 'ready') {
+                $state['show_forum_sync_notice'] = ServiceAccountLink::query()->forAccount('discourse', $forum)
+                    ->where('user_id', $result->user->id)->whereNotNull('profile_synced_at')
+                    ->whereNull('profile_notice_sent_at')->update(['profile_notice_sent_at' => now()]) === 1;
             }
 
             $hasZaloProfile = $result->identity->forum_profile_synced_at !== null || $result->identity->avatar_url !== null;

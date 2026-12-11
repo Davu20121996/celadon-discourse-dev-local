@@ -68,6 +68,7 @@ async function postZaloAccessToken(url, signal, data = {}, { accessToken, accept
 export async function verifyMiniAppSession(signal, { reconcileAuthentik = false } = {}) {
   const response = await postZaloAccessToken(miniAppSessionUrl, signal, {
     include_forum_profile: true,
+    request_sync_notice: document.visibilityState === 'visible',
     ...(reconcileAuthentik ? { reconcile_authentik: true } : {}),
   });
   if (response?.verified !== true) {
@@ -79,6 +80,7 @@ export async function verifyMiniAppSession(signal, { reconcileAuthentik = false 
       ...sharedPhone(profile), forum_profile_synced: Boolean(response.forum_profile) } : null,
     forumProfileAvailable: response.forum_profile_available === true,
     forumEnrollment: response.forum_enrollment,
+    showForumSyncNotice: response.show_forum_sync_notice === true,
   };
 }
 

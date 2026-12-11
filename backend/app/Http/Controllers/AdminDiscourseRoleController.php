@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\DiscourseAdminRole;
 use App\Models\DiscourseUserContact;
 use App\Models\ExternalIdentity;
+use App\Models\ServiceAccountLink;
 use App\Models\User;
 use App\Services\AuditLogger;
 use App\Services\AuthentikUserProvisioning;
@@ -57,6 +58,9 @@ final class AdminDiscourseRoleController extends Controller
             'directoryUrl' => $forumUrl,
             'directoryKey' => $forumKey,
             'directoryContacts' => $contacts,
+            'directorySyncNotices' => ServiceAccountLink::query()->where('service', 'discourse')->where('instance_key', $forumKey)
+                ->whereIn('remote_id', array_column($accounts['users'], 'id'))->whereNotNull('profile_notice_sent_at')
+                ->get(['remote_id', 'profile_notice_sent_at'])->keyBy('remote_id'),
         ]);
     }
 

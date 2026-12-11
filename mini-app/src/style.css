@@ -52,6 +52,24 @@ h1, h2, p { margin: 0; }
   background: var(--header-lilac);
 }
 
+.forum-sync-toast {
+  position: fixed;
+  z-index: 25;
+  top: calc(var(--status-bar-height) + 12px);
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: calc(100vw - 32px);
+  padding: 10px 15px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #fff;
+  color: var(--plum);
+  box-shadow: 0 4px 16px #4b0b4026;
+  font-size: 14px;
+  pointer-events: none;
+}
+
 .community-hero {
   position: relative;
   isolation: isolate;

@@ -2,13 +2,21 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { isForumEnrollmentPending, isZaloWebView, syncForumProfile, verifyMiniAppSession } from './miniapp-api';
 
-export function useResidentSession(profileVisible) {
+export function useResidentSession() {
   const inZalo = isZaloWebView();
   const [session, setSession] = useState(() => ({ status: inZalo ? 'loading' : 'preview' }));
   const [attempt, setAttempt] = useState(0);
   const [profileAction, setProfileAction] = useState({});
+  const [showSyncNotice, setShowSyncNotice] = useState(false);
   const profileRequest = useRef(null);
   const waitingForAccount = isForumEnrollmentPending(session.forumEnrollment);
+  const accountReady = session.forumEnrollment?.status === 'ready';
+
+  useEffect(() => {
+    if (!showSyncNotice) return;
+    const timer = setTimeout(() => setShowSyncNotice(false), 5000);
+    return () => clearTimeout(timer);
+  }, [showSyncNotice]);
 
   const cancelProfileSync = useCallback(() => {
     const pending = profileRequest.current;
@@ -30,6 +38,7 @@ export function useResidentSession(profileVisible) {
     async function loadSession() {
       try {
         const profile = await verifyMiniAppSession(signal, { reconcileAuthentik: true });
+        if (!signal.aborted && profile.showForumSyncNotice) setShowSyncNotice(true);
         if (!signal.aborted) setSession(current => ({
           ...current,
           status: 'verified',
@@ -52,7 +61,7 @@ export function useResidentSession(profileVisible) {
   }, [inZalo, attempt]);
 
   useEffect(() => {
-    if (!profileVisible || !waitingForAccount) return;
+    if (!inZalo || (!waitingForAccount && !accountReady)) return;
     let stopped = false;
     let controller;
     let timer;
@@ -60,10 +69,11 @@ export function useResidentSession(profileVisible) {
     async function refresh() {
       controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(), 12000);
-      let done = false;
+      let done = !waitingForAccount;
       try {
         const profile = await verifyMiniAppSession(controller.signal);
         if (stopped) return;
+        if (profile.showForumSyncNotice) setShowSyncNotice(true);
         done = !isForumEnrollmentPending(profile.forumEnrollment);
         setSession(current => ({
           ...current,
@@ -84,7 +94,7 @@ export function useResidentSession(profileVisible) {
       clearTimeout(timer);
       controller?.abort();
     };
-  }, [profileVisible, waitingForAccount]);
+  }, [inZalo, waitingForAccount, accountReady]);
 
   async function syncProfile({ sharePhone }) {
     if (!inZalo || session.status !== 'verified' || profileRequest.current) return;
@@ -137,6 +147,7 @@ export function useResidentSession(profileVisible) {
   return {
     ...session,
     ...profileAction,
+    showSyncNotice,
     syncProfile,
     updateForumEnrollment,
     cancelProfileSync,

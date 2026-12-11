@@ -104,7 +104,7 @@ function App() {
   const selector = path.match(/^topic\/([a-z0-9-]{1,60})$/)?.[1];
   const category = categoryByKey.get(path.match(/^category\/([a-z0-9-]{1,60})$/)?.[1] ?? selector);
   const page = category ? 'category' : selector ? 'topic' : path !== 'topic' && Object.hasOwn(titles, path) ? path : 'home';
-  const session = useResidentSession(page === 'profile');
+  const session = useResidentSession();
   const isFeed = ['forum', 'category', 'notifications'].includes(page);
   const feedCategory = page === 'notifications' ? 'management' : category?.key;
   const feedPath = category ? 'category/' + category.key : page;
@@ -249,6 +249,7 @@ function App() {
         </>
       )}
       {qrError && <p className="service-notice" role="alert">{qrError}</p>}
+      {session.showSyncNotice && <p className="forum-sync-toast" role="status">Đã đồng bộ tài khoản Discourse.</p>}
       <AppNavigation page={activeTab} navigate={navigate} />
     </div>
   );
