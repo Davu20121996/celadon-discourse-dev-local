@@ -35,7 +35,7 @@ function receiptMessage(entry) {
   return comment ? 'Gửi bình luận thất bại.' : 'Thả tim thất bại.';
 }
 
-export function ForumInteractions({ topicId, replyTo, closed, onSelectReply, onClearReply, onCommentSent, onEnrollmentChanged, composerRef, children }) {
+export function ForumInteractions({ topicId, replyTo, closed, onSelectReply, onClearReply, onCommentSubmitted, onCommentSent, onEnrollmentChanged, composerRef, children }) {
   const inZalo = isZaloWebView();
   const commentId = useId();
   const visibilityId = useId();
@@ -247,6 +247,7 @@ export function ForumInteractions({ topicId, replyTo, closed, onSelectReply, onC
         setDraft('');
         setLengthChecked(false);
         onClearReply(parentId);
+        onCommentSubmitted();
       }
     }, kind);
   }

@@ -218,7 +218,7 @@ export function ForumDiscussion({ topicId, topicAuthor, onEnrollmentChanged }) {
   return (
     <ForumInteractions topicId={topicId} replyTo={replyTo} onSelectReply={selectReply} onClearReply={clearReply}
       composerRef={composer} onEnrollmentChanged={onEnrollmentChanged}
-      closed={discussion.closed} onCommentSent={refreshAfterComment}>
+      closed={discussion.closed} onCommentSubmitted={() => load(undefined, true)} onCommentSent={refreshAfterComment}>
       {comments}
     </ForumInteractions>
   );
