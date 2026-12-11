@@ -884,6 +884,9 @@ button:disabled {
 .callout > p { margin: 0 0 .6rem; }
 .callout > p:last-child { margin-bottom: 0; }
 .callout a { font-weight: 650; }
+.credential-copy { display: grid; gap: .4rem; min-width: 0; }
+.credential-copy textarea { width: 100%; font-family: monospace; }
+.credential-copy [hidden], .credential-copy small:empty { display: none; }
 
 .settings-card fieldset { margin: 1rem 0 0; padding: 0; border: 0; }
 .settings-card legend { padding: 0; font-weight: 700; }

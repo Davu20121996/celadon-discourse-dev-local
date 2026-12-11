@@ -171,12 +171,18 @@
                     <label for="oidc-client-secret">Client Secret</label>
                     <input id="oidc-client-secret" type="password" name="oidc_client_secret" autocomplete="new-password"
                         placeholder="{{ $provider['has_secret'] ? 'Đã lưu · để trống để giữ lại' : '' }}">
+                    @if ($provider['has_secret'])
+                        @include('backend-admin-copy-credential', ['credentialService' => 'authentik_provider', 'credentialField' => 'client_secret', 'credentialLabel' => 'Client Secret'])
+                    @endif
                 </div>
             </div>
             <div class="field">
                 <label for="oidc-signing-key">Chứng chỉ PEM hoặc khóa công khai RSA</label>
                 <textarea id="oidc-signing-key" name="oidc_signing_key" rows="4" spellcheck="false"
                     placeholder="{{ $provider['has_signing_key'] ? 'Đã lưu · để trống để giữ lại' : '-----BEGIN CERTIFICATE-----' }}"></textarea>
+                @if ($provider['has_signing_key'])
+                    @include('backend-admin-copy-credential', ['credentialService' => 'authentik_provider', 'credentialField' => 'signing_key', 'credentialLabel' => 'Chứng chỉ / khóa công khai'])
+                @endif
             </div>
             <input type="hidden" name="oidc_enabled" value="0">
             <label class="switch">

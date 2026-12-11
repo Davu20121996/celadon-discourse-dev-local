@@ -109,20 +109,6 @@
                                         </a>
                                     @endif
 
-                                    @php
-                                        $visibleKeys = $connection['has_token'] ? [$tokenField => $tokenLabel] : [];
-                                        if ($service === 'glpi' && $connection['has_app_token']) $visibleKeys['app_token'] = 'App-Token';
-                                        if ($service === 'discourse') {
-                                            if ($discourseApiKeys['provisioning_api_key']) $visibleKeys['provisioning_api_key'] = 'API Key cấp tài khoản';
-                                            if ($discourseApiKeys['interactions_api_key']) $visibleKeys['interactions_api_key'] = 'API Key tương tác';
-                                        }
-                                    @endphp
-                                    @foreach ($visibleKeys as $field => $label)
-                                        <form method="post" action="{{ route('admin.connections.reveal', [$service, $field], absolute: false) }}" target="_blank" rel="noopener noreferrer">
-                                            @csrf
-                                            <button type="submit" class="secondary">Hiện {{ $label }}</button>
-                                        </form>
-                                    @endforeach
                                     <form class="form-stack" method="post" action="{{ route('admin.connections.update', $service, absolute: false) }}">
                                         @csrf
                                         <div class="field">
@@ -143,12 +129,25 @@
                                             <input id="{{ $service }}-token" type="password" name="{{ $tokenField }}" autocomplete="new-password"
                                                 {{ $connection['has_token'] ? '' : 'required' }}
                                                 placeholder="{{ $connection['has_token'] ? 'Đã cấu hình · để trống để giữ lại' : '' }}">
+                                            @if ($connection['has_token'])
+                                                @include('backend-admin-copy-credential', ['credentialService' => $service, 'credentialField' => $tokenField, 'credentialLabel' => $tokenLabel])
+                                            @endif
                                         </div>
+                                        @if ($service === 'discourse')
+                                            @foreach (['provisioning_api_key' => 'API Key cấp tài khoản', 'interactions_api_key' => 'API Key tương tác'] as $field => $label)
+                                                @if ($discourseApiKeys[$field])
+                                                    @include('backend-admin-copy-credential', ['credentialService' => $service, 'credentialField' => $field, 'credentialLabel' => $label])
+                                                @endif
+                                            @endforeach
+                                        @endif
                                         @if ($service === 'glpi')
                                             <div class="field">
                                                 <label for="glpi-app-token">App-Token <span class="optional">(tùy cấu hình)</span></label>
                                                 <input id="glpi-app-token" type="password" name="app_token" autocomplete="new-password"
                                                     placeholder="{{ $connection['has_app_token'] ? 'Đã cấu hình · để trống để giữ lại' : '' }}">
+                                                @if ($connection['has_app_token'])
+                                                    @include('backend-admin-copy-credential', ['credentialService' => 'glpi', 'credentialField' => 'app_token', 'credentialLabel' => 'App-Token'])
+                                                @endif
                                             </div>
                                             @if ($connection['has_app_token'])
                                                 <label class="checkbox"><input type="checkbox" name="clear_app_token" value="1"> Bỏ App-Token</label>
@@ -267,6 +266,9 @@
                 <p class="login-note"><strong>Lưu ý:</strong> phiên đăng nhập quản trị tách biệt với phiên Zalo của cư dân.</p>
             </section>
         </main>
+    @endif
+    @if ($admin)
+        <script defer src="/backend-admin-credentials.js?v={{ filemtime(public_path('backend-admin-credentials.js')) }}"></script>
     @endif
 </body>
 </html>
