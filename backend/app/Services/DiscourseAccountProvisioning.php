@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\ServiceConnection;
 use App\Models\User;
 use App\Support\DiscourseConnectPayload;
+use GuzzleHttp\Psr7\Utils;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Client\Response;
@@ -143,6 +144,73 @@ final class DiscourseAccountProvisioning
             Log::warning('discourse.provisioning.connection_failed');
             abort(503, 'Không nhận được phản hồi từ Discourse. Hãy thử lại.');
         }
+    }
+
+    public function syncMiniAppProfile(string $forum, array $account, User $user, ?string $avatar): void
+    {
+        $name = Str::limit($user->name, 100, '');
+        $updateName = $name !== '' && $name !== ($account['name'] ?? '');
+        $avatar = ZaloMiniAppService::avatarUrl($avatar);
+        if (! $updateName && $avatar === null) {
+            return;
+        }
+
+        $key = config('services.discourse.interactions_api_key');
+        abort_if(blank($key), 409, 'Cần cấu hình DISCOURSE_INTERACTIONS_API_KEY để đồng bộ tên và ảnh đại diện.');
+        $client = Http::baseUrl($forum)->acceptJson()->withoutRedirecting()->connectTimeout(3)->timeout(8)
+            ->withHeaders(['Api-Key' => $key, 'Api-Username' => $account['username']]);
+        $profile = '/u/'.rawurlencode($account['username']);
+
+        try {
+            if ($updateName) {
+                $this->ensureProfileUpdated($client->put($profile.'.json', ['name' => $name]), 'cập nhật tên');
+            }
+            if ($avatar === null) {
+                return;
+            }
+
+            $image = Http::withoutRedirecting()->connectTimeout(3)->timeout(8)
+                ->withOptions(['stream' => true, 'read_timeout' => 8])->get($avatar);
+            $stream = $image->toPsrResponse()->getBody();
+            try {
+                abort_unless($image->successful(), 409, 'Không tải được ảnh đại diện từ Zalo. Hãy cập nhật lại hồ sơ Zalo.');
+                $limit = 2 * 1024 * 1024;
+                try {
+                    $bytes = Utils::copyToString($stream, $limit + 1);
+                } catch (\RuntimeException) {
+                    abort(502, 'Chưa đọc được ảnh đại diện từ Zalo. Hãy thử lại.');
+                }
+            } finally {
+                $stream->close();
+            }
+            abort_if($bytes === '' || strlen($bytes) > $limit, 409, 'Ảnh đại diện Zalo cần là ảnh hợp lệ tối đa 2 MB.');
+            $extension = match (@getimagesizefromstring($bytes)[2] ?? null) {
+                IMAGETYPE_JPEG => 'jpg', IMAGETYPE_PNG => 'png', IMAGETYPE_WEBP => 'webp', IMAGETYPE_GIF => 'gif', default => null,
+            };
+            abort_if($extension === null, 409, 'Ảnh đại diện Zalo cần là ảnh JPEG, PNG, WebP hoặc GIF.');
+
+            $upload = (clone $client)->attach('file', $bytes, 'zalo-avatar.'.$extension)->post('/uploads.json', [
+                'upload_type' => 'avatar', 'user_id' => $account['id'], 'synchronous' => 'true',
+            ]);
+            $this->ensureProfileUpdated($upload, 'tải ảnh lên Discourse');
+            $uploadId = DiscoursePublicReader::id($upload->json('id'));
+            abort_if($uploadId === null, 502, 'Discourse chưa xác nhận ảnh đại diện đã tải lên.');
+            $this->ensureProfileUpdated($client->put($profile.'/preferences/avatar/pick.json', [
+                'type' => 'uploaded', 'upload_id' => (int) $uploadId,
+            ]), 'đặt ảnh đại diện');
+        } catch (ConnectionException) {
+            abort(502, 'Chưa kết nối được để đồng bộ hồ sơ. Hãy thử lại.');
+        }
+    }
+
+    private function ensureProfileUpdated(Response $response, string $step): void
+    {
+        if ($response->successful() && $response->json('success') !== false && ! filled($response->json('errors'))) {
+            return;
+        }
+
+        $status = $response->status();
+        abort($status === 429 ? 429 : ($status >= 500 ? 502 : 409), 'Không thể '.$step.' (HTTP '.$status.').');
     }
 
     private function reportUnconfirmedCreate(Response $response, bool $lookupUnavailable): never

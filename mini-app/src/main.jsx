@@ -189,7 +189,7 @@ function App() {
 
   return (
     <div className={isZaloWebView() ? 'app-shell app-shell--zalo' : 'app-shell'}>
-      <div className="app-status-bar" aria-hidden="true" />
+      {page !== 'home' && <div className="app-status-bar" aria-hidden="true" />}
       {page === 'home' ? (
         <CommunityHome member={session.member} navigate={navigate} onProfile={() => navigate('profile')} onTopic={showTopic}
           onCategory={showCategory} shortcuts={homeShortcuts} />

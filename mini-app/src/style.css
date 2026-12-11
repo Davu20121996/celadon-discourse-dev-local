@@ -66,17 +66,17 @@ h1, h2, p { margin: 0; }
   align-content: space-between;
   justify-items: start;
   row-gap: 14px;
-  min-height: clamp(165px, 47vw, 204px);
-  padding: 8px var(--gutter) 21px;
+  min-height: calc(var(--status-bar-height) + clamp(177px, 49vw, 218px));
+  padding: calc(var(--status-bar-height) + 8px) var(--gutter) 21px;
   overflow: hidden;
 }
 
 .hero-photo {
   position: absolute;
   z-index: -1;
-  inset: -14% auto auto 50%;
+  inset: 0 auto auto 50%;
   width: max(100%, 425px);
-  height: 114%;
+  height: 100%;
   object-fit: cover;
   object-position: center bottom;
   transform: translateX(-50%);

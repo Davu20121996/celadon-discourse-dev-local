@@ -55,7 +55,7 @@ class ZaloMiniAppService
             phoneVerified: $phoneVerified,
             shareMiniAppPhone: $sharePhone,
         );
-        if ($includePicture && ($avatar = $this->avatarUrl($profile->pictureUrl)) !== null) {
+        if ($includePicture && ($avatar = self::avatarUrl($profile->pictureUrl)) !== null) {
             $result->identity->forceFill(['avatar_url' => $avatar])->save();
         }
 
@@ -66,7 +66,7 @@ class ZaloMiniAppService
         return $result;
     }
 
-    private function avatarUrl(?string $avatar): ?string
+    public static function avatarUrl(?string $avatar): ?string
     {
         if ($avatar === null || strlen($avatar) > 2048 || filter_var($avatar, FILTER_VALIDATE_URL) === false) {
             return null;

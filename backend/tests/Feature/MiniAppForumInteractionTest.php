@@ -96,6 +96,30 @@ final class MiniAppForumInteractionTest extends TestCase
                 return Http::response(['members' => [['id' => 92, 'username' => $forumUser['username']]]]);
             },
             self::FORUM.'/t/42.json' => Http::response($this->topic()),
+            'https://avatar.zadn.vn/resident.jpg' => fn () => Http::response(base64_decode('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7')),
+            self::FORUM.'/u/*/preferences/avatar/pick.json' => function (Request $request) use (&$forumUser) {
+                $this->assertTrue($request->hasHeader('Api-Username', $forumUser['username']));
+                $this->assertSame(['type' => 'uploaded', 'upload_id' => 123], $request->data());
+
+                return Http::response(['success' => 'OK']);
+            },
+            self::FORUM.'/u/zalo_*.json' => function (Request $request) use (&$forumUser) {
+                if ($request->url() !== self::FORUM.'/u/'.$forumUser['username'].'.json') {
+                    return null;
+                }
+                $this->assertSame('PUT', $request->method());
+                $this->assertSame(['name' => User::sole()->name], $request->data());
+                $this->assertTrue($request->hasHeader('Api-Key', 'writer-key'));
+                $forumUser['name'] = $request['name'];
+
+                return Http::response(['user' => $forumUser]);
+            },
+            self::FORUM.'/uploads.json' => function (Request $request) use (&$forumUser) {
+                $this->assertTrue($request->hasHeader('Api-Username', $forumUser['username']));
+                $this->assertStringContainsString('zalo-avatar.gif', $request->body());
+
+                return Http::response(['id' => 123]);
+            },
             self::FORUM.'/posts.json' => function (Request $request) {
                 $this->assertTrue($request->hasHeader('Api-Username', 'updated-resident'));
 
@@ -144,6 +168,12 @@ final class MiniAppForumInteractionTest extends TestCase
 
         $this->postJson(self::API.'/account', $credentials)->assertOk()
             ->assertJsonPath('registered', true)->assertJsonPath('forum_enrollment.id', $id);
+        $forumUser['name'] = 'Tên cũ trên diễn đàn';
+        $refreshId = $this->postJson($miniApp, $profile)->assertAccepted()->json('data.forum_enrollment.id');
+        $this->work(ForumAccountRequest::QUEUE);
+        $this->assertDatabaseHas('forum_account_requests', ['id' => $refreshId, 'status' => 'ready', 'discourse_user_id' => '92']);
+        $this->assertSame(User::sole()->name, $forumUser['name']);
+        $this->assertCount(1, Http::recorded(fn (Request $request) => $request->url() === self::FORUM.'/users.json'));
         $this->postJson(self::API.'/account', ['access_token' => 'another-resident'])->assertOk()
             ->assertJsonPath('registered', false)->assertJsonMissingPath('forum_enrollment');
         $this->postJson(self::API.'/42/actions', $credentials + ['request_id' => (string) Str::uuid(), 'kind' => 'comment',

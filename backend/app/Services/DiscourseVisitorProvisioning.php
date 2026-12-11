@@ -138,6 +138,8 @@ final class DiscourseVisitorProvisioning
                 ->whereKeyNot($contact->id)->update(['zalo_identity_id' => null]);
         }, 3);
 
+        $this->provisioning->syncMiniAppProfile($forum, $account, $user, $identity->avatar_url);
+
         return $discourseId;
     }
 
