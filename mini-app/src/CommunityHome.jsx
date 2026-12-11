@@ -12,7 +12,9 @@ function Artwork({ source, fallback, className, fallbackClassName, ...props }) {
   const [failed, setFailed] = useState(null);
   const showSource = source && source !== failed;
   const imageClassName = !showSource && fallbackClassName ? `${className} ${fallbackClassName}` : className;
-  return <img {...props} className={imageClassName} src={showSource ? source : fallback} onError={() => setFailed(source)} />;
+  const image = showSource ? source : fallback;
+  return <img key={image} {...props} className={imageClassName} src={image}
+    onError={showSource ? () => setFailed(source) : undefined} />;
 }
 
 export function CommunityHero({ member, onProfile, content }) {
@@ -94,12 +96,12 @@ function CommunityBanners({ onTopic, slides }) {
       </div>
       <div className="banner-frame">
         <div className="banner-track" ref={track} onScroll={updateActiveBanner}>
-          {featuredBanners.map(({ key, title, heading, description, icon, image, position }, index) => {
+          {featuredBanners.map(({ key, title, heading, description, icon, image, position }) => {
             const custom = slides?.[key];
             const detail = custom?.description ?? description;
             return (
               <button className="banner-card" key={key} onClick={() => onTopic(key)}>
-                <Artwork source={contentImageUrl(custom?.image_url)} fallback={image} alt="" loading={index === 0 ? 'eager' : 'lazy'}
+                <Artwork source={contentImageUrl(custom?.image_url)} fallback={image} alt=""
                   style={{ objectPosition: position }} />
                 <span className="banner-accent" aria-hidden="true" />
                 <span className="banner-copy">

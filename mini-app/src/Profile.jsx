@@ -95,8 +95,7 @@ export function Profile({ session }) {
       {isSaving && <p role="status">Đang đồng bộ hồ sơ diễn đàn…</p>}
       {!isSaving && !enrollmentPending && (error || session.forumError || enrollmentError) && (
         <p role="alert">
-          {error || session.forumError || enrollmentError}
-          {enrollmentError && <> Mã tra cứu {session.forumEnrollment.id}.</>}
+          {error || 'Chưa đồng bộ được tài khoản diễn đàn. Hãy thử lại hoặc liên hệ Ban Quản trị.'}
         </p>
       )}
 

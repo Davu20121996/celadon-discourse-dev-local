@@ -109,6 +109,20 @@
                                         </a>
                                     @endif
 
+                                    @php
+                                        $visibleKeys = $connection['has_token'] ? [$tokenField => $tokenLabel] : [];
+                                        if ($service === 'glpi' && $connection['has_app_token']) $visibleKeys['app_token'] = 'App-Token';
+                                        if ($service === 'discourse') {
+                                            if ($discourseApiKeys['provisioning_api_key']) $visibleKeys['provisioning_api_key'] = 'API Key cấp tài khoản';
+                                            if ($discourseApiKeys['interactions_api_key']) $visibleKeys['interactions_api_key'] = 'API Key tương tác';
+                                        }
+                                    @endphp
+                                    @foreach ($visibleKeys as $field => $label)
+                                        <form method="post" action="{{ route('admin.connections.reveal', [$service, $field], absolute: false) }}" target="_blank" rel="noopener noreferrer">
+                                            @csrf
+                                            <button type="submit" class="secondary">Hiện {{ $label }}</button>
+                                        </form>
+                                    @endforeach
                                     <form class="form-stack" method="post" action="{{ route('admin.connections.update', $service, absolute: false) }}">
                                         @csrf
                                         <div class="field">

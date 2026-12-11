@@ -26,6 +26,8 @@ Route::prefix('admin')->name('admin.')->middleware(EnsureBackendAdminEnabled::cl
 
     Route::middleware(['auth:backend_admin', 'auth.session'])->group(function (): void {
         Route::get('/', [BackendAdminController::class, 'index'])->name('index');
+        Route::post('/connections/{service}/reveal/{field}', [BackendAdminController::class, 'revealApiCredential'])
+            ->middleware('throttle:10,1')->name('connections.reveal');
         Route::get('/discourse-categories', [BackendAdminController::class, 'index'])
             ->middleware('throttle:15,1')->name('discourse-categories');
         Route::get('/discourse-admins', [AdminDiscourseRoleController::class, 'index'])->name('discourse-admins');

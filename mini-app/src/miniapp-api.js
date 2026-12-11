@@ -51,11 +51,14 @@ async function postZaloAccessToken(url, signal, data = {}, { accessToken, accept
     if (body?.error === 'forum_comment_too_short' && typeof body.message === 'string') {
       throw new MiniAppApiError(body.message, body.error);
     }
-    if (['invalid_credentials', 'forum_profile_unavailable', 'forum_login_failed'].includes(body?.error) && typeof body.message === 'string') {
-      throw new MiniAppApiError(body.message);
+    if (body?.error === 'invalid_credentials') {
+      throw new MiniAppApiError('Chưa xác minh được tài khoản Zalo. Hãy mở lại Mini App rồi thử lại.');
+    }
+    if (['forum_profile_unavailable', 'forum_login_failed'].includes(body?.error)) {
+      throw new MiniAppApiError('Chưa kết nối được với diễn đàn. Vui lòng thử lại sau.');
     }
     if (acceptPendingProfile && response.status >= 500) {
-      throw new MiniAppApiError(`Máy chủ chưa trả được kết quả đồng bộ hồ sơ (HTTP ${response.status}). Vui lòng báo Ban Quản trị.`);
+      throw new MiniAppApiError('Chưa đồng bộ được hồ sơ diễn đàn. Vui lòng thử lại sau.');
     }
     throw new Error('Zalo identity verification failed.');
   }

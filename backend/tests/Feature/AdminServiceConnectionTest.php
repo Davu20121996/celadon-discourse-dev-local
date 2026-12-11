@@ -14,6 +14,25 @@ class AdminServiceConnectionTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_only_an_authenticated_admin_can_reveal_configured_api_credentials(): void
+    {
+        $path = '/admin/connections/discourse/reveal/api_key';
+        config(['auth.backend_admin.enabled' => true, 'services.discourse.api_key' => 'discourse-test-secret',
+            'services.discourse.interactions_api_key' => 'interactions-test-secret',
+            'services.authentik.provision_token' => 'authentik-test-secret',
+            'services.glpi.user_token' => 'glpi-user-test-secret', 'services.glpi.app_token' => 'glpi-app-test-secret']);
+
+        $this->post($path)->assertRedirect('/admin/login');
+        $this->signInAsAdmin();
+        $this->get('/admin')->assertOk()->assertDontSee('test-secret');
+        $this->post($path)->assertOk()->assertContent('discourse-test-secret')->assertHeader('Cache-Control', 'no-store, private');
+        $this->post('/admin/connections/discourse/reveal/interactions_api_key')->assertOk()->assertContent('interactions-test-secret');
+        $this->post('/admin/connections/authentik/reveal/api_token')->assertOk()->assertContent('authentik-test-secret');
+        $this->post('/admin/connections/glpi/reveal/user_token')->assertOk()->assertContent('glpi-user-test-secret');
+        $this->post('/admin/connections/glpi/reveal/app_token')->assertOk()->assertContent('glpi-app-test-secret');
+        $this->post('/admin/connections/discourse/reveal/client_secret')->assertNotFound();
+    }
+
     public function test_saved_token_is_encrypted_reused_and_never_rendered_or_sent_to_a_changed_url(): void
     {
         config(['auth.backend_admin.enabled' => true]);

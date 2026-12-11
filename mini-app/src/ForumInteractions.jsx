@@ -54,7 +54,7 @@ export function ForumInteractions({ topicId, replyTo, closed, onSelectReply, onC
   const heart = entries.find(entry => entry.kind === 'heart');
   const heartSent = heart?.status === 'sent';
   const waiting = entries.some(pending);
-  const commentBlocked = canComment === false;
+  const commentBlocked = canComment !== true;
   const commentLength = [...draft.trim()].length;
   const charactersRemaining = minCommentLength - commentLength;
   const showLengthHint = minCommentLength > 1 && charactersRemaining > 0;
@@ -98,7 +98,7 @@ export function ForumInteractions({ topicId, replyTo, closed, onSelectReply, onC
         if (enrollment?.status === 'ready' && result.registered) onEnrollmentChanged(undefined, enrollment);
         if (enrollment?.status === 'failed' && !result.registered) {
           onEnrollmentChanged(undefined, enrollment);
-          setNotice(`${enrollment.message || 'Chưa cấp được tài khoản diễn đàn.'} Mã tra cứu ${enrollment.id}.`);
+          setNotice('Chưa cấp được tài khoản diễn đàn. Hãy thử lại hoặc liên hệ Ban Quản trị.');
         }
       } catch {
         if (stopped) return;
@@ -194,7 +194,7 @@ export function ForumInteractions({ topicId, replyTo, closed, onSelectReply, onC
         setAccount('ready');
         onEnrollmentChanged(result?.member?.forum_profile_synced ? result.member : undefined, verified.forum_enrollment);
       } else if (verified.account_inactive) setAccount('inactive');
-      else setNotice(result?.profileNotice || result?.forumError || 'Chưa xác nhận được tài khoản diễn đàn. Vui lòng thử lại.');
+      else setNotice(result?.profileNotice || 'Chưa xác nhận được tài khoản diễn đàn. Vui lòng thử lại.');
     });
   }
 
@@ -249,7 +249,9 @@ export function ForumInteractions({ topicId, replyTo, closed, onSelectReply, onC
         </>
       ) : (
         <>
-          {closed ? <p>Chủ đề đã đóng bình luận.</p> : commentBlocked ? <p role="status">{commentUnavailable}</p> : (
+          {closed ? <p>Chủ đề đã đóng bình luận.</p> : commentBlocked ? (
+            <p role="status">{canComment === false ? commentUnavailable : 'Chưa kiểm tra được quyền bình luận. Hãy mở lại chủ đề để thử lại.'}</p>
+          ) : (
             <form className="forum-comment-form" onSubmit={event => { event.preventDefault(); submit('comment'); }}>
               <label htmlFor={commentId}>{replyTo ? 'Nội dung trả lời' : 'Bình luận chủ đề'}</label>
               <p className="forum-meta" id={visibilityId}>
@@ -284,17 +286,16 @@ export function ForumInteractions({ topicId, replyTo, closed, onSelectReply, onC
 
   return (
     <>
-      <div className="forum-post-actions">
+      {inZalo && account === 'ready' && <div className="forum-post-actions">
         {(heartNotice || (heart && !heartSent)) && (
           <span className="forum-heart-status" role="status">{heartNotice || receiptMessage(heart)}</span>
         )}
         <button className="forum-heart" type="button" aria-label="Thả tim bài viết" aria-pressed={heartSent}
-          disabled={!inZalo || !['ready', 'required'].includes(account) || busy || pending(heart) || heartSent}
-          onClick={() => account === 'required' ? setConsent(true) : submit('heart')}>
+          disabled={busy || pending(heart) || heartSent} onClick={() => submit('heart')}>
           <Icon name="heart" />
         </button>
-      </div>
-      {children(!commentBlocked)}
+      </div>}
+      {children(account === 'ready' && !commentBlocked)}
       {composer}
     </>
   );

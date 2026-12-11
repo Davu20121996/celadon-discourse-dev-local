@@ -10,6 +10,7 @@ use App\Services\GlpiMiniAppSettings;
 use Illuminate\Contracts\View\View;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\Response;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Str;
@@ -80,6 +81,10 @@ final class BackendAdminController extends Controller
         return view('backend-admin', [
             'admin' => Auth::guard('backend_admin')->user(),
             'connections' => $connections,
+            'discourseApiKeys' => [
+                'provisioning_api_key' => filled(config('services.discourse.provisioning_api_key')),
+                'interactions_api_key' => filled(config('services.discourse.interactions_api_key')),
+            ],
             'topicCatalog' => DiscourseMiniAppSettings::catalog(),
             'discourseCategoryDirectory' => $request->routeIs('admin.discourse-categories')
                 ? $categoryDirectory->load($discourse['base_url']) : null,
@@ -90,6 +95,24 @@ final class BackendAdminController extends Controller
                 'has_signing_key' => filled($provider['signing_key']),
             ],
         ]);
+    }
+
+    public function revealApiCredential(string $service, string $field): Response
+    {
+        $allowed = match ($service) {
+            'discourse' => ['api_key', 'provisioning_api_key', 'interactions_api_key'],
+            'authentik' => ['api_token'],
+            'glpi' => ['user_token', 'app_token'],
+            default => [],
+        };
+        abort_unless(in_array($field, $allowed, true), 404);
+        $key = in_array($field, ['provisioning_api_key', 'interactions_api_key'], true)
+            ? config('services.discourse.'.$field)
+            : (ServiceConnection::settings($service)['credentials'][$field] ?? null);
+        abort_unless(is_string($key) && filled($key), 404);
+
+        return response($key)->header('Content-Type', 'text/plain; charset=utf-8')
+            ->header('Cache-Control', 'no-store')->header('X-Content-Type-Options', 'nosniff');
     }
 
     public function logout(Request $request): RedirectResponse
