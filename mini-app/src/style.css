@@ -857,7 +857,7 @@ h1, h2, p { margin: 0; }
 .forum-status { display: grid; gap: 10px; padding-block: 10px; }
 .forum-status .secondary-button { width: fit-content; }
 .forum-categories { display: grid; gap: 10px; min-width: 0; }
-.forum-topic { display: grid; gap: 14px; }
+.forum-topic { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
 .forum-discussion { display: grid; min-width: 0; gap: 10px; border-top: 1px solid var(--line); padding-top: 10px; }
 .forum-discussion-heading, .forum-reply-target { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .forum-discussion-heading h3 { margin: 0; font-size: 1.1rem; }
@@ -975,19 +975,52 @@ h1, h2, p { margin: 0; }
 .forum-html figcaption { font-size: .85em; color: #7a6490; text-align: center; margin-top: .3em; }
 .forum-html hr { border: none; border-top: 1px solid var(--line); margin: 1em 0; }
 .forum-html table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: .9em;
-  margin: .7em 0;
-  overflow-x: auto;
   display: block;
+  width: 100%;
+  box-sizing: border-box;
+  margin: 1em 0;
+  overflow-x: auto;
+  border: 1px solid #e4d9e9;
+  border-radius: 12px;
+  border-collapse: separate;
+  border-spacing: 0;
+  background: #fff;
+  font-size: .9em;
+  line-height: 1.5;
 }
-.forum-html th,.forum-html td {
-  border: 1px solid var(--line);
-  padding: .4em .6em;
-  text-align: left;
+.forum-html .md-table {
+  max-width: 100%;
+  margin: 1em 0;
+  overflow-x: auto;
+  border: 1px solid #e4d9e9;
+  border-radius: 12px;
 }
-.forum-html th { background: #f0ebf7; font-weight: 600; }
+.forum-html .md-table table {
+  display: table;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+}
+.forum-html th, .forum-html td {
+  min-width: 5em;
+  padding: .6em .75em;
+  border: 0;
+  border-bottom: 1px solid #e4d9e9;
+  text-align: start;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+  word-break: normal;
+}
+.forum-html th {
+  background: #eee4f2;
+  color: #503057;
+  font-weight: 700;
+}
+.forum-html tbody tr:nth-child(even) td { background: #f8f4fa; }
+.forum-html tbody tr:last-child > :is(th, td) { border-bottom: 0; }
+@media (hover: hover) {
+  .forum-html tbody tr:hover td { background: #f2eaf6; }
+}
 /* ── Bottom Sheet (thay thế <dialog>, theo ZaUI Sheet pattern) ── */
 .sheet-overlay {
   position: fixed;
