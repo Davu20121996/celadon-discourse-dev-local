@@ -6,6 +6,7 @@ import { PermissionSheet } from './Sheet';
 
 const pending = (entry) => entry && ['queued', 'processing'].includes(entry.status);
 const defaultMinCommentLength = 20;
+const commentUnavailable = 'Tài khoản chưa thể để lại bình luận.';
 
 function newRequestId() {
   const bytes = crypto.getRandomValues(new Uint8Array(16));
@@ -23,6 +24,7 @@ function receiptMessage(entry) {
   if (entry.status === 'moderation') return 'Bình luận đang chờ Ban Quản trị diễn đàn duyệt.';
   if (entry.error === 'reply_target_unavailable') return 'Bình luận gốc đã thay đổi hoặc không còn hiển thị.';
   if (entry.error === 'topic_closed') return 'Chủ đề đã đóng bình luận.';
+  if (entry.error === 'comment_reply_forbidden') return commentUnavailable;
   if (comment && ['comment_rejected_http_422', 'http_422'].includes(entry.error)) {
     return 'Diễn đàn từ chối bình luận. Hãy khôi phục bản nháp và chỉnh sửa trước khi gửi lại.';
   }
@@ -40,6 +42,7 @@ export function ForumInteractions({ topicId, replyTo, closed, onSelectReply, onC
   const editor = useRef(null);
   const seenComments = useRef(new Set());
   const [account, setAccount] = useState('checking');
+  const [canComment, setCanComment] = useState(null);
   const [consent, setConsent] = useState(false);
   const [busy, setBusy] = useState(false);
   const [draft, setDraft] = useState('');
@@ -51,6 +54,7 @@ export function ForumInteractions({ topicId, replyTo, closed, onSelectReply, onC
   const heart = entries.find(entry => entry.kind === 'heart');
   const heartSent = heart?.status === 'sent';
   const waiting = entries.some(pending);
+  const commentBlocked = canComment === false;
   const commentLength = [...draft.trim()].length;
   const charactersRemaining = minCommentLength - commentLength;
   const showLengthHint = minCommentLength > 1 && charactersRemaining > 0;
@@ -78,9 +82,10 @@ export function ForumInteractions({ topicId, replyTo, closed, onSelectReply, onC
       const timeout = setTimeout(() => controller.abort(), 15000);
       let keepPolling = false;
       try {
-        const result = await forumInteractionRequest('account', controller.signal);
+        const result = await forumInteractionRequest('account', controller.signal, { topic_id: String(topicId) });
         if (stopped) return;
         setMinCommentLength(result.min_comment_length ?? defaultMinCommentLength);
+        setCanComment(result.can_comment ?? null);
         const enrollment = result.forum_enrollment;
         if (isForumEnrollmentPending(enrollment)) {
           setAccount('pending');
@@ -112,7 +117,7 @@ export function ForumInteractions({ topicId, replyTo, closed, onSelectReply, onC
       clearTimeout(timer);
       controller?.abort();
     };
-  }, [inZalo, account, onEnrollmentChanged]);
+  }, [inZalo, account, topicId, onEnrollmentChanged]);
 
   useEffect(() => {
     if (account !== 'ready') return;
@@ -178,9 +183,10 @@ export function ForumInteractions({ topicId, replyTo, closed, onSelectReply, onC
         setAccount('pending');
         return;
       }
-      const verified = await forumInteractionRequest('account', signal);
+      const verified = await forumInteractionRequest('account', signal, { topic_id: String(topicId) });
       if (signal.aborted) return;
       setMinCommentLength(verified.min_comment_length ?? defaultMinCommentLength);
+      setCanComment(verified.can_comment ?? null);
       if (isForumEnrollmentPending(verified.forum_enrollment)) {
         onEnrollmentChanged(result?.member, verified.forum_enrollment);
         setAccount('pending');
@@ -195,7 +201,7 @@ export function ForumInteractions({ topicId, replyTo, closed, onSelectReply, onC
   function submit(kind) {
     const body = kind === 'comment' ? draft.trim() : null;
     const parentId = kind === 'comment' ? replyTo?.id : undefined;
-    if (kind === 'comment' && (charactersRemaining > 0 || closed)) return;
+    if (kind === 'comment' && (charactersRemaining > 0 || closed || commentBlocked)) return;
     return run(async (signal) => {
       if (retry.current?.kind !== kind || retry.current?.body !== body || retry.current?.parentId !== parentId) {
         retry.current = { kind, body, parentId, requestId: newRequestId() };
@@ -216,7 +222,7 @@ export function ForumInteractions({ topicId, replyTo, closed, onSelectReply, onC
 
   const composer = (
     <section ref={composerRef} className="forum-composer forum-interactions" aria-label="Viết bình luận">
-      {replyTo && !closed && (
+      {replyTo && !closed && !commentBlocked && (
         <div className="forum-reply-target">
           <strong>Đang trả lời {replyTo.author || 'bình luận đã chọn'}</strong>
           <button type="button" className="text-button" disabled={busy} onClick={() => onClearReply(replyTo.id)}>Bỏ chọn</button>
@@ -243,7 +249,7 @@ export function ForumInteractions({ topicId, replyTo, closed, onSelectReply, onC
         </>
       ) : (
         <>
-          {closed ? <p>Chủ đề đã đóng bình luận.</p> : (
+          {closed ? <p>Chủ đề đã đóng bình luận.</p> : commentBlocked ? <p role="status">{commentUnavailable}</p> : (
             <form className="forum-comment-form" onSubmit={event => { event.preventDefault(); submit('comment'); }}>
               <label htmlFor={commentId}>{replyTo ? 'Nội dung trả lời' : 'Bình luận chủ đề'}</label>
               <p className="forum-meta" id={visibilityId}>
@@ -263,8 +269,8 @@ export function ForumInteractions({ topicId, replyTo, closed, onSelectReply, onC
               </button>
             </form>
           )}
-          {comment && <p role="status">{receiptMessage(comment)}</p>}
-          {comment?.draft && !draft && !closed && (
+          {comment && !commentBlocked && <p role="status">{receiptMessage(comment)}</p>}
+          {comment?.draft && !commentBlocked && !draft && !closed && (
             <button className="secondary-button" type="button" onClick={() => {
               setDraft(comment.draft);
               onSelectReply(comment.reply_to_post_id);
@@ -288,7 +294,7 @@ export function ForumInteractions({ topicId, replyTo, closed, onSelectReply, onC
           <Icon name="heart" />
         </button>
       </div>
-      {children}
+      {children(!commentBlocked)}
       {composer}
     </>
   );

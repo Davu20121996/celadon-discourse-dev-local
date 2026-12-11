@@ -24,12 +24,15 @@ final class MiniAppForumInteractionController extends Controller
 
     public function account(Request $request, DiscourseVisitorProvisioning $visitors, DiscourseInteractionDelivery $delivery): JsonResponse
     {
+        $data = $request->validate(['topic_id' => ['nullable', 'string', 'regex:/\A[1-9][0-9]{0,18}\z/']]);
+        $topicId = DiscoursePublicReader::id($data['topic_id'] ?? null);
         $resident = $this->resident($request);
         $enrollment = config('bridge.discourse.provision_via_api') ? $visitors->latestAccountRequest($resident->identity) : null;
         $account = null;
         if ($enrollment === null || $enrollment->finished_at !== null) {
             try {
-                $account = $visitors->accountFor($resident->identity, $resident->user, $delivery->forum());
+                $forum = $delivery->forum();
+                $account = $visitors->accountFor($resident->identity, $resident->user, $forum);
             } catch (HttpExceptionInterface $error) {
                 if ($enrollment?->status !== 'failed' || $error->getStatusCode() < 500) {
                     throw $error;
@@ -38,11 +41,16 @@ final class MiniAppForumInteractionController extends Controller
             }
         }
 
+        $accountId = $this->accountId($account);
+
         return response()->json([
-            'registered' => $this->accountId($account) !== null,
-            'account_inactive' => $account !== null && $this->accountId($account) === null,
+            'registered' => $accountId !== null,
+            'account_inactive' => $account !== null && $accountId === null,
             'email_required' => false,
             'min_comment_length' => config('services.discourse.min_comment_length'),
+            ...($topicId === null ? [] : [
+                'can_comment' => $accountId === null ? null : $delivery->canComment($forum, $topicId, $account['username']),
+            ]),
             ...($enrollment === null ? [] : ['forum_enrollment' => $enrollment->publicStatus()]),
         ])->header('Cache-Control', 'no-store');
     }

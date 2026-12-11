@@ -332,6 +332,50 @@ final class MiniAppForumInteractionTest extends TestCase
         $this->postJson(self::API.'/42/status', $credentials)->assertOk()->assertJsonCount(2, 'data')->assertDontSee($raw);
     }
 
+    public function test_a_resident_without_reply_permission_can_like_and_recover_their_comment_draft(): void
+    {
+        $canReply = false;
+        Http::fake([
+            'https://graph.zalo.me/v2.0/me?fields=id' => Http::response(['id' => 'resident']),
+            self::FORUM.'/u/by-external/*' => Http::response(['user' => ['id' => 92, 'username' => 'resident']]),
+            self::FORUM.'/t/42.json' => function (Request $request) use (&$canReply) {
+                $residentRequest = $request->hasHeader('Api-Username', 'resident');
+                $details = $residentRequest && ! $canReply ? ['can_edit' => false] : ['can_create_post' => true];
+
+                return Http::response($this->topic() + ['details' => $details]);
+            },
+            self::FORUM.'/t/43.json' => Http::response([], 404),
+            self::FORUM.'/posts/15.json' => Http::response(['id' => 15, 'topic_id' => 42, 'actions_summary' => []]),
+            self::FORUM.'/post_actions.json' => Http::response(['id' => 15]),
+        ]);
+        $credentials = ['access_token' => 'zalo-test-token'];
+        $this->postJson(self::API.'/account', $credentials + ['topic_id' => '42'])->assertOk()
+            ->assertJsonPath('registered', true)->assertJsonPath('can_comment', false);
+        $this->postJson(self::API.'/account', $credentials + ['topic_id' => '43'])->assertOk()
+            ->assertJsonPath('registered', true)->assertJsonPath('can_comment', null);
+        Http::assertNotSent(fn (Request $request) => $request->url() === self::FORUM.'/t/43.json' && $request->hasHeader('Api-Key'));
+        $body = 'Bình luận chờ cư dân được cấp quyền.';
+        $commentId = $this->postJson(self::API.'/42/actions', $credentials + [
+            'request_id' => (string) Str::uuid(), 'kind' => 'comment', 'body' => $body,
+        ])->assertAccepted()->json('data.id');
+        $this->work();
+        $this->postJson(self::API.'/42/status', $credentials)->assertOk()
+            ->assertJsonPath('data.0.id', $commentId)->assertJsonPath('data.0.status', 'failed')
+            ->assertJsonPath('data.0.error', 'comment_reply_forbidden')->assertJsonPath('data.0.draft', $body);
+        Http::assertNotSent(fn (Request $request) => $request->url() === self::FORUM.'/posts.json');
+
+        $this->postJson(self::API.'/42/actions', $credentials + [
+            'request_id' => (string) Str::uuid(), 'kind' => 'heart',
+        ])->assertAccepted();
+        $this->work();
+        $this->assertDatabaseHas('forum_interactions', ['kind' => 'heart', 'status' => 'sent']);
+        $this->assertDatabaseEmpty('jobs');
+
+        $canReply = true;
+        $this->postJson(self::API.'/account', $credentials + ['topic_id' => '42'])->assertOk()
+            ->assertJsonPath('can_comment', true);
+    }
+
     public function test_comment_rejected_by_discourse_keeps_the_draft_for_the_resident(): void
     {
         Http::fake([
@@ -467,7 +511,8 @@ final class MiniAppForumInteractionTest extends TestCase
             'first_post_id' => '15', 'kind' => 'comment', 'body' => 'Nội dung không có trong nhật ký.',
         ];
         $old = ForumInteraction::create($base + ['request_id' => (string) Str::uuid(), 'status' => 'sent', 'finished_at' => now()->subDays(4)]);
-        $recent = ForumInteraction::create($base + ['request_id' => (string) Str::uuid(), 'status' => 'failed', 'finished_at' => now()->subDays(2)]);
+        $recent = ForumInteraction::create($base + ['request_id' => (string) Str::uuid(), 'status' => 'failed',
+            'last_error' => 'comment_reply_forbidden', 'finished_at' => now()->subDays(2)]);
         $pending = ForumInteraction::create($base + ['request_id' => (string) Str::uuid(), 'created_at' => now()->subDays(4)]);
         $account = ['forum_key' => hash('sha256', self::FORUM)];
         $oldAccount = ForumAccountRequest::create($account + ['status' => 'ready', 'finished_at' => now()->subDays(4)]);
@@ -476,7 +521,8 @@ final class MiniAppForumInteractionTest extends TestCase
 
         $this->get('/admin/forum-interactions')->assertRedirect('/admin/login');
         $this->actingAs(BackendAdmin::sole(), 'backend_admin')->get('/admin/forum-interactions?topic=42&status=failed&receipt='.$recent->id)
-            ->assertOk()->assertSee($recent->id)->assertDontSee($base['body'])->assertDontSee($pending->id);
+            ->assertOk()->assertSee($recent->id)->assertSee('Tài khoản thiếu quyền Trả lời trong chuyên mục.')
+            ->assertSee('Chỉnh sửa chuyên mục → Bảo mật')->assertDontSee($base['body'])->assertDontSee($pending->id);
         $this->get('/admin/forum-interactions?receipt='.$recentAccount->id)->assertOk()->assertSee($recentAccount->id);
         $this->artisan('forum:prune-interactions')->assertSuccessful();
         $this->assertModelMissing($old);

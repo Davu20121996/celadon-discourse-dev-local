@@ -20,6 +20,7 @@
             <main class="admin-content">
                 <section class="card settings-card" aria-label="Nhật ký gửi Discourse">
                     <div class="panel-body">
+                        <p class="callout"><strong>Quyền bình luận</strong> được cấp theo nhóm trong mục <strong>Chỉnh sửa chuyên mục → Bảo mật</strong> của Discourse. Khi tài khoản Mini App chỉ thuộc nhóm <code>visitor</code>, hãy kiểm tra quyền <strong>Trả lời</strong> của nhóm này trong chuyên mục tương ứng. Quyền <strong>Xem</strong> cho phép đọc bài nhưng chưa cấp quyền bình luận.</p>
                         <form method="get" class="form-stack" action="{{ route('admin.forum-interactions', absolute: false) }}">
                             <div class="field">
                                 <label for="forum-log-topic">ID chủ đề</label>
@@ -55,7 +56,7 @@
                                             </td>
                                             <td>{{ $labels[$entry->status] ?? $entry->status }}</td>
                                             <td>{{ $entry->attempts }}</td>
-                                            <td>{{ $entry->last_error ?? '—' }}</td>
+                                            <td>{{ $entry->last_error === 'comment_reply_forbidden' ? 'Tài khoản thiếu quyền Trả lời trong chuyên mục.' : ($entry->last_error ?? '—') }}</td>
                                             <td><code>{{ $entry->id }}</code></td>
                                         </tr>
                                     @empty

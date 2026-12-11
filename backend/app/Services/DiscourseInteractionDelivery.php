@@ -9,6 +9,7 @@ use App\Models\ServiceConnection;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Support\Facades\Http;
+use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 
 final class DiscourseInteractionDelivery
 {
@@ -25,6 +26,18 @@ final class DiscourseInteractionDelivery
             'Chưa cấu hình cùng một địa chỉ cho API Discourse và Mini App.');
 
         return $forum;
+    }
+
+    public function canComment(string $forum, string $topicId, string $username): ?bool
+    {
+        try {
+            $this->reader->topic($forum, $topicId);
+            $topic = $this->request($this->actorClient($forum, $username), 'GET', '/t/'.$topicId.'.json');
+
+            return DiscoursePublicReader::id($topic['id'] ?? null) === $topicId ? $this->replyPermission($topic) : null;
+        } catch (ForumDeliveryException|HttpExceptionInterface) {
+            return null;
+        }
     }
 
     public function deliver(ForumInteraction $entry): array
@@ -48,9 +61,7 @@ final class DiscourseInteractionDelivery
             throw new ForumDeliveryException('topic_unavailable');
         }
 
-        $key = config('services.discourse.interactions_api_key') ?: ServiceConnection::settings('discourse')['credentials']['api_key'];
-        $client = Http::baseUrl($forum)->acceptJson()->withoutRedirecting()->connectTimeout(3)->timeout(6)
-            ->withHeaders(['Api-Key' => $key, 'Api-Username' => $actor['username']]);
+        $client = $this->actorClient($forum, $actor['username']);
 
         if ($entry->kind === 'heart') {
             return $this->heart($client, $entry);
@@ -62,6 +73,14 @@ final class DiscourseInteractionDelivery
         }
 
         return $result;
+    }
+
+    private function actorClient(string $forum, string $username): PendingRequest
+    {
+        $key = config('services.discourse.interactions_api_key') ?: ServiceConnection::settings('discourse')['credentials']['api_key'];
+
+        return Http::baseUrl($forum)->acceptJson()->withoutRedirecting()->connectTimeout(3)->timeout(6)
+            ->withHeaders(['Api-Key' => $key, 'Api-Username' => $username]);
     }
 
     private function heart(PendingRequest $client, ForumInteraction $entry): array
@@ -129,6 +148,11 @@ final class DiscourseInteractionDelivery
         if ($this->reader->discussionClosed($topic)) {
             throw new ForumDeliveryException('topic_closed');
         }
+
+        if ($this->replyPermission($topic) === false) {
+            throw new ForumDeliveryException('comment_reply_forbidden');
+        }
+
         $payload = ['topic_id' => (int) $entry->topic_id, 'raw' => $entry->body."\n\n".$marker];
         if ($entry->reply_to_post_id !== null) {
             $parent = $this->reader->replyTarget($forum, $publicTopic, $entry->reply_to_post_id, fresh: true);
@@ -162,6 +186,14 @@ final class DiscourseInteractionDelivery
         }
 
         return ['sent', $postId];
+    }
+
+    private function replyPermission(array $topic): ?bool
+    {
+        // Discourse omits can_create_post when the authenticated user cannot reply.
+        $details = $topic['details'] ?? null;
+
+        return is_array($details) ? ($details['can_create_post'] ?? false) === true : null;
     }
 
     private function request(PendingRequest $client, string $method, string $path, array $options = []): array

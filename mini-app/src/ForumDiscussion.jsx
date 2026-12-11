@@ -102,7 +102,7 @@ export function ForumDiscussion({ topicId, onEnrollmentChanged }) {
     setReplyTo(current => current?.id === postId ? null : current);
   }
 
-  const comments = (
+  const comments = (canComment) => (
     <section className="forum-discussion" aria-labelledby={headingId}>
       <div className="forum-discussion-heading">
         <h3 id={headingId}>Thảo luận</h3>
@@ -136,7 +136,7 @@ export function ForumDiscussion({ topicId, onEnrollmentChanged }) {
                     <p className="forum-comment-context"><Icon name="reply" /> Trả lời {replyLabel}</p>
                   )}
                   {comment.body && <p className="forum-comment-body">{comment.body}</p>}
-                  {!discussion.closed && (
+                  {!discussion.closed && canComment && (
                     <button className="text-button forum-comment-reply" type="button" onClick={() => selectReply(comment.id)}
                       aria-label={`Trả lời ${comment.author || 'thành viên'} ở bình luận ${comment.number}`}>
                       <Icon name="reply" /> Trả lời

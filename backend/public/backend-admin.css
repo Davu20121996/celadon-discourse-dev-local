@@ -1054,8 +1054,9 @@ button:disabled {
     letter-spacing: .08em;
     text-transform: uppercase;
 }
-.directory-table th:first-child { width: 41%; }
-.directory-table th:nth-child(2) { width: 20%; }
+.directory-table th:first-child { width: 31%; }
+.directory-table th:nth-child(2) { width: 16%; }
+.directory-table th:last-child { width: 24%; }
 .directory-table td {
     border-bottom: 1px solid var(--line);
     font-size: .88rem;
@@ -1108,7 +1109,7 @@ button:disabled {
     color: var(--success);
 }
 .directory-inactive { margin-top: .22rem; color: var(--warning); }
-.directory-controls { color: var(--muted); font-size: .82rem; }
+.directory-controls, .directory-permissions { color: var(--muted); font-size: .82rem; }
 .directory-controls > form,
 .directory-phone {
     display: inline-block;
@@ -1399,7 +1400,7 @@ button:disabled {
         border-top: 1px solid var(--line);
     }
     .directory-table td { padding: .65rem .9rem; border: 0; }
-    .directory-table .directory-controls { grid-column: 1 / -1; padding-top: 0; }
+    .directory-table :is(.directory-controls, .directory-permissions) { grid-column: 1 / -1; padding-top: 0; }
     .directory-table .directory-controls--system { padding-left: 3.9rem; }
     .hero-stats { grid-template-columns: 1fr; }
     .stat-tile { display: flex; align-items: baseline; justify-content: space-between; gap: .75rem; }

@@ -49,6 +49,7 @@
                             <th scope="col" role="columnheader">Tài khoản</th>
                             <th scope="col" role="columnheader">Quyền</th>
                             <th scope="col" role="columnheader">Thao tác</th>
+                            <th scope="col" role="columnheader">Ghi chú quyền thao tác</th>
                         </tr>
                     </thead>
                     <tbody role="rowgroup">
@@ -122,6 +123,17 @@
                                                 <button type="submit">Lưu số điện thoại</button>
                                             </form>
                                         </details>
+                                    @endif
+                                </td>
+                                <td role="cell" class="directory-permissions">
+                                    @if ($account['system'])
+                                        Dành cho tác vụ hệ thống.
+                                    @elseif (! $account['active'])
+                                        Tài khoản cần được kích hoạt để tương tác.
+                                    @elseif ($account['admin'])
+                                        Có quyền quản trị diễn đàn.
+                                    @else
+                                        Bình luận cần quyền <strong>Trả lời</strong> của nhóm trong từng chuyên mục.
                                     @endif
                                 </td>
                             </tr>
