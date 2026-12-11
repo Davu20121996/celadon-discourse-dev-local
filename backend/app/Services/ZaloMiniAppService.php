@@ -32,7 +32,8 @@ class ZaloMiniAppService
         $phoneVerified = false;
         if ($phoneToken !== null && $phoneToken !== '') {
             $phone = $this->provider->exchangePhoneToken($accessToken, $phoneToken);
-            $phoneVerified = $phone !== null && preg_match('/[0-9]/', $phone) === 1;
+            // Validate đúng định dạng SĐT Việt Nam — ít nhất 9 chữ số liên tiếp
+            $phoneVerified = $phone !== null && preg_match('/\A\+?[0-9]{9,15}\z/', $phone) === 1;
             if ($identityOnly && ! $phoneVerified) {
                 throw new ZaloUpstreamException('Zalo chưa trả về số điện thoại đã xác minh.');
             }

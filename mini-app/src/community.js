@@ -3,7 +3,10 @@ import poolPhoto from './assets/ho-boi-diamond-alnata-plus.jpg';
 import communityPhoto from './assets/20240910153023-4bf0_wm.jpg';
 import topicCatalog from '../../backend/resources/community-topics.json';
 
-const backendUrl = import.meta.env.VITE_API_BASE_URL?.trim() || 'https://stg-miniapp.alnataplus.com';
+const backendUrl = import.meta.env.VITE_API_BASE_URL?.trim();
+if (!backendUrl && import.meta.env.PROD) {
+  throw new Error('VITE_API_BASE_URL is required in production build.');
+}
 
 function serviceUrl(raw, path = '', query = {}) {
   try {

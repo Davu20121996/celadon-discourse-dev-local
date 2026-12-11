@@ -65,7 +65,9 @@ final class AuthentikOAuthController extends Controller
             });
             $authorization->setAuthorizationApproved(true);
 
-            return (new HttpFoundationFactory)->createResponse($server->completeAuthorizationRequest($authorization, new PsrResponse));
+            return (new HttpFoundationFactory)->createResponse(
+                $server->completeAuthorizationRequest($authorization, new PsrResponse)
+            )->withHeaders(['X-Frame-Options' => 'DENY', 'Content-Security-Policy' => "frame-ancestors 'none'"]);
         } catch (ZaloAuthException) {
             return response()->json(['error' => 'temporarily_unavailable'], 503);
         } catch (OAuthServerException $exception) {

@@ -70,7 +70,7 @@ export function PermissionSheet({
             <div className="perm-sheet-item-icon perm-sheet-item-icon--avatar" aria-hidden="true">
               {!preview && !avatar ? (
                 <span className="perm-sheet-avatar-placeholder" />
-              ) : avatar ? (
+              ) : avatar && /^https:\/\/(?:[\w-]+\.)+(?:zadn\.vn|zalo\.me)\//i.test(avatar) ? (
                 <img src={avatar} alt="" className="perm-sheet-avatar-img" referrerPolicy="no-referrer" />
               ) : (
                 <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
