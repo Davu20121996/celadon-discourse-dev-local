@@ -9,6 +9,7 @@ use App\Models\ServiceConnection;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Str;
 use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 
 final class DiscourseInteractionDelivery
@@ -167,9 +168,6 @@ final class DiscourseInteractionDelivery
         try {
             $post = $this->request($client, 'POST', '/posts.json', ['json' => $payload]);
         } catch (ForumDeliveryException $error) {
-            if ($error->getMessage() === 'http_422') {
-                throw new ForumDeliveryException('comment_rejected_http_422');
-            }
             if ($error->getMessage() === 'http_429') {
                 $entry->update(['after_post_id' => null]);
             }
@@ -206,6 +204,9 @@ final class DiscourseInteractionDelivery
 
         if (! $response->successful()) {
             $status = $response->status();
+            if ($status === 422 && $method === 'POST' && $path === '/posts.json') {
+                throw new ForumDeliveryException($this->commentRejection($response->json('errors')));
+            }
             if ($response->unauthorized() || $response->forbidden()) {
                 $keySource = config('services.discourse.interactions_api_key') ? 'interactions' : 'connection';
 
@@ -223,4 +224,24 @@ final class DiscourseInteractionDelivery
         return $data;
     }
 
+    private function commentRejection(mixed $errors): string
+    {
+        foreach (is_array($errors) ? $errors : [$errors] as $error) {
+            if (! is_string($error)) {
+                continue;
+            }
+            $reason = mb_strtolower($error);
+            if (Str::contains($reason, ['too similar to what you recently posted', 'you just posted that', 'quá giống', 'quá tương tự'])) {
+                return 'comment_duplicate';
+            }
+            if (Str::contains($reason, ['too short', 'minimum is', 'quá ngắn'])) {
+                return 'comment_too_short';
+            }
+            if (Str::contains($reason, ['maximum number of replies', 'too many replies', 'số lượng trả lời tối đa'])) {
+                return 'comment_reply_limit';
+            }
+        }
+
+        return 'comment_rejected_http_422';
+    }
 }

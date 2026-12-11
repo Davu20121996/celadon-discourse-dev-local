@@ -56,7 +56,13 @@
                                             </td>
                                             <td>{{ $labels[$entry->status] ?? $entry->status }}</td>
                                             <td>{{ $entry->attempts }}</td>
-                                            <td>{{ $entry->last_error === 'comment_reply_forbidden' ? 'Tài khoản thiếu quyền Trả lời trong chuyên mục.' : ($entry->last_error ?? '—') }}</td>
+                                            <td>{{ match ($entry->last_error) {
+                                                'comment_reply_forbidden' => 'Tài khoản thiếu quyền Trả lời trong chuyên mục.',
+                                                'comment_duplicate' => 'Discourse phát hiện nội dung quá giống bình luận đã gửi.',
+                                                'comment_too_short' => 'Nội dung chưa đủ độ dài Discourse yêu cầu.',
+                                                'comment_reply_limit' => 'Tài khoản đã đạt giới hạn trả lời trong chủ đề.',
+                                                default => $entry->last_error ?? '—',
+                                            } }}</td>
                                             <td><code>{{ $entry->id }}</code></td>
                                         </tr>
                                     @empty

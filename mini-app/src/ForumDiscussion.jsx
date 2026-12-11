@@ -7,6 +7,7 @@ import { AccountAvatar, Icon } from './icons';
 const commentDate = new Intl.DateTimeFormat('vi-VN', {
   day: 'numeric', month: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Ho_Chi_Minh',
 });
+const postedCommentRefreshDelays = [0, 1000, 2000, 4000, 8000, 16000];
 
 export function ForumDiscussion({ topicId, topicAuthor, onEnrollmentChanged }) {
   const headingId = useId();
@@ -16,6 +17,7 @@ export function ForumDiscussion({ topicId, topicAuthor, onEnrollmentChanged }) {
   const [loading, setLoading] = useState('latest');
   const [notice, setNotice] = useState('');
   const [replyTo, setReplyTo] = useState(null);
+  const [postedIds, setPostedIds] = useState([]);
 
   const load = useCallback(async (before, quiet = false, reset = false) => {
     if (request.current) {
@@ -65,6 +67,7 @@ export function ForumDiscussion({ topicId, topicAuthor, onEnrollmentChanged }) {
         return { ...data, loadedEarlier: false };
       });
       setNotice('');
+      return data.comments;
     } catch {
       if (request.current === controller && !quiet) setNotice('Chưa tải được bình luận. Vui lòng thử lại.');
     } finally {
@@ -89,7 +92,33 @@ export function ForumDiscussion({ topicId, topicAuthor, onEnrollmentChanged }) {
     };
   }, [load]);
 
-  const refreshAfterComment = useCallback(() => load(), [load]);
+  const refreshAfterComment = useCallback(ids => {
+    setPostedIds(current => [...new Set([...current, ...ids])]);
+  }, []);
+
+  useEffect(() => {
+    if (!postedIds.length) return;
+    let stopped = false;
+    let timer;
+    const missing = new Set(postedIds);
+
+    async function refresh(attempt) {
+      const comments = await load(undefined, true);
+      if (stopped) return;
+      comments?.forEach(comment => missing.delete(comment.id));
+      if (missing.size && attempt + 1 < postedCommentRefreshDelays.length) {
+        timer = setTimeout(() => refresh(attempt + 1), postedCommentRefreshDelays[attempt + 1]);
+      } else {
+        setPostedIds([]);
+      }
+    }
+
+    timer = setTimeout(() => refresh(0), postedCommentRefreshDelays[0]);
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+    };
+  }, [load, postedIds]);
   const commentsByNumber = new Map(discussion.comments.map(comment => [comment.number, comment]));
   const repliesByNumber = new Map();
   const threadRoots = new Map();

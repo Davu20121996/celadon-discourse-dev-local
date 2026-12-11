@@ -442,7 +442,9 @@ final class MiniAppForumInteractionTest extends TestCase
             'https://graph.zalo.me/v2.0/me?fields=id' => Http::response(['id' => 'resident']),
             self::FORUM.'/u/by-external/*' => Http::response(['user' => ['id' => 92, 'username' => 'resident']]),
             self::FORUM.'/t/42.json' => Http::response($this->topic()),
-            self::FORUM.'/posts.json' => Http::response(['errors' => ['private upstream detail']], 422),
+            self::FORUM.'/posts.json' => Http::sequence()
+                ->push(['errors' => ['private upstream detail']], 422)
+                ->push(['errors' => ['Body is too similar to what you recently posted', 'private upstream detail']], 422),
         ]);
         $credentials = ['access_token' => 'zalo-test-token'];
         $body = 'Bình luận chờ được cư dân chỉnh sửa.';
@@ -455,6 +457,13 @@ final class MiniAppForumInteractionTest extends TestCase
             ->assertJsonPath('data.0.id', $id)->assertJsonPath('data.0.status', 'failed')
             ->assertJsonPath('data.0.error', 'comment_rejected_http_422')->assertJsonPath('data.0.draft', $body)
             ->assertDontSee('private upstream detail');
+        $duplicateId = $this->postJson(self::API.'/42/actions', $credentials + [
+            'request_id' => (string) Str::uuid(), 'kind' => 'comment', 'body' => $body,
+        ])->assertAccepted()->json('data.id');
+        $this->work();
+        $this->assertDatabaseHas('forum_interactions', ['id' => $duplicateId, 'last_error' => 'comment_duplicate']);
+        $this->postJson(self::API.'/42/status', $credentials)->assertOk()
+            ->assertJsonFragment(['error' => 'comment_duplicate'])->assertDontSee('private upstream detail');
         $this->assertDatabaseEmpty('jobs');
     }
 

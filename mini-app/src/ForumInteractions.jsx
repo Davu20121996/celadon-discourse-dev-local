@@ -25,6 +25,9 @@ function receiptMessage(entry) {
   if (entry.error === 'reply_target_unavailable') return 'Bình luận gốc đã thay đổi hoặc không còn hiển thị.';
   if (entry.error === 'topic_closed') return 'Chủ đề đã đóng bình luận.';
   if (entry.error === 'comment_reply_forbidden') return commentUnavailable;
+  if (entry.error === 'comment_duplicate') return 'Bình luận quá giống nội dung bạn vừa đăng.';
+  if (entry.error === 'comment_too_short') return 'Nội dung quá ngắn. Bạn viết thêm rồi gửi lại nhé.';
+  if (entry.error === 'comment_reply_limit') return 'Bạn đã đạt giới hạn trả lời của chủ đề này.';
   if (comment && ['comment_rejected_http_422', 'http_422'].includes(entry.error)) {
     return 'Diễn đàn từ chối bình luận. Hãy khôi phục bản nháp và chỉnh sửa trước khi gửi lại.';
   }
@@ -72,7 +75,7 @@ export function ForumInteractions({ topicId, replyTo, closed, onSelectReply, onC
     const posted = entries.filter(entry => entry.kind === 'comment' && entry.status === 'sent' && !seenComments.current.has(entry.id));
     if (!posted.length) return;
     posted.forEach(entry => seenComments.current.add(entry.id));
-    onCommentSent();
+    onCommentSent(posted.map(entry => entry.post_id).filter(Boolean));
   }, [entries, onCommentSent]);
 
   useEffect(() => {
