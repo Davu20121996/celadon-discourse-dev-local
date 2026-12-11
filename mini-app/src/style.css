@@ -83,6 +83,8 @@ h1, h2, p { margin: 0; }
 }
 
 .hero-photo--pool {
+  top: -14%;
+  height: 114%;
   object-position: center 56%;
 }
 
@@ -729,7 +731,7 @@ h1, h2, p { margin: 0; }
   gap: 11px;
   padding: 13px var(--gutter);
   border-bottom: 1px solid #e9deef;
-  background: linear-gradient(170deg, var(--header-lilac), #f7eff9);
+  background: var(--header-lilac);
   color: #4b0b40;
   box-shadow: 0 3px 12px #4b0b4010;
 }
