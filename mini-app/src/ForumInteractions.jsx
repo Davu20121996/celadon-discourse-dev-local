@@ -139,6 +139,7 @@ export function ForumInteractions({ topicId, replyTo, closed, onSelectReply, onC
     if (account !== 'ready') return;
     const controller = new AbortController();
     let timer;
+    let checks = 0;
     async function refresh() {
       try {
         const result = await forumInteractionRequest(`${topicId}/status`, controller.signal);
@@ -151,10 +152,13 @@ export function ForumInteractions({ topicId, replyTo, closed, onSelectReply, onC
       } catch {
         // The next poll can recover the status of work already in the queue.
       } finally {
-        if (!controller.signal.aborted && waiting) timer = setTimeout(refresh, 10000);
+        if (!controller.signal.aborted && waiting) {
+          checks += 1;
+          timer = setTimeout(refresh, checks <= 2 ? 3000 : 10000);
+        }
       }
     }
-    if (waiting) timer = setTimeout(refresh, 2500);
+    if (waiting) timer = setTimeout(refresh, 1500);
     else refresh();
     return () => {
       clearTimeout(timer);

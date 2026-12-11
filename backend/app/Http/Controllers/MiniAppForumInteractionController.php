@@ -94,8 +94,17 @@ final class MiniAppForumInteractionController extends Controller
         if ($data['kind'] === 'comment' && $reader->discussionClosed($publicTopic)) {
             return response()->json(['error' => 'forum_topic_closed'], 409);
         }
-        if ($replyTo !== null && $reader->replyTarget($forum, $publicTopic, $replyTo) === null) {
-            return response()->json(['error' => 'forum_reply_target_unavailable'], 422);
+        if ($replyTo !== null) {
+            $parent = $reader->replyTarget($forum, $publicTopic, $replyTo);
+            if ($parent === null) {
+                return response()->json(['error' => 'forum_reply_target_unavailable'], 422);
+            }
+            if ((int) ($parent['reply_to_post_number'] ?? 0) > 1) {
+                return response()->json([
+                    'error' => 'forum_reply_target_unavailable',
+                    'message' => 'Vui lòng trả lời trực tiếp bình luận cấp 1.',
+                ], 422);
+            }
         }
 
         $entry = DB::transaction(function () use ($receipt, $identityId, $resident, $forum, $accountId, $topic, $firstPostId, $replyTo, $data): ForumInteraction {

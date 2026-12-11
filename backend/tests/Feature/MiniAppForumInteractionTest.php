@@ -528,9 +528,12 @@ final class MiniAppForumInteractionTest extends TestCase
     {
         $parent = ['id' => 40, 'topic_id' => 42, 'post_number' => 6, 'post_type' => 1, 'cooked' => 'Public comment'];
         $hidden = ['id' => 41, 'topic_id' => 42, 'post_number' => 7, 'post_type' => 1, 'hidden' => true, 'cooked' => 'Hidden'];
-        $topic = $this->topic([15, 40, 41]);
+        $reply = ['id' => 43, 'topic_id' => 42, 'post_number' => 8, 'post_type' => 1,
+            'reply_to_post_number' => 6, 'cooked' => 'Public reply'];
+        $topic = $this->topic([15, 40, 41, 43]);
         $topic['post_stream']['posts'][] = $parent;
         $topic['post_stream']['posts'][] = $hidden;
+        $topic['post_stream']['posts'][] = $reply;
         Http::fake([
             'https://graph.zalo.me/v2.0/me?fields=id' => Http::response(['id' => 'resident']),
             self::FORUM.'/u/by-external/*' => Http::response(['user' => ['id' => 92, 'username' => 'resident']]),
@@ -546,7 +549,7 @@ final class MiniAppForumInteractionTest extends TestCase
         ]);
         $form = ['access_token' => 'zalo-test-token', 'kind' => 'comment', 'body' => 'Phản hồi của cư dân.'];
         $url = self::API.'/42/actions';
-        foreach (['41', '109'] as $unavailableId) {
+        foreach (['41', '43', '109'] as $unavailableId) {
             $this->postJson($url, $form + ['request_id' => (string) Str::uuid(), 'reply_to_post_id' => $unavailableId])
                 ->assertUnprocessable()->assertJsonPath('error', 'forum_reply_target_unavailable');
         }

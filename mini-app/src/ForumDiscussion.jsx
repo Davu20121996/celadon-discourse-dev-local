@@ -92,12 +92,15 @@ export function ForumDiscussion({ topicId, topicAuthor, onEnrollmentChanged }) {
   const refreshAfterComment = useCallback(() => load(), [load]);
   const commentsByNumber = new Map(discussion.comments.map(comment => [comment.number, comment]));
   const repliesByNumber = new Map();
+  const threadRoots = new Map();
   const rootComments = discussion.comments.filter(comment => {
     const parent = commentsByNumber.get(comment.reply_to_number);
     if (!parent || parent.number >= comment.number) return true;
-    const replies = repliesByNumber.get(parent.number) ?? [];
+    const rootNumber = threadRoots.get(parent.number) ?? parent.number;
+    threadRoots.set(comment.number, rootNumber);
+    const replies = repliesByNumber.get(rootNumber) ?? [];
     replies.push(comment);
-    repliesByNumber.set(parent.number, replies);
+    repliesByNumber.set(rootNumber, replies);
     return false;
   });
 
@@ -111,8 +114,8 @@ export function ForumDiscussion({ topicId, topicAuthor, onEnrollmentChanged }) {
     setReplyTo(current => current?.id === postId ? null : current);
   }
 
-  function renderComment(comment, canComment) {
-    const replies = repliesByNumber.get(comment.number) ?? [];
+  function renderComment(comment, canComment, nested = false) {
+    const replies = nested ? [] : (repliesByNumber.get(comment.number) ?? []);
     const parent = commentsByNumber.get(comment.reply_to_number);
     const replyingToTopic = comment.reply_to_number === 1;
     const parentAuthor = (replyingToTopic ? topicAuthor : parent?.author)
@@ -137,7 +140,7 @@ export function ForumDiscussion({ topicId, topicAuthor, onEnrollmentChanged }) {
             </p>
           )}
           {comment.body && <p className="forum-comment-body">{comment.body}</p>}
-          {!discussion.closed && canComment && (
+          {!nested && !(comment.reply_to_number > 1) && !discussion.closed && canComment && (
             <button className="text-button forum-comment-reply" type="button" onClick={() => selectReply(comment.id)}
               aria-label={`Trả lời ${comment.author || 'thành viên'} ở bình luận ${comment.number}`}>
               <Icon name="reply" /> Trả lời
@@ -148,7 +151,7 @@ export function ForumDiscussion({ topicId, topicAuthor, onEnrollmentChanged }) {
           <details className="forum-comment-thread">
             <summary>{replies.length} phản hồi <Icon name="chevron" /></summary>
             <ol className="forum-comment-list">
-              {replies.map(reply => renderComment(reply, canComment))}
+              {replies.map(reply => renderComment(reply, canComment, true))}
             </ol>
           </details>
         )}
