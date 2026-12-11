@@ -53,6 +53,9 @@ h1, h2, p { margin: 0; }
 }
 
 .forum-sync-toast {
+  display: flex;
+  align-items: center;
+  gap: 10px;
   position: fixed;
   z-index: 25;
   top: calc(var(--status-bar-height) + 12px);
@@ -69,6 +72,10 @@ h1, h2, p { margin: 0; }
   font-size: 14px;
   pointer-events: none;
 }
+.forum-sync-toast__icon { display: grid; place-items: center; padding: 6px; border-radius: 50%; background: #e6f4eb; color: #216347; }
+.forum-sync-toast__icon svg { width: 18px; height: 18px; }
+.forum-sync-toast p { margin-top: 2px; color: #63546b; font-size: 12px; }
+.perm-sheet-step { color: var(--purple); font-size: 12px; font-weight: 700; }
 
 .community-hero {
   position: relative;

@@ -14,7 +14,7 @@ export function PermissionSheet({
   const titleId = useId();
   const descriptionId = useId();
   const [preview, setPreview] = useState(null);
-  const [sharePhone, setSharePhone] = useState(false);
+  const [phoneStep, setPhoneStep] = useState(false);
   const displayName = preview?.name ?? userName;
   const avatar = preview?.avatar ?? userAvatar;
 
@@ -57,17 +57,20 @@ export function PermissionSheet({
           <img src={logoSrc} alt="Diamond A6" className="perm-sheet-logo" />
         </div>
 
+        {allowPhoneSharing && <p className="perm-sheet-step">Bước {phoneStep ? '2' : '1'} / 2</p>}
         <p className="perm-sheet-title" id={titleId}>
-          Diamond A6 cần truy cập thông tin của bạn
+          {phoneStep ? 'Chia sẻ số điện thoại' : allowPhoneSharing ? 'Xác nhận tên và ảnh Zalo' : 'Đồng bộ thông tin với diễn đàn'}
         </p>
         <p className="perm-sheet-desc" id={descriptionId}>
-          Dùng tên và ảnh Zalo để cấp tài khoản diễn đàn cho cư dân xem tài liệu và tham gia thảo luận.
+          {phoneStep ? 'Số điện thoại giúp Ban Quản trị đối chiếu hồ sơ cư dân. Bạn có thể bỏ qua bước này.'
+            : allowPhoneSharing ? 'Dùng tên và ảnh Zalo để tạo hồ sơ diễn đàn của bạn.'
+              : 'Hãy kiểm tra tên và ảnh Zalo bên dưới. Bấm Đồng bộ để cập nhật tài khoản diễn đàn hiện có.'}
         </p>
 
         <div className="perm-sheet-items" role="list">
 
           {/* Ô 2 — avatar thật + tên */}
-          <div className="perm-sheet-item" role="listitem">
+          {!phoneStep && <div className="perm-sheet-item" role="listitem">
             <div className="perm-sheet-item-icon perm-sheet-item-icon--avatar" aria-hidden="true">
               {!preview && !avatar ? (
                 <span className="perm-sheet-avatar-placeholder" />
@@ -87,11 +90,11 @@ export function PermissionSheet({
                 Thông tin hồ sơ Zalo
               </span>
             </div>
-          </div>
+          </div>}
 
           {/* Ô 3 — số điện thoại */}
-          {allowPhoneSharing && <div role="listitem">
-            <label className="perm-sheet-item perm-sheet-phone">
+          {phoneStep && <div role="listitem">
+            <div className="perm-sheet-item">
               <span className="perm-sheet-item-icon" aria-hidden="true">
                 <svg viewBox="0 0 24 24" fill="currentColor">
                   <path d="M6.6 10.8c1.4 2.8 3.8 5.1 6.6 6.6l2.2-2.2c.3-.3.7-.4 1-.2 1.1.4 2.3.6 3.6.6.6 0 1 .4 1 1V20c0 .6-.4 1-1 1-9.4 0-17-7.6-17-17 0-.6.4-1 1-1h3.5c.6 0 1 .4 1 1 0 1.3.2 2.5.6 3.6.1.3 0 .7-.2 1L6.6 10.8z"/>
@@ -103,8 +106,7 @@ export function PermissionSheet({
                   {userPhone ? `${userPhone} · Chỉ Ban Quản trị được xem` : 'Tùy chọn · Dùng để đối chiếu hồ sơ cư dân'}
                 </span>
               </span>
-              <input type="checkbox" checked={sharePhone} onChange={event => setSharePhone(event.target.checked)} />
-            </label>
+            </div>
           </div>}
 
         </div>
@@ -113,16 +115,16 @@ export function PermissionSheet({
           <button
             type="button"
             className="perm-sheet-btn-cancel"
-            onClick={onClose}
+            onClick={phoneStep ? () => onConfirm(false) : onClose}
           >
-            Từ chối
+            {phoneStep ? 'Bỏ qua' : 'Để sau'}
           </button>
           <button
             type="button"
             className="perm-sheet-btn-confirm"
-            onClick={() => onConfirm(allowPhoneSharing && sharePhone)}
+            onClick={() => allowPhoneSharing && !phoneStep ? setPhoneStep(true) : onConfirm(phoneStep)}
           >
-            Đồng ý
+            {phoneStep ? 'Chia sẻ số điện thoại' : allowPhoneSharing ? 'Tiếp tục' : 'Đồng bộ'}
           </button>
         </div>
       </div>

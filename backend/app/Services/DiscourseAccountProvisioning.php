@@ -153,7 +153,10 @@ final class DiscourseAccountProvisioning
         $username = $account['username'];
         $preferred = rtrim(substr(Str::slug($name, '_'), 0, 20), '_');
         $alternative = rtrim(substr($preferred, 0, 13), '_').'_'.substr(hash('sha256', $user->bridge_subject), 0, 6);
-        $updateUsername = strlen($preferred) >= 3 && ! $account['admin'] && ! $account['moderator']
+        if ($preferred !== '' && strlen($preferred) < 3) {
+            $preferred = $alternative;
+        }
+        $updateUsername = $preferred !== '' && ! $account['admin'] && ! $account['moderator']
             && ! in_array(Str::lower($username), [$preferred, $alternative], true);
         $avatar = ZaloMiniAppService::avatarUrl($avatar);
         if (! $updateName && ! $updateUsername && $avatar === null) {
@@ -223,7 +226,7 @@ final class DiscourseAccountProvisioning
         $client->replaceHeaders(['Api-Username' => $admin]);
         $path = $profile.'/preferences/username.json';
         $result = $client->put($path, ['new_username' => $preferred]);
-        if (in_array($result->status(), [409, 422], true)) {
+        if ($preferred !== $alternative && in_array($result->status(), [409, 422], true)) {
             $preferred = $alternative;
             $result = $client->put($path, ['new_username' => $preferred]);
         }

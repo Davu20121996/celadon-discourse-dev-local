@@ -74,15 +74,15 @@ export function Profile({ session }) {
             </p>
           )}
 
-          {!enrollmentPending && (
+          {!profileSynced && !enrollmentPending && (
             <button type="button" className="secondary-button" disabled={isSaving} onClick={() => setSheetMode('profile')}>
-              {isSaving ? 'Đang xử lý…' : enrollmentError ? 'Thử lại' : profileSynced ? 'Cập nhật thông tin' : 'Thông tin cá nhân'}
+              {isSaving ? 'Đang xử lý…' : enrollmentError ? 'Thử lại' : 'Thiết lập hồ sơ diễn đàn'}
             </button>
           )}
 
           {profileSynced && !enrollmentPending && (
             <button type="button" className="secondary-button" disabled={isSaving} onClick={() => setSheetMode('name-avatar')}>
-              Đồng bộ tên và ảnh với Discourse
+              Đồng bộ thông tin với diễn đàn
             </button>
           )}
           {phoneNotice && <p role="status">{phoneNotice}</p>}

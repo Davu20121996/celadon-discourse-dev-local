@@ -249,7 +249,10 @@ function App() {
         </>
       )}
       {qrError && <p className="service-notice" role="alert">{qrError}</p>}
-      {session.showSyncNotice && <p className="forum-sync-toast" role="status">Đã đồng bộ tài khoản Discourse.</p>}
+      {session.showSyncNotice && <div className="forum-sync-toast" role="status">
+        <span className="forum-sync-toast__icon" aria-hidden="true"><Icon name="check" /></span>
+        <div><strong>Đã cập nhật thông tin</strong><p>Hồ sơ của bạn đã đồng bộ với diễn đàn.</p></div>
+      </div>}
       <AppNavigation page={activeTab} navigate={navigate} />
     </div>
   );

@@ -114,21 +114,19 @@ export async function syncForumProfile(signal, { sharePhone = false } = {}) {
     const zaloAvatar = typeof userInfo.avatar === 'string' && /^https:\/\/(?:[\w-]+\.)+(?:zadn\.vn|zalo\.me)\//i.test(userInfo.avatar)
       ? userInfo.avatar : undefined;
     const accessToken = await getMiniAppAccessToken(signal);
-    // Request the account while the optional Zalo phone permission is being handled.
-    const [response, phone] = await Promise.allSettled([
-      postZaloAccessToken(miniAppProfileUrl, signal, { forum_profile: true }, { accessToken, acceptPendingProfile: true }),
-      sharePhone ? shareZaloPhone(signal, accessToken) : null,
-    ]);
-    const phoneResult = phone.value;
-    if (response.status === 'rejected') {
+    const phoneResult = sharePhone ? await shareZaloPhone(signal, accessToken) : null;
+    if (signal.aborted) return null;
+    let data;
+    try {
+      ({ data } = await postZaloAccessToken(miniAppProfileUrl, signal, { forum_profile: true }, { accessToken, acceptPendingProfile: true }));
+    } catch (error) {
       return {
         member: phoneResult?.member,
         phoneNotice: phoneResult?.phoneNotice,
-        profileNotice: response.reason instanceof MiniAppApiError ? response.reason.message
+        profileNotice: error instanceof MiniAppApiError ? error.message
           : 'Máy chủ chưa phản hồi kết quả đồng bộ hồ sơ. Vui lòng thử lại.',
       };
     }
-    const { data } = response.value;
     if (typeof data?.forum_profile_synced !== 'boolean') throw new Error('Forum profile verification is incomplete');
     const { display_name, avatar, forum_profile_synced, forum_profile_error, forum_enrollment } = data;
     return {

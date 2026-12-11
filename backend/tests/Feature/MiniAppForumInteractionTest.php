@@ -13,6 +13,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
+use PHPUnit\Framework\Attributes\TestWith;
 use Tests\TestCase;
 
 final class MiniAppForumInteractionTest extends TestCase
@@ -37,7 +38,11 @@ final class MiniAppForumInteractionTest extends TestCase
         Http::preventStrayRequests();
     }
 
-    public function test_api_account_queue_uses_zalo_consent_without_email_and_recovers_an_unconfirmed_creation(): void
+    #[TestWith(['Cư dân', 'cu_dan', true])]
+    #[TestWith(['Vũ', 'vu', false])]
+    public function test_api_account_queue_uses_zalo_consent_without_email_and_recovers_an_unconfirmed_creation(
+        string $displayName, string $slug, bool $plainUsernameAllowed,
+    ): void
     {
         config(['bridge.discourse.provision_via_api' => true, 'bridge.discourse.use_miniapp_zalo_session' => false,
             'bridge.discourse.secret' => '', 'services.authentik.provision_users' => false, 'mail.default' => 'log',
@@ -47,7 +52,7 @@ final class MiniAppForumInteractionTest extends TestCase
         Http::fake([
             'https://graph.zalo.me/v2.0/me?*' => fn (Request $request) => Http::response([
                 'id' => $request->hasHeader('access_token', 'another-resident') ? 'other-zalo-user' : 'zalo-resident',
-                'name' => 'Cư dân',
+                'name' => $displayName,
                 'picture' => ['data' => ['url' => 'https://avatar.zadn.vn/resident.jpg']],
             ]),
             'https://graph.zalo.me/v2.0/me/info' => Http::response(['data' => ['number' => '0912345678']]),
@@ -103,12 +108,12 @@ final class MiniAppForumInteractionTest extends TestCase
 
                 return Http::response(['success' => 'OK']);
             },
-            self::FORUM.'/u/*/preferences/username.json' => function (Request $request) use (&$forumUser) {
+            self::FORUM.'/u/*/preferences/username.json' => function (Request $request) use (&$forumUser, $slug, $plainUsernameAllowed) {
                 $this->assertTrue($request->hasHeader('Api-Username', 'directory-user'));
-                if ($request['new_username'] === 'cu_dan') {
+                if ($plainUsernameAllowed && $request['new_username'] === $slug) {
                     return Http::response(['errors' => ['Username is taken']], 422);
                 }
-                $this->assertMatchesRegularExpression('/^cu_dan_[a-f0-9]{6}$/', $request['new_username']);
+                $this->assertMatchesRegularExpression('/^'.$slug.'_[a-f0-9]{6}$/', $request['new_username']);
                 $forumUser['username'] = $request['new_username'];
 
                 return Http::response(['success' => 'OK']);
