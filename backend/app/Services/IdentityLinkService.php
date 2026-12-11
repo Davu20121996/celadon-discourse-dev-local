@@ -11,15 +11,6 @@ use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
-final readonly class IdentityLinkResult
-{
-    public function __construct(
-        public User $user,
-        public ExternalIdentity $identity,
-        public bool $created,
-    ) {}
-}
-
 /**
  * Web and Mini App can share a verified subject within one Zalo application.
  */

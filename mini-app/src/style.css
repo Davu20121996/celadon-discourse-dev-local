@@ -49,7 +49,7 @@ h1, h2, p { margin: 0; }
   top: 0;
   z-index: 13;
   height: var(--status-bar-height);
-  background: var(--footer-base);
+  background: var(--header-lilac);
 }
 
 .community-hero {

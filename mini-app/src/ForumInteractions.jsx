@@ -40,9 +40,11 @@ export function ForumInteractions({ topicId, replyTo, closed, onSelectReply, onC
   const request = useRef(null);
   const retry = useRef(null);
   const editor = useRef(null);
+  const refreshPermissions = useRef(null);
   const seenComments = useRef(new Set());
   const [account, setAccount] = useState('checking');
   const [canComment, setCanComment] = useState(null);
+  const [checkingPermission, setCheckingPermission] = useState(false);
   const [consent, setConsent] = useState(false);
   const [busy, setBusy] = useState(false);
   const [draft, setDraft] = useState('');
@@ -73,12 +75,14 @@ export function ForumInteractions({ topicId, replyTo, closed, onSelectReply, onC
   }, [entries, onCommentSent]);
 
   useEffect(() => {
-    if (!inZalo || !['checking', 'pending'].includes(account)) return;
+    if (!inZalo || !['checking', 'pending', 'ready'].includes(account)) return;
     let stopped = false;
     let controller;
     let timer;
     async function refresh() {
+      if (stopped || controller) return;
       controller = new AbortController();
+      if (account === 'ready') setCheckingPermission(true);
       const timeout = setTimeout(() => controller.abort(), 15000);
       let keepPolling = false;
       try {
@@ -103,17 +107,28 @@ export function ForumInteractions({ topicId, replyTo, closed, onSelectReply, onC
       } catch {
         if (stopped) return;
         if (account === 'pending') keepPolling = true;
+        else if (account === 'ready') setCanComment(null);
         else setAccount('failed');
       } finally {
         clearTimeout(timeout);
+        controller = null;
+        if (!stopped) setCheckingPermission(false);
         if (!stopped && keepPolling) timer = setTimeout(refresh, 8000);
       }
     }
 
-    if (account === 'pending') timer = setTimeout(refresh, 2500);
+    function refreshOnReturn() {
+      if (document.visibilityState === 'visible') refresh();
+    }
+    if (account === 'ready') {
+      refreshPermissions.current = refresh;
+      document.addEventListener('visibilitychange', refreshOnReturn);
+    } else if (account === 'pending') timer = setTimeout(refresh, 2500);
     else refresh();
     return () => {
       stopped = true;
+      refreshPermissions.current = null;
+      document.removeEventListener('visibilitychange', refreshOnReturn);
       clearTimeout(timer);
       controller?.abort();
     };
@@ -250,7 +265,13 @@ export function ForumInteractions({ topicId, replyTo, closed, onSelectReply, onC
       ) : (
         <>
           {closed ? <p>Chủ đề đã đóng bình luận.</p> : commentBlocked ? (
-            <p role="status">{canComment === false ? commentUnavailable : 'Chưa kiểm tra được quyền bình luận. Hãy mở lại chủ đề để thử lại.'}</p>
+            <>
+              <p role="status">{checkingPermission ? 'Đang kiểm tra quyền bình luận…'
+                : canComment === false ? commentUnavailable : 'Chưa kiểm tra được quyền bình luận.'}</p>
+              <button className="text-button" type="button" disabled={checkingPermission} onClick={() => refreshPermissions.current?.()}>
+                Kiểm tra lại quyền bình luận
+              </button>
+            </>
           ) : (
             <form className="forum-comment-form" onSubmit={event => { event.preventDefault(); submit('comment'); }}>
               <label htmlFor={commentId}>{replyTo ? 'Nội dung trả lời' : 'Bình luận chủ đề'}</label>
@@ -295,7 +316,7 @@ export function ForumInteractions({ topicId, replyTo, closed, onSelectReply, onC
           <Icon name="heart" />
         </button>
       </div>}
-      {children(account === 'ready' && !commentBlocked)}
+      {children(account === 'ready' && !commentBlocked, () => refreshPermissions.current?.())}
       {composer}
     </>
   );

@@ -80,7 +80,7 @@ final class DiscourseInteractionDelivery
         $key = config('services.discourse.interactions_api_key') ?: ServiceConnection::settings('discourse')['credentials']['api_key'];
 
         return Http::baseUrl($forum)->acceptJson()->withoutRedirecting()->connectTimeout(3)->timeout(6)
-            ->withHeaders(['Api-Key' => $key, 'Api-Username' => $username]);
+            ->withHeaders(['Api-Key' => $key, 'Api-Username' => $username, 'Cache-Control' => 'no-cache']);
     }
 
     private function heart(PendingRequest $client, ForumInteraction $entry): array

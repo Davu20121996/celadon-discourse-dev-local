@@ -102,11 +102,14 @@ export function ForumDiscussion({ topicId, onEnrollmentChanged }) {
     setReplyTo(current => current?.id === postId ? null : current);
   }
 
-  const comments = (canComment) => (
+  const comments = (canComment, refreshPermissions) => (
     <section className="forum-discussion" aria-labelledby={headingId}>
       <div className="forum-discussion-heading">
         <h3 id={headingId}>Thảo luận</h3>
-        <button type="button" className="text-button" disabled={Boolean(loading)} onClick={() => load(undefined, false, true)}>
+        <button type="button" className="text-button" disabled={Boolean(loading)} onClick={() => {
+          load(undefined, false, true);
+          refreshPermissions();
+        }}>
           Làm mới
         </button>
       </div>
