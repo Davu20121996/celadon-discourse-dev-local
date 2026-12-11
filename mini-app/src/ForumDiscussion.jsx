@@ -8,7 +8,7 @@ const commentDate = new Intl.DateTimeFormat('vi-VN', {
   day: 'numeric', month: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Ho_Chi_Minh',
 });
 
-export function ForumDiscussion({ topicId, onEnrollmentChanged }) {
+export function ForumDiscussion({ topicId, topicAuthor, onEnrollmentChanged }) {
   const headingId = useId();
   const composer = useRef(null);
   const request = useRef(null);
@@ -111,10 +111,12 @@ export function ForumDiscussion({ topicId, onEnrollmentChanged }) {
     setReplyTo(current => current?.id === postId ? null : current);
   }
 
-  function renderComment(comment, canComment, nested = false) {
+  function renderComment(comment, canComment) {
     const replies = repliesByNumber.get(comment.number) ?? [];
     const parent = commentsByNumber.get(comment.reply_to_number);
-    const replyLabel = parent?.author || (comment.reply_to_username ? `@${comment.reply_to_username}` : `#${comment.reply_to_number}`);
+    const replyingToTopic = comment.reply_to_number === 1;
+    const parentAuthor = (replyingToTopic ? topicAuthor : parent?.author)
+      || (comment.reply_to_username ? `@${comment.reply_to_username}` : '');
     const date = comment.created_at && !Number.isNaN(Date.parse(comment.created_at)) ? new Date(comment.created_at) : null;
 
     return (
@@ -123,10 +125,16 @@ export function ForumDiscussion({ topicId, onEnrollmentChanged }) {
         <div className="forum-comment-content">
           <header className="forum-comment-header">
             <strong>{comment.author || 'Thành viên'}</strong>
+            <span className="forum-comment-number">#{comment.number}</span>
             {date && <time dateTime={comment.created_at}>{commentDate.format(date)}</time>}
           </header>
-          {!nested && comment.reply_to_number > 1 && (
-            <p className="forum-comment-context"><Icon name="reply" /> Trả lời {replyLabel}</p>
+          {comment.reply_to_number > 0 && (
+            <p className="forum-comment-context">
+              <Icon name="reply" />
+              <span>Trả lời {replyingToTopic ? 'bài viết' : `#${comment.reply_to_number}`}
+                {parentAuthor && <> của <strong>{parentAuthor}</strong></>}
+              </span>
+            </p>
           )}
           {comment.body && <p className="forum-comment-body">{comment.body}</p>}
           {!discussion.closed && canComment && (
@@ -140,7 +148,7 @@ export function ForumDiscussion({ topicId, onEnrollmentChanged }) {
           <details className="forum-comment-thread">
             <summary>{replies.length} phản hồi <Icon name="chevron" /></summary>
             <ol className="forum-comment-list">
-              {replies.map(reply => renderComment(reply, canComment, true))}
+              {replies.map(reply => renderComment(reply, canComment))}
             </ol>
           </details>
         )}

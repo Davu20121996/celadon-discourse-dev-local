@@ -138,7 +138,7 @@ export function ForumTopic({ selector, fallbackId, onEnrollmentChanged }) {
             : topic.body
               ? <p className="forum-copy">{topic.body}</p>
               : <p>Bài viết này chưa có nội dung văn bản.</p>}
-          <ForumDiscussion key={topic.id} topicId={topic.id} onEnrollmentChanged={onEnrollmentChanged} />
+          <ForumDiscussion key={topic.id} topicId={topic.id} topicAuthor={topic.author} onEnrollmentChanged={onEnrollmentChanged} />
         </>
       ) : (
         <ForumStatus result={result} message="Bài viết này chưa có bản đọc trong Mini App." />

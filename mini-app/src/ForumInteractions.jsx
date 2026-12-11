@@ -248,7 +248,9 @@ export function ForumInteractions({ topicId, replyTo, closed, onSelectReply, onC
     <section ref={composerRef} className="forum-composer forum-interactions" aria-label="Viết bình luận">
       {replyTo && !closed && !commentBlocked && (
         <div className="forum-reply-target">
-          <strong>Đang trả lời {replyTo.author || 'bình luận đã chọn'}</strong>
+          <strong>Đang trả lời {replyTo.number ? `#${replyTo.number}` : 'bình luận đã chọn'}
+            {replyTo.author && <> của {replyTo.author}</>}
+          </strong>
           <button type="button" className="text-button" disabled={busy} onClick={() => onClearReply(replyTo.id)}>Bỏ chọn</button>
         </div>
       )}
@@ -287,23 +289,14 @@ export function ForumInteractions({ topicId, replyTo, closed, onSelectReply, onC
               <p className="forum-meta" id={visibilityId}>
                 Bình luận hiển thị trên diễn đàn dưới tên tài khoản của bạn.
               </p>
-              <textarea ref={editor} id={commentId} aria-describedby={`${visibilityId} ${lengthHintId}`}
+              <textarea ref={editor} id={commentId} aria-describedby={lengthInvalid ? `${visibilityId} ${lengthHintId}` : visibilityId}
                 aria-invalid={lengthInvalid} aria-required="true" rows={4} maxLength={5000} value={draft}
                 onChange={event => setDraft(event.target.value)} disabled={busy} />
-              <div className={lengthInvalid ? 'forum-comment-length forum-comment-length-error' : 'forum-comment-length'}
-                id={lengthHintId} aria-live="polite">
-                {lengthInvalid ? (
-                  <>
-                    <strong>{replyTo ? 'Phản hồi' : 'Bình luận'} chưa đủ ký tự</strong>
-                    <span>Bạn viết thêm {charactersRemaining} ký tự để đủ tối thiểu {minCommentLength} ký tự nhé.</span>
-                  </>
-                ) : (
-                  <>
-                    <span>Tối thiểu {minCommentLength} ký tự</span>
-                    <span>{commentLength}/{minCommentLength}</span>
-                  </>
-                )}
-              </div>
+              {lengthInvalid && (
+                <p className="forum-comment-length-error" id={lengthHintId} role="alert">
+                  Vui lòng nhập ít nhất {minCommentLength} ký tự.
+                </p>
+              )}
               <button className="secondary-button" type="submit" disabled={busy}>
                 {replyTo ? 'Gửi trả lời' : 'Gửi bình luận'}
               </button>
