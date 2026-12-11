@@ -11,7 +11,7 @@ final class ServiceAccountLink extends Model
 
     protected function casts(): array
     {
-        return ['verified_at' => 'datetime'];
+        return ['verified_at' => 'datetime', 'profile_synced_at' => 'datetime'];
     }
 
     public static function instanceKey(string $baseUrl): string
@@ -30,10 +30,15 @@ final class ServiceAccountLink extends Model
         abort_if(self::query()->where($scope + ['remote_id' => $remoteId])->where('user_id', '!=', $user->id)->exists(),
             409, 'Tài khoản từ hệ thống kết nối đã thuộc hồ sơ cư dân khác. Vui lòng báo Ban Quản trị.');
 
-        self::query()->updateOrCreate($scope + ['user_id' => $user->id], [
+        $values = [
             'remote_id' => $remoteId,
             ...($username === null ? [] : ['remote_username' => $username]),
             'verified_at' => now(),
-        ]);
+        ];
+        $link = self::query()->firstOrCreate($scope + ['user_id' => $user->id], $values);
+        if ($link->remote_id !== $remoteId) {
+            $link->profile_synced_at = null;
+        }
+        $link->fill($values)->save();
     }
 }

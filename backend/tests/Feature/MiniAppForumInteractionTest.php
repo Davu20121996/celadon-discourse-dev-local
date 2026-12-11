@@ -103,8 +103,18 @@ final class MiniAppForumInteractionTest extends TestCase
 
                 return Http::response(['success' => 'OK']);
             },
-            self::FORUM.'/u/zalo_*.json' => function (Request $request) use (&$forumUser) {
-                if ($request->url() !== self::FORUM.'/u/'.$forumUser['username'].'.json') {
+            self::FORUM.'/u/*/preferences/username.json' => function (Request $request) use (&$forumUser) {
+                $this->assertTrue($request->hasHeader('Api-Username', 'directory-user'));
+                if ($request['new_username'] === 'cu_dan') {
+                    return Http::response(['errors' => ['Username is taken']], 422);
+                }
+                $this->assertMatchesRegularExpression('/^cu_dan_[a-f0-9]{6}$/', $request['new_username']);
+                $forumUser['username'] = $request['new_username'];
+
+                return Http::response(['success' => 'OK']);
+            },
+            self::FORUM.'/u/*.json' => function (Request $request) use (&$forumUser) {
+                if ($forumUser === null || $request->url() !== self::FORUM.'/u/'.$forumUser['username'].'.json') {
                     return null;
                 }
                 $this->assertSame('PUT', $request->method());
@@ -169,10 +179,20 @@ final class MiniAppForumInteractionTest extends TestCase
         $this->postJson(self::API.'/account', $credentials)->assertOk()
             ->assertJsonPath('registered', true)->assertJsonPath('forum_enrollment.id', $id);
         $forumUser['name'] = 'Tên cũ trên diễn đàn';
-        $refreshId = $this->postJson($miniApp, $profile)->assertAccepted()->json('data.forum_enrollment.id');
+        $this->assertNotNull(ServiceAccountLink::sole()->profile_synced_at);
+        ServiceAccountLink::sole()->forceFill(['profile_synced_at' => null])->save();
+        $openApp = $credentials + ['include_forum_profile' => true, 'reconcile_authentik' => true];
+        $refreshId = $this->postJson($miniApp.'/session', $openApp)->assertOk()
+            ->assertJsonPath('forum_enrollment.status', 'queued')->json('forum_enrollment.id');
+        $this->postJson($miniApp.'/session', $openApp)->assertOk()->assertJsonPath('forum_enrollment.id', $refreshId);
+        $this->assertDatabaseCount('jobs', 1);
         $this->work(ForumAccountRequest::QUEUE);
         $this->assertDatabaseHas('forum_account_requests', ['id' => $refreshId, 'status' => 'ready', 'discourse_user_id' => '92']);
         $this->assertSame(User::sole()->name, $forumUser['name']);
+        $this->assertSame($forumUser['username'], ServiceAccountLink::sole()->remote_username);
+        $this->assertNotNull(ServiceAccountLink::sole()->profile_synced_at);
+        $this->postJson($miniApp.'/session', $openApp)->assertOk()->assertJsonPath('forum_enrollment.id', $refreshId);
+        $this->assertDatabaseEmpty('jobs');
         $this->assertCount(1, Http::recorded(fn (Request $request) => $request->url() === self::FORUM.'/users.json'));
         $this->postJson(self::API.'/account', ['access_token' => 'another-resident'])->assertOk()
             ->assertJsonPath('registered', false)->assertJsonMissingPath('forum_enrollment');

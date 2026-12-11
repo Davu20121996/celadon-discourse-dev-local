@@ -8,6 +8,7 @@ export function PermissionSheet({
   userAvatar = null,
   userName = null,
   userPhone = null,
+  allowPhoneSharing = true,
 }) {
   const overlayRef = useRef(null);
   const titleId = useId();
@@ -89,7 +90,7 @@ export function PermissionSheet({
           </div>
 
           {/* Ô 3 — số điện thoại */}
-          <div role="listitem">
+          {allowPhoneSharing && <div role="listitem">
             <label className="perm-sheet-item perm-sheet-phone">
               <span className="perm-sheet-item-icon" aria-hidden="true">
                 <svg viewBox="0 0 24 24" fill="currentColor">
@@ -104,7 +105,7 @@ export function PermissionSheet({
               </span>
               <input type="checkbox" checked={sharePhone} onChange={event => setSharePhone(event.target.checked)} />
             </label>
-          </div>
+          </div>}
 
         </div>
 
@@ -119,7 +120,7 @@ export function PermissionSheet({
           <button
             type="button"
             className="perm-sheet-btn-confirm"
-            onClick={() => onConfirm(sharePhone)}
+            onClick={() => onConfirm(allowPhoneSharing && sharePhone)}
           >
             Đồng ý
           </button>

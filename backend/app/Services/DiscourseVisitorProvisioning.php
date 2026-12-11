@@ -83,16 +83,38 @@ final class DiscourseVisitorProvisioning
             ->latest()->orderByDesc('id')->first();
     }
 
-    public function queueApiAccount(IdentityLinkResult $result): ForumAccountRequest
+    public function canAutoRefreshProfile(ExternalIdentity $identity): bool
+    {
+        if (! config('bridge.discourse.provision_via_api') || $identity->forum_profile_synced_at === null
+            || blank(config('services.discourse.interactions_api_key'))) {
+            return false;
+        }
+
+        $forum = DiscourseMiniAppSettings::current()['base_url'];
+        $link = ServiceAccountLink::query()->forAccount('discourse', $forum)->where('user_id', $identity->user_id)->first();
+        if ($link === null || $link->profile_synced_at !== null) {
+            return false;
+        }
+
+        $latest = $this->latestAccountRequest($identity);
+
+        return $latest === null || ($latest->finished_at !== null
+            && ($latest->status !== 'failed' || $latest->finished_at->lt(now()->subDay())));
+    }
+
+    public function queueApiAccount(IdentityLinkResult $result, bool $automatic = false): ?ForumAccountRequest
     {
         $forum = $this->forum(requireConnect: false);
 
-        return DB::transaction(function () use ($result, $forum): ForumAccountRequest {
+        return DB::transaction(function () use ($result, $forum, $automatic): ?ForumAccountRequest {
             $identity = ExternalIdentity::query()->where('user_id', $result->user->id)->lockForUpdate()->find($result->identity->id);
             abort_if($identity === null, 409, 'Danh tính Zalo đã thay đổi. Hãy xác minh hồ sơ lại.');
             $pending = ForumAccountRequest::forResident($identity, $forum)->whereNull('finished_at')->first();
             if ($pending !== null) {
                 return $pending;
+            }
+            if ($automatic && ! $this->canAutoRefreshProfile($identity)) {
+                return null;
             }
 
             $identity->forceFill(['forum_profile_synced_at' => now()])->save();
@@ -138,7 +160,16 @@ final class DiscourseVisitorProvisioning
                 ->whereKeyNot($contact->id)->update(['zalo_identity_id' => null]);
         }, 3);
 
-        $this->provisioning->syncMiniAppProfile($forum, $account, $user, $identity->avatar_url);
+        if (! array_key_exists('moderator', $account)) {
+            $account = $this->directory->findUser($discourseId);
+            abort_if($account === null, 409, 'Không tìm thấy tài khoản đã liên kết trên Discourse.');
+        }
+        $username = $this->provisioning->syncMiniAppProfile($forum, $account, $user, $identity->avatar_url);
+        ServiceAccountLink::query()->forAccount('discourse', $forum)->where('user_id', $user->id)
+            ->where('remote_id', $discourseId)->update([
+                'remote_username' => $username,
+                ...($identity->avatar_url === null ? [] : ['profile_synced_at' => now()]),
+            ]);
 
         return $discourseId;
     }

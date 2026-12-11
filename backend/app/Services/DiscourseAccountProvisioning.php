@@ -146,13 +146,18 @@ final class DiscourseAccountProvisioning
         }
     }
 
-    public function syncMiniAppProfile(string $forum, array $account, User $user, ?string $avatar): void
+    public function syncMiniAppProfile(string $forum, array $account, User $user, ?string $avatar): string
     {
         $name = Str::limit($user->name, 100, '');
         $updateName = $name !== '' && $name !== ($account['name'] ?? '');
+        $username = $account['username'];
+        $preferred = rtrim(substr(Str::slug($name, '_'), 0, 20), '_');
+        $alternative = rtrim(substr($preferred, 0, 13), '_').'_'.substr(hash('sha256', $user->bridge_subject), 0, 6);
+        $updateUsername = strlen($preferred) >= 3 && ! $account['admin'] && ! $account['moderator']
+            && ! in_array(Str::lower($username), [$preferred, $alternative], true);
         $avatar = ZaloMiniAppService::avatarUrl($avatar);
-        if (! $updateName && $avatar === null) {
-            return;
+        if (! $updateName && ! $updateUsername && $avatar === null) {
+            return $username;
         }
 
         $key = config('services.discourse.interactions_api_key');
@@ -166,7 +171,7 @@ final class DiscourseAccountProvisioning
                 $this->ensureProfileUpdated($client->put($profile.'.json', ['name' => $name]), 'cập nhật tên');
             }
             if ($avatar === null) {
-                return;
+                return $updateUsername ? $this->updateMiniAppUsername($client, $profile, $preferred, $alternative) : $username;
             }
 
             $image = Http::withoutRedirecting()->connectTimeout(3)->timeout(8)
@@ -192,15 +197,34 @@ final class DiscourseAccountProvisioning
             $upload = (clone $client)->attach('file', $bytes, 'zalo-avatar.'.$extension)->post('/uploads.json', [
                 'upload_type' => 'avatar', 'user_id' => $account['id'], 'synchronous' => 'true',
             ]);
+            abort_if($upload->unprocessableEntity(), 409,
+                'Discourse từ chối ảnh đại diện (HTTP 422). Kiểm tra nhóm được phép tải ảnh và cài đặt ghi đè ảnh từ đăng nhập ngoài.');
             $this->ensureProfileUpdated($upload, 'tải ảnh lên Discourse');
             $uploadId = DiscoursePublicReader::id($upload->json('id'));
             abort_if($uploadId === null, 502, 'Discourse chưa xác nhận ảnh đại diện đã tải lên.');
             $this->ensureProfileUpdated($client->put($profile.'/preferences/avatar/pick.json', [
                 'type' => 'uploaded', 'upload_id' => (int) $uploadId,
             ]), 'đặt ảnh đại diện');
+
+            return $updateUsername ? $this->updateMiniAppUsername($client, $profile, $preferred, $alternative) : $username;
         } catch (ConnectionException) {
             abort(502, 'Chưa kết nối được để đồng bộ hồ sơ. Hãy thử lại.');
         }
+    }
+
+    private function updateMiniAppUsername(PendingRequest $client, string $profile, string $preferred, string $alternative): string
+    {
+        $admin = ServiceConnection::settings('discourse')['credentials']['api_username'];
+        $client->replaceHeaders(['Api-Username' => $admin]);
+        $path = $profile.'/preferences/username.json';
+        $result = $client->put($path, ['new_username' => $preferred]);
+        if (in_array($result->status(), [409, 422], true)) {
+            $preferred = $alternative;
+            $result = $client->put($path, ['new_username' => $preferred]);
+        }
+        $this->ensureProfileUpdated($result, 'cập nhật tên người dùng');
+
+        return $preferred;
     }
 
     private function ensureProfileUpdated(Response $response, string $step): void

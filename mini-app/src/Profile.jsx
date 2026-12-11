@@ -13,7 +13,7 @@ const sessionMessages = {
 export function Profile({ session }) {
   const { saving, error, phoneNotice, member, cancelProfileSync, syncProfile } = session;
   const [settingsError, setSettingsError] = useState('');
-  const [sheetVisible, setSheetVisible] = useState(false);
+  const [sheetMode, setSheetMode] = useState(null);
 
   useEffect(() => cancelProfileSync, [cancelProfileSync]);
 
@@ -24,7 +24,7 @@ export function Profile({ session }) {
   const enrollmentError = session.forumEnrollment?.status === 'failed' ? session.forumEnrollment.message : null;
 
   function handleConfirm(sharePhone) {
-    setSheetVisible(false);
+    setSheetMode(null);
     syncProfile({ sharePhone });
   }
 
@@ -61,7 +61,7 @@ export function Profile({ session }) {
           <h2 id="forum-profile-heading">Hồ sơ diễn đàn</h2>
 
           {enrollmentPending ? (
-            <p role="status">Đã nhận yêu cầu. Đang chờ cấp tài khoản diễn đàn…</p>
+            <p role="status">Đã nhận yêu cầu. Đang đồng bộ hồ sơ với diễn đàn…</p>
           ) : profileSynced ? (
             <>
               <p>Hồ sơ đã đồng bộ với diễn đàn.</p>
@@ -75,18 +75,24 @@ export function Profile({ session }) {
           )}
 
           {!enrollmentPending && (
-            <button type="button" className="secondary-button" disabled={isSaving} onClick={() => setSheetVisible(true)}>
+            <button type="button" className="secondary-button" disabled={isSaving} onClick={() => setSheetMode('profile')}>
               {isSaving ? 'Đang xử lý…' : enrollmentError ? 'Thử lại' : profileSynced ? 'Cập nhật thông tin' : 'Thông tin cá nhân'}
             </button>
           )}
 
+          {profileSynced && !enrollmentPending && (
+            <button type="button" className="secondary-button" disabled={isSaving} onClick={() => setSheetMode('name-avatar')}>
+              Đồng bộ tên và ảnh với Discourse
+            </button>
+          )}
           {phoneNotice && <p role="status">{phoneNotice}</p>}
         </section>
       )}
 
-      {sheetVisible && <PermissionSheet
-        onClose={() => setSheetVisible(false)}
+      {sheetMode && <PermissionSheet
+        onClose={() => setSheetMode(null)}
         onConfirm={handleConfirm}
+        allowPhoneSharing={sheetMode === 'profile'}
         userAvatar={member?.avatar}
         userName={member?.display_name}
         userPhone={member?.phone_masked}

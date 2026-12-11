@@ -39,6 +39,17 @@ class MiniAppAuthController extends Controller
 
         if ($request->boolean('reconcile_authentik') && $result->identity->forum_profile_synced_at !== null) {
             $provisioning->queueMiniAppAccount($result);
+            if ($visitors->canAutoRefreshProfile($result->identity)) {
+                try {
+                    $profile = $this->miniapp->authenticate($data['access_token'], includePicture: true);
+                    if ($profile->identity->is($result->identity) && $profile->identity->avatar_url !== null) {
+                        $visitors->queueApiAccount($profile, automatic: true);
+                        $result = $profile;
+                    }
+                } catch (ZaloUpstreamException|HttpExceptionInterface) {
+                    $this->audit->log('miniapp.forum_profile_refresh_unavailable', $result->user);
+                }
+            }
         }
 
         $state = ['verified' => true];
