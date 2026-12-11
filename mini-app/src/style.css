@@ -908,6 +908,86 @@ h1, h2, p { margin: 0; }
   line-height: 1.65;
   white-space: pre-wrap;
 }
+
+/* ── Forum HTML content (rendered từ Discourse cooked HTML) ── */
+.forum-html {
+  padding-top: 13px;
+  border-top: 1px solid var(--line);
+  color: var(--ink);
+  font-size: 15px;
+  line-height: 1.7;
+  overflow-wrap: break-word;
+  word-break: break-word;
+}
+.forum-html p { margin: 0 0 .9em; }
+.forum-html p:last-child { margin-bottom: 0; }
+.forum-html h1,.forum-html h2,.forum-html h3,
+.forum-html h4,.forum-html h5,.forum-html h6 {
+  margin: 1.1em 0 .4em;
+  font-weight: 700;
+  line-height: 1.3;
+  color: var(--plum);
+}
+.forum-html h1 { font-size: 1.25em; }
+.forum-html h2 { font-size: 1.15em; }
+.forum-html h3 { font-size: 1.05em; }
+.forum-html strong,.forum-html b { font-weight: 700; }
+.forum-html em,.forum-html i { font-style: italic; }
+.forum-html u { text-decoration: underline; }
+.forum-html s,.forum-html del { text-decoration: line-through; opacity: .7; }
+.forum-html a { color: var(--purple); text-decoration: underline; }
+.forum-html a:visited { color: var(--brand-purple-deep); }
+.forum-html ul,.forum-html ol { margin: .5em 0 .9em 1.4em; padding: 0; }
+.forum-html li { margin-bottom: .3em; }
+.forum-html blockquote {
+  margin: .7em 0;
+  padding: .6em 1em;
+  border-left: 3px solid var(--purple);
+  background: #f5f0fa;
+  border-radius: 0 8px 8px 0;
+  color: #4a3a5e;
+  font-size: .93em;
+}
+.forum-html pre {
+  background: #f0ebf7;
+  border-radius: 8px;
+  padding: .8em 1em;
+  overflow-x: auto;
+  font-size: .88em;
+  margin: .7em 0;
+}
+.forum-html code {
+  background: #ede6f5;
+  border-radius: 4px;
+  padding: .15em .4em;
+  font-size: .88em;
+  font-family: 'Courier New', monospace;
+}
+.forum-html pre code { background: none; padding: 0; font-size: 1em; }
+.forum-html img {
+  max-width: 100%;
+  height: auto;
+  border-radius: 8px;
+  margin: .4em 0;
+  display: block;
+}
+.forum-html figure { margin: .7em 0; }
+.forum-html figcaption { font-size: .85em; color: #7a6490; text-align: center; margin-top: .3em; }
+.forum-html hr { border: none; border-top: 1px solid var(--line); margin: 1em 0; }
+.forum-html table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: .9em;
+  margin: .7em 0;
+  overflow-x: auto;
+  display: block;
+}
+.forum-html th,.forum-html td {
+  border: 1px solid var(--line);
+  padding: .4em .6em;
+  text-align: left;
+}
+.forum-html th { background: #f0ebf7; font-weight: 600; }
 /* ── Bottom Sheet (thay thế <dialog>, theo ZaUI Sheet pattern) ── */
 .sheet-overlay {
   position: fixed;

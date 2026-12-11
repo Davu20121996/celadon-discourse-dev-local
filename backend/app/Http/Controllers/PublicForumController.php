@@ -151,6 +151,7 @@ final class PublicForumController extends Controller
             'title' => $this->text($topic['title'], 240),
             'author' => $this->text(($first['name'] ?? '') ?: ($first['username'] ?? ''), 100),
             'body' => $this->text($first['cooked'], 12000),
+            'html' => $this->sanitizeHtml($first['cooked']),
             'replies' => max(0, (int) ($topic['posts_count'] ?? 1) - 1),
         ]]);
     }
@@ -227,6 +228,75 @@ final class PublicForumController extends Controller
         $text = preg_replace('/[ \t]*\n[ \t]*/', "\n", $text) ?? '';
 
         return Str::limit(trim(preg_replace('/\n{3,}/', "\n\n", $text) ?? ''), $limit);
+    }
+
+    /**
+     * Sanitize HTML từ Discourse cooked content.
+     * Giữ các tag an toàn, strip script/style/iframe, rewrite external img.
+     */
+    private function sanitizeHtml(mixed $value): string
+    {
+        if (! is_string($value) || $value === '') {
+            return '';
+        }
+
+        // Xoá tag nguy hiểm cùng toàn bộ nội dung bên trong
+        $html = preg_replace('#<(script|style|iframe|object|embed|form)\b[^>]*>.*?</\1\s*>#is', '', $value) ?? '';
+
+        // Cho phép các tag an toàn, strip phần còn lại
+        $allowed = '<p><br><strong><b><em><i><u><s><del><ins>'
+            .'<h1><h2><h3><h4><h5><h6>'
+            .'<ul><ol><li><dl><dt><dd>'
+            .'<blockquote><pre><code>'
+            .'<a><img><figure><figcaption>'
+            .'<table><thead><tbody><tr><th><td>'
+            .'<div><span><hr>';
+        $html = strip_tags($html, $allowed);
+
+        // Sanitize attributes — chỉ giữ href, src, alt, class, target, rel trên các tag cụ thể
+        $html = preg_replace_callback('/<([a-z][a-z0-9]*)\b([^>]*)>/i', function (array $m): string {
+            $tag = strtolower($m[1]);
+            $attrs = $m[2];
+
+            // Chỉ cho phép href/target/rel trên <a>
+            if ($tag === 'a') {
+                preg_match('/\bhref\s*=\s*(["\'])(.*?)\1/i', $attrs, $href);
+                $url = $href[2] ?? '';
+                // Chỉ http/https, bỏ javascript:
+                if (! preg_match('#\Ahttps?://#i', $url)) {
+                    return '';
+                }
+
+                return '<a href="'.htmlspecialchars($url, ENT_QUOTES, 'UTF-8').'" target="_blank" rel="noopener noreferrer">';
+            }
+
+            // <img>: chỉ giữ src từ domain Discourse hoặc CDN Zalo
+            if ($tag === 'img') {
+                preg_match('/\bsrc\s*=\s*(["\'])(.*?)\1/i', $attrs, $src);
+                preg_match('/\balt\s*=\s*(["\'])(.*?)\1/i', $attrs, $alt);
+                $url = $src[2] ?? '';
+                $altText = htmlspecialchars($alt[2] ?? '', ENT_QUOTES, 'UTF-8');
+                if (! filter_var($url, FILTER_VALIDATE_URL) || ! preg_match('#\Ahttps?://#i', $url)) {
+                    return '';
+                }
+
+                return '<img src="'.htmlspecialchars($url, ENT_QUOTES, 'UTF-8').'" alt="'.$altText.'" loading="lazy" style="max-width:100%;height:auto;">';
+            }
+
+            // <code>, <pre>: không thuộc tính
+            if (in_array($tag, ['code', 'pre', 'hr', 'br', 'li', 'ul', 'ol', 'dl', 'dt', 'dd',
+                'table', 'thead', 'tbody', 'tr', 'th', 'td', 'figure', 'figcaption'], true)) {
+                return "<{$tag}>";
+            }
+
+            // Các tag còn lại: giữ class nếu có
+            preg_match('/\bclass\s*=\s*(["\'])([\w\s-]*)\1/i', $attrs, $class);
+            $classAttr = isset($class[2]) && $class[2] !== '' ? ' class="'.htmlspecialchars($class[2], ENT_QUOTES, 'UTF-8').'"' : '';
+
+            return "<{$tag}{$classAttr}>";
+        }, $html) ?? $html;
+
+        return trim($html);
     }
 }
 
