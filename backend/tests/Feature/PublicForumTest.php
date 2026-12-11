@@ -130,7 +130,9 @@ final class PublicForumTest extends TestCase
                 'post_stream' => ['posts' => [
                     ['post_number' => 2, 'cooked' => '<p>A reply</p>'],
                     ['post_number' => 1, 'name' => 'Management', 'cooked' =>
-                        '<p>Open daily.</p><script>hidden()</script><p>Bring your ID &amp; towel.</p>'],
+                        '<p>Open daily.</p><script>hidden()</script><p>Bring your ID &amp; towel.</p>'
+                        .'<table><tbody><tr><th colspan="2" onclick="hidden()"></th></tr>'
+                        .'<tr><td rowspan=2></td><td colspan="-1"></td></tr></tbody></table>'],
                 ]],
             ]),
         ]);
@@ -139,6 +141,9 @@ final class PublicForumTest extends TestCase
             'url' => 'https://forum.example.test/t/15',
             'id' => '15', 'title' => 'Pool opening hours', 'author' => 'Management',
             'body' => "Open daily.\n\nBring your ID & towel.", 'replies' => 1,
+            'html' => '<p>Open daily.</p><p>Bring your ID &amp; towel.</p>'
+                .'<table><tbody><tr><th colspan="2"></th></tr>'
+                .'<tr><td rowspan="2"></td><td></td></tr></tbody></table>',
         ]]);
     }
 

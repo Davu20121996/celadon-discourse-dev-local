@@ -284,8 +284,22 @@ final class PublicForumController extends Controller
             }
 
             // <code>, <pre>: không thuộc tính
+            if ($tag === 'th' || $tag === 'td') {
+                $cellAttributes = '';
+                foreach (['colspan', 'rowspan'] as $attribute) {
+                    if (preg_match('/(?:^|\s)'.$attribute.'\s*=\s*(?:"(\d{1,4})"|\'(\d{1,4})\'|(\d{1,4})(?=\s|$))/i', $attrs, $span, PREG_UNMATCHED_AS_NULL)) {
+                        $value = (int) ($span[1] ?? $span[2] ?? $span[3]);
+                        if ($value >= ($attribute === 'rowspan' ? 0 : 1) && $value <= 1000) {
+                            $cellAttributes .= ' '.$attribute.'="'.$value.'"';
+                        }
+                    }
+                }
+
+                return "<{$tag}{$cellAttributes}>";
+            }
+
             if (in_array($tag, ['code', 'pre', 'hr', 'br', 'li', 'ul', 'ol', 'dl', 'dt', 'dd',
-                'table', 'thead', 'tbody', 'tr', 'th', 'td', 'figure', 'figcaption'], true)) {
+                'table', 'thead', 'tbody', 'tr', 'figure', 'figcaption'], true)) {
                 return "<{$tag}>";
             }
 

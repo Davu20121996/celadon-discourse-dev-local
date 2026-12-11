@@ -1002,14 +1002,20 @@ h1, h2, p { margin: 0; }
   border-radius: 0;
 }
 .forum-html th, .forum-html td {
-  min-width: 5em;
+  min-width: 9rem;
   padding: .6em .75em;
   border: 0;
   border-bottom: 1px solid #e4d9e9;
   text-align: start;
   vertical-align: top;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
   word-break: normal;
+}
+.forum-html :is(th, td)[colspan]:not([colspan="1"]) {
+  min-width: 0;
+}
+.forum-html :is(th, td):first-child:not([colspan]) {
+  min-width: 3rem;
 }
 .forum-html th {
   background: #eee4f2;
@@ -1017,6 +1023,11 @@ h1, h2, p { margin: 0; }
   font-weight: 700;
 }
 .forum-html tbody tr:nth-child(even) td { background: #f8f4fa; }
+.forum-html tbody tr > :is(th, td)[colspan]:only-child {
+  background: #eee4f2;
+  color: #503057;
+  font-weight: 700;
+}
 .forum-html tbody tr:last-child > :is(th, td) { border-bottom: 0; }
 @media (hover: hover) {
   .forum-html tbody tr:hover td { background: #f2eaf6; }
