@@ -5,7 +5,7 @@ import { banners, categories } from './community';
 import { ForumFeed, ForumTopic } from './Forum';
 import { CategoryGrid, CommunityHome } from './CommunityHome';
 import { Icon } from './icons';
-import { scanMiniAppQr } from './miniapp-api';
+import { isZaloWebView, scanMiniAppQr } from './miniapp-api';
 import { Profile } from './Profile';
 import { useResidentSession } from './useResidentSession';
 import diamondLogo from './assets/Diamond-Alnata-Plus.png';
@@ -188,7 +188,8 @@ function App() {
   }
 
   return (
-    <div className="app-shell">
+    <div className={isZaloWebView() ? 'app-shell app-shell--zalo' : 'app-shell'}>
+      <div className="app-status-bar" aria-hidden="true" />
       {page === 'home' ? (
         <CommunityHome member={session.member} navigate={navigate} onProfile={() => navigate('profile')} onTopic={showTopic}
           onCategory={showCategory} shortcuts={homeShortcuts} />

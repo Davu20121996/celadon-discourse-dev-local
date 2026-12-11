@@ -7,8 +7,6 @@ import diamondIcon from './assets/miniapp-diamond-icon.webp';
 import diamondWordmark from './assets/miniapp-diamond-wordmark.webp';
 
 let heroIntroPlayed = false;
-const isIOS = /iPhone|iPad|iPod/i.test(navigator.userAgent)
-  || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 
 function Artwork({ source, fallback, className, fallbackClassName, ...props }) {
   const [failed, setFailed] = useState(null);
@@ -31,7 +29,7 @@ export function CommunityHero({ member, onProfile, content }) {
 
   return (
     <header className={playIntro ? 'community-hero hero-intro' : 'community-hero'}>
-      <div className={isIOS ? 'hero-scene hero-scene--ios' : 'hero-scene'}>
+      <div className="hero-scene">
         <Artwork className="hero-photo" fallbackClassName="hero-photo--pool"
           source={contentImageUrl(content?.image_url)} fallback={heroPhoto} alt="" fetchpriority="high" />
         {customLogo ? (

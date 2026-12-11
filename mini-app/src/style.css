@@ -30,6 +30,7 @@ svg { width: 24px; height: 24px; flex: none; }
 h1, h2, p { margin: 0; }
 
 .app-shell {
+  --status-bar-height: var(--safe-top);
   position: relative;
   isolation: isolate;
   width: min(100%, var(--app-width));
@@ -39,6 +40,16 @@ h1, h2, p { margin: 0; }
   padding-bottom: calc(var(--footer-height) + var(--safe-bottom) + 10px);
   background: #fbf9fd;
   box-shadow: 0 0 48px #4a365c20;
+}
+
+.app-shell--zalo { --status-bar-height: max(var(--safe-top), 52px); }
+
+.app-status-bar {
+  position: sticky;
+  top: 0;
+  z-index: 13;
+  height: var(--status-bar-height);
+  background: #d6b7e7;
 }
 
 .community-hero {
@@ -55,12 +66,10 @@ h1, h2, p { margin: 0; }
   align-content: space-between;
   justify-items: start;
   row-gap: 14px;
-  min-height: calc(var(--safe-top) + clamp(165px, 47vw, 204px));
-  padding: calc(var(--safe-top) + 8px) var(--gutter) 21px;
+  min-height: clamp(165px, 47vw, 204px);
+  padding: 8px var(--gutter) 21px;
   overflow: hidden;
 }
-
-.hero-scene--ios { padding-top: max(0px, calc(var(--safe-top) - 16px)); }
 
 .hero-photo {
   position: absolute;
@@ -99,9 +108,6 @@ h1, h2, p { margin: 0; }
   width: clamp(186px, 53vw, 230px);
   aspect-ratio: 3;
 }
-
-/* The artwork is vertically centered within the logo row. */
-.hero-scene--ios .brand-logo--original { top: min(-4px, calc(var(--safe-top) - 10px)); }
 
 .brand-logo-wordmark { width: 63%; }
 
@@ -716,11 +722,11 @@ h1, h2, p { margin: 0; }
 .inner-header {
   position: sticky;
   z-index: 12;
-  top: 0;
+  top: var(--status-bar-height);
   display: flex;
   align-items: center;
   gap: 11px;
-  padding: calc(var(--safe-top) + 13px) var(--gutter) 13px;
+  padding: 13px var(--gutter);
   border-bottom: 1px solid #e9deef;
   background: linear-gradient(170deg, var(--header-lilac), #f7eff9);
   color: #4b0b40;
