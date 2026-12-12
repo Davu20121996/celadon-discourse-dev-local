@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 
 import { forumInteractionRequest, isForumEnrollmentPending, isZaloWebView, syncForumProfile } from './miniapp-api';
 import { Icon } from './icons';
@@ -27,7 +28,7 @@ function receiptMessage(entry) {
   if (entry.error === 'comment_reply_forbidden') return commentUnavailable;
   if (entry.error === 'comment_duplicate') return 'Bình luận quá giống nội dung bạn vừa đăng.';
   if (entry.error === 'comment_too_short') return 'Nội dung quá ngắn. Bạn viết thêm rồi gửi lại nhé.';
-  if (entry.error === 'comment_reply_limit') return 'Bạn đã đạt giới hạn trả lời của chủ đề này.';
+  if (entry.error === 'comment_reply_limit') return 'Bạn đã đạt giới hạn trả lời. Vui lòng chờ người khác phản hồi rồi thử lại.';
   if (comment && ['comment_rejected_http_422', 'http_422'].includes(entry.error)) {
     return 'Diễn đàn từ chối bình luận. Hãy khôi phục bản nháp và chỉnh sửa trước khi gửi lại.';
   }
@@ -35,17 +36,48 @@ function receiptMessage(entry) {
   return comment ? 'Gửi bình luận thất bại.' : 'Thả tim thất bại.';
 }
 
+function ForumErrorPopup({ feedback, onClose }) {
+  const titleId = useId();
+  const messageId = useId();
+  const button = useRef(null);
+
+  useEffect(() => {
+    document.activeElement?.blur();
+    button.current?.focus({ preventScroll: true });
+    const overflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => { document.body.style.overflow = overflow; };
+  }, []);
+
+  return createPortal(
+    <div className="forum-error-overlay">
+      <div className="forum-error-popup" role="alertdialog" aria-modal="true"
+        aria-labelledby={titleId} aria-describedby={messageId}
+        onKeyDown={event => {
+          if (event.key === 'Escape') onClose();
+          if (event.key === 'Tab') { event.preventDefault(); button.current?.focus(); }
+        }}>
+        <span className="forum-error-icon" aria-hidden="true">!</span>
+        <h3 id={titleId}>{feedback.title}</h3>
+        <p id={messageId}>{feedback.message}</p>
+        <button ref={button} type="button" className="forum-error-close" onClick={onClose}>Đã hiểu</button>
+      </div>
+    </div>, document.body,
+  );
+}
+
 export function ForumInteractions({ topicId, replyTo, closed, onSelectReply, onClearReply, onCommentSubmitted, onCommentSent, onEnrollmentChanged, composerRef, children }) {
   const inZalo = isZaloWebView();
   const commentId = useId();
   const visibilityId = useId();
-  const lengthHintId = useId();
   const request = useRef(null);
   const retry = useRef(null);
   const editor = useRef(null);
   const refreshPermissions = useRef(null);
   const seenComments = useRef(new Set());
   const pendingComments = useRef(new Set());
+  const trackedActions = useRef(new Set());
+  const shownFailures = useRef(new Set());
   const [account, setAccount] = useState('checking');
   const [canComment, setCanComment] = useState(null);
   const [checkingPermission, setCheckingPermission] = useState(false);
@@ -55,7 +87,7 @@ export function ForumInteractions({ topicId, replyTo, closed, onSelectReply, onC
   const [minCommentLength, setMinCommentLength] = useState(defaultMinCommentLength);
   const [entries, setEntries] = useState([]);
   const [notice, setNotice] = useState('');
-  const [heartNotice, setHeartNotice] = useState('');
+  const [feedback, setFeedback] = useState(null);
   const comment = entries.find(entry => entry.kind === 'comment');
   const heart = entries.find(entry => entry.kind === 'heart');
   const heartSent = heart?.status === 'sent';
@@ -63,10 +95,18 @@ export function ForumInteractions({ topicId, replyTo, closed, onSelectReply, onC
   const commentBlocked = canComment !== true;
   const commentLength = [...draft.trim()].length;
   const charactersRemaining = minCommentLength - commentLength;
-  const [lengthChecked, setLengthChecked] = useState(false);
-  const lengthInvalid = lengthChecked && charactersRemaining > 0;
 
   useEffect(() => () => request.current?.abort(), []);
+
+  useEffect(() => {
+    entries.filter(pending).forEach(entry => trackedActions.current.add(entry.id));
+    const failed = entries.filter(entry => entry.status === 'failed' && trackedActions.current.has(entry.id)
+      && !shownFailures.current.has(entry.id));
+    if (!failed.length) return;
+    failed.forEach(entry => shownFailures.current.add(entry.id));
+    setFeedback({ title: failed[0].kind === 'comment' ? 'Chưa gửi được bình luận' : 'Chưa thả tim được',
+      message: receiptMessage(failed[0]) });
+  }, [entries]);
 
   useEffect(() => {
     if (replyTo && account === 'ready') editor.current?.focus({ preventScroll: true });
@@ -185,16 +225,20 @@ export function ForumInteractions({ topicId, replyTo, closed, onSelectReply, onC
     const timeout = setTimeout(() => controller.abort(), 55000);
     request.current = controller;
     setBusy(true);
-    if (kind === 'heart') setHeartNotice('');
+    if (kind === 'comment' || kind === 'heart') setFeedback(null);
     else setNotice('');
     try {
       await action(controller.signal);
     } catch (error) {
       if (request.current === controller) {
         if (error.code === 'forum_account_required') setAccount('required');
-        else if (kind === 'heart') setHeartNotice('Chưa xác nhận được lượt thả tim. Vui lòng thử lại.');
-        else if (['forum_reply_target_unavailable', 'forum_topic_closed', 'forum_comment_too_short'].includes(error.code)) setNotice(error.message);
-        else setNotice('Chưa nhận được phản hồi từ máy chủ. Bạn có thể thử lại.');
+        if (kind === 'comment' || kind === 'heart') {
+          const known = ['forum_account_required', 'forum_reply_target_unavailable', 'forum_topic_closed', 'forum_comment_too_short'].includes(error.code);
+          setFeedback({
+            title: kind === 'comment' ? 'Chưa gửi được bình luận' : 'Chưa thả tim được',
+            message: known ? error.message : 'Chưa nhận được phản hồi từ máy chủ. Vui lòng thử lại.',
+          });
+        } else if (error.code !== 'forum_account_required') setNotice('Chưa nhận được phản hồi từ máy chủ. Bạn có thể thử lại.');
       }
     } finally {
       clearTimeout(timeout);
@@ -237,8 +281,7 @@ export function ForumInteractions({ topicId, replyTo, closed, onSelectReply, onC
     if (kind === 'comment') {
       if (closed || commentBlocked) return;
       if (charactersRemaining > 0) {
-        setLengthChecked(true);
-        editor.current?.focus();
+        setFeedback({ title: 'Bình luận quá ngắn', message: `Vui lòng nhập ít nhất ${minCommentLength} ký tự.` });
         return;
       }
     }
@@ -251,12 +294,12 @@ export function ForumInteractions({ topicId, replyTo, closed, onSelectReply, onC
         ...(parentId ? { reply_to_post_id: parentId } : {}),
       });
       if (signal.aborted) return;
+      trackedActions.current.add(data.id);
       setEntries(current => [data, ...current.filter(entry => entry.id !== data.id)]);
       retry.current = null;
       if (kind === 'comment') {
         pendingComments.current.add(data.id);
         setDraft('');
-        setLengthChecked(false);
         onClearReply(parentId);
         onCommentSubmitted();
         // Optimistic: hiện bình luận ngay lập tức trước khi Discourse confirm
@@ -310,20 +353,15 @@ export function ForumInteractions({ topicId, replyTo, closed, onSelectReply, onC
               <p className="forum-meta" id={visibilityId}>
                 Bình luận hiển thị trên diễn đàn dưới tên tài khoản của bạn.
               </p>
-              <textarea ref={editor} id={commentId} aria-describedby={lengthInvalid ? `${visibilityId} ${lengthHintId}` : visibilityId}
-                aria-invalid={lengthInvalid} aria-required="true" rows={4} maxLength={5000} value={draft}
+              <textarea ref={editor} id={commentId} aria-describedby={visibilityId}
+                aria-required="true" rows={4} maxLength={5000} value={draft}
                 onChange={event => setDraft(event.target.value)} disabled={busy} />
-              {lengthInvalid && (
-                <p className="forum-comment-length-error" id={lengthHintId} role="alert">
-                  Vui lòng nhập ít nhất {minCommentLength} ký tự.
-                </p>
-              )}
               <button className="secondary-button" type="submit" disabled={busy}>
                 {replyTo ? 'Gửi trả lời' : 'Gửi bình luận'}
               </button>
             </form>
           )}
-          {comment && <p role="status">{receiptMessage(comment)}</p>}
+          {comment && comment.status !== 'failed' && <p role="status">{receiptMessage(comment)}</p>}
           {comment?.draft && !commentBlocked && !draft && !closed && (
             <button className="secondary-button" type="button" onClick={() => {
               setDraft(comment.draft);
@@ -339,8 +377,8 @@ export function ForumInteractions({ topicId, replyTo, closed, onSelectReply, onC
   return (
     <>
       {inZalo && account === 'ready' && <div className="forum-post-actions">
-        {(heartNotice || (heart && !heartSent)) && (
-          <span className="forum-heart-status" role="status">{heartNotice || receiptMessage(heart)}</span>
+        {heart && !heartSent && heart.status !== 'failed' && (
+          <span className="forum-heart-status" role="status">{receiptMessage(heart)}</span>
         )}
         <button className="forum-heart" type="button" aria-label="Thả tim bài viết" aria-pressed={heartSent}
           disabled={busy || pending(heart) || heartSent} onClick={() => submit('heart')}>
@@ -349,6 +387,7 @@ export function ForumInteractions({ topicId, replyTo, closed, onSelectReply, onC
       </div>}
       {children(account === 'ready' && !commentBlocked, () => refreshPermissions.current?.())}
       {composer}
+      {feedback && <ForumErrorPopup feedback={feedback} onClose={() => setFeedback(null)} />}
     </>
   );
 }

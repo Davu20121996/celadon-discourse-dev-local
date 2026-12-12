@@ -450,7 +450,9 @@ final class MiniAppForumInteractionTest extends TestCase
             self::FORUM.'/t/42.json' => Http::response($this->topic()),
             self::FORUM.'/posts.json' => Http::sequence()
                 ->push(['errors' => ['private upstream detail']], 422)
-                ->push(['errors' => ['Body is too similar to what you recently posted', 'private upstream detail']], 422),
+                ->push(['errors' => ['Body is too similar to what you recently posted', 'private upstream detail']], 422)
+                ->push(['errors' => ['New users are temporarily limited to 3 replies in the same topic.']], 422)
+                ->push(['errors' => ['Thành viên mới bị giới hạn 3 câu trả lời trong cùng chủ đề.']], 422),
         ]);
         $credentials = ['access_token' => 'zalo-test-token'];
         $body = 'Bình luận chờ được cư dân chỉnh sửa.';
@@ -470,6 +472,13 @@ final class MiniAppForumInteractionTest extends TestCase
         $this->assertDatabaseHas('forum_interactions', ['id' => $duplicateId, 'last_error' => 'comment_duplicate']);
         $this->postJson(self::API.'/42/status', $credentials)->assertOk()
             ->assertJsonFragment(['error' => 'comment_duplicate'])->assertDontSee('private upstream detail');
+        foreach (range(1, 2) as $attempt) {
+            $limitedId = $this->postJson(self::API.'/42/actions', $credentials + [
+                'request_id' => (string) Str::uuid(), 'kind' => 'comment', 'body' => $body,
+            ])->assertAccepted()->json('data.id');
+            $this->work();
+            $this->assertDatabaseHas('forum_interactions', ['id' => $limitedId, 'last_error' => 'comment_reply_limit']);
+        }
         $this->assertDatabaseEmpty('jobs');
     }
 

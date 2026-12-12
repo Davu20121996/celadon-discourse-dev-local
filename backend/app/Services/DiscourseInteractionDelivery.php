@@ -242,7 +242,10 @@ final class DiscourseInteractionDelivery
             if (Str::contains($reason, ['too short', 'minimum is', 'quá ngắn'])) {
                 return 'comment_too_short';
             }
-            if (Str::contains($reason, ['maximum number of replies', 'too many replies', 'số lượng trả lời tối đa'])) {
+            if (Str::contains($reason, ['maximum number of replies', 'too many replies', 'consecutive replies', 'số lượng trả lời tối đa', 'trả lời liên tiếp'])
+                || (Str::contains($reason, ['new users', 'người dùng mới', 'thành viên mới'])
+                    && Str::contains($reason, ['limited to', 'giới hạn'])
+                    && Str::contains($reason, ['reply', 'replies', 'trả lời', 'phản hồi']))) {
                 return 'comment_reply_limit';
             }
         }
