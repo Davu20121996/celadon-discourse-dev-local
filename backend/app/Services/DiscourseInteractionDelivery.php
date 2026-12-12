@@ -9,6 +9,7 @@ use App\Models\ServiceConnection;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Str;
 use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 
@@ -186,6 +187,22 @@ final class DiscourseInteractionDelivery
         if ($postId === null || DiscoursePublicReader::id($post['topic_id'] ?? null) !== $entry->topic_id
             || DiscoursePublicReader::id($post['user_id'] ?? null) !== $entry->discourse_user_id) {
             throw new ForumDeliveryException('delivery_unconfirmed', retryable: true);
+        }
+
+        if ($this->reader->isPublicComment($post)) {
+            $replyNumber = DiscoursePublicReader::id($post['reply_to_post_number'] ?? null);
+            Cache::put('forum-confirmed-comment:'.$entry->id, [
+                'id' => $postId,
+                'number' => (int) $post['post_number'],
+                'author' => Str::limit((string) (($post['name'] ?? '') ?: ($post['username'] ?? '')), 100),
+                'avatar' => null,
+                'created_at' => is_string($post['created_at'] ?? null) ? $post['created_at'] : null,
+                'body' => Str::limit(trim(html_entity_decode(strip_tags(
+                    preg_replace('#<br\s*/?>|</(?:p|div|li)\s*>#i', "\n", $post['cooked']) ?? ''
+                ), ENT_QUOTES | ENT_HTML5, 'UTF-8')), 12000),
+                'reply_to_number' => $replyNumber !== null ? (int) $replyNumber : null,
+                'reply_to_username' => Str::limit((string) ($post['reply_to_user']['username'] ?? ''), 100),
+            ], 60);
         }
 
         return ['sent', $postId];

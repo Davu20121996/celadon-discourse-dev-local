@@ -358,7 +358,8 @@ final class MiniAppForumInteractionTest extends TestCase
                 $this->assertStringStartsWith($raw, $request['raw']);
                 $this->assertStringEndsWith('<!-- miniapp:'.ForumInteraction::where('kind', 'comment')->sole()->id.' -->', $request['raw']);
 
-                return Http::response(['id' => 77, 'topic_id' => 42, 'user_id' => 92]);
+                return Http::response(['id' => 77, 'topic_id' => 42, 'user_id' => 92,
+                    'post_number' => 2, 'post_type' => 1, 'username' => 'resident', 'cooked' => '<p>'.$raw.'</p>']);
             },
             self::FORUM.'/posts/15.json' => Http::response(['id' => 15, 'topic_id' => 42, 'actions_summary' => []]),
             self::FORUM.'/post_actions.json' => function (Request $request) {
@@ -389,7 +390,14 @@ final class MiniAppForumInteractionTest extends TestCase
         $this->assertDatabaseEmpty('jobs');
         $this->assertDatabaseHas('forum_interactions', ['id' => $receipt, 'status' => 'sent', 'discourse_post_id' => '77']);
         $this->assertDatabaseHas('forum_interactions', ['kind' => 'heart', 'status' => 'sent', 'discourse_post_id' => '15']);
-        $this->postJson(self::API.'/42/status', $credentials)->assertOk()->assertJsonCount(2, 'data')->assertDontSee($raw);
+        $this->postJson(self::API.'/42/status', $credentials)->assertOk()->assertJsonCount(2, 'data')
+            ->assertJsonFragment(['confirmed_comment' => [
+                'id' => '77', 'number' => 2, 'author' => 'resident', 'avatar' => null, 'created_at' => null,
+                'body' => $raw, 'reply_to_number' => null, 'reply_to_username' => '',
+            ]]);
+        $this->postJson(self::API.'/42/status', ['access_token' => 'another-resident'])->assertOk()->assertExactJson(['data' => []]);
+        $this->travel(61)->seconds();
+        $this->postJson(self::API.'/42/status', $credentials)->assertOk()->assertDontSee($raw);
     }
 
     public function test_a_resident_without_reply_permission_can_like_and_recover_their_comment_draft(): void

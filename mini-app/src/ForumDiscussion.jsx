@@ -19,6 +19,8 @@ export function ForumDiscussion({ topicId, topicAuthor, onEnrollmentChanged }) {
   const [notice, setNotice] = useState('');
   const [replyTo, setReplyTo] = useState(null);
   const [postedIds, setPostedIds] = useState([]);
+  const [confirmedPreviews, setConfirmedPreviews] = useState([]);
+  const openReplies = useRef(new Set());
 
   const load = useCallback(async (before, quiet = false, reset = false, expected) => {
     if (request.current) {
@@ -47,6 +49,7 @@ export function ForumDiscussion({ topicId, topicAuthor, onEnrollmentChanged }) {
       }
       if (response.status === 403 || response.status === 404) {
         setDiscussion({ comments: [], before: null, closed: true, loadedEarlier: false });
+        setConfirmedPreviews([]);
         setNotice('Phần thảo luận của bài viết hiện không khả dụng.');
         return;
       }
@@ -54,6 +57,8 @@ export function ForumDiscussion({ topicId, topicAuthor, onEnrollmentChanged }) {
       const data = await response.json();
       if (controller.signal.aborted) return;
       if (!Array.isArray(data.comments)) throw new Error('Invalid discussion response');
+      const received = new Set(data.comments.map(comment => comment.id));
+      setConfirmedPreviews(current => current.filter(comment => !received.has(comment.id)));
 
       setDiscussion(current => {
         if (before) {
@@ -101,17 +106,23 @@ export function ForumDiscussion({ topicId, topicAuthor, onEnrollmentChanged }) {
     };
   }, [load]);
 
-  const refreshAfterComment = useCallback((ids, optimisticComment) => {
-    // Optimistic: thêm bình luận vào list ngay lập tức trước khi Discourse confirm
-    if (optimisticComment) {
-      setDiscussion(current => {
-        const exists = current.comments.some(c => c.id === optimisticComment.id);
-        if (exists) return current;
-        return { ...current, comments: [...current.comments, optimisticComment] };
-      });
-    }
+  const refreshAfterComment = useCallback((ids, confirmedComments = []) => {
+    ids.forEach(id => openReplies.current.add(id));
+    setConfirmedPreviews(current => {
+      const next = new Map(current.map(comment => [comment.id, comment]));
+      confirmedComments.forEach(comment => next.set(comment.id, { ...comment, expiresAt: Date.now() + 60000 }));
+      return [...next.values()];
+    });
     setPostedIds(current => [...new Set([...current, ...ids])]);
   }, []);
+
+  useEffect(() => {
+    if (!confirmedPreviews.length) return;
+    const next = Math.min(...confirmedPreviews.map(comment => comment.expiresAt));
+    const timer = setTimeout(() => setConfirmedPreviews(current => current.filter(comment => comment.expiresAt > Date.now())),
+      Math.max(0, next - Date.now()));
+    return () => clearTimeout(timer);
+  }, [confirmedPreviews]);
 
   useEffect(() => {
     if (!postedIds.length) return;
@@ -136,10 +147,13 @@ export function ForumDiscussion({ topicId, topicAuthor, onEnrollmentChanged }) {
       clearTimeout(timer);
     };
   }, [load, postedIds]);
-  const commentsByNumber = new Map(discussion.comments.map(comment => [comment.number, comment]));
+  const publicIds = new Set(discussion.comments.map(comment => comment.id));
+  const displayComments = [...discussion.comments, ...confirmedPreviews.filter(comment => !publicIds.has(comment.id))]
+    .sort((a, b) => a.number - b.number);
+  const commentsByNumber = new Map(displayComments.map(comment => [comment.number, comment]));
   const repliesByNumber = new Map();
   const threadRoots = new Map();
-  const rootComments = discussion.comments.filter(comment => {
+  const rootComments = displayComments.filter(comment => {
     const parent = commentsByNumber.get(comment.reply_to_number);
     if (!parent || parent.number >= comment.number) return true;
     const rootNumber = threadRoots.get(parent.number) ?? parent.number;
@@ -190,7 +204,7 @@ export function ForumDiscussion({ topicId, topicAuthor, onEnrollmentChanged }) {
             : comment.body
               ? <p className="forum-comment-body">{comment.body}</p>
               : null}
-          {!nested && !(comment.reply_to_number > 1) && !discussion.closed && canComment && (
+          {!nested && !(comment.reply_to_number > 1) && publicIds.has(comment.id) && !discussion.closed && canComment && (
             <button className="text-button forum-comment-reply" type="button" onClick={() => selectReply(comment.id)}
               aria-label={`Trả lời ${comment.author || 'thành viên'} ở bình luận ${comment.number}`}>
               <Icon name="reply" /> Trả lời
@@ -198,7 +212,12 @@ export function ForumDiscussion({ topicId, topicAuthor, onEnrollmentChanged }) {
           )}
         </div>
         {replies.length > 0 && (
-          <details className="forum-comment-thread">
+          <details className="forum-comment-thread" ref={element => {
+            if (element && replies.some(reply => openReplies.current.has(reply.id))) {
+              element.open = true;
+              replies.forEach(reply => openReplies.current.delete(reply.id));
+            }
+          }}>
             <summary>{replies.length} phản hồi <Icon name="chevron" /></summary>
             <ol className="forum-comment-list">
               {replies.map(reply => renderComment(reply, canComment, true))}
@@ -226,9 +245,9 @@ export function ForumDiscussion({ topicId, topicAuthor, onEnrollmentChanged }) {
           {loading === 'earlier' ? 'Đang tải…' : 'Xem bình luận trước'}
         </button>
       )}
-      {loading === 'latest' && discussion.comments.length === 0 && <p role="status">Đang tải bình luận…</p>}
-      {!loading && !notice && !discussion.comments.length && !discussion.before && <p>Chưa có bình luận.</p>}
-      {discussion.comments.length > 0 && (
+      {loading === 'latest' && displayComments.length === 0 && <p role="status">Đang tải bình luận…</p>}
+      {!loading && !notice && !displayComments.length && !discussion.before && <p>Chưa có bình luận.</p>}
+      {displayComments.length > 0 && (
         <ol className="forum-comment-list">
           {rootComments.map(comment => renderComment(comment, canComment))}
         </ol>
