@@ -182,6 +182,7 @@ final class PublicForumController extends Controller
                 'avatar' => $this->avatar($forum, $post['avatar_template'] ?? null),
                 'created_at' => is_string($post['created_at'] ?? null) ? $post['created_at'] : null,
                 'body' => $this->text($post['cooked'], 12000),
+                'html' => $this->sanitizeHtml($post['cooked']),
                 'reply_to_number' => $replyNumber !== null ? (int) $replyNumber : null,
                 'reply_to_username' => $this->text($post['reply_to_user']['username'] ?? null, 100),
             ];

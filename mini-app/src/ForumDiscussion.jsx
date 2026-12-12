@@ -7,7 +7,8 @@ import { AccountAvatar, Icon } from './icons';
 const commentDate = new Intl.DateTimeFormat('vi-VN', {
   day: 'numeric', month: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Ho_Chi_Minh',
 });
-const postedCommentRefreshDelays = [0, 1000, 2000, 4000, 8000, 16000];
+// Sau khi gửi: refresh nhanh hơn [0ms, 500ms, 1.5s, 3s, 6s, 12s]
+const postedCommentRefreshDelays = [0, 500, 1500, 3000, 6000, 12000];
 
 export function ForumDiscussion({ topicId, topicAuthor, onEnrollmentChanged }) {
   const headingId = useId();
@@ -81,18 +82,34 @@ export function ForumDiscussion({ topicId, topicAuthor, onEnrollmentChanged }) {
 
   useEffect(() => {
     load();
+    // Poll 15s khi visible, dừng khi tab ẩn, refresh ngay khi quay lại
     const refresh = setInterval(() => {
       if (document.visibilityState !== 'hidden') load(undefined, true);
-    }, 30000);
+    }, 15000);
+
+    function onVisible() {
+      if (document.visibilityState === 'visible') load(undefined, true);
+    }
+    document.addEventListener('visibilitychange', onVisible);
+
     return () => {
       clearInterval(refresh);
+      document.removeEventListener('visibilitychange', onVisible);
       const pending = request.current;
       request.current = null;
       pending?.abort();
     };
   }, [load]);
 
-  const refreshAfterComment = useCallback(ids => {
+  const refreshAfterComment = useCallback((ids, optimisticComment) => {
+    // Optimistic: thêm bình luận vào list ngay lập tức trước khi Discourse confirm
+    if (optimisticComment) {
+      setDiscussion(current => {
+        const exists = current.comments.some(c => c.id === optimisticComment.id);
+        if (exists) return current;
+        return { ...current, comments: [...current.comments, optimisticComment] };
+      });
+    }
     setPostedIds(current => [...new Set([...current, ...ids])]);
   }, []);
 
@@ -168,7 +185,11 @@ export function ForumDiscussion({ topicId, topicAuthor, onEnrollmentChanged }) {
               </span>
             </p>
           )}
-          {comment.body && <p className="forum-comment-body">{comment.body}</p>}
+          {comment.html
+            ? <div className="forum-comment-html" dangerouslySetInnerHTML={{ __html: comment.html }} />
+            : comment.body
+              ? <p className="forum-comment-body">{comment.body}</p>
+              : null}
           {!nested && !(comment.reply_to_number > 1) && !discussion.closed && canComment && (
             <button className="text-button forum-comment-reply" type="button" onClick={() => selectReply(comment.id)}
               aria-label={`Trả lời ${comment.author || 'thành viên'} ở bình luận ${comment.number}`}>

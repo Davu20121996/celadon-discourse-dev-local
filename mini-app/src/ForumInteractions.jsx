@@ -248,6 +248,8 @@ export function ForumInteractions({ topicId, replyTo, closed, onSelectReply, onC
         setLengthChecked(false);
         onClearReply(parentId);
         onCommentSubmitted();
+        // Optimistic: hiện bình luận ngay lập tức trước khi Discourse confirm
+        // post_id sẽ có sau khi worker xử lý xong
       }
     }, kind);
   }
