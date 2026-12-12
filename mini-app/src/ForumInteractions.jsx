@@ -66,7 +66,7 @@ function ForumErrorPopup({ feedback, onClose }) {
   );
 }
 
-export function ForumInteractions({ topicId, replyTo, closed, onSelectReply, onClearReply, onCommentSubmitted, onCommentSent, onEnrollmentChanged, composerRef, children }) {
+export function ForumInteractions({ topicId, replyTo, closed, onSelectReply, onClearReply, onCommentSent, onEnrollmentChanged, composerRef, children }) {
   const inZalo = isZaloWebView();
   const commentId = useId();
   const visibilityId = useId();
@@ -119,8 +119,7 @@ export function ForumInteractions({ topicId, replyTo, closed, onSelectReply, onC
       && pendingComments.current.has(entry.id) && !seenComments.current.has(entry.id));
     if (!posted.length) return;
     posted.forEach(entry => seenComments.current.add(entry.id));
-    onCommentSent(posted.map(entry => entry.post_id).filter(Boolean),
-      posted.map(entry => entry.confirmed_comment).filter(Boolean));
+    onCommentSent(posted.map(entry => entry.post_id).filter(Boolean));
   }, [entries, onCommentSent]);
 
   useEffect(() => {
@@ -302,9 +301,6 @@ export function ForumInteractions({ topicId, replyTo, closed, onSelectReply, onC
         pendingComments.current.add(data.id);
         setDraft('');
         onClearReply(parentId);
-        onCommentSubmitted();
-        // Optimistic: hiện bình luận ngay lập tức trước khi Discourse confirm
-        // post_id sẽ có sau khi worker xử lý xong
       }
     }, kind);
   }

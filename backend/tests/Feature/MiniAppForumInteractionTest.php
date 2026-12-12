@@ -390,14 +390,7 @@ final class MiniAppForumInteractionTest extends TestCase
         $this->assertDatabaseEmpty('jobs');
         $this->assertDatabaseHas('forum_interactions', ['id' => $receipt, 'status' => 'sent', 'discourse_post_id' => '77']);
         $this->assertDatabaseHas('forum_interactions', ['kind' => 'heart', 'status' => 'sent', 'discourse_post_id' => '15']);
-        $this->postJson(self::API.'/42/status', $credentials)->assertOk()->assertJsonCount(2, 'data')
-            ->assertJsonFragment(['confirmed_comment' => [
-                'id' => '77', 'number' => 2, 'author' => 'resident', 'avatar' => null, 'created_at' => null,
-                'body' => $raw, 'reply_to_number' => null, 'reply_to_username' => '',
-            ]]);
-        $this->postJson(self::API.'/42/status', ['access_token' => 'another-resident'])->assertOk()->assertExactJson(['data' => []]);
-        $this->travel(61)->seconds();
-        $this->postJson(self::API.'/42/status', $credentials)->assertOk()->assertDontSee($raw);
+        $this->postJson(self::API.'/42/status', $credentials)->assertOk()->assertJsonCount(2, 'data')->assertDontSee($raw);
     }
 
     public function test_a_resident_without_reply_permission_can_like_and_recover_their_comment_draft(): void
@@ -538,7 +531,8 @@ final class MiniAppForumInteractionTest extends TestCase
         Http::fake([
             'https://graph.zalo.me/v2.0/me?fields=id' => Http::response(['id' => 'resident']),
             self::FORUM.'/u/by-external/*' => Http::response(['user' => ['id' => 92, 'username' => 'resident']]),
-            self::FORUM.'/t/42.json' => Http::sequence()->push($this->topic())->push($this->topic())->push($this->topic([15, 77])),
+            self::FORUM.'/t/42.json' => Http::sequence()->push($this->topic())->push($this->topic())
+                ->push($this->topic([15, 77]))->push($this->topic([15, 77])),
             self::FORUM.'/posts.json' => Http::response([], 502),
             self::FORUM.'/t/42/posts.json*' => fn () => Http::response(['post_stream' => ['posts' => [[
                 'id' => 77, 'user_id' => 92, 'raw' => $raw."\n\n<!-- miniapp:".ForumInteraction::sole()->id.' -->',

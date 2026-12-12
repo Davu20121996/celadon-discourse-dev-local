@@ -164,7 +164,8 @@ final class PublicForumTest extends TestCase
     {
         config(['bridge.discourse.callback' => 'https://forum.example.test/session/sso_login']);
         $first = ['id' => 100, 'topic_id' => 15, 'post_number' => 1, 'post_type' => 1, 'cooked' => 'Original post'];
-        $reply = ['id' => 101, 'topic_id' => 15, 'post_number' => 2, 'post_type' => 1, 'cooked' => 'New reply'];
+        $reply = ['id' => 101, 'topic_id' => 15, 'post_number' => 2, 'post_type' => 1, 'cooked' => '<p>New reply</p>',
+            'username' => 'resident', 'avatar_template' => '/user_avatar/forum.example.test/resident/{size}/1.png'];
         $topic = ['id' => 15, 'title' => 'Conversation'];
         Http::fake([
             'https://forum.example.test/t/15.json' => Http::sequence()
@@ -174,6 +175,31 @@ final class PublicForumTest extends TestCase
         $this->getJson('/api/v1/forum/topics/15/comments')->assertOk()->assertJsonCount(0, 'comments');
         $this->getJson('/api/v1/forum/topics/15/comments?expected=101')->assertOk()->assertJsonPath('comments.0.id', '101');
         $this->getJson('/api/v1/forum/topics/15/comments')->assertOk()->assertJsonPath('comments.0.id', '101');
+        $this->getJson('/api/v1/forum/topics/15?include_comments=1')->assertOk()
+            ->assertJsonPath('discussion.comments.0.id', '101')
+            ->assertJsonPath('discussion.comments.0.avatar', 'https://forum.example.test/user_avatar/forum.example.test/resident/80/1.png')
+            ->assertJsonPath('discussion.comments.0.html', '<p>New reply</p>');
+        Http::assertSentCount(2);
+    }
+
+    public function test_inflight_topic_read_cannot_repopulate_cache_after_comment_delivery(): void
+    {
+        config(['bridge.discourse.callback' => 'https://forum.example.test/session/sso_login']);
+        $forum = 'https://forum.example.test';
+        $reader = app(\App\Services\DiscoursePublicReader::class);
+        $old = ['id' => 15, 'title' => 'Conversation', 'post_stream' => ['stream' => [100]]];
+        $new = ['id' => 15, 'title' => 'Conversation', 'post_stream' => ['stream' => [100, 101]]];
+        $calls = 0;
+        Http::fake([$forum.'/t/15.json' => function () use (&$calls, $reader, $forum, $old, $new) {
+            if (++$calls === 1) {
+                $reader->forgetTopic($forum, '15');
+                return Http::response($old);
+            }
+            return Http::response($new);
+        }]);
+        $this->assertSame(['100'], $reader->postIds($reader->topic($forum, '15')));
+        $this->assertSame(['100', '101'], $reader->postIds($reader->topic($forum, '15')));
+        $this->assertSame(['100', '101'], $reader->postIds($reader->topic($forum, '15')));
         Http::assertSentCount(2);
     }
 

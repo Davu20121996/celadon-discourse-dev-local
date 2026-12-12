@@ -10,16 +10,15 @@ const commentDate = new Intl.DateTimeFormat('vi-VN', {
 // Sau khi gửi: refresh nhanh hơn [0ms, 500ms, 1.5s, 3s, 6s, 12s]
 const postedCommentRefreshDelays = [0, 500, 1500, 3000, 6000, 12000];
 
-export function ForumDiscussion({ topicId, topicAuthor, onEnrollmentChanged }) {
+export function ForumDiscussion({ topicId, topicAuthor, initialDiscussion, onEnrollmentChanged }) {
   const headingId = useId();
   const composer = useRef(null);
   const request = useRef(null);
-  const [discussion, setDiscussion] = useState({ comments: [], before: null, loadedEarlier: false });
-  const [loading, setLoading] = useState('latest');
+  const [discussion, setDiscussion] = useState({ comments: [], before: null, ...initialDiscussion, loadedEarlier: false });
+  const [loading, setLoading] = useState(initialDiscussion ? null : 'latest');
   const [notice, setNotice] = useState('');
   const [replyTo, setReplyTo] = useState(null);
   const [postedIds, setPostedIds] = useState([]);
-  const [confirmedPreviews, setConfirmedPreviews] = useState([]);
   const openReplies = useRef(new Set());
 
   const load = useCallback(async (before, quiet = false, reset = false, expected) => {
@@ -49,7 +48,6 @@ export function ForumDiscussion({ topicId, topicAuthor, onEnrollmentChanged }) {
       }
       if (response.status === 403 || response.status === 404) {
         setDiscussion({ comments: [], before: null, closed: true, loadedEarlier: false });
-        setConfirmedPreviews([]);
         setNotice('Phần thảo luận của bài viết hiện không khả dụng.');
         return;
       }
@@ -57,8 +55,6 @@ export function ForumDiscussion({ topicId, topicAuthor, onEnrollmentChanged }) {
       const data = await response.json();
       if (controller.signal.aborted) return;
       if (!Array.isArray(data.comments)) throw new Error('Invalid discussion response');
-      const received = new Set(data.comments.map(comment => comment.id));
-      setConfirmedPreviews(current => current.filter(comment => !received.has(comment.id)));
 
       setDiscussion(current => {
         if (before) {
@@ -86,7 +82,7 @@ export function ForumDiscussion({ topicId, topicAuthor, onEnrollmentChanged }) {
   }, [topicId]);
 
   useEffect(() => {
-    load();
+    if (!initialDiscussion) load();
     // Poll 15s khi visible, dừng khi tab ẩn, refresh ngay khi quay lại
     const refresh = setInterval(() => {
       if (document.visibilityState !== 'hidden') load(undefined, true);
@@ -104,25 +100,12 @@ export function ForumDiscussion({ topicId, topicAuthor, onEnrollmentChanged }) {
       request.current = null;
       pending?.abort();
     };
-  }, [load]);
+  }, [load, initialDiscussion]);
 
-  const refreshAfterComment = useCallback((ids, confirmedComments = []) => {
+  const refreshAfterComment = useCallback(ids => {
     ids.forEach(id => openReplies.current.add(id));
-    setConfirmedPreviews(current => {
-      const next = new Map(current.map(comment => [comment.id, comment]));
-      confirmedComments.forEach(comment => next.set(comment.id, { ...comment, expiresAt: Date.now() + 60000 }));
-      return [...next.values()];
-    });
     setPostedIds(current => [...new Set([...current, ...ids])]);
   }, []);
-
-  useEffect(() => {
-    if (!confirmedPreviews.length) return;
-    const next = Math.min(...confirmedPreviews.map(comment => comment.expiresAt));
-    const timer = setTimeout(() => setConfirmedPreviews(current => current.filter(comment => comment.expiresAt > Date.now())),
-      Math.max(0, next - Date.now()));
-    return () => clearTimeout(timer);
-  }, [confirmedPreviews]);
 
   useEffect(() => {
     if (!postedIds.length) return;
@@ -147,9 +130,7 @@ export function ForumDiscussion({ topicId, topicAuthor, onEnrollmentChanged }) {
       clearTimeout(timer);
     };
   }, [load, postedIds]);
-  const publicIds = new Set(discussion.comments.map(comment => comment.id));
-  const displayComments = [...discussion.comments, ...confirmedPreviews.filter(comment => !publicIds.has(comment.id))]
-    .sort((a, b) => a.number - b.number);
+  const displayComments = discussion.comments;
   const commentsByNumber = new Map(displayComments.map(comment => [comment.number, comment]));
   const repliesByNumber = new Map();
   const threadRoots = new Map();
@@ -204,7 +185,7 @@ export function ForumDiscussion({ topicId, topicAuthor, onEnrollmentChanged }) {
             : comment.body
               ? <p className="forum-comment-body">{comment.body}</p>
               : null}
-          {!nested && !(comment.reply_to_number > 1) && publicIds.has(comment.id) && !discussion.closed && canComment && (
+          {!nested && !(comment.reply_to_number > 1) && !discussion.closed && canComment && (
             <button className="text-button forum-comment-reply" type="button" onClick={() => selectReply(comment.id)}
               aria-label={`Trả lời ${comment.author || 'thành viên'} ở bình luận ${comment.number}`}>
               <Icon name="reply" /> Trả lời
@@ -258,7 +239,7 @@ export function ForumDiscussion({ topicId, topicAuthor, onEnrollmentChanged }) {
   return (
     <ForumInteractions topicId={topicId} replyTo={replyTo} onSelectReply={selectReply} onClearReply={clearReply}
       composerRef={composer} onEnrollmentChanged={onEnrollmentChanged}
-      closed={discussion.closed} onCommentSubmitted={() => load(undefined, true)} onCommentSent={refreshAfterComment}>
+      closed={discussion.closed} onCommentSent={refreshAfterComment}>
       {comments}
     </ForumInteractions>
   );

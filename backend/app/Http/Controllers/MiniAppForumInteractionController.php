@@ -15,7 +15,6 @@ use App\Services\ZaloMiniAppService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Queue;
 use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 
@@ -137,19 +136,7 @@ final class MiniAppForumInteractionController extends Controller
         $rows = ForumInteraction::query()->where('external_identity_id', $resident->identity->id)
             ->where('forum_key', $forumKey)->where('topic_id', $topic)->latest()->orderByDesc('id')->limit(20)->get();
 
-        $keys = $rows->filter(fn (ForumInteraction $entry) => $entry->kind === 'comment' && $entry->status === 'sent')
-            ->map(fn (ForumInteraction $entry) => 'forum-confirmed-comment:'.$entry->id)->all();
-        $confirmed = $keys === [] ? [] : Cache::many($keys);
-
-        return response()->json(['data' => $rows->map(function (ForumInteraction $entry) use ($confirmed) {
-            $status = $entry->publicStatus();
-            $comment = $confirmed['forum-confirmed-comment:'.$entry->id] ?? null;
-            if (is_array($comment) && $comment['id'] === $entry->discourse_post_id) {
-                $status['confirmed_comment'] = $comment;
-            }
-
-            return $status;
-        })])->header('Cache-Control', 'no-store');
+        return response()->json(['data' => $rows->map->publicStatus()])->header('Cache-Control', 'no-store');
     }
 
     private function resident(Request $request): IdentityLinkResult

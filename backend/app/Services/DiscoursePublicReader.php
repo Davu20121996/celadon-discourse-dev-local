@@ -4,8 +4,10 @@ namespace App\Services;
 
 use App\Models\ServiceConnection;
 use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Str;
 
 final class DiscoursePublicReader
 {
@@ -17,6 +19,7 @@ final class DiscoursePublicReader
         $load = function () use ($baseUrl, $path): array {
             try {
                 $response = Http::acceptJson()->withoutRedirecting()->connectTimeout(3)->timeout(5)
+                    ->withHeaders(['Cache-Control' => 'no-cache'])
                     ->get($baseUrl.$path);
             } catch (ConnectionException) {
                 abort(503);
@@ -35,10 +38,23 @@ final class DiscoursePublicReader
     public function topic(string $baseUrl, string $id, bool $fresh = false): array
     {
         $path = '/t/'.$id.'.json';
-        $topic = $this->fetch($baseUrl, $path, $fresh);
+        $revisionKey = $this->topicRevisionKey($baseUrl, $id);
+        $revision = Cache::get($revisionKey, 'initial');
+        $key = $revisionKey.':'.$revision;
+        $load = fn () => $this->fetch($baseUrl, $path, fresh: true);
+        $topic = $fresh ? null : Cache::get($key);
+        if ($topic === null) {
+            try {
+                $topic = Cache::lock($key.':lock', 8)->block(5, function () use ($key, $load, $fresh) {
+                    return $fresh ? $load() : Cache::remember($key, 10, $load);
+                });
+            } catch (LockTimeoutException) {
+                $topic = $load();
+            }
+        }
         abort_unless($this->canPreview($topic) && (string) $topic['id'] === $id, 404);
         if ($fresh) {
-            Cache::put('forum-public:'.hash('sha256', rtrim($baseUrl, '/').$path), $topic, 30);
+            Cache::put($key, $topic, 10);
         }
 
         return $topic;
@@ -97,7 +113,13 @@ final class DiscoursePublicReader
 
     public function forgetTopic(string $baseUrl, string $topicId): void
     {
-        Cache::forget('forum-public:'.hash('sha256', rtrim($baseUrl, '/').'/t/'.$topicId.'.json'));
+        // Requests already in flight can only populate the previous revision.
+        Cache::put($this->topicRevisionKey($baseUrl, $topicId), (string) Str::uuid(), 3600);
+    }
+
+    private function topicRevisionKey(string $baseUrl, string $topicId): string
+    {
+        return 'forum-topic:'.hash('sha256', rtrim($baseUrl, '/').'/t/'.$topicId.'.json');
     }
 
     public function discussionClosed(array $topic): bool

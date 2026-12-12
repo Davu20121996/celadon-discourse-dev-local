@@ -145,7 +145,7 @@ final class PublicForumController extends Controller
         $first = $this->reader->firstPost($topic);
         abort_unless(is_array($first) && is_string($first['cooked'] ?? null), 404);
 
-        return response()->json(['topic' => [
+        $response = ['topic' => [
             'id' => $id,
             'url' => rtrim($settings['base_url'], '/').$path,
             'title' => $this->text($topic['title'], 240),
@@ -153,7 +153,18 @@ final class PublicForumController extends Controller
             'body' => $this->text($first['cooked'], 12000),
             'html' => $this->sanitizeHtml($first['cooked']),
             'replies' => max(0, (int) ($topic['posts_count'] ?? 1) - 1),
-        ]]);
+        ]];
+        if ($request->boolean('include_comments')) {
+            try {
+                $response['discussion'] = $this->discussionPage($settings['base_url'], $topic, null);
+            } catch (HttpExceptionInterface $error) {
+                if ($error->getStatusCode() < 500) {
+                    throw $error;
+                }
+            }
+        }
+
+        return response()->json($response)->header('Cache-Control', 'no-store');
     }
 
     public function comments(Request $request, string $topic): JsonResponse
@@ -167,11 +178,17 @@ final class PublicForumController extends Controller
         if (isset($data['expected']) && ! in_array($data['expected'], $this->reader->postIds($source), true)) {
             $source = $this->reader->topic($forum, $topic, fresh: true);
         }
+        $page = $this->discussionPage($forum, $source, $data['before'] ?? null);
+        return response()->json($page, isset($page['error']) ? 409 : 200)->header('Cache-Control', 'no-store');
+    }
+
+    private function discussionPage(string $forum, array $source, ?string $before): array
+    {
         $firstId = DiscoursePublicReader::id($this->reader->firstPost($source)['id'] ?? null);
         $stream = array_values(array_filter($this->reader->postIds($source), fn ($id) => $id !== $firstId));
-        $end = isset($data['before']) ? array_search($data['before'], $stream, true) : count($stream);
+        $end = $before !== null ? array_search($before, $stream, true) : count($stream);
         if ($end === false) {
-            return response()->json(['error' => 'comment_cursor_expired'], 409);
+            return ['error' => 'comment_cursor_expired'];
         }
         $start = max(0, $end - self::COMMENTS_PAGE_SIZE);
         $ids = array_slice($stream, $start, $end - $start);
@@ -194,11 +211,11 @@ final class PublicForumController extends Controller
             ];
         }
 
-        return response()->json([
+        return [
             'comments' => $comments,
             'before' => $start > 0 ? $ids[0] : null,
             'closed' => $this->reader->discussionClosed($source),
-        ])->header('Cache-Control', 'no-store');
+        ];
     }
 
     private function avatar(string $forum, mixed $template): ?string

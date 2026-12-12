@@ -29,7 +29,7 @@ export const miniAppProfileUrl = serviceUrl(backendUrl, '/api/v1/auth/zalo/minia
 export const forumInteractionUrl = (path) => serviceUrl(backendUrl, '/api/v1/auth/zalo/miniapp/forum/' + path);
 export const forumTopicUrl = (selector, fallbackId) => serviceUrl(backendUrl,
   '/api/v1/forum/topics' + (selector ? '/' + encodeURIComponent(selector) : ''),
-  fallbackId ? { topic_id: fallbackId } : {});
+  { ...(fallbackId ? { topic_id: fallbackId } : {}), include_comments: 1 });
 export const forumCommentsUrl = (topicId, before, expected) => serviceUrl(backendUrl,
   '/api/v1/forum/topics/' + encodeURIComponent(topicId) + '/comments',
   { ...(before ? { before } : {}), ...(expected ? { expected } : {}) });

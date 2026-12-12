@@ -4,14 +4,14 @@ import { forumFeedUrl, forumTopicUrl } from './community';
 import { ForumDiscussion } from './ForumDiscussion';
 import { Icon } from './icons';
 
-function useForum(url) {
+function useForum(url, timeoutMs = 7500) {
   const [attempt, setAttempt] = useState(0);
   const [result, setResult] = useState({});
 
   useEffect(() => {
     if (!url) return undefined;
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 7500);
+    const timeout = setTimeout(() => controller.abort(), timeoutMs);
     let active = true;
 
     async function load() {
@@ -19,6 +19,7 @@ function useForum(url) {
         const response = await fetch(url, {
           headers: { Accept: 'application/json' },
           credentials: 'omit',
+          cache: 'no-store',
           signal: controller.signal,
         });
         if (response.status === 404 || response.status === 403) {
@@ -41,7 +42,7 @@ function useForum(url) {
       clearTimeout(timeout);
       controller.abort();
     };
-  }, [url, attempt]);
+  }, [url, attempt, timeoutMs]);
 
   return {
     ...(!url ? { failed: true } : result.url === url && result.attempt === attempt ? result : { loading: true }),
@@ -124,7 +125,7 @@ export function ForumFeed({ categoryKey, subcategory, page, onPage, onTopic, onS
 }
 
 export function ForumTopic({ selector, fallbackId, onEnrollmentChanged }) {
-  const result = useForum(forumTopicUrl(selector, fallbackId));
+  const result = useForum(forumTopicUrl(selector, fallbackId), 12000);
   const topic = result.data?.topic;
 
   return (
@@ -138,7 +139,8 @@ export function ForumTopic({ selector, fallbackId, onEnrollmentChanged }) {
             : topic.body
               ? <p className="forum-copy">{topic.body}</p>
               : <p>Bài viết này chưa có nội dung văn bản.</p>}
-          <ForumDiscussion key={topic.id} topicId={topic.id} topicAuthor={topic.author} onEnrollmentChanged={onEnrollmentChanged} />
+          <ForumDiscussion key={topic.id} topicId={topic.id} topicAuthor={topic.author}
+            initialDiscussion={result.data.discussion} onEnrollmentChanged={onEnrollmentChanged} />
         </>
       ) : (
         <ForumStatus result={result} message="Bài viết này chưa có bản đọc trong Mini App." />
