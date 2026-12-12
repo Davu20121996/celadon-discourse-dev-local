@@ -108,7 +108,8 @@ services:
     build: *backend-build
     restart: unless-stopped
     environment: *backend-environment
-    command: ["php", "artisan", "queue:work", "database", "--queue=forum-accounts,forum-interactions", "--sleep=2", "--timeout=65", "--max-time=3600"]
+    scale: 2
+    command: ["php", "artisan", "queue:work", "database", "--queue=forum-accounts,forum-interactions", "--sleep=1", "--timeout=65", "--max-time=3600"]
     depends_on:
       app:
         condition: service_healthy

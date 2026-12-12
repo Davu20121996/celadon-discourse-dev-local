@@ -134,9 +134,9 @@ final class MiniAppForumInteractionController extends Controller
         $resident = $this->resident($request);
         $forumKey = hash('sha256', rtrim(DiscourseMiniAppSettings::current()['base_url'], '/'));
         $rows = ForumInteraction::query()->where('external_identity_id', $resident->identity->id)
-            ->where('forum_key', $forumKey)->where('topic_id', $topic)->latest()->limit(20)->get();
+            ->where('forum_key', $forumKey)->where('topic_id', $topic)->latest()->orderByDesc('id')->limit(20)->get();
 
-        return response()->json(['data' => $rows->map->publicStatus()]);
+        return response()->json(['data' => $rows->map->publicStatus()])->header('Cache-Control', 'no-store');
     }
 
     private function resident(Request $request): IdentityLinkResult

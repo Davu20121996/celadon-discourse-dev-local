@@ -32,10 +32,14 @@ final class DiscoursePublicReader
         return $fresh ? $load() : Cache::remember('forum-public:'.hash('sha256', $baseUrl.$path), 30, $load);
     }
 
-    public function topic(string $baseUrl, string $id): array
+    public function topic(string $baseUrl, string $id, bool $fresh = false): array
     {
-        $topic = $this->fetch($baseUrl, '/t/'.$id.'.json');
+        $path = '/t/'.$id.'.json';
+        $topic = $this->fetch($baseUrl, $path, $fresh);
         abort_unless($this->canPreview($topic) && (string) $topic['id'] === $id, 404);
+        if ($fresh) {
+            Cache::put('forum-public:'.hash('sha256', rtrim($baseUrl, '/').$path), $topic, 30);
+        }
 
         return $topic;
     }

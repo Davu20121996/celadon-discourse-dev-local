@@ -29,7 +29,7 @@ Với stack đang chạy, giữ đúng `DB_DATABASE`, `DB_USERNAME`, `DB_PASSWOR
 
 Laravel đọc bài viết và bình luận công khai qua API JSON của Discourse. Mini App tự tải lại bình luận khi đang xem chủ đề. Webhook Discourse chỉ cần cho các tích hợp nhận sự kiện chủ động.
 
-Deploy cả `forum-worker` và `scheduler` cùng backend. Worker đọc hai hàng đợi PostgreSQL `forum-accounts` và `forum-interactions`. Mini App theo dõi yêu cầu cấp tài khoản ở chế độ `api` và chỉ mở tương tác khi Discourse xác nhận tài khoản đang hoạt động. Scheduler dọn nhật ký đã xử lý xong sau 3 ngày. Xem nhật ký tại **Admin Laravel → Nhật ký tương tác diễn đàn**.
+Deploy cả `forum-worker` và `scheduler` cùng backend. Compose chạy hai bản sao của cùng dịch vụ `forum-worker` (scale: 2), cùng đọc hai hàng đợi PostgreSQL `forum-accounts` và `forum-interactions` và cùng dùng Redis để khóa job. Mini App theo dõi yêu cầu cấp tài khoản ở chế độ `api` và chỉ mở tương tác khi Discourse xác nhận tài khoản đang hoạt động. Scheduler dọn nhật ký đã xử lý xong sau 3 ngày. Xem nhật ký tại **Admin Laravel → Nhật ký tương tác diễn đàn**.
 
 Khi DiscourseConnect tắt, đặt `DISCOURSE_MINIAPP_MODE=api`. Trong **Kết nối Discourse**, lưu API key **Chỉ đọc** cho tài khoản quản trị cùng **API Username**. Worker dùng khóa này để xác minh tài khoản theo ID và tra cứu liên kết cũ. Giữ cùng URL diễn đàn ở **Kết nối Discourse** và **Discourse Mini App**. Backend dùng lại `discourse_user_contacts` cho tài khoản đã liên kết.
 

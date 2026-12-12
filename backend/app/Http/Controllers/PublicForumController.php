@@ -158,9 +158,15 @@ final class PublicForumController extends Controller
 
     public function comments(Request $request, string $topic): JsonResponse
     {
-        $data = $request->validate(['before' => ['sometimes', 'string', 'regex:/\A[1-9][0-9]{0,18}\z/']]);
+        $data = $request->validate([
+            'before' => ['sometimes', 'string', 'regex:/\A[1-9][0-9]{0,18}\z/'],
+            'expected' => ['sometimes', 'string', 'regex:/\A[1-9][0-9]{0,18}\z/'],
+        ]);
         $forum = DiscourseMiniAppSettings::current()['base_url'];
         $source = $this->reader->topic($forum, $topic);
+        if (isset($data['expected']) && ! in_array($data['expected'], $this->reader->postIds($source), true)) {
+            $source = $this->reader->topic($forum, $topic, fresh: true);
+        }
         $firstId = DiscoursePublicReader::id($this->reader->firstPost($source)['id'] ?? null);
         $stream = array_values(array_filter($this->reader->postIds($source), fn ($id) => $id !== $firstId));
         $end = isset($data['before']) ? array_search($data['before'], $stream, true) : count($stream);

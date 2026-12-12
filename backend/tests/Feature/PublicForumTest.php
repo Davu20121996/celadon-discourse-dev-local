@@ -160,6 +160,23 @@ final class PublicForumTest extends TestCase
         Http::assertSentCount(1);
     }
 
+    public function test_confirmed_comment_refreshes_a_stale_public_topic(): void
+    {
+        config(['bridge.discourse.callback' => 'https://forum.example.test/session/sso_login']);
+        $first = ['id' => 100, 'topic_id' => 15, 'post_number' => 1, 'post_type' => 1, 'cooked' => 'Original post'];
+        $reply = ['id' => 101, 'topic_id' => 15, 'post_number' => 2, 'post_type' => 1, 'cooked' => 'New reply'];
+        $topic = ['id' => 15, 'title' => 'Conversation'];
+        Http::fake([
+            'https://forum.example.test/t/15.json' => Http::sequence()
+                ->push($topic + ['post_stream' => ['stream' => [100], 'posts' => [$first]]])
+                ->push($topic + ['post_stream' => ['stream' => [100, 101], 'posts' => [$first, $reply]]]),
+        ]);
+        $this->getJson('/api/v1/forum/topics/15/comments')->assertOk()->assertJsonCount(0, 'comments');
+        $this->getJson('/api/v1/forum/topics/15/comments?expected=101')->assertOk()->assertJsonPath('comments.0.id', '101');
+        $this->getJson('/api/v1/forum/topics/15/comments')->assertOk()->assertJsonPath('comments.0.id', '101');
+        Http::assertSentCount(2);
+    }
+
     public function test_public_discussion_pages_visible_comments_and_preserves_reply_context(): void
     {
         config(['bridge.discourse.callback' => 'https://forum.example.test/session/sso_login']);

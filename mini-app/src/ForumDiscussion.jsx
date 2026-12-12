@@ -20,7 +20,7 @@ export function ForumDiscussion({ topicId, topicAuthor, onEnrollmentChanged }) {
   const [replyTo, setReplyTo] = useState(null);
   const [postedIds, setPostedIds] = useState([]);
 
-  const load = useCallback(async (before, quiet = false, reset = false) => {
+  const load = useCallback(async (before, quiet = false, reset = false, expected) => {
     if (request.current) {
       if (quiet || before) return;
       request.current.abort();
@@ -34,7 +34,7 @@ export function ForumDiscussion({ topicId, topicAuthor, onEnrollmentChanged }) {
     }
 
     try {
-      const url = forumCommentsUrl(topicId, before);
+      const url = forumCommentsUrl(topicId, before, expected);
       if (!url) throw new Error('Invalid discussion URL');
       const response = await fetch(url, {
         headers: { Accept: 'application/json' }, credentials: 'omit', cache: 'no-store', signal: controller.signal,
@@ -120,7 +120,7 @@ export function ForumDiscussion({ topicId, topicAuthor, onEnrollmentChanged }) {
     const missing = new Set(postedIds);
 
     async function refresh(attempt) {
-      const comments = await load(undefined, true);
+      const comments = await load(undefined, true, false, missing.values().next().value);
       if (stopped) return;
       comments?.forEach(comment => missing.delete(comment.id));
       if (missing.size && attempt + 1 < postedCommentRefreshDelays.length) {

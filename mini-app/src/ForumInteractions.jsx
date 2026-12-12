@@ -45,6 +45,7 @@ export function ForumInteractions({ topicId, replyTo, closed, onSelectReply, onC
   const editor = useRef(null);
   const refreshPermissions = useRef(null);
   const seenComments = useRef(new Set());
+  const pendingComments = useRef(new Set());
   const [account, setAccount] = useState('checking');
   const [canComment, setCanComment] = useState(null);
   const [checkingPermission, setCheckingPermission] = useState(false);
@@ -72,7 +73,10 @@ export function ForumInteractions({ topicId, replyTo, closed, onSelectReply, onC
   }, [replyTo, account]);
 
   useEffect(() => {
-    const posted = entries.filter(entry => entry.kind === 'comment' && entry.status === 'sent' && !seenComments.current.has(entry.id));
+    entries.filter(entry => entry.kind === 'comment' && pending(entry))
+      .forEach(entry => pendingComments.current.add(entry.id));
+    const posted = entries.filter(entry => entry.kind === 'comment' && entry.status === 'sent'
+      && pendingComments.current.has(entry.id) && !seenComments.current.has(entry.id));
     if (!posted.length) return;
     posted.forEach(entry => seenComments.current.add(entry.id));
     onCommentSent(posted.map(entry => entry.post_id).filter(Boolean));
@@ -144,8 +148,12 @@ export function ForumInteractions({ topicId, replyTo, closed, onSelectReply, onC
     let timer;
     let checks = 0;
     async function refresh() {
+      const attempt = new AbortController();
+      const abortAttempt = () => attempt.abort();
+      controller.signal.addEventListener('abort', abortAttempt, { once: true });
+      const timeout = setTimeout(abortAttempt, 12000);
       try {
-        const result = await forumInteractionRequest(`${topicId}/status`, controller.signal);
+        const result = await forumInteractionRequest(`${topicId}/status`, attempt.signal);
         if (!controller.signal.aborted) {
           setEntries(current => {
             const returned = new Set(result.data.map(entry => entry.id));
@@ -155,13 +163,15 @@ export function ForumInteractions({ topicId, replyTo, closed, onSelectReply, onC
       } catch {
         // The next poll can recover the status of work already in the queue.
       } finally {
+        clearTimeout(timeout);
+        controller.signal.removeEventListener('abort', abortAttempt);
         if (!controller.signal.aborted && waiting) {
           checks += 1;
-          timer = setTimeout(refresh, checks <= 2 ? 3000 : 10000);
+          timer = setTimeout(refresh, checks <= 3 ? 2000 : 8000);
         }
       }
     }
-    if (waiting) timer = setTimeout(refresh, 1500);
+    if (waiting) timer = setTimeout(refresh, 1000);
     else refresh();
     return () => {
       clearTimeout(timer);
@@ -244,6 +254,7 @@ export function ForumInteractions({ topicId, replyTo, closed, onSelectReply, onC
       setEntries(current => [data, ...current.filter(entry => entry.id !== data.id)]);
       retry.current = null;
       if (kind === 'comment') {
+        pendingComments.current.add(data.id);
         setDraft('');
         setLengthChecked(false);
         onClearReply(parentId);
@@ -312,7 +323,7 @@ export function ForumInteractions({ topicId, replyTo, closed, onSelectReply, onC
               </button>
             </form>
           )}
-          {comment && !commentBlocked && <p role="status">{receiptMessage(comment)}</p>}
+          {comment && <p role="status">{receiptMessage(comment)}</p>}
           {comment?.draft && !commentBlocked && !draft && !closed && (
             <button className="secondary-button" type="button" onClick={() => {
               setDraft(comment.draft);
