@@ -20,17 +20,17 @@ final class DiscourseVisitorProvisioning
         private readonly DiscourseAccountProvisioning $provisioning,
     ) {}
 
-    public function accountFor(ExternalIdentity $identity, User $user, string $forum): ?array
+    public function recentAccount(ExternalIdentity $identity, User $user, string $forum): ?array
     {
         // Cache ngắn 10s — nhiều job cùng topic không lookup lại Discourse liên tục
-        $cacheKey = 'discourse-account:'.hash('sha256', $forum.':'.$user->bridge_subject);
+        $cacheKey = 'discourse-account:'.hash('sha256', $forum.':'.$identity->id.':'.$user->bridge_subject);
 
         return Cache::remember($cacheKey, 10, function () use ($identity, $user, $forum) {
-            return $this->accountForFresh($identity, $user, $forum);
+            return $this->accountFor($identity, $user, $forum);
         });
     }
 
-    private function accountForFresh(ExternalIdentity $identity, User $user, string $forum): ?array
+    public function accountFor(ExternalIdentity $identity, User $user, string $forum): ?array
     {
         $forumKey = hash('sha256', $forum);
         $id = DiscourseUserContact::query()->where('forum_key', $forumKey)->where('zalo_identity_id', $identity->id)

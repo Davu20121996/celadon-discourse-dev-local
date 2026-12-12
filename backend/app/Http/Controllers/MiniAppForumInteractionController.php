@@ -14,6 +14,7 @@ use App\Services\IdentityLinkResult;
 use App\Services\ZaloMiniAppService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
 use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
@@ -32,7 +33,7 @@ final class MiniAppForumInteractionController extends Controller
         if ($enrollment === null || $enrollment->finished_at !== null) {
             try {
                 $forum = $delivery->forum();
-                $account = $visitors->accountFor($resident->identity, $resident->user, $forum);
+                $account = $visitors->recentAccount($resident->identity, $resident->user, $forum);
             } catch (HttpExceptionInterface $error) {
                 if ($enrollment?->status !== 'failed' || $error->getStatusCode() < 500) {
                     throw $error;
@@ -49,7 +50,7 @@ final class MiniAppForumInteractionController extends Controller
             'email_required' => false,
             'min_comment_length' => config('services.discourse.min_comment_length'),
             ...($topicId === null ? [] : [
-                'can_comment' => $accountId === null ? null : $delivery->canComment($forum, $topicId, $account['username']),
+                'can_comment' => $accountId === null ? null : $delivery->canComment($forum, $topicId, $account['username'], $accountId),
             ]),
             ...($enrollment === null ? [] : ['forum_enrollment' => $enrollment->publicStatus()]),
         ])->header('Cache-Control', 'no-store');
@@ -83,7 +84,7 @@ final class MiniAppForumInteractionController extends Controller
         }
 
         $forum = $delivery->forum();
-        $account = $visitors->accountFor($resident->identity, $resident->user, $forum);
+        $account = $visitors->recentAccount($resident->identity, $resident->user, $forum);
         $accountId = $this->accountId($account);
         if ($accountId === null) {
             return response()->json(['error' => 'forum_account_required'], 409);
@@ -143,8 +144,22 @@ final class MiniAppForumInteractionController extends Controller
     {
         abort_if(config('bridge.mock_mode'), 404);
         $data = $request->validate(['access_token' => ['required', 'string', 'min:8', 'max:2048']]);
+        $scope = config('bridge.zalo.miniapp_app_scope');
+        $key = 'forum-resident:'.hash_hmac('sha256', $scope.'|'.$data['access_token'], config('app.key'));
+        $binding = Cache::get($key);
+        if ($binding !== null) {
+            $identity = ExternalIdentity::query()->with('user')->where('provider', 'zalo')
+                ->where('app_scope', $scope)->where('user_id', $binding['user'])->find($binding['id']);
+            if ($identity?->user && hash_equals($binding['subject'], hash('sha256', $identity->external_subject))) {
+                return new IdentityLinkResult($identity->user, $identity, false);
+            }
+        }
         try {
-            return $this->miniapp->authenticate($data['access_token'], identityOnly: true);
+            $resident = $this->miniapp->authenticate($data['access_token'], identityOnly: true);
+            Cache::put($key, ['id' => $resident->identity->id, 'user' => $resident->user->id,
+                'subject' => hash('sha256', $resident->identity->external_subject)], 15);
+
+            return $resident;
         } catch (ZaloUpstreamException) {
             abort(401, 'Không xác minh được danh tính Zalo.');
         }

@@ -41,20 +41,35 @@ final class DiscoursePublicReader
         $revisionKey = $this->topicRevisionKey($baseUrl, $id);
         $revision = Cache::get($revisionKey, 'initial');
         $key = $revisionKey.':'.$revision;
-        $load = fn () => $this->fetch($baseUrl, $path, fresh: true);
+        $load = function () use ($baseUrl, $path, $id, $key) {
+            $topic = $this->fetch($baseUrl, $path, fresh: true);
+            abort_unless($this->canPreview($topic) && (string) $topic['id'] === $id, 404);
+            $topic['_snapshot'] = (string) Str::uuid();
+            Cache::put($key, $topic, 30);
+
+            return $topic;
+        };
         $topic = $fresh ? null : Cache::get($key);
         if ($topic === null) {
             try {
                 $topic = Cache::lock($key.':lock', 8)->block(5, function () use ($key, $load, $fresh) {
-                    return $fresh ? $load() : Cache::remember($key, 30, $load);
+                    return $fresh ? $load() : Cache::get($key, $load);
                 });
             } catch (LockTimeoutException) {
-                $topic = $load();
+                abort(503);
             }
         }
         abort_unless($this->canPreview($topic) && (string) $topic['id'] === $id, 404);
-        if ($fresh) {
-            Cache::put($key, $topic, 30);
+        if (! $fresh) {
+            // A guest snapshot may predate writes by either worker. Only IDs cross
+            // from the authenticated write path. Content still requires a guest GET.
+            $recent = Cache::get($revisionKey.':published', []);
+            if ($recent) {
+                $stream = $this->postIds($topic);
+                $extra = array_diff(array_map('strval', array_keys($recent)), $stream);
+                sort($extra, SORT_NUMERIC);
+                $topic['post_stream']['stream'] = array_merge($stream, $extra);
+            }
         }
 
         return $topic;
@@ -81,13 +96,40 @@ final class DiscoursePublicReader
             return [];
         }
 
-        $posts = $this->matchingPosts($topic['post_stream']['posts'] ?? [], (string) $topic['id'], $ids);
-        if ($fresh || count($posts) !== count($ids)) {
-            $path = '/t/'.$topic['id'].'/posts.json?'.self::postIdsQuery($ids);
-            $response = $this->fetch($baseUrl, $path, $fresh);
-            $rows = $response['post_stream']['posts'] ?? null;
-            abort_unless(is_array($rows), 503);
-            $posts = $this->matchingPosts($rows, (string) $topic['id'], $ids);
+        $topicId = (string) $topic['id'];
+        $posts = $fresh ? [] : $this->matchingPosts($topic['post_stream']['posts'] ?? [], $topicId, $ids);
+        $missing = array_values(array_diff($ids, array_keys($posts)));
+        if ($missing) {
+            $prefix = $this->topicRevisionKey($baseUrl, $topicId).':post:'.($topic['_snapshot'] ?? 'initial').':';
+            $load = function () use ($baseUrl, $topicId, $missing, $prefix, $fresh) {
+                $found = [];
+                if (! $fresh) {
+                    $cached = Cache::many(array_map(fn ($id) => $prefix.$id, $missing));
+                    $found = $this->matchingPosts($cached, $topicId, $missing);
+                }
+                $needed = array_values(array_diff($missing, array_keys($found)));
+                if ($needed) {
+                    $path = '/t/'.$topicId.'/posts.json?'.self::postIdsQuery($needed);
+                    $rows = $this->fetch($baseUrl, $path, fresh: true)['post_stream']['posts'] ?? null;
+                    abort_unless(is_array($rows), 503);
+                    $updates = $this->matchingPosts($rows, $topicId, $needed);
+                    $values = [];
+                    foreach ($updates as $id => $post) {
+                        $values[$prefix.$id] = $post;
+                    }
+                    if ($values) {
+                        Cache::putMany($values, 30);
+                    }
+                    $found += $updates;
+                }
+
+                return $found;
+            };
+            try {
+                $posts += Cache::lock($prefix.'lock:'.implode('-', $missing), 8)->block(5, $load);
+            } catch (LockTimeoutException) {
+                abort(503);
+            }
         }
 
         return array_values(array_filter(array_map(fn ($id) => $posts[$id] ?? null, $ids)));
@@ -109,6 +151,21 @@ final class DiscoursePublicReader
         return (int) ($post['post_number'] ?? 0) > 1 && (int) ($post['post_type'] ?? 0) === 1
             && empty($post['hidden']) && empty($post['deleted_at']) && empty($post['user_deleted'])
             && is_string($post['cooked'] ?? null);
+    }
+
+    public function notePublishedPost(string $baseUrl, string $topicId, string $postId): void
+    {
+        $key = $this->topicRevisionKey($baseUrl, $topicId).':published';
+        try {
+            Cache::lock($key.':lock', 3)->block(1, function () use ($key, $postId) {
+                $now = now()->timestamp;
+                $recent = array_filter(Cache::get($key, []), fn ($at) => $at >= $now - 35);
+                $recent[$postId] = $now;
+                Cache::put($key, $recent, 36);
+            });
+        } catch (LockTimeoutException) {
+            $this->forgetTopic($baseUrl, $topicId);
+        }
     }
 
     public function forgetTopic(string $baseUrl, string $topicId): void

@@ -8,6 +8,7 @@ use App\Models\ForumInteraction;
 use App\Models\ServiceConnection;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\PendingRequest;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
 use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
@@ -29,13 +30,11 @@ final class DiscourseInteractionDelivery
         return $forum;
     }
 
-    public function canComment(string $forum, string $topicId, string $username): ?bool
+    public function canComment(string $forum, string $topicId, string $username, string $accountId): ?bool
     {
         try {
             $this->reader->topic($forum, $topicId);
-            $topic = $this->request($this->actorClient($forum, $username), 'GET', '/t/'.$topicId.'.json');
-
-            return DiscoursePublicReader::id($topic['id'] ?? null) === $topicId ? $this->replyPermission($topic) : null;
+            return $this->actorPermission($this->actorClient($forum, $username), $forum, $topicId, $username, $accountId, true);
         } catch (ForumDeliveryException|HttpExceptionInterface) {
             return null;
         }
@@ -68,9 +67,9 @@ final class DiscourseInteractionDelivery
             return $this->heart($client, $entry);
         }
 
-        $result = $this->comment($client, $entry, $forum, $topic);
+        $result = $this->comment($client, $entry, $forum, $topic, $actor['username']);
         if ($result[0] === 'sent') {
-            $this->reader->forgetTopic($forum, $entry->topic_id);
+            $this->reader->notePublishedPost($forum, $entry->topic_id, $result[1]);
         }
 
         return $result;
@@ -118,7 +117,7 @@ final class DiscourseInteractionDelivery
             (int) ($action['id'] ?? 0) === 2 && ($action['acted'] ?? false) === true);
     }
 
-    private function comment(PendingRequest $client, ForumInteraction $entry, string $forum, array $publicTopic): array
+    private function comment(PendingRequest $client, ForumInteraction $entry, string $forum, array $publicTopic, string $username): array
     {
         $topicPath = '/t/'.$entry->topic_id;
         $marker = '<!-- miniapp:'.$entry->id.' -->';
@@ -154,15 +153,14 @@ final class DiscourseInteractionDelivery
             throw new ForumDeliveryException('topic_closed');
         }
 
-        // Kiểm tra quyền reply qua actorClient (cần auth) — dùng /t/{id}/posts.json nhẹ hơn full topic
-        if ($this->replyPermission($publicTopic) === false) {
+        if ($this->actorPermission($client, $forum, $entry->topic_id, $username, $entry->discourse_user_id) === false) {
             throw new ForumDeliveryException('comment_reply_forbidden');
         }
 
         $payload = ['topic_id' => (int) $entry->topic_id, 'raw' => $entry->body."\n\n".$marker];
         if ($entry->reply_to_post_id !== null) {
             $parent = $this->reader->replyTarget($forum, $publicTopic, $entry->reply_to_post_id, fresh: false);
-            if ($parent === null) {
+            if ($parent === null || (int) ($parent['reply_to_post_number'] ?? 0) > 1) {
                 throw new ForumDeliveryException('reply_target_unavailable');
             }
             $payload['reply_to_post_number'] = (int) $parent['post_number'];
@@ -191,12 +189,27 @@ final class DiscourseInteractionDelivery
         return ['sent', $postId];
     }
 
-    private function replyPermission(array $topic): ?bool
+    private function actorPermission(PendingRequest $client, string $forum, string $topicId,
+        string $username, string $accountId, bool $refresh = false): ?bool
     {
-        // Discourse omits can_create_post when the authenticated user cannot reply.
+        // Only reuse a recent positive check for this actor. Discourse still enforces permissions on POST.
+        $key = 'forum-reply:'.hash('sha256', implode('|', [$forum, $topicId, $accountId, $username]));
+        if (! $refresh && Cache::get($key) === true) {
+            return true;
+        }
+        $topic = $this->request($client, 'GET', '/t/'.$topicId.'.json');
+        if (DiscoursePublicReader::id($topic['id'] ?? null) !== $topicId) {
+            throw new ForumDeliveryException('topic_unavailable');
+        }
         $details = $topic['details'] ?? null;
+        $allowed = is_array($details) ? ($details['can_create_post'] ?? false) === true : null;
+        if ($allowed) {
+            Cache::put($key, true, 15);
+        } else {
+            Cache::forget($key);
+        }
 
-        return is_array($details) ? ($details['can_create_post'] ?? false) === true : null;
+        return $allowed;
     }
 
     private function request(PendingRequest $client, string $method, string $path, array $options = []): array
