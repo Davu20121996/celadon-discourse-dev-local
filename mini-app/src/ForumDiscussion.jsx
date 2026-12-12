@@ -7,8 +7,8 @@ import { AccountAvatar, Icon } from './icons';
 const commentDate = new Intl.DateTimeFormat('vi-VN', {
   day: 'numeric', month: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Ho_Chi_Minh',
 });
-// Sau khi gửi: refresh nhanh hơn [0ms, 500ms, 1.5s, 3s, 6s, 12s]
-const postedCommentRefreshDelays = [0, 500, 1500, 3000, 6000, 12000];
+// Sau khi gửi: refresh [0ms, 300ms, 800ms, 1.5s, 3s, 6s] — nhanh hơn để hiện comment sớm
+const postedCommentRefreshDelays = [0, 300, 800, 1500, 3000, 6000];
 
 export function ForumDiscussion({ topicId, topicAuthor, initialDiscussion, onEnrollmentChanged }) {
   const headingId = useId();

@@ -46,7 +46,7 @@ final class DiscoursePublicReader
         if ($topic === null) {
             try {
                 $topic = Cache::lock($key.':lock', 8)->block(5, function () use ($key, $load, $fresh) {
-                    return $fresh ? $load() : Cache::remember($key, 10, $load);
+                    return $fresh ? $load() : Cache::remember($key, 30, $load);
                 });
             } catch (LockTimeoutException) {
                 $topic = $load();
@@ -54,7 +54,7 @@ final class DiscoursePublicReader
         }
         abort_unless($this->canPreview($topic) && (string) $topic['id'] === $id, 404);
         if ($fresh) {
-            Cache::put($key, $topic, 10);
+            Cache::put($key, $topic, 30);
         }
 
         return $topic;

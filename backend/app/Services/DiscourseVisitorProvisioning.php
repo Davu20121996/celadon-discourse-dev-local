@@ -10,6 +10,7 @@ use App\Models\ServiceAccountLink;
 use App\Models\User;
 use App\Support\DiscourseConnectPayload;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Queue;
 
 final class DiscourseVisitorProvisioning
@@ -20,6 +21,16 @@ final class DiscourseVisitorProvisioning
     ) {}
 
     public function accountFor(ExternalIdentity $identity, User $user, string $forum): ?array
+    {
+        // Cache ngắn 10s — nhiều job cùng topic không lookup lại Discourse liên tục
+        $cacheKey = 'discourse-account:'.hash('sha256', $forum.':'.$user->bridge_subject);
+
+        return Cache::remember($cacheKey, 10, function () use ($identity, $user, $forum) {
+            return $this->accountForFresh($identity, $user, $forum);
+        });
+    }
+
+    private function accountForFresh(ExternalIdentity $identity, User $user, string $forum): ?array
     {
         $forumKey = hash('sha256', $forum);
         $id = DiscourseUserContact::query()->where('forum_key', $forumKey)->where('zalo_identity_id', $identity->id)

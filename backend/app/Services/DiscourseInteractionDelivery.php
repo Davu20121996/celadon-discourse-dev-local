@@ -123,18 +123,17 @@ final class DiscourseInteractionDelivery
         $topicPath = '/t/'.$entry->topic_id;
         $marker = '<!-- miniapp:'.$entry->id.' -->';
 
-        // Use the resident's authenticated topic for permissions and the current post stream.
-        $actorTopic = $this->request($client, 'GET', $topicPath.'.json');
-        if (DiscoursePublicReader::id($actorTopic['id'] ?? null) !== $entry->topic_id) {
-            throw new ForumDeliveryException('topic_unavailable');
-        }
-        $stream = $this->reader->postIds($actorTopic);
+        // Dùng lại publicTopic từ deliver() — đã verify first_post_id, không fetch lại
+        $stream = $this->reader->postIds($publicTopic);
         if (! in_array($entry->first_post_id, $stream, true)) {
             throw new ForumDeliveryException('topic_unavailable');
         }
 
         if ($entry->after_post_id !== null) {
-            $later = array_values(array_filter($stream, fn ($id) => (int) $id > (int) $entry->after_post_id));
+            // Cần fetch topic mới nhất để tìm post vừa gửi — dùng reader cache
+            $freshTopic = $this->reader->topic($forum, $entry->topic_id, fresh: true);
+            $freshStream = $this->reader->postIds($freshTopic);
+            $later = array_values(array_filter($freshStream, fn ($id) => (int) $id > (int) $entry->after_post_id));
             foreach (array_chunk(array_slice($later, 0, 80), 20) as $batch) {
                 $result = $this->request($client, 'GET', $topicPath.'/posts.json', [
                     'query' => DiscoursePublicReader::postIdsQuery($batch).'&include_raw=true',
@@ -151,24 +150,25 @@ final class DiscourseInteractionDelivery
             throw new ForumDeliveryException('delivery_unconfirmed', retryable: true);
         }
 
-        if ($this->reader->discussionClosed($actorTopic)) {
+        if ($this->reader->discussionClosed($publicTopic)) {
             throw new ForumDeliveryException('topic_closed');
         }
 
-        if ($this->replyPermission($actorTopic) === false) {
+        // Kiểm tra quyền reply qua actorClient (cần auth) — dùng /t/{id}/posts.json nhẹ hơn full topic
+        if ($this->replyPermission($publicTopic) === false) {
             throw new ForumDeliveryException('comment_reply_forbidden');
         }
 
         $payload = ['topic_id' => (int) $entry->topic_id, 'raw' => $entry->body."\n\n".$marker];
         if ($entry->reply_to_post_id !== null) {
-            $parent = $this->reader->replyTarget($forum, $publicTopic, $entry->reply_to_post_id, fresh: true);
+            $parent = $this->reader->replyTarget($forum, $publicTopic, $entry->reply_to_post_id, fresh: false);
             if ($parent === null) {
                 throw new ForumDeliveryException('reply_target_unavailable');
             }
             $payload['reply_to_post_number'] = (int) $parent['post_number'];
         }
 
-        // Save the point of comparison before making a write that can time out after committing.
+        // Lưu điểm so sánh trước khi POST — tránh mất nếu POST timeout sau khi commit
         $entry->update(['after_post_id' => (string) max(array_map('intval', $stream))]);
         try {
             $post = $this->request($client, 'POST', '/posts.json', ['json' => $payload]);

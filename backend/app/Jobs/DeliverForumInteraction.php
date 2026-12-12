@@ -26,12 +26,14 @@ final class DeliverForumInteraction implements ShouldQueue
 
     public function middleware(): array
     {
-        return [(new WithoutOverlapping($this->interactionId))->releaseAfter(15)->expireAfter(80)];
+        // Lock 10s thay vì 15s — giảm thời gian chờ khi job retry
+        return [(new WithoutOverlapping($this->interactionId))->releaseAfter(10)->expireAfter(80)];
     }
 
     public function backoff(): array
     {
-        return [20, 60, 180, 600, 1800, 3600, 7200];
+        // Retry nhanh hơn ở lần đầu: 5s, 15s, 60s, 300s, 900s, 1800s, 3600s
+        return [5, 15, 60, 300, 900, 1800, 3600];
     }
 
     public function handle(DiscourseInteractionDelivery $delivery): void
