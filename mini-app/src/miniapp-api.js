@@ -15,9 +15,35 @@ export function isForumEnrollmentPending(enrollment) {
   return enrollment?.status === 'queued' || enrollment?.status === 'processing';
 }
 
+// Cache access token trong memory — tránh gọi Zalo SDK nhiều lần liên tiếp.
+// Token Zalo valid ~1 giờ, cache 50s để an toàn.
+let cachedToken = null;
+let cachedTokenExpiry = 0;
+let tokenFetchPromise = null;
+
 async function getMiniAppAccessToken(signal) {
-  const { getAccessToken } = await import('zmp-sdk');
-  const accessToken = await getAccessToken();
+  const now = Date.now();
+  if (cachedToken && now < cachedTokenExpiry) {
+    if (signal.aborted) throw new Error('Zalo access token is unavailable.');
+    return cachedToken;
+  }
+  // Deduplicate: nếu đang fetch thì dùng lại promise hiện có
+  if (!tokenFetchPromise) {
+    tokenFetchPromise = (async () => {
+      try {
+        const { getAccessToken } = await import('zmp-sdk');
+        const token = await getAccessToken();
+        if (typeof token === 'string' && token) {
+          cachedToken = token;
+          cachedTokenExpiry = Date.now() + 50_000; // 50s
+        }
+        return token;
+      } finally {
+        tokenFetchPromise = null;
+      }
+    })();
+  }
+  const accessToken = await tokenFetchPromise;
   if (signal.aborted || typeof accessToken !== 'string' || !accessToken) {
     throw new Error('Zalo access token is unavailable.');
   }
