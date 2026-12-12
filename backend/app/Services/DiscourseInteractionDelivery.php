@@ -80,7 +80,7 @@ final class DiscourseInteractionDelivery
     {
         $key = config('services.discourse.interactions_api_key') ?: ServiceConnection::settings('discourse')['credentials']['api_key'];
 
-        return Http::baseUrl($forum)->acceptJson()->withoutRedirecting()->connectTimeout(3)->timeout(6)
+        return Http::baseUrl($forum)->acceptJson()->withoutRedirecting()->connectTimeout(2)->timeout(5)
             ->withHeaders(['Api-Key' => $key, 'Api-Username' => $username, 'Cache-Control' => 'no-cache']);
     }
 
@@ -122,8 +122,10 @@ final class DiscourseInteractionDelivery
     {
         $topicPath = '/t/'.$entry->topic_id;
         $marker = '<!-- miniapp:'.$entry->id.' -->';
-        $topic = $this->request($client, 'GET', $topicPath.'.json');
-        $stream = $this->reader->postIds($topic);
+
+        // Dùng lại publicTopic từ deliver() — đã có post stream, không fetch lại
+        // Chỉ fetch lại nếu cần kiểm tra after_post_id (delivery confirmation)
+        $stream = $this->reader->postIds($publicTopic);
         if (! in_array($entry->first_post_id, $stream, true)) {
             throw new ForumDeliveryException('topic_unavailable');
         }
@@ -146,11 +148,11 @@ final class DiscourseInteractionDelivery
             throw new ForumDeliveryException('delivery_unconfirmed', retryable: true);
         }
 
-        if ($this->reader->discussionClosed($topic)) {
+        if ($this->reader->discussionClosed($publicTopic)) {
             throw new ForumDeliveryException('topic_closed');
         }
 
-        if ($this->replyPermission($topic) === false) {
+        if ($this->replyPermission($publicTopic) === false) {
             throw new ForumDeliveryException('comment_reply_forbidden');
         }
 
