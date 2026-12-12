@@ -123,9 +123,12 @@ final class DiscourseInteractionDelivery
         $topicPath = '/t/'.$entry->topic_id;
         $marker = '<!-- miniapp:'.$entry->id.' -->';
 
-        // Dùng lại publicTopic từ deliver() — đã có post stream, không fetch lại
-        // Chỉ fetch lại nếu cần kiểm tra after_post_id (delivery confirmation)
-        $stream = $this->reader->postIds($publicTopic);
+        // Use the resident's authenticated topic for permissions and the current post stream.
+        $actorTopic = $this->request($client, 'GET', $topicPath.'.json');
+        if (DiscoursePublicReader::id($actorTopic['id'] ?? null) !== $entry->topic_id) {
+            throw new ForumDeliveryException('topic_unavailable');
+        }
+        $stream = $this->reader->postIds($actorTopic);
         if (! in_array($entry->first_post_id, $stream, true)) {
             throw new ForumDeliveryException('topic_unavailable');
         }
@@ -148,11 +151,11 @@ final class DiscourseInteractionDelivery
             throw new ForumDeliveryException('delivery_unconfirmed', retryable: true);
         }
 
-        if ($this->reader->discussionClosed($publicTopic)) {
+        if ($this->reader->discussionClosed($actorTopic)) {
             throw new ForumDeliveryException('topic_closed');
         }
 
-        if ($this->replyPermission($publicTopic) === false) {
+        if ($this->replyPermission($actorTopic) === false) {
             throw new ForumDeliveryException('comment_reply_forbidden');
         }
 

@@ -400,13 +400,14 @@ final class MiniAppForumInteractionTest extends TestCase
             self::FORUM.'/u/by-external/*' => Http::response(['user' => ['id' => 92, 'username' => 'resident']]),
             self::FORUM.'/t/42.json' => function (Request $request) use (&$canReply) {
                 $residentRequest = $request->hasHeader('Api-Username', 'resident');
-                $details = $residentRequest && ! $canReply ? ['can_edit' => false] : ['can_create_post' => true];
+                $details = $residentRequest && $canReply ? ['can_create_post' => true] : ['can_edit' => false];
 
                 return Http::response($this->topic() + ['details' => $details]);
             },
             self::FORUM.'/t/43.json' => Http::response([], 404),
             self::FORUM.'/posts/15.json' => Http::response(['id' => 15, 'topic_id' => 42, 'actions_summary' => []]),
             self::FORUM.'/post_actions.json' => Http::response(['id' => 15]),
+            self::FORUM.'/posts.json' => Http::response(['id' => 89, 'topic_id' => 42, 'user_id' => 92]),
         ]);
         $credentials = ['access_token' => 'zalo-test-token'];
         $this->postJson(self::API.'/account', $credentials + ['topic_id' => '42'])->assertOk()
@@ -434,6 +435,11 @@ final class MiniAppForumInteractionTest extends TestCase
         $canReply = true;
         $this->postJson(self::API.'/account', $credentials + ['topic_id' => '42'])->assertOk()
             ->assertJsonPath('can_comment', true);
+        $allowedId = $this->postJson(self::API.'/42/actions', $credentials + [
+            'request_id' => (string) Str::uuid(), 'kind' => 'comment', 'body' => $body,
+        ])->assertAccepted()->json('data.id');
+        $this->work();
+        $this->assertDatabaseHas('forum_interactions', ['id' => $allowedId, 'status' => 'sent', 'discourse_post_id' => '89']);
     }
 
     public function test_comment_rejected_by_discourse_keeps_the_draft_for_the_resident(): void
