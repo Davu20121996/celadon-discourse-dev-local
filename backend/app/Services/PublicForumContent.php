@@ -21,6 +21,11 @@ final class PublicForumContent
         }
         $start = max(0, $end - self::COMMENTS_PAGE_SIZE);
         $ids = array_slice($stream, $start, $end - $start);
+        $key = 'forum-page:'.hash('sha256', implode('|', [$forum, $source['id'], $source['_snapshot'] ?? '',
+            $start, $end, implode(',', $ids)]));
+        if (($cached = Cache::get($key)) !== null) {
+            return $cached;
+        }
         $comments = [];
         foreach ($this->reader->posts($forum, $source, $ids) as $post) {
             if (! $this->reader->isPublicComment($post)) {
@@ -31,20 +36,28 @@ final class PublicForumContent
                 'id' => (string) $post['id'],
                 'number' => (int) $post['post_number'],
                 'author' => $this->text(($post['name'] ?? '') ?: ($post['username'] ?? ''), 100),
+                'username' => $this->text($post['username'] ?? '', 100),
                 'avatar' => $this->avatar($forum, $post['avatar_template'] ?? null),
                 'created_at' => is_string($post['created_at'] ?? null) ? $post['created_at'] : null,
                 'body' => $this->text($post['cooked'], 12000),
-                'html' => $this->sanitizeHtml($post['cooked']),
+                'html' => $this->sanitizeHtml($post['cooked'], $forum),
                 'reply_to_number' => $replyNumber !== null ? (int) $replyNumber : null,
                 'reply_to_username' => $this->text($post['reply_to_user']['username'] ?? null, 100),
             ];
         }
 
-        return [
+        $page = [
             'comments' => $comments,
             'before' => $start > 0 ? $ids[0] : null,
             'closed' => $this->reader->discussionClosed($source),
+            'replies' => $start + count($comments),
         ];
+        $page['version'] = hash('sha256', serialize($page));
+        if (count($comments) === count($ids)) {
+            Cache::put($key, $page, 30);
+        }
+
+        return $page;
     }
 
     private function avatar(string $forum, mixed $template): ?string
@@ -87,7 +100,7 @@ final class PublicForumContent
      * Sanitize HTML từ Discourse cooked content.
      * Giữ các tag an toàn, strip script/style/iframe, rewrite external img.
      */
-    public function sanitizeHtml(mixed $value): string
+    public function sanitizeHtml(mixed $value, string $forum = ''): string
     {
         if (! is_string($value) || $value === '') {
             return '';
@@ -107,7 +120,7 @@ final class PublicForumContent
         $html = strip_tags($html, $allowed);
 
         // Sanitize attributes — chỉ giữ href, src, alt, class, target, rel trên các tag cụ thể
-        $html = preg_replace_callback('/<([a-z][a-z0-9]*)\b([^>]*)>/i', function (array $m): string {
+        $html = preg_replace_callback('/<([a-z][a-z0-9]*)\b([^>]*)>/i', function (array $m) use ($forum): string {
             $tag = strtolower($m[1]);
             $attrs = $m[2];
 
@@ -128,12 +141,18 @@ final class PublicForumContent
                 preg_match('/\bsrc\s*=\s*(["\'])(.*?)\1/i', $attrs, $src);
                 preg_match('/\balt\s*=\s*(["\'])(.*?)\1/i', $attrs, $alt);
                 $url = $src[2] ?? '';
-                $altText = htmlspecialchars($alt[2] ?? '', ENT_QUOTES, 'UTF-8');
-                if (! filter_var($url, FILTER_VALIDATE_URL) || ! preg_match('#\Ahttps?://#i', $url)) {
-                    return '';
+                if (str_starts_with($url, '/') && ! str_starts_with($url, '//') && ! str_contains($url, '\\')) {
+                    $url = rtrim($forum, '/').$url;
                 }
+                $url = html_entity_decode($url, ENT_QUOTES | ENT_HTML5, 'UTF-8');
+                $altText = htmlspecialchars($alt[2] ?? '', ENT_QUOTES, 'UTF-8');
+                if (! filter_var($url, FILTER_VALIDATE_URL) || ! preg_match('#\Ahttps://#i', $url)) {
+                    return $altText;
+                }
+                $emoji = preg_match('/\bclass\s*=\s*(["\'])[^"\']*\bemoji\b[^"\']*\1/i', $attrs);
 
-                return '<img src="'.htmlspecialchars($url, ENT_QUOTES, 'UTF-8').'" alt="'.$altText.'" loading="lazy" style="max-width:100%;height:auto;">';
+                return '<img src="'.htmlspecialchars($url, ENT_QUOTES, 'UTF-8').'" alt="'.$altText.'"'
+                    .($emoji ? ' class="emoji"' : '').' loading="lazy" referrerpolicy="no-referrer">';
             }
 
             // <code>, <pre>: không thuộc tính

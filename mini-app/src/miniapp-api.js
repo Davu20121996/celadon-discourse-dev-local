@@ -53,11 +53,18 @@ async function getMiniAppAccessToken(signal) {
 async function postZaloAccessToken(url, signal, data = {}, { accessToken, acceptPendingProfile = false } = {}) {
   if (!url) throw new Error('Mini App identity API is unavailable.');
   const token = accessToken ?? await getMiniAppAccessToken(signal);
+  const { images, ...fields } = data;
+  const form = images?.length ? new FormData() : null;
+  if (form) {
+    Object.entries(fields).forEach(([key, value]) => form.append(key, value));
+    form.append('access_token', token);
+    images.forEach(image => form.append('images[]', image, image.name));
+  }
 
   const response = await fetch(url, {
     method: 'POST',
-    headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
-    body: JSON.stringify({ ...data, access_token: token }),
+    headers: form ? { Accept: 'application/json' } : { Accept: 'application/json', 'Content-Type': 'application/json' },
+    body: form ?? JSON.stringify({ ...fields, access_token: token }),
     signal,
     credentials: 'omit',
     cache: 'no-store',
@@ -65,6 +72,10 @@ async function postZaloAccessToken(url, signal, data = {}, { accessToken, accept
   });
   const body = await response.json().catch(() => null);
   if (!response.ok && !(acceptPendingProfile && body?.data?.forum_profile_synced === false)) {
+    if (response.status === 401 && cachedToken === token) cachedToken = null;
+    if (form && (response.status === 413 || Object.keys(body?.errors ?? {}).some(key => key.startsWith('images')))) {
+      throw new MiniAppApiError('Chọn tối đa 3 ảnh JPG, PNG, GIF hoặc WebP, mỗi ảnh tối đa 3 MB.', 'forum_image_invalid');
+    }
     if (body?.error === 'forum_account_required') {
       throw new MiniAppApiError('Hãy đăng nhập diễn đàn để tiếp tục.', body.error);
     }

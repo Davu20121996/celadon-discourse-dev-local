@@ -127,20 +127,22 @@ export function ForumFeed({ categoryKey, subcategory, page, onPage, onTopic, onS
 export function ForumTopic({ selector, fallbackId, onEnrollmentChanged }) {
   const result = useForum(forumTopicUrl(selector, fallbackId), 12000);
   const topic = result.data?.topic;
+  const [replies, setReplies] = useState(null);
+  useEffect(() => setReplies(topic?.replies), [topic]);
 
   return (
     <article className="surface forum-topic">
       {topic ? (
         <>
           <h2>{topic.title}</h2>
-          <p className="forum-meta">{[topic.author, topic.replies + ' phản hồi'].filter(Boolean).join(' · ')}</p>
+          <p className="forum-meta">{[topic.author, (replies ?? topic.replies) + ' phản hồi'].filter(Boolean).join(' · ')}</p>
           {topic.html
             ? <div className="forum-html" dangerouslySetInnerHTML={{ __html: topic.html }} />
             : topic.body
               ? <p className="forum-copy">{topic.body}</p>
               : <p>Bài viết này chưa có nội dung văn bản.</p>}
           <ForumDiscussion key={topic.id} topicId={topic.id} topicAuthor={topic.author}
-            initialDiscussion={result.data.discussion} onEnrollmentChanged={onEnrollmentChanged} />
+            initialDiscussion={result.data.discussion} onEnrollmentChanged={onEnrollmentChanged} onReplyCount={setReplies} />
         </>
       ) : (
         <ForumStatus result={result} message="Bài viết này chưa có bản đọc trong Mini App." />

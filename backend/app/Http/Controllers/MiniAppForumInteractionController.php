@@ -11,10 +11,12 @@ use App\Services\DiscourseMiniAppSettings;
 use App\Services\DiscoursePublicReader;
 use App\Services\DiscourseVisitorProvisioning;
 use App\Services\IdentityLinkResult;
+use App\Services\PublicForumContent;
 use App\Services\ZaloMiniAppService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
 use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
@@ -62,7 +64,9 @@ final class MiniAppForumInteractionController extends Controller
         $data = $request->validate([
             'request_id' => ['required', 'uuid'],
             'kind' => ['required', 'in:comment,heart'],
-            'body' => ['required_if:kind,comment', 'prohibited_if:kind,heart', 'string', 'max:5000'],
+            'body' => ['nullable', 'prohibited_if:kind,heart', 'string', 'max:5000'],
+            'images' => ['sometimes', 'prohibited_if:kind,heart', 'array', 'list', 'min:1', 'max:3'],
+            'images.*' => ['bail', 'required', 'file', 'max:3072', 'mimes:jpg,jpeg,png,webp,gif', 'dimensions:max_width=8192,max_height=8192'],
             'reply_to_post_id' => ['nullable', 'prohibited_if:kind,heart', 'string', 'regex:/\A[1-9][0-9]{0,18}\z/'],
         ]);
         $resident = $this->resident($request);
@@ -76,7 +80,7 @@ final class MiniAppForumInteractionController extends Controller
         }
 
         $minimum = config('services.discourse.min_comment_length');
-        if ($data['kind'] === 'comment' && mb_strlen($data['body']) < $minimum) {
+        if ($data['kind'] === 'comment' && empty($data['images']) && mb_strlen($data['body'] ?? '') < $minimum) {
             return response()->json([
                 'error' => 'forum_comment_too_short',
                 'message' => 'Bình luận cần ít nhất '.$minimum.' ký tự.',
@@ -120,6 +124,13 @@ final class MiniAppForumInteractionController extends Controller
             ]);
             $this->verifyReceipt($entry, $topic, $data['kind'], $replyTo);
             if ($entry->wasRecentlyCreated) {
+                foreach ($data['images'] ?? [] as $position => $image) {
+                    DB::table('forum_comment_images')->insert([
+                        'interaction_id' => $entry->id, 'position' => $position,
+                        'extension' => $image->extension(),
+                        'content' => Crypt::encryptString($image->get()),
+                    ]);
+                }
                 // The database job and its receipt commit together.
                 Queue::connection('database')->push(new DeliverForumInteraction($entry->id), queue: ForumInteraction::QUEUE);
             }
@@ -130,14 +141,28 @@ final class MiniAppForumInteractionController extends Controller
         return response()->json(['data' => $entry->publicStatus()], 202);
     }
 
-    public function status(Request $request, string $topic): JsonResponse
+    public function status(Request $request, string $topic, DiscoursePublicReader $reader, PublicForumContent $content): JsonResponse
     {
         $resident = $this->resident($request);
-        $forumKey = hash('sha256', rtrim(DiscourseMiniAppSettings::current()['base_url'], '/'));
+        $forum = rtrim(DiscourseMiniAppSettings::current()['base_url'], '/');
+        $forumKey = hash('sha256', $forum);
         $rows = ForumInteraction::query()->where('external_identity_id', $resident->identity->id)
             ->where('forum_key', $forumKey)->where('topic_id', $topic)->latest()->orderByDesc('id')->limit(20)->get();
 
-        return response()->json(['data' => $rows->map->publicStatus()])->header('Cache-Control', 'no-store');
+        $response = ['data' => $rows->map->publicStatus()];
+        $watch = $request->validate(['watch' => ['sometimes', 'array', 'max:20'], 'watch.*' => ['uuid']]);
+        $published = $rows->contains(fn ($row) => $row->kind === 'comment' && $row->status === 'sent'
+            && (in_array($row->id, $watch['watch'] ?? [], true)
+                || ($request->boolean('on_open') && $row->finished_at?->gt(now()->subSeconds(45)))));
+        if ($published) {
+            try {
+                $response['discussion'] = $content->discussionPage($forum, $reader->topic($forum, $topic), null);
+            } catch (HttpExceptionInterface) {
+                // A public read can lag a successful write. The receipt is still authoritative.
+            }
+        }
+
+        return response()->json($response)->header('Cache-Control', 'no-store');
     }
 
     private function resident(Request $request): IdentityLinkResult

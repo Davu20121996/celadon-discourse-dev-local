@@ -9,6 +9,8 @@ use App\Models\ServiceConnection;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Crypt;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
 use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
@@ -157,7 +159,7 @@ final class DiscourseInteractionDelivery
             throw new ForumDeliveryException('comment_reply_forbidden');
         }
 
-        $payload = ['topic_id' => (int) $entry->topic_id, 'raw' => $entry->body."\n\n".$marker];
+        $payload = ['topic_id' => (int) $entry->topic_id];
         if ($entry->reply_to_post_id !== null) {
             $parent = $this->reader->replyTarget($forum, $publicTopic, $entry->reply_to_post_id, fresh: false);
             if ($parent === null || (int) ($parent['reply_to_post_number'] ?? 0) > 1) {
@@ -165,6 +167,15 @@ final class DiscourseInteractionDelivery
             }
             $payload['reply_to_post_number'] = (int) $parent['post_number'];
         }
+
+        $blocks = $this->uploadImages($client, $entry);
+        if (filled($entry->body)) {
+            array_unshift($blocks, $entry->body);
+        }
+        if (! $blocks) {
+            throw new ForumDeliveryException('comment_too_short');
+        }
+        $payload['raw'] = implode("\n\n", $blocks)."\n\n".$marker;
 
         // Lưu điểm so sánh trước khi POST — tránh mất nếu POST timeout sau khi commit
         $entry->update(['after_post_id' => (string) max(array_map('intval', $stream))]);
@@ -187,6 +198,37 @@ final class DiscourseInteractionDelivery
         }
 
         return ['sent', $postId];
+    }
+
+    private function uploadImages(PendingRequest $client, ForumInteraction $entry): array
+    {
+        $blocks = [];
+        $images = DB::table('forum_comment_images')->where('interaction_id', $entry->id)->orderBy('position')->get();
+        foreach ($images as $image) {
+            $url = $image->short_url;
+            if ($url === null) {
+                $upload = (clone $client)->timeout(10)->attach('file', Crypt::decryptString($image->content),
+                    'image-'.($image->position + 1).'.'.$image->extension);
+                try {
+                    $response = $upload->post('/uploads.json', ['upload_type' => 'composer']);
+                } catch (ConnectionException) {
+                    throw new ForumDeliveryException('image_upload_timeout', retryable: true);
+                }
+                if (! $response->successful()) {
+                    throw new ForumDeliveryException('image_upload_http_'.$response->status(),
+                        retryable: $response->status() === 429 || $response->serverError());
+                }
+                $url = $response->json('short_url');
+                if (! is_string($url) || ! preg_match('~\Aupload://[a-zA-Z0-9_-]{1,160}\.(?:jpe?g|png|webp|gif)\z~i', $url)) {
+                    throw new ForumDeliveryException('image_upload_invalid');
+                }
+                // Reuse the verified upload if a later image or the POST is rate limited.
+                DB::table('forum_comment_images')->where('id', $image->id)->update(['short_url' => $url, 'content' => null]);
+            }
+            $blocks[] = '![Ảnh '.($image->position + 1).']('.$url.')';
+        }
+
+        return $blocks;
     }
 
     private function actorPermission(PendingRequest $client, string $forum, string $topicId,

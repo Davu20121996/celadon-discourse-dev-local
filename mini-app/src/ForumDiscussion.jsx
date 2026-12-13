@@ -10,7 +10,20 @@ const commentDate = new Intl.DateTimeFormat('vi-VN', {
 // Sau khi gửi: refresh [0ms, 300ms, 800ms, 1.5s, 3s, 6s] — nhanh hơn để hiện comment sớm
 const postedCommentRefreshDelays = [0, 300, 800, 1500, 3000, 6000];
 
-export function ForumDiscussion({ topicId, topicAuthor, initialDiscussion, onEnrollmentChanged }) {
+function mergePage(current, data, before, reset) {
+  if (before) {
+    const shown = new Set(current.comments.map(post => post.id));
+    return { ...current, before: data.before, comments: [...data.comments.filter(post => !shown.has(post.id)), ...current.comments], loadedEarlier: true };
+  }
+  if (!reset && current.loadedEarlier && data.before && data.comments.length > 0) {
+    const firstNumber = data.comments[0].number;
+    return { ...data, comments: [...current.comments.filter(post => post.number < firstNumber), ...data.comments],
+      before: current.before, loadedEarlier: true };
+  }
+  return { ...data, loadedEarlier: false };
+}
+
+export function ForumDiscussion({ topicId, topicAuthor, initialDiscussion, onEnrollmentChanged, onReplyCount }) {
   const headingId = useId();
   const composer = useRef(null);
   const request = useRef(null);
@@ -20,6 +33,10 @@ export function ForumDiscussion({ topicId, topicAuthor, initialDiscussion, onEnr
   const [replyTo, setReplyTo] = useState(null);
   const [postedIds, setPostedIds] = useState([]);
   const openReplies = useRef(new Set());
+  const version = useRef(initialDiscussion?.version);
+  useEffect(() => {
+    if (Number.isInteger(discussion.replies)) onReplyCount(discussion.replies);
+  }, [discussion.replies, onReplyCount]);
 
   const load = useCallback(async (before, quiet = false, reset = false, expected) => {
     if (request.current) {
@@ -35,7 +52,7 @@ export function ForumDiscussion({ topicId, topicAuthor, initialDiscussion, onEnr
     }
 
     try {
-      const url = forumCommentsUrl(topicId, before, expected);
+      const url = forumCommentsUrl(topicId, before, expected, quiet && !expected ? version.current : undefined);
       if (!url) throw new Error('Invalid discussion URL');
       const response = await fetch(url, {
         headers: { Accept: 'application/json' }, credentials: 'omit', cache: 'no-store', signal: controller.signal,
@@ -47,6 +64,7 @@ export function ForumDiscussion({ topicId, topicAuthor, initialDiscussion, onEnr
         return;
       }
       if (response.status === 403 || response.status === 404) {
+        version.current = null;
         setDiscussion({ comments: [], before: null, closed: true, loadedEarlier: false });
         setNotice('Phần thảo luận của bài viết hiện không khả dụng.');
         return;
@@ -54,20 +72,11 @@ export function ForumDiscussion({ topicId, topicAuthor, initialDiscussion, onEnr
       if (!response.ok) throw new Error('Discussion unavailable');
       const data = await response.json();
       if (controller.signal.aborted) return;
+      if (data.unchanged) return;
       if (!Array.isArray(data.comments)) throw new Error('Invalid discussion response');
 
-      setDiscussion(current => {
-        if (before) {
-          const shown = new Set(current.comments.map(post => post.id));
-          return { ...data, comments: [...data.comments.filter(post => !shown.has(post.id)), ...current.comments], loadedEarlier: true };
-        }
-        if (!reset && current.loadedEarlier && data.before && data.comments.length > 0) {
-          const firstNumber = data.comments[0].number;
-          return { ...data, comments: [...current.comments.filter(post => post.number < firstNumber), ...data.comments],
-            before: current.before, loadedEarlier: true };
-        }
-        return { ...data, loadedEarlier: false };
-      });
+      if (!before) version.current = data.version;
+      setDiscussion(current => mergePage(current, data, before, reset));
       setNotice('');
       return data.comments;
     } catch {
@@ -83,10 +92,10 @@ export function ForumDiscussion({ topicId, topicAuthor, initialDiscussion, onEnr
 
   useEffect(() => {
     if (!initialDiscussion) load();
-    // Poll 15s khi visible, dừng khi tab ẩn, refresh ngay khi quay lại
+    // Only request a changed public page while the topic is visible.
     const refresh = setInterval(() => {
       if (document.visibilityState !== 'hidden') load(undefined, true);
-    }, 15000);
+    }, 6000);
 
     function onVisible() {
       if (document.visibilityState === 'visible') load(undefined, true);
@@ -102,9 +111,17 @@ export function ForumDiscussion({ topicId, topicAuthor, initialDiscussion, onEnr
     };
   }, [load, initialDiscussion]);
 
-  const refreshAfterComment = useCallback(ids => {
+  const refreshAfterComment = useCallback((ids, page) => {
     ids.forEach(id => openReplies.current.add(id));
-    setPostedIds(current => [...new Set([...current, ...ids])]);
+    if (Array.isArray(page?.comments)) {
+      request.current?.abort();
+      request.current = null;
+      setLoading(null);
+      setNotice('');
+      version.current = page.version;
+      setDiscussion(current => mergePage(current, page));
+    }
+    setPostedIds(current => [...new Set([...current, ...ids])].filter(id => !page?.comments?.some(post => post.id === id)));
   }, []);
 
   useEffect(() => {

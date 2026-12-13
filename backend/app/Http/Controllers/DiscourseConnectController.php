@@ -207,11 +207,10 @@ final class DiscourseConnectController extends Controller
         $validHandoff = is_array($handoff) && $handoff['expires_at'] > now()->getTimestamp();
         $useZaloSession = config('bridge.discourse.use_miniapp_zalo_session');
 
-        // verifiedMiniApp = true khi có handoff hợp lệ TỪ Mini App,
-        // HOẶC khi mode=zalo và user đã có session Mini App hợp lệ (handoff hết hạn nhưng session còn).
+        // A regular web session must still pass Authentik when that is required.
         $verifiedMiniApp = $useZaloSession && (
             ($validHandoff && ($handoff['zalo_session'] ?? false))
-            || ($webUser !== null)
+            || (! $validHandoff && $webUser !== null && ! config('bridge.discourse.require_authentik'))
         );
 
         if ($validHandoff) {

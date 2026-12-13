@@ -42,7 +42,7 @@ final class DeliverForumInteraction implements ShouldQueue
         if ($entry === null || $entry->finished_at !== null) {
             return;
         }
-        $entry->increment('attempts', 1, ['status' => 'processing']);
+        $entry->update(['attempts' => $entry->attempts + 1, 'status' => 'processing']);
 
         try {
             [$status, $postId] = $delivery->deliver($entry);

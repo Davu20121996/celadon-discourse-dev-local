@@ -4,6 +4,7 @@ import { createPortal } from 'react-dom';
 import { forumInteractionRequest, isForumEnrollmentPending, isZaloWebView, syncForumProfile } from './miniapp-api';
 import { Icon } from './icons';
 import { PermissionSheet } from './Sheet';
+import { CommentTools } from './CommentTools';
 
 const pending = (entry) => entry && ['queued', 'processing'].includes(entry.status);
 const defaultMinCommentLength = 20;
@@ -26,6 +27,8 @@ function receiptMessage(entry) {
   if (entry.error === 'reply_target_unavailable') return 'Bình luận gốc đã thay đổi hoặc không còn hiển thị.';
   if (entry.error === 'topic_closed') return 'Chủ đề đã đóng bình luận.';
   if (entry.error === 'comment_reply_forbidden') return commentUnavailable;
+  if (entry.error === 'image_upload_http_403') return 'Tài khoản chưa được phép tải ảnh lên diễn đàn.';
+  if (entry.error?.startsWith('image_upload_')) return 'Chưa tải được ảnh lên diễn đàn. Hãy kiểm tra ảnh và thử lại.';
   if (entry.error === 'comment_duplicate') return 'Bình luận quá giống nội dung bạn vừa đăng.';
   if (entry.error === 'comment_too_short') return 'Nội dung quá ngắn. Bạn viết thêm rồi gửi lại nhé.';
   if (entry.error === 'comment_reply_limit') return 'Bạn đã đạt giới hạn trả lời. Vui lòng chờ người khác phản hồi rồi thử lại.';
@@ -76,6 +79,9 @@ export function ForumInteractions({ topicId, replyTo, closed, onSelectReply, onC
   const refreshPermissions = useRef(null);
   const seenComments = useRef(new Set());
   const pendingComments = useRef(new Set());
+  const statusPage = useRef(null);
+  const firstCheck = useRef(true);
+  const waitingIds = useRef([]);
   const trackedActions = useRef(new Set());
   const shownFailures = useRef(new Set());
   const [account, setAccount] = useState('checking');
@@ -84,6 +90,9 @@ export function ForumInteractions({ topicId, replyTo, closed, onSelectReply, onC
   const [consent, setConsent] = useState(false);
   const [busy, setBusy] = useState(false);
   const [draft, setDraft] = useState('');
+  const [images, setImages] = useState([]);
+  const [picking, setPicking] = useState(false);
+  const draftImages = useRef(new Map());
   const [minCommentLength, setMinCommentLength] = useState(defaultMinCommentLength);
   const [entries, setEntries] = useState([]);
   const [notice, setNotice] = useState('');
@@ -92,6 +101,7 @@ export function ForumInteractions({ topicId, replyTo, closed, onSelectReply, onC
   const heart = entries.find(entry => entry.kind === 'heart');
   const heartSent = heart?.status === 'sent';
   const waiting = entries.some(pending);
+  waitingIds.current = entries.filter(pending).map(entry => entry.id).slice(0, 20);
   const commentBlocked = canComment !== true;
   const commentLength = [...draft.trim()].length;
   const charactersRemaining = minCommentLength - commentLength;
@@ -119,7 +129,9 @@ export function ForumInteractions({ topicId, replyTo, closed, onSelectReply, onC
       && pendingComments.current.has(entry.id) && !seenComments.current.has(entry.id));
     if (!posted.length) return;
     posted.forEach(entry => seenComments.current.add(entry.id));
-    onCommentSent(posted.map(entry => entry.post_id).filter(Boolean));
+    posted.forEach(entry => draftImages.current.delete(entry.id));
+    onCommentSent(posted.map(entry => entry.post_id).filter(Boolean), statusPage.current);
+    statusPage.current = null;
   }, [entries, onCommentSent]);
 
   useEffect(() => {
@@ -193,11 +205,17 @@ export function ForumInteractions({ topicId, replyTo, closed, onSelectReply, onC
       controller.signal.addEventListener('abort', abortAttempt, { once: true });
       const timeout = setTimeout(abortAttempt, 12000);
       try {
-        const result = await forumInteractionRequest(`${topicId}/status`, attempt.signal);
+        const result = await forumInteractionRequest(`${topicId}/status`, attempt.signal, {
+          watch: waitingIds.current, on_open: firstCheck.current,
+        });
         if (!controller.signal.aborted) {
+          if (firstCheck.current && result.discussion) onCommentSent([], result.discussion);
+          else statusPage.current = result.discussion;
+          firstCheck.current = false;
           setEntries(current => {
             const returned = new Set(result.data.map(entry => entry.id));
-            return [...current.filter(entry => !returned.has(entry.id)), ...result.data];
+            const combined = [...current.filter(entry => !returned.has(entry.id)), ...result.data];
+            return combined.sort((a, b) => b.id.localeCompare(a.id));
           });
         }
       } catch {
@@ -205,19 +223,19 @@ export function ForumInteractions({ topicId, replyTo, closed, onSelectReply, onC
       } finally {
         clearTimeout(timeout);
         controller.signal.removeEventListener('abort', abortAttempt);
-        if (!controller.signal.aborted && waiting) {
+        if (!controller.signal.aborted && (waiting || (firstCheck.current && checks < 2))) {
           checks += 1;
-          timer = setTimeout(refresh, checks <= 3 ? 2000 : 8000);
+          timer = setTimeout(refresh, [450, 850, 1400, 2500, 4000][checks - 1] ?? 8000);
         }
       }
     }
-    if (waiting) timer = setTimeout(refresh, 1000);
-    else refresh();
+    if (waiting) timer = setTimeout(refresh, 300);
+    else if (firstCheck.current) refresh();
     return () => {
       clearTimeout(timer);
       controller.abort();
     };
-  }, [account, topicId, waiting]);
+  }, [account, topicId, waiting, onCommentSent]);
 
   async function run(action, kind) {
     if (request.current) return;
@@ -233,7 +251,7 @@ export function ForumInteractions({ topicId, replyTo, closed, onSelectReply, onC
       if (request.current === controller) {
         if (error.code === 'forum_account_required') setAccount('required');
         if (kind === 'comment' || kind === 'heart') {
-          const known = ['forum_account_required', 'forum_reply_target_unavailable', 'forum_topic_closed', 'forum_comment_too_short'].includes(error.code);
+          const known = ['forum_image_invalid', 'forum_account_required', 'forum_reply_target_unavailable', 'forum_topic_closed', 'forum_comment_too_short'].includes(error.code);
           setFeedback({
             title: kind === 'comment' ? 'Chưa gửi được bình luận' : 'Chưa thả tim được',
             message: known ? error.message : 'Chưa nhận được phản hồi từ máy chủ. Vui lòng thử lại.',
@@ -279,18 +297,20 @@ export function ForumInteractions({ topicId, replyTo, closed, onSelectReply, onC
     const body = kind === 'comment' ? draft.trim() : null;
     const parentId = kind === 'comment' ? replyTo?.id : undefined;
     if (kind === 'comment') {
-      if (closed || commentBlocked) return;
-      if (charactersRemaining > 0) {
+      if (closed || commentBlocked || picking || pending(comment)) return;
+      if (!images.length && charactersRemaining > 0) {
         setFeedback({ title: 'Bình luận quá ngắn', message: `Vui lòng nhập ít nhất ${minCommentLength} ký tự.` });
         return;
       }
     }
     return run(async (signal) => {
-      if (retry.current?.kind !== kind || retry.current?.body !== body || retry.current?.parentId !== parentId) {
-        retry.current = { kind, body, parentId, requestId: newRequestId() };
+      const attachments = kind === 'comment' ? images : null;
+      if (retry.current?.kind !== kind || retry.current?.body !== body || retry.current?.parentId !== parentId || retry.current?.images !== attachments) {
+        retry.current = { kind, body, parentId, images: attachments, requestId: newRequestId() };
       }
       const { data } = await forumInteractionRequest(`${topicId}/actions`, signal, {
         kind, request_id: retry.current.requestId, ...(body ? { body } : {}),
+        ...(attachments?.length ? { images: attachments } : {}),
         ...(parentId ? { reply_to_post_id: parentId } : {}),
       });
       if (signal.aborted) return;
@@ -299,6 +319,9 @@ export function ForumInteractions({ topicId, replyTo, closed, onSelectReply, onC
       retry.current = null;
       if (kind === 'comment') {
         pendingComments.current.add(data.id);
+        draftImages.current.clear();
+        if (images.length) draftImages.current.set(data.id, images);
+        setImages([]);
         setDraft('');
         onClearReply(parentId);
       }
@@ -353,15 +376,17 @@ export function ForumInteractions({ topicId, replyTo, closed, onSelectReply, onC
               <textarea ref={editor} id={commentId} aria-describedby={visibilityId}
                 aria-required="true" rows={4} maxLength={5000} value={draft}
                 onChange={event => setDraft(event.target.value)} disabled={busy} />
-              <button className="secondary-button" type="submit" disabled={busy}>
-                {replyTo ? 'Gửi trả lời' : 'Gửi bình luận'}
+              <CommentTools {...{ editor, draft, setDraft, images, setImages, busy, replyTo, setFeedback, picking, setPicking }} />
+              <button className="secondary-button" type="submit" disabled={busy || pending(comment) || picking}>
+                {busy || pending(comment) ? 'Đang gửi…' : replyTo ? 'Gửi trả lời' : 'Gửi bình luận'}
               </button>
             </form>
           )}
           {comment && comment.status !== 'failed' && <p role="status">{receiptMessage(comment)}</p>}
-          {comment?.draft && !commentBlocked && !draft && !closed && (
+          {comment?.status === 'failed' && (comment.draft || draftImages.current.has(comment.id)) && !commentBlocked && !draft && !images.length && !closed && (
             <button className="secondary-button" type="button" onClick={() => {
-              setDraft(comment.draft);
+              setDraft(comment.draft ?? '');
+              setImages(draftImages.current.get(comment.id) ?? []);
               onSelectReply(comment.reply_to_post_id);
             }}>Khôi phục bình luận</button>
           )}

@@ -49,7 +49,15 @@ Bảng `service_account_links` lưu ID tài khoản theo `user_id`, dịch vụ 
 
 Nhật ký lỗi quyền `401/403` hiển thị phương thức, đường dẫn API và nguồn khóa. `interactions` là khóa trong `DISCOURSE_INTERACTIONS_API_KEY`. `connection` là khóa trong **Kết nối Discourse**, được dùng khi biến trên để trống.
 
-Đặt `DISCOURSE_MIN_COMMENT_LENGTH` bằng giá trị **Min post length** của Discourse nếu diễn đàn dùng mức khác mặc định 20 ký tự. Mini App đọc giới hạn qua backend và kiểm tra trước khi đưa bình luận vào hàng đợi.
+Đặt `DISCOURSE_MIN_COMMENT_LENGTH` bằng giá trị **Min post length** của Discourse nếu diễn đàn dùng mức khác mặc định 20 ký tự. Mini App kiểm tra giới hạn này cho bình luận chỉ có chữ và emoji. Với ảnh, Discourse kiểm tra toàn bộ bài sau khi worker thêm Markdown.
+
+### Cập nhật bình luận có ảnh
+
+1. Để các tác vụ cũ hoàn tất. Triển khai backend và chờ migration `2026_12_13_000001_create_forum_comment_images` thành công. Cập nhật cả hai bản sao `forum-worker` cùng phiên bản trước khi phát hành Mini App. Worker cũ có thể bỏ qua ảnh.
+2. Kiểm tra quyền trả lời của nhóm và quyền tải ảnh với API tương tác trên Discourse. Worker gọi `POST /uploads.json` với `upload_type=composer` dưới tài khoản cư dân. Mini App nhận tối đa 3 ảnh JPG, PNG, GIF hoặc WebP, mỗi ảnh tối đa 3 MB, chiều rộng và cao tối đa 8192 px. Giới hạn của diễn đàn có thể thấp hơn.
+3. Thử bình luận chữ, ảnh không chú thích và trả lời có ảnh trên tài khoản cư dân. Đóng rồi mở lại bài, kiểm tra ảnh, avatar, số phản hồi và xem từ tài khoản khác. Bài chờ duyệt chỉ hiện công khai khi Discourse cho phép. Kiểm tra lỗi tại **Nhật ký tương tác diễn đàn**.
+
+PostgreSQL giữ ảnh tạm đã mã hóa cùng yêu cầu trong hàng đợi. Khi tải ảnh thành công, worker xóa dữ liệu ảnh tạm và giữ đường dẫn ngắn để thử lại. Các bản ghi đi kèm được xóa theo nhật ký sau 3 ngày. Redis dùng chung giữa app và worker lưu các ID mới, dữ liệu công khai và phiên bản trang bình luận. Cần giữ cùng cấu hình Redis và APP_KEY.
 
 ### Lưu nội dung Mini App
 

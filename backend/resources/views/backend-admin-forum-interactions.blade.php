@@ -58,6 +58,8 @@
                                             <td>{{ $entry->attempts }}</td>
                                             <td>{{ match ($entry->last_error) {
                                                 'comment_reply_forbidden' => 'Tài khoản thiếu quyền Trả lời trong chuyên mục.',
+                                                'image_upload_http_403' => 'Discourse từ chối tải ảnh. Kiểm tra quyền tải ảnh của tài khoản và API Key tương tác.',
+                                                'image_upload_http_422', 'image_upload_http_413' => 'Kiểm tra định dạng, dung lượng và giới hạn tải ảnh của nhóm trên Discourse.',
                                                 'comment_duplicate' => 'Discourse phát hiện nội dung quá giống bình luận đã gửi.',
                                                 'comment_too_short' => 'Nội dung chưa đủ độ dài Discourse yêu cầu.',
                                                 'comment_reply_limit' => 'Tài khoản đã đạt giới hạn trả lời trong chủ đề.',

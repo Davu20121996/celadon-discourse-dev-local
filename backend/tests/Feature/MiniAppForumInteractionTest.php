@@ -11,6 +11,7 @@ use App\Models\ServiceAccountLink;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
 use PHPUnit\Framework\Attributes\TestWith;
@@ -620,6 +621,102 @@ final class MiniAppForumInteractionTest extends TestCase
         $this->assertModelMissing($oldAccount);
         $this->assertModelExists($recentAccount);
         $this->assertModelExists($pendingAccount);
+    }
+
+    public function test_image_reply_reuses_uploads_and_reads_only_new_guest_comments(): void
+    {
+        $topic = $this->topic([15, 40]);
+        $topic['post_stream']['posts'][0]['cooked'] = 'Original';
+        $topic['post_stream']['posts'][] = ['id' => 40, 'topic_id' => 42, 'post_number' => 3, 'post_type' => 1, 'cooked' => 'Parent'];
+        $uploads = 0;
+        Http::fake([
+            'https://graph.zalo.me/v2.0/me?fields=id' => Http::response(['id' => 'resident']),
+            self::FORUM.'/u/by-external/*' => Http::response(['user' => ['id' => 92, 'username' => 'resident']]),
+            self::FORUM.'/t/42.json' => fn (Request $request) => Http::response($topic + ['details' => [
+                'can_create_post' => $request->hasHeader('Api-Username', 'resident'),
+            ]]),
+            self::FORUM.'/uploads.json' => function (Request $request) use (&$uploads) {
+                $this->assertTrue($request->hasHeader('Api-Username', 'resident'));
+                $this->assertTrue($request->hasHeader('Api-Key', 'writer-key'));
+                $this->assertStringContainsString('composer', $request->body());
+                $this->assertStringContainsString('GIF89a', $request->body());
+                return ++$uploads === 2 ? Http::response([], 429) : Http::response(['short_url' => 'upload://abc'.$uploads.'.gif']);
+            },
+            self::FORUM.'/posts.json' => function (Request $request) {
+                $this->assertSame(3, $request['reply_to_post_number']);
+                $this->assertTrue($request->hasHeader('Api-Username', 'resident'));
+                $this->assertStringContainsString('**Chào** @resident 😊', $request['raw']);
+                $this->assertStringContainsString('](upload://abc1.gif)', $request['raw']);
+                $this->assertStringContainsString('](upload://abc3.gif)', $request['raw']);
+                return Http::response(['topic_id' => 42, 'id' => 77, 'user_id' => 92]);
+            },
+            self::FORUM.'/t/42/posts.json*' => function (Request $request) {
+                $this->assertFalse($request->hasHeader('Api-Key'));
+                $this->assertStringEndsWith('post_ids%5B%5D=77', $request->url());
+                return Http::response(['post_stream' => ['posts' => [[
+                    'id' => 77, 'topic_id' => 42, 'post_type' => 1, 'post_number' => 4, 'reply_to_post_number' => 3,
+                    'username' => 'resident', 'avatar_template' => '/avatar/{size}/r.png',
+                    'cooked' => '<p>Public<img src="/uploads/abc.gif"><img class="emoji" src="/images/emoji/test.png"></p>',
+                ]]]]);
+            },
+        ]);
+        $auth = ['access_token' => 'zalo-test-token'];
+        $this->postJson(self::API.'/account', $auth + ['topic_id' => '42'])->assertJsonPath('can_comment', true);
+        $gif = base64_decode('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7');
+        $form = $auth + ['kind' => 'comment', 'request_id' => (string) Str::uuid(), 'reply_to_post_id' => '40',
+            'body' => '**Chào** @resident 😊', 'images' => [UploadedFile::fake()->createWithContent('a.gif', $gif),
+                UploadedFile::fake()->createWithContent('b.gif', $gif)]];
+        $id = $this->postJson(self::API.'/42/actions', $form)->assertAccepted()->json('data.id');
+        $this->postJson(self::API.'/42/actions', $form)->assertJsonPath('data.id', $id);
+        $this->assertDatabaseCount('forum_comment_images', 2);
+        $this->work();
+        $this->assertDatabaseHas('forum_interactions', ['status' => 'queued', 'after_post_id' => null]);
+        $this->travel(6)->seconds();
+        $this->work();
+        $this->assertSame(3, $uploads);
+        $this->assertDatabaseMissing('forum_comment_images', ['interaction_id' => $id, 'short_url' => null]);
+        $result = $this->postJson(self::API.'/42/status', $auth + ['watch' => [$id]])->assertOk()
+            ->assertJsonPath('data.0.status', 'sent')->assertJsonPath('discussion.comments.1.id', '77')
+            ->assertJsonPath('discussion.comments.1.avatar', self::FORUM.'/avatar/80/r.png');
+        $html = $result->json('discussion.comments.1.html');
+        $this->assertStringContainsString(self::FORUM.'/uploads/abc.gif', $html);
+        $this->assertStringContainsString('class="emoji"', $html);
+        $this->getJson('/api/v1/forum/topics/42?include_comments=1')->assertJsonCount(2, 'discussion.comments');
+        $this->getJson('/api/v1/forum/topics/42/comments?version='.$result->json('discussion.version'))->assertExactJson(['unchanged' => true]);
+        $this->assertCount(1, Http::recorded(fn (Request $r) => str_contains($r->url(), '/t/42/posts.json')));
+        $this->assertCount(2, Http::recorded(fn (Request $r) => $r->url() === self::FORUM.'/t/42.json'));
+    }
+
+    public function test_image_only_comment_stops_on_denial_and_never_publishes_moderated_content(): void
+    {
+        $gif = base64_decode('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7');
+        $auth = ['access_token' => 'zalo-test-token'];
+        $url = self::API.'/42/actions';
+        $form = $auth + ['kind' => 'comment', 'request_id' => (string) Str::uuid()];
+        $this->postJson($url, $form + ['images' => [UploadedFile::fake()->createWithContent('a.gif', '<svg/>')]])
+            ->assertUnprocessable()->assertJsonValidationErrors(['images.0']);
+        $this->postJson($url, $form + ['images' => array_fill(0, 4, UploadedFile::fake()->createWithContent('a.gif', $gif))])
+            ->assertUnprocessable()->assertJsonValidationErrors(['images']);
+        $this->assertDatabaseEmpty('jobs');
+        Http::fake([
+            'https://graph.zalo.me/v2.0/me?fields=id' => Http::response(['id' => 'resident']),
+            self::FORUM.'/u/by-external/*' => Http::response(['user' => ['id' => 92, 'username' => 'resident']]),
+            self::FORUM.'/t/42.json' => Http::response($this->topic() + ['details' => ['can_create_post' => true]]),
+            self::FORUM.'/uploads.json' => Http::sequence()->push([], 403)->push(['short_url' => 'upload://abc.gif']),
+            self::FORUM.'/posts.json' => Http::response(['action' => 'enqueued', 'success' => true]),
+        ]);
+        $form['images'] = [UploadedFile::fake()->createWithContent('a.gif', $gif)];
+        $id = $this->postJson($url, $form)->assertAccepted()->json('data.id');
+        $this->work();
+        $this->assertDatabaseHas('forum_interactions', ['id' => $id, 'status' => 'failed', 'last_error' => 'image_upload_http_403']);
+        Http::assertNotSent(fn (Request $r) => $r->url() === self::FORUM.'/posts.json');
+        $form['request_id'] = (string) Str::uuid();
+        $id = $this->postJson($url, $form)->assertAccepted()->json('data.id');
+        $this->work();
+        $this->assertDatabaseHas('forum_interactions', ['id' => $id, 'status' => 'moderation', 'discourse_post_id' => null]);
+        $this->postJson(self::API.'/42/status', $auth + ['watch' => [$id]])->assertJsonMissingPath('discussion')
+            ->assertDontSee('upload://')->assertDontSee('GIF89a');
+        $this->getJson('/api/v1/forum/topics/42/comments')->assertOk()->assertJsonCount(0, 'comments');
     }
 
     private function topic(array $postIds = [15]): array

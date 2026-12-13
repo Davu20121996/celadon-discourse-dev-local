@@ -149,12 +149,13 @@ final class PublicForumController extends Controller
             'title' => $this->content->text($topic['title'], 240),
             'author' => $this->content->text(($first['name'] ?? '') ?: ($first['username'] ?? ''), 100),
             'body' => $this->content->text($first['cooked'], 12000),
-            'html' => $this->content->sanitizeHtml($first['cooked']),
+            'html' => $this->content->sanitizeHtml($first['cooked'], $settings['base_url']),
             'replies' => max(0, (int) ($topic['posts_count'] ?? 1) - 1),
         ]];
         if ($request->boolean('include_comments')) {
             try {
                 $response['discussion'] = $this->content->discussionPage($settings['base_url'], $topic, null);
+                $response['topic']['replies'] = $response['discussion']['replies'];
             } catch (HttpExceptionInterface $error) {
                 if ($error->getStatusCode() < 500) {
                     throw $error;
@@ -177,6 +178,10 @@ final class PublicForumController extends Controller
             $source = $this->reader->topic($forum, $topic, fresh: true);
         }
         $page = $this->content->discussionPage($forum, $source, $data['before'] ?? null);
+        if (isset($page['version']) && $request->query('version') === $page['version']) {
+            return response()->json(['unchanged' => true])->header('Cache-Control', 'no-store');
+        }
+
         return response()->json($page, isset($page['error']) ? 409 : 200)->header('Cache-Control', 'no-store');
     }
 }
