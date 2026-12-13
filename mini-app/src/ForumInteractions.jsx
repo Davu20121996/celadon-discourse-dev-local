@@ -69,10 +69,8 @@ function ForumErrorPopup({ feedback, onClose }) {
   );
 }
 
-export function ForumInteractions({ topicId, replyTo, closed, onSelectReply, onClearReply, onCommentSent, onEnrollmentChanged, composerRef, children }) {
+export function ForumInteractions({ topicId, replyTo, comments, closed, onSelectReply, onClearReply, onCommentSent, onEnrollmentChanged, composerRef, children }) {
   const inZalo = isZaloWebView();
-  const commentId = useId();
-  const visibilityId = useId();
   const request = useRef(null);
   const retry = useRef(null);
   const editor = useRef(null);
@@ -368,19 +366,8 @@ export function ForumInteractions({ topicId, replyTo, closed, onSelectReply, onC
               </button>
             </>
           ) : (
-            <form className="forum-comment-form" onSubmit={event => { event.preventDefault(); submit('comment'); }}>
-              <label htmlFor={commentId}>{replyTo ? 'Nội dung trả lời' : 'Bình luận chủ đề'}</label>
-              <p className="forum-meta" id={visibilityId}>
-                Bình luận hiển thị trên diễn đàn dưới tên tài khoản của bạn.
-              </p>
-              <textarea ref={editor} id={commentId} aria-describedby={visibilityId}
-                aria-required="true" rows={4} maxLength={5000} value={draft}
-                onChange={event => setDraft(event.target.value)} disabled={busy} />
-              <CommentTools {...{ editor, draft, setDraft, images, setImages, busy, replyTo, setFeedback, picking, setPicking }} />
-              <button className="secondary-button" type="submit" disabled={busy || pending(comment) || picking}>
-                {busy || pending(comment) ? 'Đang gửi…' : replyTo ? 'Gửi trả lời' : 'Gửi bình luận'}
-              </button>
-            </form>
+            <CommentTools {...{ editor, draft, setDraft, images, setImages, busy, replyTo, comments, setFeedback, picking, setPicking }}
+              sending={pending(comment)} onSend={() => submit('comment')} />
           )}
           {comment && comment.status !== 'failed' && <p role="status">{receiptMessage(comment)}</p>}
           {comment?.status === 'failed' && (comment.draft || draftImages.current.has(comment.id)) && !commentBlocked && !draft && !images.length && !closed && (

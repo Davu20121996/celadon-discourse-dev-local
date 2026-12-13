@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { AccountAvatar, Icon } from './icons';
 
 const reactions = ['👍', '❤️', '😊', '🙏', '👏', '🎉', '😂', '😍', '😮', '😢', '🤝', '🌷'];
 
@@ -16,26 +17,83 @@ function Thumbnail({ image, remove, busy }) {
   </div>;
 }
 
-export function CommentTools({ editor, draft, setDraft, images, setImages, busy, replyTo, setFeedback, picking, setPicking }) {
-  const [expanded, setExpanded] = useState(false);
+export function CommentTools({ editor, draft, setDraft, images, setImages, busy, replyTo, comments, setFeedback, picking, setPicking, sending, onSend }) {
+  const [panel, setPanel] = useState(null);
+  const [mention, setMention] = useState(null);
   const [nativePicker, setNativePicker] = useState(true);
   const picker = useRef(null);
-  function insert(prefix, suffix = '', placeholder = '') {
+  const form = useRef(null);
+  const selection = useRef(null);
+
+  useLayoutEffect(() => {
     const field = editor.current;
-    const start = field.selectionStart;
-    const end = field.selectionEnd;
-    const content = draft.slice(start, end) || placeholder;
-    const next = draft.slice(0, start) + prefix + content + suffix + draft.slice(end);
+    field.style.height = 'auto';
+    field.style.height = field.scrollHeight + 'px';
+  }, [draft, editor]);
+
+  useEffect(() => {
+    if (!panel) return;
+    function outside(event) {
+      if (!form.current?.contains(event.target)) setPanel(null);
+    }
+    document.addEventListener('pointerdown', outside);
+    return () => document.removeEventListener('pointerdown', outside);
+  }, [panel]);
+
+  useEffect(() => () => selection.current?.abort(), []);
+  useEffect(() => {
+    if (busy) {
+      setPanel(null);
+      selection.current?.abort();
+    }
+  }, [busy]);
+
+  function replace(start, end, text, from = text.length, to = from) {
+    const field = editor.current;
+    const next = draft.slice(0, start) + text + draft.slice(end);
     if (next.length > field.maxLength) {
       setFeedback({ title: 'Bình luận quá dài', message: 'Vui lòng nhập tối đa 5.000 ký tự.' });
       return;
     }
     setDraft(next);
-    field.focus();
-    requestAnimationFrame(() => editor.current?.setSelectionRange(start + prefix.length, start + prefix.length + content.length));
+    field.focus({ preventScroll: true });
+    requestAnimationFrame(() => editor.current?.setSelectionRange(start + from, start + to));
   }
 
+  function insert(prefix, suffix = '', placeholder = '') {
+    const { selectionStart: start, selectionEnd: end } = editor.current;
+    const content = suffix ? draft.slice(start, end) || placeholder : '';
+    replace(start, end, prefix + content + suffix, prefix.length, prefix.length + content.length);
+    if (suffix) setPanel(null);
+  }
+
+  function detectMention(field) {
+    const end = field.selectionStart;
+    const match = field.value.slice(0, end).match(/(?:^|\s)@([^\s@]*)$/u);
+    if (!match) {
+      setPanel(null);
+      return;
+    }
+    setMention({ start: end - match[1].length - 1, end, query: match[1] });
+    setPanel('mention');
+  }
+
+  function startMention() {
+    if (panel === 'mention') return setPanel(null);
+    const { selectionStart: start, selectionEnd: end } = editor.current;
+    const prefix = start && !/\s/.test(draft[start - 1]) ? ' @' : '@';
+    replace(start, end, prefix);
+    const cursor = start + prefix.length;
+    setMention({ start: cursor - 1, end: cursor, query: '' });
+    setPanel('mention');
+  }
+
+  const members = panel === 'mention' ? [...new Map([replyTo, ...comments].filter(post => post?.username)
+    .map(post => [post.username, post])).values()].filter(post =>
+    [post.username, post.author].some(value => value?.toLowerCase().includes(mention.query.toLowerCase()))).slice(0, 5) : [];
+
   function addImages(selected) {
+    if (!selected.length) return;
     if (selected.length + images.length > 3 || selected.some(image =>
       !/^image\/(jpeg|png|gif|webp)$/i.test(image.type) || !image.size || image.size > 3 * 1024 * 1024)) {
       setFeedback({ title: 'Chưa thêm được ảnh', message: 'Chọn tối đa 3 ảnh JPG, PNG, GIF hoặc WebP, mỗi ảnh tối đa 3 MB.' });
@@ -45,52 +103,97 @@ export function CommentTools({ editor, draft, setDraft, images, setImages, busy,
   }
 
   async function pickImages() {
+    setPanel(null);
     if (!nativePicker) return picker.current.click();
-    setPicking(true);
+    // Closing the native sheet can leave the SDK promise pending. A new tap
+    // supersedes it and only actual file reads block submission.
+    selection.current?.abort();
+    const attempt = new AbortController();
+    selection.current = attempt;
+    let timeout;
     try {
       const { chooseImage } = await import('zmp-sdk');
-      const { filePaths } = await chooseImage({ count: 3 - images.length, sourceType: ['album', 'camera'] });
-      const files = await Promise.all(filePaths.map(async (path, index) => {
-        const response = await fetch(path, { credentials: 'omit' });
+      if (attempt.signal.aborted) return;
+      const result = await chooseImage({ count: 3 - images.length, sourceType: ['album', 'camera'] });
+      if (attempt.signal.aborted || !result?.filePaths?.length) return;
+      setPicking(true);
+      timeout = setTimeout(() => attempt.abort(), 15000);
+      const files = await Promise.all(result.filePaths.map(async (path, index) => {
+        const response = await fetch(path, { credentials: 'omit', signal: attempt.signal });
         if (!response.ok) throw new Error('Image unavailable');
         const blob = await response.blob();
         return new File([blob], 'image-' + index + '.' + blob.type.split('/')[1], { type: blob.type });
       }));
-      addImages(files);
+      if (!attempt.signal.aborted) addImages(files);
     } catch (error) {
-      if (/cancel|hủy/i.test(error?.message ?? '')) return;
+      if (selection.current !== attempt || /cancel|hủy|huỷ/i.test(String(error?.message ?? error))) return;
       setNativePicker(false);
-      setFeedback({ title: 'Chưa đọc được ảnh', message: 'Nhấn Ảnh lần nữa để chọn tệp trực tiếp từ thiết bị.' });
+      setFeedback({ title: 'Chưa đọc được ảnh', message: 'Nhấn nút ảnh lần nữa để chọn tệp trực tiếp từ thiết bị.' });
     } finally {
-      setPicking(false);
+      clearTimeout(timeout);
+      if (selection.current === attempt) {
+        selection.current = null;
+        setPicking(false);
+      }
     }
   }
 
   return (
-    <fieldset className="comment-tools" disabled={busy || picking} aria-label="Công cụ bình luận">
+    <form className="forum-comment-form" ref={form}
+      onKeyDown={event => { if (event.key === 'Escape') setPanel(null); }}
+      onSubmit={event => {
+        event.preventDefault();
+        selection.current?.abort();
+        setPanel(null);
+        onSend();
+      }}>
+      <textarea ref={editor} aria-label={replyTo ? 'Nội dung trả lời' : 'Bình luận chủ đề'}
+        placeholder={replyTo ? 'Viết phản hồi…' : 'Viết bình luận…'}
+        rows={1} maxLength={5000} value={draft} disabled={busy}
+        onClick={event => detectMention(event.currentTarget)}
+        onChange={event => { setDraft(event.target.value); detectMention(event.target); }} />
       <input type="file" hidden multiple accept="image/jpeg,image/png,image/webp,image/gif" ref={picker} onChange={event => {
         addImages(Array.from(event.target.files));
         event.target.value = '';
       }} />
+      {images.length > 0 && <div className="comment-previews">
+        {images.map((image, index) => <Thumbnail key={index} image={image} busy={busy || picking}
+          remove={() => {
+            selection.current?.abort();
+            setImages(images.filter((_, i) => i !== index));
+          }} />)}
+      </div>}
+      {picking && <span className="comment-reading" role="status">Đang đọc ảnh…</span>}
+      {panel === 'mention' && members.length > 0 && <div className="comment-members" aria-label="Thành viên trong bài">
+        {members.map(member => <button key={member.username} type="button" onClick={() => {
+          replace(mention.start, mention.end, '@' + member.username + ' ');
+          setPanel(null);
+        }}>
+          <AccountAvatar member={{ display_name: member.author, avatar: member.avatar }} />
+          <strong>{member.author || member.username}</strong><span>@{member.username}</span>
+        </button>)}
+      </div>}
       <div className="comment-tool-row">
-        <button type="button" onClick={pickImages} disabled={images.length >= 3}>
-          <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true">
-            <rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="10" r="2"/><path d="m5 20 9-9 7 7"/>
-          </svg>Ảnh
+        <button type="button" aria-label="Thêm ảnh" disabled={busy || picking || images.length >= 3} onClick={pickImages}>
+          <Icon name="photo" />
         </button>
-        <button type="button" aria-label="Biểu cảm" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>😊</button>
-        <button type="button" aria-label="In đậm" onClick={() => insert('**', '**', 'Chữ đậm')}><b>B</b></button>
-        <button type="button" aria-label="In nghiêng" onClick={() => insert('*', '*', 'Chữ nghiêng')}><i>I</i></button>
-        <button type="button" aria-label="Nhắc thành viên" onClick={() => insert('@', ' ', replyTo?.username || 'tên')}>@</button>
-        <button type="button" aria-label="Trích dẫn" onClick={() => insert(draft ? '\n\n> ' : '> ', '\n\n', replyTo?.body?.replace(/\s+/g, ' ').slice(0, 240) || 'Trích dẫn')}>❞</button>
+        <button type="button" disabled={busy} aria-label="Biểu cảm" aria-expanded={panel === 'emoji'}
+          onClick={() => setPanel(panel === 'emoji' ? null : 'emoji')}><Icon name="smile" /></button>
+        <button type="button" disabled={busy} aria-label="Nhắc thành viên" aria-expanded={panel === 'mention' && members.length > 0}
+          onClick={startMention}><Icon name="mention" /></button>
+        <button type="button" disabled={busy} aria-label="Định dạng" aria-expanded={panel === 'format'}
+          onClick={() => setPanel(panel === 'format' ? null : 'format')}>Aa</button>
+        <button type="submit" className="comment-send" disabled={busy || picking || sending}
+          aria-label={sending ? 'Đang gửi' : replyTo ? 'Gửi trả lời' : 'Gửi bình luận'}><Icon name="send" /></button>
       </div>
-      {expanded && <div className="comment-emoji-grid">
+      {panel === 'emoji' && <div className="comment-emoji-grid">
         {reactions.map(emoji => <button key={emoji} type="button" onClick={() => insert(emoji)}>{emoji}</button>)}
       </div>}
-      {!!images.length && <div className="comment-tool-row">
-        {images.map((image, index) => <Thumbnail key={index} image={image} busy={busy}
-          remove={() => setImages(images.filter((_, i) => i !== index))} />)}
+      {panel === 'format' && <div className="comment-format">
+        <button type="button" aria-label="In đậm" onClick={() => insert('**', '**', 'Chữ đậm')}><b>Đậm</b></button>
+        <button type="button" aria-label="In nghiêng" onClick={() => insert('*', '*', 'Chữ nghiêng')}><i>Nghiêng</i></button>
+        <button type="button" onClick={() => insert(draft ? '\n\n> ' : '> ', '\n\n', replyTo?.body?.replace(/\s+/g, ' ').slice(0, 240) || 'Trích dẫn')}>Trích dẫn</button>
       </div>}
-    </fieldset>
+    </form>
   );
 }

@@ -256,7 +256,7 @@ export function ForumDiscussion({ topicId, topicAuthor, initialDiscussion, onEnr
   return (
     <ForumInteractions topicId={topicId} replyTo={replyTo} onSelectReply={selectReply} onClearReply={clearReply}
       composerRef={composer} onEnrollmentChanged={onEnrollmentChanged}
-      closed={discussion.closed} onCommentSent={refreshAfterComment}>
+      comments={displayComments} closed={discussion.closed} onCommentSent={refreshAfterComment}>
       {comments}
     </ForumInteractions>
   );

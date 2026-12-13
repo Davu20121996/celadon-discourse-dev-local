@@ -16,6 +16,10 @@ export function AccountAvatar({ member, fallbackImage }) {
 }
 
 const shapes = {
+  photo: <><rect x="3" y="3" width="18" height="18" rx="4"/><circle cx="9" cy="9" r="2"/><path d="m5 20 9-9 7 7"/></>,
+  smile: <><circle cx="12" cy="12" r="9"/><path d="M8 14a4.8 4.8 0 0 0 8 0M9 9h.1m5.8 0h.1" /></>,
+  mention: <><circle cx="12" cy="12" r="4"/><path d="M16 8v5a2.5 2.5 0 0 0 5 0v-1a9 9 0 1 0-4.5 7.8"/></>,
+  send: <><path d="M21 3 3 10.5l7.5 3L14 21l7-18Z"/><path d="M10.5 13.5 21 3"/></>,
   heart: <path d="M20.5 9c0 4.5-8.5 10-8.5 10S3.5 13.5 3.5 9a4.5 4.5 0 0 1 8.5-2 4.5 4.5 0 0 1 8.5 2Z" />,
   reply: <><path d="m9 5-6 6 6 6"/><path d="M3 11h10a7 7 0 0 1 7 7v1"/></>,
   home: <><path d="m3 10 9-7 9 7M5 9.5V21h4v-6h6v6h4V9.5"/><path d="M16 5V3h3v4"/></>,
