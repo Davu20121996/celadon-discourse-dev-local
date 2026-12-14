@@ -17,6 +17,12 @@ Trình duyệt dùng để xem giao diện. Dùng bản Testing trong Zalo trên
 - Sau khi gửi, Mini App hiển thị tình trạng nhận vào hàng đợi, đăng thành công, chờ duyệt hoặc lỗi. Cư dân có thể khôi phục nội dung bình luận lỗi còn trong thời hạn lưu.
 - Khai báo domain HTTPS của Laravel trong API Domains và đăng ký quyền `getPhoneNumber` trong mục Cấp quyền trên Zalo Developer Console. [Chính sách kiểm duyệt Zalo](https://miniapp.zaloplatforms.com/documents/zalo-mini-app-censorship-policy/)
 
+## Tài liệu HTML trong bài viết
+
+Trong Admin → Tài liệu HTML, chọn **Bật JavaScript cho báo cáo tương tác** khi tải file gốc có biểu đồ hoặc bộ lọc. Bản tĩnh đã bỏ mã JavaScript cần được thay bằng file gốc qua **Thay file và giữ nguyên link**. Kiểm tra bằng **Xem trước** trước khi đăng.
+
+Trên Zalo, nút **Mở tài liệu toàn màn hình** gọi `openWebview` với `config.style = "normal"` cho link HTTPS dạng `/documents/{uuid}` trên đúng máy chủ `VITE_API_BASE_URL`. Nếu Zalo không mở được, thử **Mở liên kết gốc**. Trang tài liệu chạy mã nhúng trong vùng cách ly và hỗ trợ Chart.js đóng gói tại backend. Các kết nối ngoài của file HTML vẫn bị chặn.
+
 ## API tương tác diễn đàn
 
 `GET /api/v1/forum/topics/{topic}/comments` trả danh sách bình luận công khai theo thứ tự của Discourse, tải nhóm mới nhất trước. Gửi `before` trả về trong kết quả để tải nhóm cũ hơn. Bình luận chỉ chờ trong hàng đợi hoặc đang chờ kiểm duyệt chưa hiển thị trong danh sách công khai.

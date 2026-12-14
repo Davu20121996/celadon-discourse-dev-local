@@ -1114,6 +1114,17 @@ h1, h2, p { margin: 0; }
 }
 
 /* ── Forum HTML content (rendered từ Discourse cooked HTML) ── */
+.report-launch { display: grid; gap: 8px; margin-block: 10px; }
+.report-launch button {
+  display: flex; align-items: center; justify-content: center; gap: 10px;
+  width: 100%; min-height: 48px; padding: 12px 14px; border: 0; border-radius: 12px;
+  background: var(--brand-purple); color: white; font-size: 15px; line-height: 1.4;
+  font-weight: 650; overflow-wrap: anywhere;
+}
+.report-launch button::after { content: '↗'; font-size: 18px; line-height: 1; }
+.report-launch [role="status"] { font-size: 14px; line-height: 1.5; }
+.report-launch [role="status"]:empty { display: none; }
+.report-launch a:not([hidden]) { display: block; padding: 10px 0; text-align: center; }
 .forum-html {
   padding-top: 13px;
   border-top: 1px solid var(--line);
