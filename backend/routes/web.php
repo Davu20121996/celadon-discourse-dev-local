@@ -8,6 +8,7 @@ use App\Http\Controllers\AuthentikOAuthController;
 use App\Http\Controllers\BackendAdminController;
 use App\Http\Controllers\DiscourseConnectController;
 use App\Http\Controllers\GlpiSsoController;
+use App\Http\Controllers\HtmlDocumentController;
 use App\Http\Controllers\MiniAppContentController;
 use App\Http\Controllers\MiniAppIdentityLinkController;
 use App\Http\Controllers\ZaloAuthController;
@@ -18,6 +19,7 @@ use Illuminate\Support\Facades\Route;
 Route::view('/', 'welcome');
 Route::view('/login', 'welcome')->name('login');
 Route::view('/dieu-khoan-su-dung', 'miniapp-terms')->name('miniapp.terms');
+Route::get('/documents/{id}', [HtmlDocumentController::class, 'show'])->whereUuid('id')->name('documents.show');
 
 Route::prefix('admin')->name('admin.')->middleware(EnsureBackendAdminEnabled::class)->group(function (): void {
     Route::get('/login', [BackendAdminController::class, 'form'])->name('login');
@@ -25,6 +27,13 @@ Route::prefix('admin')->name('admin.')->middleware(EnsureBackendAdminEnabled::cl
         ->middleware('throttle:5,1')->block(10, 10)->name('authenticate');
 
     Route::middleware(['auth:backend_admin', 'auth.session'])->group(function (): void {
+        Route::controller(HtmlDocumentController::class)->prefix('documents')->name('documents.')->group(function (): void {
+            Route::get('/', 'index')->name('index');
+            Route::get('/component', 'component')->middleware('throttle:10,1')->name('component');
+            Route::get('/{document}/preview', 'preview')->name('preview');
+            Route::post('/{document?}', 'save')->middleware('throttle:15,1')->name('save');
+            Route::post('/{document}/publication', 'publication')->middleware('throttle:30,1')->name('publication');
+        });
         Route::get('/', [BackendAdminController::class, 'index'])->name('index');
         Route::post('/connections/{service}/reveal/{field}', [BackendAdminController::class, 'revealApiCredential'])
             ->middleware('throttle:10,1')->name('connections.reveal');

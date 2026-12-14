@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 
 import { forumFeedUrl, forumTopicUrl } from './community';
 import { ForumDiscussion } from './ForumDiscussion';
+import { ForumHtml } from './ForumHtml';
 import { Icon } from './icons';
 
 function useForum(url, timeoutMs = 7500) {
@@ -137,7 +138,7 @@ export function ForumTopic({ selector, fallbackId, onEnrollmentChanged }) {
           <h2>{topic.title}</h2>
           <p className="forum-meta">{[topic.author, (replies ?? topic.replies) + ' phản hồi'].filter(Boolean).join(' · ')}</p>
           {topic.html
-            ? <div className="forum-html" dangerouslySetInnerHTML={{ __html: topic.html }} />
+            ? <ForumHtml className="forum-html" html={topic.html} />
             : topic.body
               ? <p className="forum-copy">{topic.body}</p>
               : <p>Bài viết này chưa có nội dung văn bản.</p>}

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 
 import { forumCommentsUrl } from './community';
+import { ForumHtml } from './ForumHtml';
 import { ForumInteractions } from './ForumInteractions';
 import { AccountAvatar, Icon } from './icons';
 
@@ -198,7 +199,7 @@ export function ForumDiscussion({ topicId, topicAuthor, initialDiscussion, onEnr
             </p>
           )}
           {comment.html
-            ? <div className="forum-comment-html" dangerouslySetInnerHTML={{ __html: comment.html }} />
+            ? <ForumHtml className="forum-comment-html" html={comment.html} />
             : comment.body
               ? <p className="forum-comment-body">{comment.body}</p>
               : null}

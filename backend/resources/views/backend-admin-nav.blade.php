@@ -56,6 +56,11 @@
                 {!! $icons['image'] !!}
                 <span>Giao diện Mini App</span>
             </a>
+            <a class="nav-link {{ request()->routeIs('admin.documents.*') ? 'is-active' : '' }}"
+                href="{{ route('admin.documents.index', absolute: false) }}" @if (request()->routeIs('admin.documents.*')) aria-current="page" @endif>
+                {!! $icons['link'] !!}
+                <span>Tài liệu HTML</span>
+            </a>
             <a class="nav-link {{ $routeName === 'admin.discourse-admins' ? 'is-active' : '' }}"
                 href="{{ route('admin.discourse-admins', absolute: false) }}" @if ($routeName === 'admin.discourse-admins') aria-current="page" @endif>
                 {!! $icons['users'] !!}
