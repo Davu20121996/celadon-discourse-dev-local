@@ -955,6 +955,10 @@ h1, h2, p { margin: 0; }
   animation: comment-sending-spin .7s linear infinite;
 }
 @keyframes comment-sending-spin { to { transform: rotate(360deg); } }
+.forum-comment-waiting {
+  font-size: 11px; color: #b07a00; font-style: italic;
+  display: inline-flex; align-items: center; gap: 3px;
+}
 .forum-comment-form {
   display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; padding: 6px;
   background: #fcfafd; border: 1px solid #e5daeb; border-radius: 19px;

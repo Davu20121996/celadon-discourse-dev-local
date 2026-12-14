@@ -130,6 +130,8 @@ export function ForumDiscussion({ topicId, topicAuthor, topicAuthorUsername, ini
       id: 'optimistic:' + requestId,
       _requestId: requestId,
       optimistic: true,
+      optimisticStatus: 'sending', // 'sending' | 'rate_limited'
+      retryAt: null, // timestamp ms khi hết rate limit
       number: null,
       author: member?.display_name ?? '',
       username: null,
@@ -142,6 +144,15 @@ export function ForumDiscussion({ topicId, topicAuthor, topicAuthorUsername, ini
     };
     setOptimisticComments(prev => new Map(prev).set(requestId, fake));
   }, [member]);
+
+  // Cập nhật trạng thái optimistic comment — dùng khi rate-limited.
+  const updateOptimisticComment = useCallback((requestId, patch) => {
+    setOptimisticComments(prev => {
+      const existing = prev.get(requestId);
+      if (!existing) return prev;
+      return new Map(prev).set(requestId, { ...existing, ...patch });
+    });
+  }, []);
 
   const refreshAfterComment = useCallback((ids, page, requestIds) => {
     // Xóa optimistic comments tương ứng — real comment sẽ thay thế
@@ -188,6 +199,15 @@ export function ForumDiscussion({ topicId, topicAuthor, topicAuthorUsername, ini
   const pendingOptimistic = [...optimisticComments.values()].filter(c => !realIds.has(c.id));
   const displayComments = [...discussion.comments, ...pendingOptimistic];
 
+  // Tick 1s để cập nhật countdown rate-limit trên optimistic comments.
+  const [, setTick] = useState(0);
+  const hasRateLimited = pendingOptimistic.some(c => c.optimisticStatus === 'rate_limited');
+  useEffect(() => {
+    if (!hasRateLimited) return;
+    const id = setInterval(() => setTick(t => t + 1), 1000);
+    return () => clearInterval(id);
+  }, [hasRateLimited]);
+
   const commentsByNumber = new Map(displayComments.filter(c => c.number).map(comment => [comment.number, comment]));
   const repliesByNumber = new Map();
   const threadRoots = new Map();
@@ -221,6 +241,22 @@ export function ForumDiscussion({ topicId, topicAuthor, topicAuthorUsername, ini
       || (comment.reply_to_username ? `@${comment.reply_to_username}` : '');
     const date = comment.created_at && !Number.isNaN(Date.parse(comment.created_at)) ? new Date(comment.created_at) : null;
 
+    let optimisticLabel = null;
+    if (comment.optimistic) {
+      if (comment.optimisticStatus === 'rate_limited' && comment.retryAt) {
+        const secsLeft = Math.max(0, Math.ceil((comment.retryAt - Date.now()) / 1000));
+        optimisticLabel = (
+          <span className="forum-comment-waiting" aria-label="Đang chờ gửi" aria-live="polite">
+            ⏳ Tự gửi sau {secsLeft}s…
+          </span>
+        );
+      } else {
+        optimisticLabel = (
+          <span className="forum-comment-sending" aria-label="Đang gửi" aria-live="polite">Đang gửi…</span>
+        );
+      }
+    }
+
     return (
       <li className={`forum-comment${comment.optimistic ? ' forum-comment--optimistic' : ''}`} key={comment.id}>
         <AccountAvatar member={{ display_name: comment.author, avatar: comment.avatar }} />
@@ -229,7 +265,7 @@ export function ForumDiscussion({ topicId, topicAuthor, topicAuthorUsername, ini
             <strong>{comment.author || 'Thành viên'}</strong>
             {comment.number && <span className="forum-comment-number">#{comment.number}</span>}
             {comment.optimistic
-              ? <span className="forum-comment-sending" aria-label="Đang gửi" aria-live="polite">Đang gửi…</span>
+              ? optimisticLabel
               : date && <time dateTime={comment.created_at}>{commentDate.format(date)}</time>}
           </header>
           {comment.reply_to_number > 0 && (
@@ -301,7 +337,8 @@ export function ForumDiscussion({ topicId, topicAuthor, topicAuthorUsername, ini
       composerRef={composer} onEnrollmentChanged={onEnrollmentChanged}
       topicAuthor={topicAuthorUsername ? { username: topicAuthorUsername, name: topicAuthor } : null}
       comments={displayComments} closed={discussion.closed} onCommentSent={refreshAfterComment}
-      onOptimisticComment={addOptimisticComment} onRemoveOptimistic={removeOptimisticComment}>
+      onOptimisticComment={addOptimisticComment} onRemoveOptimistic={removeOptimisticComment}
+      onUpdateOptimistic={updateOptimisticComment}>
       {comments}
     </ForumInteractions>
   );

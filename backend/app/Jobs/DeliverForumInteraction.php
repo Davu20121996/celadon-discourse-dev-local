@@ -48,7 +48,7 @@ final class DeliverForumInteraction implements ShouldQueue
             [$status, $postId] = $delivery->deliver($entry);
             $entry->update([
                 'status' => $status, 'discourse_post_id' => $postId, 'body' => null,
-                'last_error' => null, 'finished_at' => now(),
+                'last_error' => null, 'available_at' => null, 'finished_at' => now(),
             ]);
         } catch (ForumDeliveryException $error) {
             $this->recordFailure($entry, $error->getMessage(), $error->retryable);
@@ -61,9 +61,17 @@ final class DeliverForumInteraction implements ShouldQueue
     private function recordFailure(ForumInteraction $entry, string $reason, bool $retryable): void
     {
         $retry = $retryable && $this->attempts() < $this->tries;
-        $entry->update(['status' => $retry ? 'queued' : 'failed', 'last_error' => $reason, 'finished_at' => $retry ? null : now()]);
+        $backoffSeconds = $this->backoff()[max(0, $this->attempts() - 1)];
+        // Nếu Discourse rate-limit (429), ghi lại thời điểm có thể gửi lại để mini app hiển thị countdown.
+        $availableAt = ($retry && $reason === 'http_429') ? now()->addSeconds($backoffSeconds) : null;
+        $entry->update([
+            'status' => $retry ? 'queued' : 'failed',
+            'last_error' => $reason,
+            'available_at' => $availableAt,
+            'finished_at' => $retry ? null : now(),
+        ]);
         if ($retry) {
-            $this->release($this->backoff()[max(0, $this->attempts() - 1)]);
+            $this->release($backoffSeconds);
         }
     }
 

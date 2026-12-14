@@ -69,7 +69,7 @@ function ForumErrorPopup({ feedback, onClose }) {
   );
 }
 
-export function ForumInteractions({ topicId, replyTo, comments, closed, onSelectReply, onClearReply, onCommentSent, onEnrollmentChanged, composerRef, topicAuthor, onOptimisticComment, onRemoveOptimistic, children }) {
+export function ForumInteractions({ topicId, replyTo, comments, closed, onSelectReply, onClearReply, onCommentSent, onEnrollmentChanged, composerRef, topicAuthor, onOptimisticComment, onRemoveOptimistic, onUpdateOptimistic, children }) {
   const inZalo = isZaloWebView();
   const request = useRef(null);
   const retry = useRef(null);
@@ -112,9 +112,11 @@ export function ForumInteractions({ topicId, replyTo, comments, closed, onSelect
       && !shownFailures.current.has(entry.id));
     if (!failed.length) return;
     failed.forEach(entry => shownFailures.current.add(entry.id));
+    // Xóa optimistic comment tương ứng khi Discourse từ chối sau khi đã nhận
+    failed.forEach(entry => { if (entry._requestId) onRemoveOptimistic?.(entry._requestId); });
     setFeedback({ title: failed[0].kind === 'comment' ? 'Chưa gửi được bình luận' : 'Chưa thả tim được',
       message: receiptMessage(failed[0]) });
-  }, [entries]);
+  }, [entries, onRemoveOptimistic]);
 
   useEffect(() => {
     if (replyTo && account === 'ready') editor.current?.focus({ preventScroll: true });
@@ -214,6 +216,21 @@ export function ForumInteractions({ topicId, replyTo, comments, closed, onSelect
           setEntries(current => {
             const returned = new Set(result.data.map(entry => entry.id));
             const combined = [...current.filter(entry => !returned.has(entry.id)), ...result.data];
+            // Giữ _requestId từ entry cũ để onUpdateOptimistic hoạt động đúng
+            combined.forEach(entry => {
+              if (!entry._requestId) {
+                const old = current.find(e => e.id === entry.id);
+                if (old?._requestId) entry._requestId = old._requestId;
+              }
+            });
+            // Nếu entry chuyển sang processing/sent, xóa trạng thái rate_limited trên optimistic
+            result.data.forEach(entry => {
+              if (['processing', 'sent'].includes(entry.status)) {
+                const old = current.find(e => e.id === entry.id);
+                const rid = old?._requestId ?? entry._requestId;
+                if (rid) onUpdateOptimistic?.(rid, { optimisticStatus: 'sending', retryAt: null });
+              }
+            });
             return combined.sort((a, b) => b.id.localeCompare(a.id));
           });
         }
@@ -236,7 +253,7 @@ export function ForumInteractions({ topicId, replyTo, comments, closed, onSelect
     };
   }, [account, topicId, waiting, onCommentSent]);
 
-  async function run(action, kind) {
+  async function run(action, kind, optimisticRequestId) {
     if (request.current) return;
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 55000);
@@ -247,6 +264,8 @@ export function ForumInteractions({ topicId, replyTo, comments, closed, onSelect
     try {
       await action(controller.signal);
     } catch (error) {
+      // Xóa optimistic comment khi lỗi — dù lỗi đã được throw từ trong action
+      if (optimisticRequestId) onRemoveOptimistic?.(optimisticRequestId);
       if (request.current === controller) {
         if (error.code === 'forum_account_required') setAccount('required');
         if (kind === 'comment' || kind === 'heart') {
@@ -302,50 +321,46 @@ export function ForumInteractions({ topicId, replyTo, comments, closed, onSelect
         return;
       }
     }
+    const attachments = kind === 'comment' ? images : null;
+    if (retry.current?.kind !== kind || retry.current?.body !== body || retry.current?.parentId !== parentId || retry.current?.images !== attachments) {
+      retry.current = { kind, body, parentId, images: attachments, requestId: newRequestId() };
+    }
+    const requestId = retry.current.requestId;
+
+    // Hiện comment optimistic ngay lập tức — không chờ server
+    const hasOptimistic = kind === 'comment' && body && !attachments?.length;
+    if (hasOptimistic) onOptimisticComment?.(requestId, body, replyTo);
+
     return run(async (signal) => {
-      const attachments = kind === 'comment' ? images : null;
-      if (retry.current?.kind !== kind || retry.current?.body !== body || retry.current?.parentId !== parentId || retry.current?.images !== attachments) {
-        retry.current = { kind, body, parentId, images: attachments, requestId: newRequestId() };
-      }
-      const requestId = retry.current.requestId;
+      const { data: serverEntry } = await forumInteractionRequest(`${topicId}/actions`, signal, {
+        kind, request_id: requestId, ...(body ? { body } : {}),
+        ...(attachments?.length ? { images: attachments } : {}),
+        ...(parentId ? { reply_to_post_id: parentId } : {}),
+      });
 
-      // Hiện comment optimistic ngay lập tức — không chờ server
-      if (kind === 'comment' && body && !attachments?.length) {
-        onOptimisticComment?.(requestId, body, replyTo);
-      }
-
-      let serverEntry;
-      try {
-        const { data } = await forumInteractionRequest(`${topicId}/actions`, signal, {
-          kind, request_id: requestId, ...(body ? { body } : {}),
-          ...(attachments?.length ? { images: attachments } : {}),
-          ...(parentId ? { reply_to_post_id: parentId } : {}),
-        });
-        serverEntry = data;
-      } catch (error) {
-        // Xóa optimistic ngay khi biết request thất bại
-        onRemoveOptimistic?.(requestId);
-        throw error;
-      }
-
-      if (signal.aborted) {
-        onRemoveOptimistic?.(requestId);
-        return;
-      }
+      if (signal.aborted) return;
       trackedActions.current.add(serverEntry.id);
-      setEntries(current => [serverEntry, ...current.filter(entry => entry.id !== serverEntry.id)]);
+      const entryWithRequestId = kind === 'comment'
+        ? { ...serverEntry, _requestId: requestId }
+        : serverEntry;
+      setEntries(current => [entryWithRequestId, ...current.filter(entry => entry.id !== serverEntry.id)]);
       retry.current = null;
       if (kind === 'comment') {
+        // Nếu server báo đang chờ rate-limit, cập nhật trạng thái optimistic comment.
+        if (hasOptimistic && serverEntry.status === 'queued' && serverEntry.retry_after > 0) {
+          onUpdateOptimistic?.(requestId, {
+            optimisticStatus: 'rate_limited',
+            retryAt: Date.now() + serverEntry.retry_after * 1000,
+          });
+        }
         pendingComments.current.add(serverEntry.id);
         draftImages.current.clear();
         if (attachments?.length) draftImages.current.set(serverEntry.id, attachments);
         setImages([]);
         setDraft('');
         onClearReply(parentId);
-        // Gắn requestId vào entry để ForumDiscussion biết xóa optimistic nào khi confirmed
-        serverEntry._requestId = requestId;
       }
-    }, kind);
+    }, kind, hasOptimistic ? requestId : null);
   }
 
   const composer = (
@@ -391,7 +406,6 @@ export function ForumInteractions({ topicId, replyTo, comments, closed, onSelect
             <CommentTools {...{ editor, draft, setDraft, images, setImages, busy, replyTo, comments, topicAuthor, setFeedback, picking, setPicking }}
               sending={pending(comment)} onSend={() => submit('comment')} />
           )}
-          {comment && comment.status !== 'failed' && <p role="status">{receiptMessage(comment)}</p>}
           {comment?.status === 'failed' && (comment.draft || draftImages.current.has(comment.id)) && !commentBlocked && !draft && !images.length && !closed && (
             <button className="secondary-button" type="button" onClick={() => {
               setDraft(comment.draft ?? '');

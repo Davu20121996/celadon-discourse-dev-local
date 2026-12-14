@@ -19,11 +19,20 @@ final class ForumInteraction extends Model
 
     protected function casts(): array
     {
-        return ['body' => 'encrypted', 'finished_at' => 'datetime'];
+        return ['body' => 'encrypted', 'finished_at' => 'datetime', 'available_at' => 'datetime'];
     }
 
     public function publicStatus(): array
     {
+        // Tính retry_after (giây) từ available_at — dùng để mini app hiển thị countdown rate-limit.
+        $retryAfter = null;
+        if ($this->status === 'queued' && $this->available_at !== null) {
+            $secs = (int) now()->diffInSeconds($this->available_at, false);
+            if ($secs > 0) {
+                $retryAfter = $secs;
+            }
+        }
+
         return [
             'id' => $this->id,
             'kind' => $this->kind,
@@ -32,6 +41,7 @@ final class ForumInteraction extends Model
             'reply_to_post_id' => $this->reply_to_post_id,
             'error' => $this->status === 'failed' ? $this->last_error : null,
             'draft' => $this->status === 'failed' && $this->kind === 'comment' ? $this->body : null,
+            'retry_after' => $retryAfter,
         ];
     }
 }
