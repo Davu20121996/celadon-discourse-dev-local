@@ -17,7 +17,7 @@ function Thumbnail({ image, remove, busy }) {
   </div>;
 }
 
-export function CommentTools({ editor, draft, setDraft, images, setImages, busy, replyTo, comments, setFeedback, picking, setPicking, sending, onSend }) {
+export function CommentTools({ editor, draft, setDraft, images, setImages, busy, replyTo, comments, topicAuthor, setFeedback, picking, setPicking, sending, onSend }) {
   const [panel, setPanel] = useState(null);
   const [mention, setMention] = useState(null);
   const [nativePicker, setNativePicker] = useState(true);
@@ -88,9 +88,19 @@ export function CommentTools({ editor, draft, setDraft, images, setImages, busy,
     setPanel('mention');
   }
 
-  const members = panel === 'mention' ? [...new Map([replyTo, ...comments].filter(post => post?.username)
-    .map(post => [post.username, post])).values()].filter(post =>
-    [post.username, post.author].some(value => value?.toLowerCase().includes(mention.query.toLowerCase()))).slice(0, 5) : [];
+  const members = panel === 'mention' ? (() => {
+    // Gom tất cả người tham gia: author bài viết + người đã comment, loại trùng username
+    const authorEntry = topicAuthor ? { username: topicAuthor.username, author: topicAuthor.name ?? topicAuthor.username, avatar: topicAuthor.avatar } : null;
+    const all = [...new Map(
+      [authorEntry, replyTo, ...comments]
+        .filter(post => post?.username)
+        .map(post => [post.username, post])
+    ).values()];
+    const q = mention?.query?.toLowerCase() ?? '';
+    return all.filter(post =>
+      !q || [post.username, post.author].some(v => v?.toLowerCase().includes(q))
+    ).slice(0, 6);
+  })() : [];
 
   function addImages(selected) {
     if (!selected.length) return;
@@ -164,14 +174,14 @@ export function CommentTools({ editor, draft, setDraft, images, setImages, busy,
           }} />)}
       </div>}
       {picking && <span className="comment-reading" role="status">Đang đọc ảnh…</span>}
-      {panel === 'mention' && members.length > 0 && <div className="comment-members" aria-label="Thành viên trong bài">
-        {members.map(member => <button key={member.username} type="button" onClick={() => {
+      {panel === 'mention' && <div className="comment-members" aria-label="Thành viên trong bài">
+        {members.length > 0 ? members.map(member => <button key={member.username} type="button" onClick={() => {
           replace(mention.start, mention.end, '@' + member.username + ' ');
           setPanel(null);
         }}>
           <AccountAvatar member={{ display_name: member.author, avatar: member.avatar }} />
           <strong>{member.author || member.username}</strong><span>@{member.username}</span>
-        </button>)}
+        </button>) : <span className="comment-members-empty">Không tìm thấy thành viên</span>}
       </div>}
       <div className="comment-tool-row">
         <button type="button" aria-label="Thêm ảnh" disabled={busy || picking || images.length >= 3} onClick={pickImages}>
@@ -179,7 +189,7 @@ export function CommentTools({ editor, draft, setDraft, images, setImages, busy,
         </button>
         <button type="button" disabled={busy} aria-label="Biểu cảm" aria-expanded={panel === 'emoji'}
           onClick={() => setPanel(panel === 'emoji' ? null : 'emoji')}><Icon name="smile" /></button>
-        <button type="button" disabled={busy} aria-label="Nhắc thành viên" aria-expanded={panel === 'mention' && members.length > 0}
+        <button type="button" disabled={busy} aria-label="Nhắc thành viên" aria-expanded={panel === 'mention'}
           onClick={startMention}><Icon name="mention" /></button>
         <button type="button" disabled={busy} aria-label="Định dạng" aria-expanded={panel === 'format'}
           onClick={() => setPanel(panel === 'format' ? null : 'format')}>Aa</button>

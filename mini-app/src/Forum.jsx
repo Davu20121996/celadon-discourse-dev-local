@@ -148,7 +148,7 @@ export function ForumTopic({ selector, fallbackId, onEnrollmentChanged }) {
             : topic.body
               ? <p className="forum-copy">{topic.body}</p>
               : <p>Bài viết này chưa có nội dung văn bản.</p>}
-          <ForumDiscussion key={topic.id} topicId={topic.id} topicAuthor={topic.author}
+          <ForumDiscussion key={topic.id} topicId={topic.id} topicAuthor={topic.author} topicAuthorUsername={topic.author_username}
             initialDiscussion={result.data.discussion} onEnrollmentChanged={onEnrollmentChanged} onReplyCount={setReplies} />
         </>
       ) : (

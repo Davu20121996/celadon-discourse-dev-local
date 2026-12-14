@@ -148,6 +148,7 @@ final class PublicForumController extends Controller
             'url' => rtrim($settings['base_url'], '/').$path,
             'title' => $this->content->text($topic['title'], 240),
             'author' => $this->content->text(($first['name'] ?? '') ?: ($first['username'] ?? ''), 100),
+            'author_username' => $this->content->text($first['username'] ?? '', 100),
             'body' => $this->content->text($first['cooked'], 12000),
             'html' => $this->content->sanitizeHtml($first['cooked'], $settings['base_url']),
             'replies' => max(0, (int) ($topic['posts_count'] ?? 1) - 1),

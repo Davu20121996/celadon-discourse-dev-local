@@ -982,6 +982,7 @@ h1, h2, p { margin: 0; }
 .comment-members strong, .comment-members button > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .comment-members strong { color: var(--ink); }
 .comment-members button > span:last-child { font-size: 12px; max-width: 45%; }
+.comment-members-empty { padding: 6px 8px; font-size: 13px; color: #89788e; }
 .comment-reading { padding: 5px 9px; font-size: 13px; color: var(--purple); }
 .comment-previews { display: flex; gap: 10px; padding: 7px; }
 .comment-thumbnail { position: relative; width: min(29%, 70px); }

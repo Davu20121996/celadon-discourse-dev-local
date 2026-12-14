@@ -69,7 +69,7 @@ function ForumErrorPopup({ feedback, onClose }) {
   );
 }
 
-export function ForumInteractions({ topicId, replyTo, comments, closed, onSelectReply, onClearReply, onCommentSent, onEnrollmentChanged, composerRef, children }) {
+export function ForumInteractions({ topicId, replyTo, comments, closed, onSelectReply, onClearReply, onCommentSent, onEnrollmentChanged, composerRef, topicAuthor, children }) {
   const inZalo = isZaloWebView();
   const request = useRef(null);
   const retry = useRef(null);
@@ -223,11 +223,11 @@ export function ForumInteractions({ topicId, replyTo, comments, closed, onSelect
         controller.signal.removeEventListener('abort', abortAttempt);
         if (!controller.signal.aborted && (waiting || (firstCheck.current && checks < 2))) {
           checks += 1;
-          timer = setTimeout(refresh, [450, 850, 1400, 2500, 4000][checks - 1] ?? 8000);
+          timer = setTimeout(refresh, [300, 600, 1100, 2000, 3500][checks - 1] ?? 7000);
         }
       }
     }
-    if (waiting) timer = setTimeout(refresh, 300);
+    if (waiting) timer = setTimeout(refresh, 150);
     else if (firstCheck.current) refresh();
     return () => {
       clearTimeout(timer);
@@ -366,7 +366,7 @@ export function ForumInteractions({ topicId, replyTo, comments, closed, onSelect
               </button>
             </>
           ) : (
-            <CommentTools {...{ editor, draft, setDraft, images, setImages, busy, replyTo, comments, setFeedback, picking, setPicking }}
+            <CommentTools {...{ editor, draft, setDraft, images, setImages, busy, replyTo, comments, topicAuthor, setFeedback, picking, setPicking }}
               sending={pending(comment)} onSend={() => submit('comment')} />
           )}
           {comment && comment.status !== 'failed' && <p role="status">{receiptMessage(comment)}</p>}

@@ -8,8 +8,8 @@ import { AccountAvatar, Icon } from './icons';
 const commentDate = new Intl.DateTimeFormat('vi-VN', {
   day: 'numeric', month: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Ho_Chi_Minh',
 });
-// Sau khi gửi: refresh [0ms, 300ms, 800ms, 1.5s, 3s, 6s] — nhanh hơn để hiện comment sớm
-const postedCommentRefreshDelays = [0, 300, 800, 1500, 3000, 6000];
+// Sau khi gửi: refresh [0ms, 200ms, 600ms, 1200ms, 2500ms, 5000ms] — nhanh hơn để hiện comment sớm
+const postedCommentRefreshDelays = [0, 200, 600, 1200, 2500, 5000];
 
 function mergePage(current, data, before, reset) {
   if (before) {
@@ -24,7 +24,7 @@ function mergePage(current, data, before, reset) {
   return { ...data, loadedEarlier: false };
 }
 
-export function ForumDiscussion({ topicId, topicAuthor, initialDiscussion, onEnrollmentChanged, onReplyCount }) {
+export function ForumDiscussion({ topicId, topicAuthor, topicAuthorUsername, initialDiscussion, onEnrollmentChanged, onReplyCount }) {
   const headingId = useId();
   const composer = useRef(null);
   const request = useRef(null);
@@ -257,6 +257,7 @@ export function ForumDiscussion({ topicId, topicAuthor, initialDiscussion, onEnr
   return (
     <ForumInteractions topicId={topicId} replyTo={replyTo} onSelectReply={selectReply} onClearReply={clearReply}
       composerRef={composer} onEnrollmentChanged={onEnrollmentChanged}
+      topicAuthor={topicAuthorUsername ? { username: topicAuthorUsername, name: topicAuthor } : null}
       comments={displayComments} closed={discussion.closed} onCommentSent={refreshAfterComment}>
       {comments}
     </ForumInteractions>
