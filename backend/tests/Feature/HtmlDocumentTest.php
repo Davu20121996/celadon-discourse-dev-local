@@ -349,6 +349,9 @@ final class HtmlDocumentTest extends TestCase
             $module = $zip['javascripts/discourse/api-initializers/celadon-documents.js']->getContent();
             $this->assertStringContainsString('api.decorateCookedElement', $module);
             $this->assertStringContainsString('frame.setAttribute("sandbox", "allow-scripts")', $module);
+            $this->assertStringContainsString('viewer.append(open, frame)', $module);
+            $this->assertStringNotContainsString('allow-same-origin', $module);
+            $this->assertStringNotContainsString('innerHTML', $module);
             $this->assertStringContainsString('embedDocuments(element, "'.self::ORIGIN.'")', $module);
             unset($zip);
         } finally {

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { documentUrl } from '../../backend/resources/js/document-embeds.mjs';
+import { documentUrl, embedDocuments } from '../../backend/resources/js/document-embeds.mjs';
 import { bindDocumentWebviews } from '../src/document-webview.mjs';
 
 const backend = 'https://mini.example.test';
@@ -40,8 +40,9 @@ function mockPost(t, ...hrefs) {
     createElement(tag) {
       return {
         tag,
+        style: {},
         setAttribute(name, value) { this[name] = value; },
-        append(...children) { this.children = children; },
+        append(...children) { this.children = [...(this.children ?? []), ...children]; },
         addEventListener(name, callback) { this[name] = callback; },
       };
     },
@@ -55,6 +56,26 @@ function mockPost(t, ...hrefs) {
   return { links, querySelectorAll: () => links, contains: link => links.includes(link) };
 }
 
+test('Discourse embeds one isolated report and preserves a direct link across re-renders', t => {
+  const root = mockPost(t, backend + path, backend + path + '?tracking=1', 'https://other.test' + path);
+  embedDocuments(root, backend);
+  const viewer = root.links[0].replacement;
+  const [open, frame] = viewer.children;
+  assert.equal(open.href, backend + path);
+  assert.equal(open.target, '_blank');
+  assert.equal(open.rel, 'noopener noreferrer');
+  assert.equal(frame.tag, 'iframe');
+  assert.equal(frame.src, backend + path);
+  assert.equal(frame.sandbox, 'allow-scripts');
+  assert.equal(frame.referrerPolicy, 'no-referrer');
+  assert.equal(root.links[1].replacement, root.links[1].textContent);
+  assert.equal(root.links[2].replacement, undefined);
+  open.closest = selector => selector.includes('.celadon-document') ? viewer : null;
+  root.links.splice(0, 2, open);
+  embedDocuments(root, backend);
+  assert.equal(viewer.children[1], frame);
+});
+
 test('Zalo opens only the canonical report on tap, in normal mode, once per pending request', async t => {
   const root = mockPost(t, backend + path + '?tracking=1#chart', backend + path,
     'https://unrelated.example.test' + path, backend + '/admin/documents');
@@ -65,8 +86,12 @@ test('Zalo opens only the canonical report on tap, in normal mode, once per pend
     return new Promise(resolve => { finish = resolve; });
   });
   assert.equal(calls.length, 0);
-  const [button, , fallback] = root.links[0].replacement.children;
+  const [button, , fallback, frame] = root.links[0].replacement.children;
   assert.equal(button.tag, 'button');
+  assert.equal(frame.tag, 'iframe');
+  assert.equal(frame.src, backend + path);
+  assert.equal(frame.sandbox, 'allow-scripts');
+  assert.match(frame.style.cssText, /height:72vh/);
   assert.equal(fallback.hidden, true);
   assert.equal(root.links[1].replacement, '');
   assert.equal(root.links[2].replacement, undefined);
@@ -76,6 +101,7 @@ test('Zalo opens only the canonical report on tap, in normal mode, once per pend
   assert.deepEqual(calls, [{ url: backend + path, config: { style: 'normal' } }]);
   finish();
   await pending;
+  assert.equal(root.links[0].replacement.children[3], frame);
   assert.equal(button.disabled, false);
   assert.equal(fallback.hidden, true);
 });

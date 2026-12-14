@@ -1,4 +1,4 @@
-import { documentUrl } from '../../backend/resources/js/document-embeds.mjs';
+import { documentFrame, documentUrl } from '../../backend/resources/js/document-embeds.mjs';
 
 async function openInZalo(options) {
   const { openWebview } = await import('zmp-sdk');
@@ -10,6 +10,7 @@ async function openInZalo(options) {
 export function bindDocumentWebviews(root, backend, open = openInZalo) {
   const seen = new Set();
   for (const link of root.querySelectorAll('a[href]')) {
+    if (link.closest('.report-launch, blockquote, pre, code')) continue;
     const url = documentUrl(link.getAttribute('href'), backend);
     if (!url?.startsWith('https://') || !root.contains(link)) continue;
     const box = link.closest('aside.onebox') || link;
@@ -24,8 +25,12 @@ export function bindDocumentWebviews(root, backend, open = openInZalo) {
     const button = document.createElement('button');
     button.type = 'button';
     const label = link.textContent.trim();
-    const caption = label && !/^https?:|^Xem tài liệu đính kèm$/i.test(label)
-      ? label : 'Mở tài liệu toàn màn hình';
+    const caption = 'Mở tài liệu toàn màn hình';
+    if (label && !/^https?:|^Xem tài liệu đính kèm$/i.test(label)) {
+      const heading = document.createElement('strong');
+      heading.textContent = label;
+      wrap.append(heading);
+    }
     button.textContent = caption;
 
     const status = document.createElement('span');
@@ -36,7 +41,9 @@ export function bindDocumentWebviews(root, backend, open = openInZalo) {
     direct.rel = 'noopener noreferrer';
     direct.textContent = 'Mở liên kết gốc';
     direct.hidden = true;
-    wrap.append(button, status, direct);
+    // Keep the native WebView action above the preview even on clients that block frames.
+    const frame = documentFrame(url, label);
+    wrap.append(button, status, direct, frame);
     box.replaceWith(wrap);
 
     button.addEventListener('click', async () => {
