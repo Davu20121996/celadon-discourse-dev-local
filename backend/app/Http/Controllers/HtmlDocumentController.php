@@ -65,7 +65,7 @@ final class HtmlDocumentController extends Controller
                 $data = $request->validate(['category_id' => ['required', 'integer', 'min:1']], [
                     'category_id.required' => 'Chọn chuyên mục hoặc chuyên mục con trước khi đăng.',
                 ]);
-                $publisher->publish($document, (string) $data['category_id']);
+                $publisher->publish($document, (string) $data['category_id'], $request->boolean('confirm_public_link'));
 
                 return to_route('admin.documents.index')->with('status', 'Đã đăng bài tại '.$document->discourse_destination.'.');
             }

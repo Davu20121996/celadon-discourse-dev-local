@@ -7,73 +7,72 @@ use App\Models\ServiceConnection;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Validation\ValidationException;
-use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 
 final class HtmlDocumentPublisher
 {
-    public function __construct(
-        private readonly DiscourseCategoryDirectory $directory,
-        private readonly DiscoursePublicReader $reader,
-    ) {}
+    public function __construct(private readonly DiscourseCategoryDirectory $directory) {}
 
-    public function destinations(bool $fresh = false): array
+    public function destinations(): array
     {
         $settings = DiscourseMiniAppSettings::current();
-        $forum = rtrim($settings['base_url'], '/');
         $connection = ServiceConnection::settings('discourse');
-        if (! ServiceConnection::validHttpsOrigin($forum) || $forum !== rtrim($connection['base_url'], '/')
+        $forum = rtrim($connection['base_url'], '/');
+        if (! ServiceConnection::validHttpsOrigin($forum)
             || blank($connection['credentials']['api_key'] ?? null) || blank($connection['credentials']['api_username'] ?? null)) {
-            return ['error' => 'Kiểm tra API Key, API Username và đặt cùng URL HTTPS cho kết nối Discourse và Discourse Mini App.'];
+            return ['error' => 'Kiểm tra URL HTTPS, API Key và API Username trong kết nối Discourse.'];
         }
-        if (! ServiceConnection::validHttpsOrigin(config('app.url'))
-            || in_array(parse_url(config('app.url'), PHP_URL_HOST), ['localhost', '127.0.0.1', '[::1]'], true)) {
-            return ['error' => 'Cần đặt APP_URL công khai trước khi đăng bài.'];
+        $directory = $this->directory->load($forum);
+        if (isset($directory['error'])) {
+            return $directory;
         }
 
         $roots = [];
         foreach (DiscourseMiniAppSettings::catalog()['categories'] as $item) {
             $path = $settings['categories'][$item['key']] ?? null;
-            if ($path) {
+            if ($path && $forum === rtrim($settings['base_url'], '/')) {
                 $roots[basename($path)][] = $item['label'];
             }
         }
-        if (! $roots) {
-            return ['error' => 'Hãy gắn link chuyên mục Discourse vào các mục của Mini App trước khi đăng.'];
-        }
-
-        // Use the same anonymous category tree as the Mini App, never the admin's private categories.
-        try {
-            $rows = $this->reader->fetch($forum, '/site.json', fresh: $fresh)['categories'] ?? [];
-        } catch (HttpExceptionInterface) {
-            return ['error' => 'Không tải được danh sách chuyên mục công khai từ Discourse. Hãy tải lại trang.'];
-        }
+        // Mini App mappings describe placement, not which categories the editor can see.
         $options = [];
-        foreach ($this->directory->links(is_array($rows) ? $rows : [], $forum) as $link) {
-            if ($link['restricted']) {
-                continue;
-            }
+        $restricted = [];
+        foreach ($directory['links'] as $link) {
+            $id = $link['id'];
+            $placement = 'Chưa gắn mục Mini App';
             foreach ($link['lineage'] as $ancestor) {
                 if (isset($roots[$ancestor])) {
-                    $options[$link['id']] = implode(', ', $roots[$ancestor]).' → '.$link['name'];
+                    $placement = 'Mini App · '.implode(', ', $roots[$ancestor]);
                     break;
                 }
             }
+            if ($link['restricted']) {
+                $restricted[$id] = true;
+                $placement = 'Giới hạn quyền xem trên Discourse';
+            }
+            $options[$id] = $link['name'].' (#'.$id.') — '.$placement;
         }
         if (! $options) {
-            return ['error' => 'Không có chuyên mục công khai nào khớp với cấu hình Mini App.'];
+            return ['error' => 'Discourse không trả về chuyên mục nào cho tài khoản API này.'];
         }
         asort($options, SORT_NATURAL | SORT_FLAG_CASE);
 
-        return ['options' => $options, 'forum' => $forum, 'username' => $connection['credentials']['api_username']];
+        return ['options' => $options, 'restricted' => $restricted, 'forum' => $forum, 'username' => $connection['credentials']['api_username']];
     }
 
-    public function publish(HtmlDocument $document, string $category): void
+    public function publish(HtmlDocument $document, string $category, bool $confirmPublicLink): void
     {
-        $destinations = $this->destinations(fresh: true);
+        if (! ServiceConnection::validHttpsOrigin(config('app.url'))
+            || in_array(parse_url(config('app.url'), PHP_URL_HOST), ['localhost', '127.0.0.1', '[::1]'], true)) {
+            throw ValidationException::withMessages(['category_id' => 'Cần đặt APP_URL công khai trước khi đăng bài.']);
+        }
+        $destinations = $this->destinations();
         $label = $destinations['options'][$category] ?? null;
         if ($label === null) {
             throw ValidationException::withMessages(['category_id' => $destinations['error']
-                ?? 'Chuyên mục không còn khả dụng trên Mini App. Hãy chọn lại.']);
+                ?? 'Chuyên mục không còn khả dụng trên Discourse. Hãy chọn lại.']);
+        }
+        if (isset($destinations['restricted'][$category]) && ! $confirmPublicLink) {
+            throw ValidationException::withMessages(['category_id' => 'Chuyên mục giới hạn người xem. Hãy xác nhận tài liệu được phép chia sẻ công khai.']);
         }
 
         $forum = $destinations['forum'];

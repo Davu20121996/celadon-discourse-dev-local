@@ -48,6 +48,8 @@ final class HtmlDocumentTest extends TestCase
                 ['id' => 18, 'name' => 'Board', 'slug' => 'management'],
                 ['id' => 19, 'name' => 'Meetings', 'slug' => 'meetings', 'parent_category_id' => 18],
                 ['id' => 20, 'name' => 'Unmapped', 'slug' => 'unmapped'],
+                ['id' => 54, 'name' => 'Dev', 'slug' => 'dev'],
+                ['id' => 55, 'name' => 'Demo', 'slug' => 'demo', 'parent_category_id' => 54],
                 ['id' => 21, 'name' => 'Private', 'slug' => 'staff', 'read_restricted' => true, 'parent_category_id' => 18],
                 ['id' => 22, 'name' => 'Private child', 'slug' => 'secret', 'parent_category_id' => 21],
             ]]),
@@ -81,9 +83,11 @@ final class HtmlDocumentTest extends TestCase
             ->assertDontSee('bad()')->assertDontSee('outside.test')->assertDontSee('<form', false)
             ->assertDontSee('<iframe', false)->assertDontSee('<script', false);
         $this->forum();
-        $this->get(self::ADMIN)->assertSee('Board / Meetings')->assertDontSee('Unmapped')->assertDontSee('Private child');
+        $page = $this->get(self::ADMIN)->assertSee('Board / Meetings (#19) — Mini App')->assertSee('Unmapped')
+            ->assertSee('Private child (#22) — Giới hạn quyền xem');
+        $this->assertMatchesRegularExpression('/<option value="22"\s+data-restricted/', $page->getContent());
         $this->post($path.'/publication', ['published' => 1])->assertSessionHasErrors('category_id');
-        foreach ([20, 21, 22, 999] as $invalid) {
+        foreach ([21, 22, 999] as $invalid) {
             $this->post($path.'/publication', ['published' => 1, 'category_id' => $invalid])->assertSessionHasErrors('category_id');
         }
         Http::assertNotSent(fn ($request) => $request->method() === 'POST');
@@ -124,6 +128,41 @@ final class HtmlDocumentTest extends TestCase
         $this->post($path.'/publication', ['published' => 1])->assertRedirect(self::ADMIN);
         $this->get($url)->assertOk()->assertSee('Updated');
         Http::assertNotSent(fn ($request) => $request->method() === 'POST');
+    }
+
+    public function test_editor_can_select_dev_and_subcategories_without_any_mini_app_mapping(): void
+    {
+        $this->signIn();
+        $this->forum();
+        ServiceConnection::where('service', 'discourse_miniapp')->delete();
+        $this->post(self::ADMIN, [
+            'title' => 'Dev announcement', 'file' => UploadedFile::fake()->createWithContent('dev.html', '<p>Notice</p>'),
+        ])->assertSessionHasNoErrors();
+        $doc = HtmlDocument::sole();
+        $this->get(self::ADMIN)->assertOk()->assertSee('Dev (#54) — Chưa gắn mục Mini App')
+            ->assertSee('Dev / Demo (#55)')->assertDontSee('test-key');
+        Http::assertSent(fn ($request) => $request->url() === 'https://forum.example.test/site.json'
+            && $request->hasHeader('Api-Username', 'editor') && $request->hasHeader('Api-Key', 'test-key'));
+        $this->post(self::ADMIN.'/'.$doc->id.'/publication', ['published' => 1, 'category_id' => 54])
+            ->assertSessionHasNoErrors()->assertRedirect(self::ADMIN);
+        Http::assertSent(fn ($request) => $request->method() === 'POST' && $request['category'] === 54);
+        $this->assertSame(54, $doc->refresh()->discourse_category_id);
+    }
+
+    public function test_restricted_category_requires_explicit_public_link_confirmation(): void
+    {
+        $this->signIn();
+        $this->forum();
+        $this->post(self::ADMIN, [
+            'title' => 'Public information', 'file' => UploadedFile::fake()->createWithContent('public.html', '<p>Notice</p>'),
+        ]);
+        $doc = HtmlDocument::sole();
+        $path = self::ADMIN.'/'.$doc->id.'/publication';
+        $this->post($path, ['published' => 1, 'category_id' => 22])->assertSessionHasErrors('category_id');
+        Http::assertNotSent(fn ($request) => $request->method() === 'POST');
+        $this->post($path, ['published' => 1, 'category_id' => 22, 'confirm_public_link' => 1])
+            ->assertSessionHasNoErrors()->assertRedirect(self::ADMIN);
+        Http::assertSent(fn ($request) => $request->method() === 'POST' && $request['category'] === 22);
     }
 
     public function test_parent_category_has_a_latest_feed_and_failed_publication_keeps_draft_private(): void

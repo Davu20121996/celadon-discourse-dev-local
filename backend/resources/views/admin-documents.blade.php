@@ -61,7 +61,7 @@
                 <summary>Cách cài đặt và đăng bài</summary>
                 <ol>
                     <li>Tải gói Discourse ở đầu trang. Trong phần quản trị Discourse, nhập file ZIP vào mục Theme Components và bật cho các giao diện đang dùng. Chỉ cần cài một lần cho máy chủ <strong>{{ config('app.url') }}</strong>.</li>
-                    <li>Xem trước bản nháp. Chọn mục Mini App và chuyên mục Discourse tương ứng trong danh sách nơi đăng.</li>
+                    <li>Xem trước bản nháp và chọn chuyên mục Discourse. Tên mục tương ứng trên Mini App sẽ hiện bên cạnh nếu đã liên kết.</li>
                     <li>Chọn <strong>Đăng lên Discourse</strong> để tạo một chủ đề mới với tiêu đề tài liệu. Thay file sẽ giữ nguyên bài viết và các bình luận.</li>
                 </ol>
             </details>
@@ -72,7 +72,7 @@
                 </p>
             @elseif (isset($destinations['options']))
                 <p class="optional">Đăng bằng tài khoản <strong>{{ $destinations['username'] }}</strong> trên {{ $destinations['forum'] }}.
-                    Chỉ hiển thị chuyên mục công khai đã liên kết với Mini App và các mục con.
+                    Hiển thị {{ count($destinations['options']) }} chuyên mục và mục con mà tài khoản này xem được. Có thể đăng vào mục chưa liên kết với Mini App.
                     <a href="{{ route('admin.index', absolute: false) }}#discourse-miniapp">Cấu hình chuyên mục</a>
                 </p>
             @endif
@@ -91,15 +91,19 @@
                         <form class="actions" method="post" action="{{ route('admin.documents.publication', $document, false) }}">
                             @csrf
                             <input type="hidden" name="published" value="1">
-                            <label class="field doc-link">Nơi đăng · Mục Mini App → Chuyên mục Discourse
-                                <select name="category_id" required>
+                            <label class="field doc-link">Nơi đăng · Tất cả chuyên mục Discourse
+                                <select name="category_id" required data-category>
                                     <option value="">Chọn chuyên mục hoặc chuyên mục con</option>
                                     @foreach ($destinations['options'] as $id => $label)
-                                        <option value="{{ $id }}">{{ $label }}</option>
+                                        <option value="{{ $id }}" @if (isset($destinations['restricted'][$id])) data-restricted @endif>{{ $label }}</option>
                                     @endforeach
                                 </select>
                             </label>
                             <button type="submit">{{ $document->published ? 'Tạo bài Discourse mới' : 'Đăng lên Discourse' }}</button>
+                            <div data-public-warning hidden>
+                                <p>Chuyên mục này giới hạn người xem và không hiện trong danh sách công khai của Mini App. Bất kỳ ai có link tài liệu vẫn đọc được nội dung.</p>
+                                <label class="checkbox"><input type="checkbox" name="confirm_public_link" value="1"> Tôi xác nhận tài liệu này được phép chia sẻ công khai.</label>
+                            </div>
                         </form>
                         @if ($document->published)
                             <p class="optional">Tài liệu đã có link công khai. Nếu đã đăng bài thủ công, không cần tạo thêm bài mới.</p>
@@ -147,6 +151,18 @@
     </div>
 </div>
 <script>
+    document.querySelectorAll('[data-category]').forEach(select => {
+        const warning = select.form.querySelector('[data-public-warning]');
+        const checkbox = warning.querySelector('input');
+        function updateWarning() {
+            const restricted = select.selectedOptions[0]?.hasAttribute('data-restricted') === true;
+            warning.hidden = !restricted;
+            checkbox.checked = false;
+            checkbox.required = restricted;
+        }
+        select.addEventListener('change', updateWarning);
+        updateWarning();
+    });
     document.querySelectorAll('[data-copy]').forEach(button => {
         button.addEventListener('click', async () => {
             const input = button.previousElementSibling;
