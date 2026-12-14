@@ -143,8 +143,7 @@ export function ForumInteractions({ topicId, replyTo, comments, closed, onSelect
     if (!posted.length) return;
     posted.forEach(entry => seenComments.current.add(entry.id));
     posted.forEach(entry => draftImages.current.delete(entry.id));
-    const requestIds = posted.map(entry => entry._requestId).filter(Boolean);
-    onCommentSent(posted.map(entry => entry.post_id).filter(Boolean), statusPage.current, requestIds);
+    onCommentSent(posted, statusPage.current);
     statusPage.current = null;
   }, [entries, onCommentSent]);
 
@@ -323,6 +322,7 @@ export function ForumInteractions({ topicId, replyTo, comments, closed, onSelect
   }
 
   function submit(kind) {
+    if (request.current) return;
     const body = kind === 'comment' ? draft.trim() : null;
     const parentId = kind === 'comment' ? replyTo?.id : undefined;
     if (kind === 'comment') {
@@ -339,8 +339,8 @@ export function ForumInteractions({ topicId, replyTo, comments, closed, onSelect
     const requestId = retry.current.requestId;
 
     // Hiện comment optimistic ngay lập tức — không chờ server
-    const hasOptimistic = kind === 'comment' && body && !attachments?.length;
-    if (hasOptimistic) onOptimisticComment?.(requestId, body, replyTo);
+    const hasOptimistic = kind === 'comment';
+    if (hasOptimistic) onOptimisticComment?.(requestId, body, replyTo, attachments);
 
     return run(async (signal) => {
       const { data: serverEntry } = await forumInteractionRequest(`${topicId}/actions`, signal, {

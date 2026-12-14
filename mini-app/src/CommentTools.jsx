@@ -1,9 +1,10 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { AccountAvatar, Icon } from './icons';
+import { preparePhoto } from './comment-images.mjs';
 
 const reactions = ['👍', '❤️', '😊', '🙏', '👏', '🎉', '😂', '😍', '😮', '😢', '🤝', '🌷'];
 
-function Thumbnail({ image, remove, busy }) {
+export function LocalCommentImage({ image, prepare = false }) {
   const [src, setSrc] = useState('');
   useEffect(() => {
     const url = URL.createObjectURL(image);
@@ -11,8 +12,13 @@ function Thumbnail({ image, remove, busy }) {
     return () => URL.revokeObjectURL(url);
   }, [image]);
 
+  return src && <img src={src} alt={image.name}
+    onLoad={prepare ? event => preparePhoto(image, event.currentTarget) : undefined} />;
+}
+
+function Thumbnail({ image, remove, busy }) {
   return <div className="comment-thumbnail">
-    {src && <img src={src} alt={image.name} />}
+    <LocalCommentImage image={image} prepare />
     <button type="button" disabled={busy} aria-label={`Bỏ ảnh ${image.name}`} onClick={remove}>×</button>
   </div>;
 }

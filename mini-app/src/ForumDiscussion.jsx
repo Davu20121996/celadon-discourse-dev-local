@@ -3,6 +3,7 @@ import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { forumCommentsUrl } from './community';
 import { ForumHtml } from './ForumHtml';
 import { ForumInteractions } from './ForumInteractions';
+import { LocalCommentImage } from './CommentTools';
 import { AccountAvatar, Icon } from './icons';
 
 const commentDate = new Intl.DateTimeFormat('vi-VN', {
@@ -118,6 +119,7 @@ export function ForumDiscussion({ topicId, topicAuthor, topicAuthorUsername, ini
   // Khi server confirm thành công hoặc fail — xóa optimistic tương ứng.
   const removeOptimisticComment = useCallback((requestId) => {
     setOptimisticComments(prev => {
+      if (!prev.has(requestId)) return prev;
       const next = new Map(prev);
       next.delete(requestId);
       return next;
@@ -125,12 +127,12 @@ export function ForumDiscussion({ topicId, topicAuthor, topicAuthorUsername, ini
   }, []);
 
   // Thêm comment optimistic ngay khi user nhấn Gửi — trước khi server xác nhận.
-  const addOptimisticComment = useCallback((requestId, body, replyToPost) => {
+  const addOptimisticComment = useCallback((requestId, body, replyToPost, images) => {
     const fake = {
       id: 'optimistic:' + requestId,
       _requestId: requestId,
       optimistic: true,
-      optimisticStatus: 'sending', // 'sending' | 'rate_limited'
+      optimisticStatus: images.length ? 'uploading' : 'sending',
       retryAt: null, // timestamp ms khi hết rate limit
       number: null,
       author: member?.display_name ?? '',
@@ -138,6 +140,7 @@ export function ForumDiscussion({ topicId, topicAuthor, topicAuthorUsername, ini
       avatar: member?.avatar ?? null,
       created_at: new Date().toISOString(),
       body,
+      images,
       html: null,
       reply_to_number: replyToPost?.number ?? null,
       reply_to_username: replyToPost?.username ?? null,
@@ -154,9 +157,16 @@ export function ForumDiscussion({ topicId, topicAuthor, topicAuthorUsername, ini
     });
   }, []);
 
-  const refreshAfterComment = useCallback((ids, page, requestIds) => {
-    // Xóa optimistic comments tương ứng — real comment sẽ thay thế
-    requestIds?.forEach(rid => removeOptimisticComment(rid));
+  const refreshAfterComment = useCallback((posted, page) => {
+    const ids = posted.map(entry => entry.post_id).filter(Boolean);
+    for (const entry of posted) {
+      if (!entry._requestId) continue;
+      if (entry.post_id && !page?.comments?.some(post => post.id === entry.post_id)) {
+        updateOptimisticComment(entry._requestId, { postId: entry.post_id, optimisticStatus: 'sent' });
+      } else {
+        removeOptimisticComment(entry._requestId);
+      }
+    }
     ids.forEach(id => openReplies.current.add(id));
     if (Array.isArray(page?.comments)) {
       request.current?.abort();
@@ -167,7 +177,7 @@ export function ForumDiscussion({ topicId, topicAuthor, topicAuthorUsername, ini
       setDiscussion(current => mergePage(current, page));
     }
     setPostedIds(current => [...new Set([...current, ...ids])].filter(id => !page?.comments?.some(post => post.id === id)));
-  }, [removeOptimisticComment]);
+  }, [removeOptimisticComment, updateOptimisticComment]);
 
   useEffect(() => {
     if (!postedIds.length) return;
@@ -193,10 +203,18 @@ export function ForumDiscussion({ topicId, topicAuthor, topicAuthorUsername, ini
     };
   }, [load, postedIds]);
 
-  // Gom real comments + optimistic để render.
-  // Optimistic comment chỉ hiện nếu chưa có real comment cùng requestId trong discussion.
+  // Keep the local preview until the public read catches up or the bounded refresh ends.
+  useEffect(() => {
+    for (const comment of optimisticComments.values()) {
+      if (comment.postId && (!postedIds.includes(comment.postId)
+        || discussion.comments.some(post => post.id === comment.postId))) {
+        removeOptimisticComment(comment._requestId);
+      }
+    }
+  }, [discussion.comments, optimisticComments, postedIds, removeOptimisticComment]);
+
   const realIds = new Set(discussion.comments.map(c => c.id));
-  const pendingOptimistic = [...optimisticComments.values()].filter(c => !realIds.has(c.id));
+  const pendingOptimistic = [...optimisticComments.values()].filter(c => !realIds.has(c.postId));
   const displayComments = [...discussion.comments, ...pendingOptimistic];
 
   // Tick 1s để cập nhật countdown rate-limit trên optimistic comments.
@@ -243,7 +261,9 @@ export function ForumDiscussion({ topicId, topicAuthor, topicAuthorUsername, ini
 
     let optimisticLabel = null;
     if (comment.optimistic) {
-      if (comment.optimisticStatus === 'rate_limited' && comment.retryAt) {
+      if (comment.optimisticStatus === 'sent') {
+        optimisticLabel = <span role="status">Đã gửi</span>;
+      } else if (comment.optimisticStatus === 'rate_limited' && comment.retryAt) {
         const secsLeft = Math.max(0, Math.ceil((comment.retryAt - Date.now()) / 1000));
         optimisticLabel = (
           <span className="forum-comment-waiting" aria-label="Đang chờ gửi" aria-live="polite">
@@ -252,7 +272,9 @@ export function ForumDiscussion({ topicId, topicAuthor, topicAuthorUsername, ini
         );
       } else {
         optimisticLabel = (
-          <span className="forum-comment-sending" aria-label="Đang gửi" aria-live="polite">Đang gửi…</span>
+          <span className="forum-comment-sending" role="status">
+            {comment.optimisticStatus === 'uploading' ? 'Đang tải ảnh lên…' : 'Đang gửi…'}
+          </span>
         );
       }
     }
@@ -281,6 +303,11 @@ export function ForumDiscussion({ topicId, topicAuthor, topicAuthorUsername, ini
             : comment.body
               ? <p className="forum-comment-body">{comment.body}</p>
               : null}
+          {comment.optimistic && comment.images.length > 0 && (
+            <div className="forum-pending-images">
+              {comment.images.map((image, index) => <LocalCommentImage key={index} image={image} />)}
+            </div>
+          )}
           {!nested && !(comment.reply_to_number > 1) && !discussion.closed && canComment && !comment.optimistic && (
             <button className="text-button forum-comment-reply" type="button" onClick={() => selectReply(comment.id)}
               aria-label={`Trả lời ${comment.author || 'thành viên'} ở bình luận ${comment.number}`}>

@@ -20,6 +20,7 @@ const openRequestExamples = [
   { title: 'Kiểm tra cửa ra vào sảnh', status: 'Chờ tiếp nhận' },
 ];
 
+const forumTitle = 'Diễn Đàn Diamond Alnata Plus';
 const tabs = [
   { page: 'requests', label: myRequestsTitle, icon: 'eventTicket', count: openRequestExamples.length },
   { page: 'forum', label: 'Diễn đàn', icon: 'message' },
@@ -39,7 +40,7 @@ const homeShortcuts = [
 const titles = {
   'service-requests': 'Yêu cầu dịch vụ',
   requests: myRequestsTitle,
-  forum: 'Diễn đàn',
+  forum: forumTitle,
   topic: 'Bài viết',
   notifications: 'Thông báo',
   profile: 'Cá nhân',
@@ -66,7 +67,7 @@ function AppNavigation({ page, navigate }) {
         </button>
       ) : (
         <button key={tab} onClick={() => navigate(tab)} aria-current={page === tab ? 'page' : undefined}
-          aria-label={count > 0 ? `${label}, ${count} yêu cầu chưa xử lý xong` : undefined}>
+          aria-label={count > 0 ? `${label}, ${count} yêu cầu chưa xử lý xong` : label}>
           <span className="tab-icon">
             <Icon name={icon} />
             {count > 0 && <span className="tab-count" aria-hidden="true">{count}</span>}
@@ -126,28 +127,6 @@ function App() {
   const section = (page === 'topic' ? back : feedPath).split('?')[0];
   const activeTab = section.startsWith('category/') && section !== 'category/management' ? 'forum' : section;
   const fallbackId = bannerByKey.get(selector)?.fallbackId;
-  const isHome = page === 'home';
-
-  useEffect(() => {
-    if (isHome) return;
-    const theme = document.querySelector('meta[name="theme-color"]');
-    const original = theme?.content ?? '#eadcf1';
-    const color = '#300a40';
-    if (theme) theme.content = color;
-    // Keep the Zalo status bar transparent over the page artwork.
-    let active = true;
-    const sdk = isZaloWebView() ? import('zmp-sdk') : null;
-    sdk?.then(({ setNavigationBarColor }) => {
-      if (active) return setNavigationBarColor({ color, textColor: 'white' });
-    }).catch(() => {});
-    return () => {
-      active = false;
-      if (theme) theme.content = original;
-      sdk?.then(({ setNavigationBarColor }) =>
-        setNavigationBarColor({ color: original, textColor: 'black' })
-      ).catch(() => {});
-    };
-  }, [isHome]);
 
   useEffect(() => {
     function onHistoryChange() {
@@ -230,7 +209,6 @@ function App() {
             <button className="icon-button" aria-label={backLabel}
               onClick={() => navigate(back)}><Icon name="back" /></button>
             <h1>{category?.label ?? titles[page]}</h1>
-            <span className="header-brand">Diamond A6</span>
           </header>
           <main className="inner-content" id="main-content">
             {page === 'profile' && <Profile session={session} />}

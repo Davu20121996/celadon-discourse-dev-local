@@ -1,4 +1,5 @@
 import { forumInteractionUrl, miniAppProfileUrl, miniAppSessionUrl } from './community';
+import { uploadPhotos } from './comment-images.mjs';
 
 class MiniAppApiError extends Error {
   constructor(message, code) {
@@ -58,7 +59,8 @@ async function postZaloAccessToken(url, signal, data = {}, { accessToken, accept
   if (form) {
     Object.entries(fields).forEach(([key, value]) => form.append(key, value));
     form.append('access_token', token);
-    images.forEach(image => form.append('images[]', image, image.name));
+    const files = await uploadPhotos(images);
+    files.forEach(image => form.append('images[]', image, image.name));
   }
 
   const response = await fetch(url, {

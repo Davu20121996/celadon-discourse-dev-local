@@ -1,9 +1,9 @@
 {
   "app": {
-    "title": "Diễn đàn Diamond A6",
-    "headerTitle": "Diamond A6",
-    "headerColor": "#eadcf1",
-    "textColor": "black",
+    "title": "Diễn Đàn Diamond Alnata Plus",
+    "headerTitle": "Diễn Đàn Diamond Alnata Plus",
+    "headerColor": "#300a40",
+    "textColor": "white",
     "leftButton": "back",
     "statusBar": "transparent",
     "actionBarHidden": true,

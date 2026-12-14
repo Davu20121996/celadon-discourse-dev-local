@@ -12,6 +12,7 @@ use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
 use PHPUnit\Framework\Attributes\TestWith;
@@ -644,8 +645,12 @@ final class MiniAppForumInteractionTest extends TestCase
         $recentAccount = ForumAccountRequest::create($account + ['status' => 'failed', 'finished_at' => now()->subDays(2)]);
         $pendingAccount = ForumAccountRequest::create($account + ['created_at' => now()->subDays(4)]);
 
+        DB::table('forum_comment_images')->insert([
+            'interaction_id' => $recent->id, 'position' => 0, 'extension' => 'jpg', 'content' => 'private-image-data',
+        ]);
         $this->get('/admin/forum-interactions')->assertRedirect('/admin/login');
         $this->actingAs(BackendAdmin::sole(), 'backend_admin')->get('/admin/forum-interactions?topic=42&status=failed&receipt='.$recent->id)
+            ->assertSee('1 ảnh')->assertDontSee('private-image-data')
             ->assertOk()->assertSee($recent->id)->assertSee('Tài khoản thiếu quyền Trả lời trong chuyên mục.')
             ->assertSee('Chỉnh sửa chuyên mục → Bảo mật')->assertDontSee($base['body'])->assertDontSee($pending->id);
         $this->get('/admin/forum-interactions?receipt='.$recentAccount->id)->assertOk()->assertSee($recentAccount->id);
