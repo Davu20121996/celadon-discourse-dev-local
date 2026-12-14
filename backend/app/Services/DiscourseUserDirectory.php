@@ -101,6 +101,7 @@ final class DiscourseUserDirectory
 
         return $user + [
             'external_id' => data_get($data, 'single_sign_on_record.external_id'),
+            'groups' => is_array($data['groups'] ?? null) ? $data['groups'] : null,
             'moderator' => ($data['moderator'] ?? false) === true,
             'can_grant_admin' => $data['can_grant_admin'] ?? null,
         ];
@@ -153,12 +154,24 @@ final class DiscourseUserDirectory
         abort(502, 'Discourse chưa xác nhận gán nhóm visitor (HTTP '.$response->status().').');
     }
 
-    public function isResidentMember(string $id, string $username): bool
+    public function isResidentMember(string $id, string $username, ?array $groups = null): bool
     {
-        $response = $this->send('GET', '/groups/chung-cu/members.json', ['query' => ['filter' => $username]]);
-        $this->ensureOk($response);
+        $group = trim((string) config('services.discourse.resident_group'));
+        abort_unless(preg_match('/\A[a-zA-Z0-9_-]{1,100}\z/', $group), 503, 'forum_group_invalid');
+        // Only use membership from a fresh server-side Discourse account lookup.
+        foreach ($groups ?? [] as $row) {
+            if (is_string($row['name'] ?? null) && strcasecmp($row['name'], $group) === 0) {
+                return true;
+            }
+        }
+
+        // Some profile responses omit groups. Match both identifiers, never a partial filter hit.
+        $response = $this->send('GET', '/groups/'.$group.'/members.json', ['query' => ['filter' => $username]]);
+        abort_if($response->notFound(), 502, 'forum_group_not_found');
+        abort_if($response->unauthorized() || $response->forbidden(), 502, 'forum_group_api_denied');
+        abort_if($response->status() === 429, 429, 'forum_group_rate_limit');
         $rows = $response->json('members');
-        abort_unless(is_array($rows), 502);
+        abort_unless($response->ok() && is_array($rows), 502, 'forum_group_unavailable');
 
         return collect($rows)->contains(fn ($row) => is_array($row)
             && DiscoursePublicReader::id($row['id'] ?? null) === $id
@@ -312,6 +325,7 @@ final class DiscourseUserDirectory
             $path === '/admin/users/list/all.json' => isset($options['query']['email']) ? 'lookup_email' : 'list_users',
             $path === '/groups/visitor.json' => 'lookup_visitor_group',
             $path === '/groups/visitor/members.json' => 'lookup_visitor_members',
+            str_starts_with($path, '/groups/') && str_ends_with($path, '/members.json') => 'lookup_resident_members',
             str_starts_with($path, '/groups/') && $method === 'PUT' => 'assign_visitor_group',
             $path === '/admin/users/sync_sso' => 'sync_sso',
             default => 'manage_user',

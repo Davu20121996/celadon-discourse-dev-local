@@ -31,6 +31,10 @@ Với stack đang chạy, giữ đúng `DB_DATABASE`, `DB_USERNAME`, `DB_PASSWOR
 
 Giữ URL công khai `https://forum.alnataplus.com` trong cả hai mục cấu hình Discourse. Các lệnh gọi API từ `app`, `forum-worker` và `scheduler` dùng `DISCOURSE_INTERNAL_URL` trên mạng `diamonda6_net`. Mặc định là `http://a6a_discourse_web:80`. Nếu khác, đặt lại tên dịch vụ và cổng HTTP nội bộ trong Dockhand rồi triển khai lại cả ba dịch vụ. Chỉ dùng tên Docker một nhãn. Backend không theo chuyển hướng hoặc thử lại qua tên miền công khai.
 
+Hai mục **Ban Quản trị** và **Lịch Bảo trì/Diễn tập** yêu cầu tài khoản diễn đàn đã liên kết với Zalo thuộc nhóm `DISCOURSE_RESIDENT_GROUP`. Giá trị mặc định là `cu-dan`, lấy từ đường dẫn [nhóm Cư dân](https://forum.alnataplus.com/g/cu-dan). Chỉ nhập tên nhóm sau `/g/`. Nếu đổi nhóm, triển khai lại `app` và `forum-worker` cùng cấu hình. Quyền đọc từng bài vẫn do Discourse quyết định theo tài khoản của cư dân.
+
+Nếu Mini App báo không tìm thấy nhóm, kiểm tra tên nhóm trong Dockhand. Nếu báo lỗi kiểm tra nhóm, xem nhật ký `discourse.api_failed` với `operation=lookup_resident_members` và mã HTTP. Backend kiểm tra danh sách thành viên khi hồ sơ Discourse chưa xác nhận được nhóm. Không cần cấp quyền quản trị cho cư dân.
+
 Trước khi mở cho cư dân, kiểm tra tên container bằng `docker network inspect diamonda6_net`. Chạy lệnh sau trong terminal của cả app và worker để kiểm tra kết nối đọc công khai.
 
 ```sh

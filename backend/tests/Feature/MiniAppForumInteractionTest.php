@@ -779,7 +779,7 @@ final class MiniAppForumInteractionTest extends TestCase
         Http::fake([
             'https://graph.zalo.me/v2.0/me?fields=id' => Http::response(['id' => 'resident']),
             $internal.'/u/by-external/*' => Http::response(['user' => ['id' => 92, 'username' => 'resident']]),
-            $internal.'/groups/chung-cu/members.json?filter=resident' => function () use (&$allowed) {
+            $internal.'/groups/cu-dan/members.json?filter=resident' => function () use (&$allowed) {
                 return Http::response(['members' => [$allowed ? ['id' => 92, 'username' => 'resident']
                     : ['id' => 921, 'username' => 'resident2']]]);
             },
@@ -806,7 +806,7 @@ final class MiniAppForumInteractionTest extends TestCase
             $internal.'/t/101.json' => Http::response([], 403),
             $internal.'/latest.json*' => Http::response(['topic_list' => ['topics' => [$topic]]]),
         ]);
-        $auth = ['access_token' => 'valid-resident-token', 'username' => 'system', 'groups' => ['chung-cu']];
+        $auth = ['access_token' => 'valid-resident-token', 'username' => 'system', 'groups' => ['cu-dan']];
         $read = self::API.'/read/';
         foreach (['management', 'maintenance'] as $category) {
             $this->getJson('/api/v1/forum/categories/'.$category.'/topics')->assertForbidden();
@@ -834,6 +834,41 @@ final class MiniAppForumInteractionTest extends TestCase
         $allowed = false;
         $this->postJson($read.'topic', $auth + ['topic_id' => '42'])->assertForbidden();
         $this->postJson($read.'comments', $auth + ['topic_id' => '42'])->assertForbidden();
+    }
+
+    public function test_member_access_uses_fresh_discourse_groups_and_reports_group_lookup_failures(): void
+    {
+        config(['services.discourse.resident_group' => 'cu-dan']);
+        \App\Models\ServiceConnection::create([
+            'service' => 'discourse_miniapp', 'base_url' => self::FORUM,
+            'credentials' => ['secret' => '', 'category_version' => 3, 'categories' => ['management' => '/c/board/5']],
+        ]);
+        $groups = [['name' => 'cu-dan']];
+        Http::fake([
+            'https://graph.zalo.me/v2.0/me?fields=id' => Http::response(['id' => 'resident']),
+            self::FORUM.'/u/by-external/*' => function () use (&$groups) {
+                return Http::response(['user' => ['id' => 92, 'username' => 'resident', 'groups' => $groups]]);
+            },
+            self::FORUM.'/groups/cu-dan/members.json?filter=resident' => Http::sequence()
+                ->push([], 404)->push([], 403)->push([], 429)->push(['members' => []]),
+            self::FORUM.'/c/board/5/l/latest.json*' => function (Request $request) {
+                $this->assertTrue($request->hasHeader('Api-Username', 'resident'));
+
+                return Http::response(['topic_list' => ['topics' => [['id' => 93, 'title' => 'Board', 'category_id' => 5]]]]);
+            },
+        ]);
+        $path = self::API.'/read/category?category=management&page=1';
+        $auth = ['access_token' => 'resident-token', 'groups' => [['name' => 'cu-dan']], 'admin' => true];
+        $this->postJson($path, $auth)->assertOk()->assertJsonPath('topics.0.id', '93');
+        Http::assertNotSent(fn (Request $request) => str_contains($request->url(), '/groups/'));
+
+        $groups = [['name' => 'cu-dan-khac'], ['name' => 'chung-cu']];
+        $this->postJson($path, $auth)->assertStatus(502)->assertJsonPath('error', 'forum_group_not_found');
+        $this->postJson($path, $auth)->assertStatus(502)->assertJsonPath('error', 'forum_group_api_denied');
+        $this->postJson($path, $auth)->assertStatus(429)->assertJsonPath('error', 'forum_group_rate_limit');
+        $this->postJson($path, $auth)->assertForbidden()->assertJsonPath('error', 'forum_group_required');
+        config(['services.discourse.resident_group' => '']);
+        $this->postJson($path, $auth)->assertStatus(503)->assertJsonPath('error', 'forum_group_invalid');
     }
 
     private function topic(array $postIds = [15]): array

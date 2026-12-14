@@ -42,7 +42,23 @@ final class MiniAppForumInteractionController extends Controller
         $resident = $this->resident($request);
         $forum = $delivery->forum();
         $account = $visitors->accountFor($resident->identity, $resident->user, $forum);
-        $reader = $reader->forMember($forum, $account, $directory);
+        if ($account === null || ($account['active'] ?? true) !== true) {
+            return response()->json(['error' => 'forum_account_required'], 403)->header('Cache-Control', 'private, no-store');
+        }
+        try {
+            $reader = $reader->forMember($forum, $account, $directory);
+        } catch (HttpExceptionInterface $error) {
+            $code = match ($error->getStatusCode()) {
+                403 => 'forum_group_required',
+                429 => 'forum_group_rate_limit',
+                default => match ($error->getMessage()) {
+                    'forum_group_not_found', 'forum_group_invalid', 'forum_group_api_denied' => $error->getMessage(),
+                    default => 'forum_group_unavailable',
+                },
+            };
+
+            return response()->json(['error' => $code], $error->getStatusCode())->header('Cache-Control', 'private, no-store');
+        }
         $content = new PublicForumContent($reader);
         $controller = new PublicForumController($reader, $content);
         $response = match ($resource) {

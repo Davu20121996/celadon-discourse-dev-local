@@ -18,7 +18,7 @@ final class DiscoursePublicReader
         $id = self::id($account['id'] ?? null);
         $username = $account['username'] ?? null;
         abort_unless($id && is_string($username) && filled($username) && ($account['active'] ?? true) === true
-            && $directory->isResidentMember($id, $username), 403);
+            && $directory->isResidentMember($id, $username, is_array($account['groups'] ?? null) ? $account['groups'] : null), 403);
 
         $reader = new self();
         $reader->actor = $username;

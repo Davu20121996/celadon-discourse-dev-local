@@ -25,9 +25,13 @@ final class DiscourseVisitorProvisioning
         // Cache ngắn 10s — nhiều job cùng topic không lookup lại Discourse liên tục
         $cacheKey = 'discourse-account:'.hash('sha256', $forum.':'.$identity->id.':'.$user->bridge_subject);
 
-        return Cache::remember($cacheKey, 10, function () use ($identity, $user, $forum) {
+        $account = Cache::remember($cacheKey, 10, function () use ($identity, $user, $forum) {
             return $this->accountFor($identity, $user, $forum);
         });
+        // A cached profile must never grant group access after a membership change.
+        unset($account['groups']);
+
+        return $account;
     }
 
     public function accountFor(ExternalIdentity $identity, User $user, string $forum): ?array

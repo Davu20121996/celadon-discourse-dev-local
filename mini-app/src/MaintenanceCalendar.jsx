@@ -40,7 +40,7 @@ export function MaintenanceCalendar({ today, month, selected, result, onChange, 
       </div>
       {result.loading ? <p role="status">Đang tải lịch…</p> : !result.data ? (
         <div className="forum-status">
-          <p role="status">Chưa tải được lịch. Vui lòng kiểm tra lại quyền xem lịch trên diễn đàn.</p>
+          <p role="status">{result.reason || 'Chưa tải được lịch. Vui lòng thử lại.'}</p>
           <button className="secondary-button" onClick={result.retry}>Thử lại</button>
         </div>
       ) : shown.length ? (

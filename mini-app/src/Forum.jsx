@@ -7,6 +7,16 @@ import { ForumDiscussion } from './ForumDiscussion';
 import { ForumHtml } from './ForumHtml';
 import { Icon } from './icons';
 
+const accessMessages = {
+  forum_account_required: 'Tài khoản Zalo chưa liên kết với tài khoản diễn đàn đang hoạt động. Hãy kiểm tra mục Cá nhân.',
+  forum_group_required: 'Tài khoản diễn đàn chưa thuộc nhóm được phép xem mục này. Vui lòng liên hệ Ban Quản trị.',
+  forum_group_invalid: 'Cấu hình nhóm cư dân chưa hợp lệ. Vui lòng báo Ban Quản trị.',
+  forum_group_not_found: 'Không tìm thấy nhóm cư dân đã cấu hình trên diễn đàn. Vui lòng báo Ban Quản trị.',
+  forum_group_api_denied: 'Diễn đàn từ chối yêu cầu kiểm tra nhóm cư dân. Vui lòng báo Ban Quản trị.',
+  forum_group_rate_limit: 'Diễn đàn đang giới hạn lượt truy cập. Vui lòng thử lại sau ít phút.',
+  forum_group_unavailable: 'Chưa kiểm tra được quyền thành viên trên diễn đàn. Vui lòng thử lại.',
+};
+
 function useForum(url, timeoutMs = 7500, memberSession, memberFallback) {
   const [attempt, setAttempt] = useState(0);
   const [result, setResult] = useState({});
@@ -23,8 +33,16 @@ function useForum(url, timeoutMs = 7500, memberSession, memberFallback) {
         let response = await fetchForum(url, controller.signal);
         const useFallback = memberFallback && [403, 404].includes(response.status);
         if (useFallback) response = await fetchForum(memberFallback, controller.signal);
-        if ((memberSession || useFallback) && [401, 403, 409].includes(response.status)) {
-          if (active) setResult({ url, attempt, denied: true });
+        if ((memberSession || useFallback) && !response.ok) {
+          const body = await response.json().catch(() => null);
+          const reason = Object.hasOwn(accessMessages, body?.error) ? accessMessages[body.error] : ({
+            401: 'Phiên đăng nhập Zalo đã hết hạn. Hãy mở lại Mini App.',
+            403: 'Tài khoản diễn đàn chưa được phép xem nội dung này.',
+            404: 'Nội dung không còn tồn tại hoặc tài khoản chưa có quyền xem trên diễn đàn.',
+            409: 'Liên kết tài khoản diễn đàn đã thay đổi. Vui lòng kiểm tra mục Cá nhân.',
+            429: accessMessages.forum_group_rate_limit,
+          })[response.status] ?? 'Chưa kết nối được với diễn đàn. Vui lòng thử lại.';
+          if (active) setResult({ url, attempt, reason });
           return;
         }
         if (response.status === 404 || response.status === 403) {
@@ -67,9 +85,9 @@ function useForum(url, timeoutMs = 7500, memberSession, memberFallback) {
 
 function ForumStatus({ result, message }) {
   if (result.signedOut) return <p className="forum-status" role="status">Hãy mở Mini App trong Zalo và đăng nhập để xem mục này.</p>;
-  if (result.denied) return (
+  if (result.reason) return (
     <div className="forum-status">
-      <p role="status">Tài khoản chưa có quyền xem. Vui lòng liên hệ Ban Quản trị để kiểm tra nhóm chung-cu trên diễn đàn.</p>
+      <p role="status">{result.reason}</p>
       <button className="secondary-button" onClick={result.retry}>Kiểm tra lại</button>
     </div>
   );
