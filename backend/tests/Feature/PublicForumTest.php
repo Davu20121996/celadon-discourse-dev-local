@@ -12,6 +12,40 @@ final class PublicForumTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_alnata_categories_and_announcements_use_internal_http(): void
+    {
+        config(['services.discourse.internal_url' => 'http://forum_web:8080']);
+        ServiceConnection::create([
+            'service' => 'discourse_miniapp',
+            'base_url' => 'https://forum.alnataplus.com',
+            'credentials' => ['secret' => '', 'categories' => ['operations' => '/c/wrong/99']],
+        ]);
+        Http::preventStrayRequests();
+        Http::fake([
+            'http://forum_web:8080/site.json' => Http::response(['categories' => []]),
+            'http://forum_web:8080/c/general/4/l/latest.json*' => Http::response(['topic_list' => ['topics' => []]]),
+            'http://forum_web:8080/tags.json' => Http::response(['tags' => [
+                ['id' => 7, 'name' => 'Thông Báo', 'slug' => 'thong-bao'],
+            ]]),
+            'http://forum_web:8080/tag/thong-bao/7.json?page=1&per_page=8' => Http::response(['topic_list' => ['topics' => [
+                ['id' => 3, 'title' => 'News'], ['id' => 4, 'title' => 'Hidden', 'visible' => false],
+            ]]]),
+        ]);
+        $this->getJson('/api/v1/forum/categories/operations/topics')->assertOk()->assertJsonCount(0, 'topics');
+        $this->getJson('/api/v1/forum/categories/notifications/topics?page=2')->assertOk()
+            ->assertJsonCount(1, 'topics')->assertJsonPath('topics.0.id', '3');
+        $this->getJson('/api/v1/forum/link')->assertJsonPath('url', 'https://forum.alnataplus.com/latest');
+    }
+
+    public function test_internal_transport_rejects_public_domain_configuration(): void
+    {
+        config(['services.discourse.internal_url' => 'http://forum.alnataplus.com']);
+        Http::preventStrayRequests();
+        $this->expectException(\RuntimeException::class);
+        $this->expectExceptionMessage('Invalid DISCOURSE_INTERNAL_URL');
+        \App\Services\DiscourseHttp::client('https://forum.alnataplus.com');
+    }
+
     public function test_link_returns_only_the_saved_public_forum_url(): void
     {
         config(['bridge.discourse.callback' => 'https://fallback.example.test/session/sso_login']);
@@ -140,7 +174,7 @@ final class PublicForumTest extends TestCase
 
         $this->getJson('/api/v1/forum/topics/banner-pool?topic_id=16')->assertOk()->assertExactJson(['topic' => [
             'url' => 'https://forum.example.test/t/15',
-            'id' => '15', 'title' => 'Pool opening hours', 'author' => 'Management',
+            'id' => '15', 'title' => 'Pool opening hours', 'author' => 'Management', 'author_username' => '',
             'body' => "Open daily.\n\nBring your ID & towel.", 'replies' => 1,
             'html' => '<p>Open daily.</p><p>Bring your ID &amp; towel.</p>'
                 .'<table><tbody><tr><th colspan="2"></th></tr>'

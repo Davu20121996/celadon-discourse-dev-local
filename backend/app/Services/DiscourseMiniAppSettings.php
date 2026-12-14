@@ -26,6 +26,15 @@ final class DiscourseMiniAppSettings
         return array_column(self::catalog()['categories'], 'key');
     }
 
+    public static function defaultCategories(string $url): array
+    {
+        if (strtolower((string) parse_url($url, PHP_URL_HOST)) !== 'forum.alnataplus.com') {
+            return [];
+        }
+
+        return array_column(self::catalog()['categories'], 'path', 'key');
+    }
+
     public static function current(): array
     {
         $saved = ServiceConnection::find(self::CONNECTION);
@@ -35,19 +44,22 @@ final class DiscourseMiniAppSettings
                 'callback' => $saved->base_url === '' ? '' : $saved->base_url.'/session/sso_login',
                 'secret' => $saved->credentials['secret'],
                 'topics' => $saved->credentials['topics'] ?? [],
-                'categories' => $saved->credentials['categories'] ?? [],
+                'categories' => (($saved->credentials['category_version'] ?? 0) < 1
+                    ? self::defaultCategories($saved->base_url) : []) + ($saved->credentials['categories'] ?? []),
             ];
         }
 
         $callback = (string) config('bridge.discourse.callback');
         $baseUrl = Str::beforeLast(rtrim($callback, '/'), '/session/sso_login');
 
+        $baseUrl = $baseUrl !== '' ? $baseUrl : rtrim((string) config('services.discourse.base_url'), '/');
+
         return [
-            'base_url' => $baseUrl !== '' ? $baseUrl : rtrim((string) config('services.discourse.base_url'), '/'),
+            'base_url' => $baseUrl,
             'callback' => $callback,
             'secret' => (string) config('bridge.discourse.secret'),
             'topics' => [],
-            'categories' => [],
+            'categories' => self::defaultCategories($baseUrl),
         ];
     }
 

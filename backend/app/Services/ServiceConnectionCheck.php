@@ -27,10 +27,10 @@ final class ServiceConnectionCheck
                         ?? ((int) $response->json('user.pk') > 0 ? null : 'Authentik chưa xác nhận tài khoản API.');
 
                 case 'discourse':
-                    $response = $client->withHeaders([
+                    $response = DiscourseHttp::client($baseUrl)->acceptJson()->connectTimeout(3)->timeout(5)->withHeaders([
                         'Api-Key' => $credentials['api_key'],
                         'Api-Username' => $credentials['api_username'],
-                    ])->get($baseUrl.'/session/current.json');
+                    ])->get('/session/current.json');
 
                     return $this->responseError($response)
                         ?? (Str::lower((string) $response->json('current_user.username')) === Str::lower($credentials['api_username'])

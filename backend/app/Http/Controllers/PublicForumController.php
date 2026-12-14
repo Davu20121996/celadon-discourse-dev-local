@@ -5,9 +5,10 @@ namespace App\Http\Controllers;
 use App\Models\ServiceConnection;
 use App\Services\DiscourseMiniAppSettings;
 use App\Services\DiscoursePublicReader;
+use App\Services\PublicForumContent;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use App\Services\PublicForumContent;
+use Illuminate\Support\Str;
 use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 
 final class PublicForumController extends Controller
@@ -33,6 +34,10 @@ final class PublicForumController extends Controller
 
     public function category(Request $request, string $category): JsonResponse
     {
+        if ($category === 'notifications') {
+            return $this->feed($request, $this->notificationPath());
+        }
+
         abort_unless(in_array($category, DiscourseMiniAppSettings::categoryKeys(), true), 404);
         $settings = DiscourseMiniAppSettings::current();
         $path = $settings['categories'][$category] ?? null;
@@ -91,6 +96,25 @@ final class PublicForumController extends Controller
         }
 
         return $this->feed($request, $path.'/l/latest.json', metadata: array_replace($metadata, ['hot' => false]));
+    }
+
+    private function notificationPath(): string
+    {
+        $tags = $this->reader->fetch(DiscourseMiniAppSettings::current()['base_url'], '/tags.json');
+        foreach ($tags['tags'] ?? [] as $tag) {
+            $name = $tag['name'] ?? null;
+            if (! is_string($name) || Str::slug($name) !== 'thong-bao') {
+                continue;
+            }
+            $id = DiscoursePublicReader::id($tag['id'] ?? null);
+            $slug = $tag['slug'] ?? null;
+
+            return $id && is_string($slug) && $slug !== ''
+                ? '/tag/'.rawurlencode($slug).'/'.$id.'.json'
+                : '/tag/'.rawurlencode($name).'.json';
+        }
+
+        return '/tag/thong-bao.json';
     }
 
     private function feed(Request $request, ?string $path, array $filters = [], array $metadata = []): JsonResponse

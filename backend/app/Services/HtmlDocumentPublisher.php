@@ -5,7 +5,6 @@ namespace App\Services;
 use App\Models\HtmlDocument;
 use App\Models\ServiceConnection;
 use Illuminate\Http\Client\ConnectionException;
-use Illuminate\Support\Facades\Http;
 use Illuminate\Validation\ValidationException;
 
 final class HtmlDocumentPublisher
@@ -85,9 +84,9 @@ final class HtmlDocumentPublisher
         $useWriter = filled($writer) && $forum === rtrim(DiscourseMiniAppSettings::current()['base_url'], '/');
         $key = $useWriter ? $writer : $connection['credentials']['api_key'];
         try {
-            $response = Http::acceptJson()->withoutRedirecting()->connectTimeout(3)->timeout(10)
+            $response = DiscourseHttp::client($forum)->acceptJson()->withoutRedirecting()->connectTimeout(3)->timeout(10)
                 ->withHeaders(['Api-Key' => $key, 'Api-Username' => $destinations['username']])
-                ->post($forum.'/posts.json', [
+                ->post('/posts.json', [
                     'title' => $document->title,
                     'category' => (int) $category,
                     'raw' => '[Xem tài liệu đính kèm]('.$document->publicUrl().')',

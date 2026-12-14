@@ -91,6 +91,7 @@ final class MiniAppContent
             foreach ($data['slides'] as $key => $slide) {
                 $next['slides'][$key] = [
                     'title' => $slide['title'],
+                    'topic' => $slide['topic'] ?? null,
                     'heading' => $slide['heading'],
                     'description' => $slide['description'] ?? '',
                     'image' => $this->replaceImage($slide, 'image', $current['slides'][$key]['image']),

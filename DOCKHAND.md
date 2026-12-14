@@ -27,6 +27,22 @@ Với stack đang chạy, giữ đúng `DB_DATABASE`, `DB_USERNAME`, `DB_PASSWOR
 
 ### Bình luận và thả tim từ Mini App
 
+### Kết nối nội bộ tới Discourse
+
+Giữ URL công khai `https://forum.alnataplus.com` trong cả hai mục cấu hình Discourse. Các lệnh gọi API từ `app`, `forum-worker` và `scheduler` dùng `DISCOURSE_INTERNAL_URL` trên mạng `diamonda6_net`. Mặc định là `http://a6a_discourse_web:80`. Nếu khác, đặt lại tên dịch vụ và cổng HTTP nội bộ trong Dockhand rồi triển khai lại cả ba dịch vụ. Chỉ dùng tên Docker một nhãn. Backend không theo chuyển hướng hoặc thử lại qua tên miền công khai.
+
+Trước khi mở cho cư dân, kiểm tra tên container bằng `docker network inspect diamonda6_net`. Chạy lệnh sau trong terminal của cả app và worker để kiểm tra kết nối đọc công khai.
+
+```sh
+php -r '$ctx = stream_context_create(["http" => ["header" => "Host: forum.alnataplus.com\r\nX-Forwarded-Proto: https\r\n", "follow_location" => 0, "timeout" => 5]]); $data = file_get_contents(rtrim(getenv("DISCOURSE_INTERNAL_URL"), "/")."/site.json", false, $ctx); echo ($http_response_header[0] ?? "Connection failed"), PHP_EOL; exit(isset(json_decode((string) $data, true)["categories"]) ? 0 : 1);'
+```
+
+Kết quả cần có HTTP 200 và mã thoát 0. Nếu có 301 hoặc 302, kiểm tra cấu hình nhận HTTP và xử lý `X-Forwarded-Proto` từ mạng nội bộ ở đầu Discourse. Kiểm tra thêm nhật ký tương tác và access log của Discourse khi gửi bình luận thử trên staging.
+
+### Nội dung Mini App
+
+Các chuyên mục của Alnata dùng đường dẫn trong `backend/resources/community-topics.json` thay cho liên kết cũ đến khi quản trị viên lưu lại cấu hình Discourse Mini App. Mục Thông báo lấy bài công khai gắn tag Thông Báo. Trong **Sự kiện nổi bật**, nhập ảnh, chữ và link topic hoặc ID theo từng slide. Xóa link để dùng liên kết banner mặc định. Lời mời từ BQT luôn mở topic 93.
+
 Laravel đọc bài viết và bình luận công khai qua API JSON của Discourse. Mini App tự tải lại bình luận khi đang xem chủ đề. Webhook Discourse chỉ cần cho các tích hợp nhận sự kiện chủ động.
 
 Deploy cả `forum-worker` và `scheduler` cùng backend. Compose chạy hai bản sao của cùng dịch vụ `forum-worker` (scale: 2), cùng đọc hai hàng đợi PostgreSQL `forum-accounts` và `forum-interactions` và cùng dùng Redis để khóa job. Mini App theo dõi yêu cầu cấp tài khoản ở chế độ `api` và chỉ mở tương tác khi Discourse xác nhận tài khoản đang hoạt động. Scheduler dọn nhật ký đã xử lý xong sau 3 ngày. Xem nhật ký tại **Admin Laravel → Nhật ký tương tác diễn đàn**.

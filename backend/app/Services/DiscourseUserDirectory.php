@@ -8,7 +8,6 @@ use App\Models\User;
 use App\Support\DiscourseConnectPayload;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Response;
-use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 
@@ -307,11 +306,11 @@ final class DiscourseUserDirectory
         };
 
         try {
-            $response = Http::acceptJson()->withoutRedirecting()->connectTimeout(3)->timeout(6)
+            $response = DiscourseHttp::client($baseUrl)->acceptJson()->withoutRedirecting()->connectTimeout(3)->timeout(6)
                 ->withHeaders([
                     'Api-Key' => $apiKey ?: $this->connection['credentials']['api_key'],
                     'Api-Username' => $this->connection['credentials']['api_username'],
-                ])->send($method, $baseUrl.$path, $options);
+                ])->send($method, $path, $options);
         } catch (ConnectionException) {
             Log::warning('discourse.api_connection_failed', ['operation' => $operation]);
             abort(503, 'Không nhận được phản hồi từ Discourse. Hãy kiểm tra lại kết nối và trạng thái tài khoản.');

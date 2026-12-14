@@ -41,10 +41,16 @@ final class AdminMiniAppSettingsController extends Controller
         }
 
         $errors = [];
-        $categories = [];
+        $categories = $url === $current['base_url'] ? $current['categories'] : DiscourseMiniAppSettings::defaultCategories($url);
         foreach ($categoryKeys as $key) {
+            if (! array_key_exists($key, $data['categories'] ?? [])) {
+                continue;
+            }
             $value = $data['categories'][$key] ?? null;
             if ($value === null) {
+                if ($url === $current['base_url']) {
+                    unset($categories[$key]);
+                }
                 continue;
             }
 
@@ -76,7 +82,7 @@ final class AdminMiniAppSettingsController extends Controller
 
         ServiceConnection::updateOrCreate(['service' => DiscourseMiniAppSettings::CONNECTION], [
             'base_url' => $url,
-            'credentials' => ['secret' => $secret, 'topics' => $topics, 'categories' => $categories],
+            'credentials' => ['secret' => $secret, 'topics' => $topics, 'categories' => $categories, 'category_version' => 1],
         ]);
 
         return redirect()->route('admin.index')->with('discourse_saved', 'Đã lưu cấu hình Discourse cho Mini App.');

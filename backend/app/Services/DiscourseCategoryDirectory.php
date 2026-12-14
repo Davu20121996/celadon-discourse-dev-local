@@ -4,7 +4,6 @@ namespace App\Services;
 
 use App\Models\ServiceConnection;
 use Illuminate\Http\Client\ConnectionException;
-use Illuminate\Support\Facades\Http;
 
 final class DiscourseCategoryDirectory
 {
@@ -25,9 +24,9 @@ final class DiscourseCategoryDirectory
         }
 
         try {
-            $response = Http::acceptJson()->withoutRedirecting()->connectTimeout(3)->timeout(5)
+            $response = DiscourseHttp::client($apiUrl)->acceptJson()->withoutRedirecting()->connectTimeout(3)->timeout(5)
                 ->withHeaders(['Api-Key' => $credentials['api_key'], 'Api-Username' => $credentials['api_username']])
-                ->get($apiUrl.'/site.json');
+                ->get('/site.json');
         } catch (ConnectionException) {
             return ['error' => 'Laravel chưa kết nối được với API Discourse. Kiểm tra lại URL gốc và kết nối mạng.'];
         }

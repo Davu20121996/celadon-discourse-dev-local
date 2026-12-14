@@ -30,13 +30,14 @@ const tabs = [
 
 const homeShortcuts = [
   { page: 'notifications', icon: 'bell', label: 'Thông báo' },
-  { page: 'category/events', icon: 'eventTicket', label: 'Hoạt động cộng đồng' },
+  { page: 'service-requests', icon: 'serviceRequest', label: 'Yêu cầu dịch vụ' },
   { page: 'category/operations', icon: 'report', label: 'Báo cáo vận hành' },
-  { page: 'category/feedback', icon: 'suggestion', label: 'Góp ý cư dân' },
+  { page: 'category/feedback', icon: 'suggestion', label: 'Góp ý' },
   { page: 'category/maintenance', icon: 'calendar', label: 'Lịch Bảo trì/Diễn tập' },
 ];
 
 const titles = {
+  'service-requests': 'Yêu cầu dịch vụ',
   requests: myRequestsTitle,
   forum: 'Diễn đàn',
   topic: 'Bài viết',
@@ -106,7 +107,7 @@ function App() {
   const page = category ? 'category' : selector ? 'topic' : path !== 'topic' && Object.hasOwn(titles, path) ? path : 'home';
   const session = useResidentSession();
   const isFeed = ['forum', 'category', 'notifications'].includes(page);
-  const feedCategory = page === 'notifications' ? 'management' : category?.key;
+  const feedCategory = page === 'notifications' ? 'notifications' : category?.key;
   const feedPath = category ? 'category/' + category.key : page;
   const top = Boolean(feedCategory && params.get('sort') === 'top');
   const requestedSubcategory = params.get('subcategory');
@@ -211,6 +212,12 @@ function App() {
           </header>
           <main className="inner-content" id="main-content">
             {page === 'profile' && <Profile session={session} />}
+            {page === 'service-requests' && (
+              <section className="surface flow-card">
+                <h2>Coming soon</h2>
+                <p>Tính năng gửi yêu cầu dịch vụ sẽ sớm ra mắt.</p>
+              </section>
+            )}
             {page === 'requests' && <MyRequests />}
             {page === 'privacy' && (
               <section className="surface flow-card">
@@ -239,7 +246,7 @@ function App() {
                 <ForumFeed key={feedRoute(1)} categoryKey={feedCategory} subcategory={subcategory} page={feedPage}
                   onSort={showTop => navigate(feedRoute(1, showTop))} top={top}
                   onSubcategory={category ? id => navigate(feedPath + '?subcategory=' + id) : undefined}
-                  headingLabel={page === 'notifications' ? 'Thông báo Ban Quản trị' : undefined}
+                  headingLabel={page === 'notifications' ? 'Thông báo' : undefined}
                   onPage={nextPage => navigate(feedRoute(nextPage))}
                   onTopic={id => showTopic(id, feedRoute(feedPage))} />
               </>

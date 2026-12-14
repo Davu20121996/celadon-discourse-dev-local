@@ -6,7 +6,6 @@ use App\Models\ServiceConnection;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Support\Facades\Cache;
-use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
 
 final class DiscoursePublicReader
@@ -18,9 +17,9 @@ final class DiscoursePublicReader
 
         $load = function () use ($baseUrl, $path): array {
             try {
-                $response = Http::acceptJson()->withoutRedirecting()->connectTimeout(3)->timeout(5)
+                $response = DiscourseHttp::client($baseUrl)->acceptJson()->withoutRedirecting()->connectTimeout(3)->timeout(5)
                     ->withHeaders(['Cache-Control' => 'no-cache'])
-                    ->get($baseUrl.$path);
+                    ->get($path);
             } catch (ConnectionException) {
                 abort(503);
             }

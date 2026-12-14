@@ -58,6 +58,10 @@ final class MiniAppContentTest extends TestCase
             ->assertSee('slides[banner-events][image]')->assertDontSee('fake-test-secret');
 
         $content = app(MiniAppContent::class)->defaults();
+        config(['bridge.discourse.callback' => 'https://forum.example.test/session/sso_login']);
+        $content['slides']['banner-events']['topic'] = 'https://other.test/t/test/123';
+        $this->post($path, $content)->assertSessionHasErrors('slides.banner-events.topic');
+        $content['slides']['banner-events']['topic'] = 'https://forum.example.test/t/test/123/2';
         $content['hero']['line1'] = 'Chào cư dân';
         $content['hero']['logo'] = UploadedFile::fake()->image('logo.png', 80, 25);
         $content['slides']['banner-events']['heading'] = 'Lịch sinh hoạt mới';
@@ -68,6 +72,7 @@ final class MiniAppContentTest extends TestCase
         $this->assertSame('Chào cư dân', $stored['hero']['line1']);
 
         $public = $this->getJson('/api/v1/miniapp/content')->assertOk()
+            ->assertJsonPath('slides.banner-events.topic_id', '123')
             ->assertJsonPath('slides.banner-events.heading', 'Lịch sinh hoạt mới')
             ->assertJsonPath('hero.line1', 'Chào cư dân')->assertJsonMissingPath('revision')
             ->assertDontSee('fake-test-secret');

@@ -6,6 +6,7 @@ services:
       context: ./backend
       target: app
     restart: unless-stopped
+    networks: [default, diamonda6_net]
     environment: &backend-environment
       APP_NAME: ${APP_NAME-Zalo Authen}
       APP_ENV: ${APP_ENV:-production}
@@ -56,6 +57,7 @@ services:
       AUTHENTIK_WEB_CLIENT_ID: ${AUTHENTIK_WEB_CLIENT_ID-}
       AUTHENTIK_WEB_CLIENT_SECRET: ${AUTHENTIK_WEB_CLIENT_SECRET-}
       AUTHENTIK_WEB_SIGNING_KEY: ${AUTHENTIK_WEB_SIGNING_KEY-}
+      DISCOURSE_INTERNAL_URL: ${DISCOURSE_INTERNAL_URL:-http://a6a_discourse_web:80}
       FORUM_BASE_URL: ${FORUM_BASE_URL-}
       DISCOURSE_API_KEY: ${DISCOURSE_API_KEY-}
       DISCOURSE_API_USERNAME: ${DISCOURSE_API_USERNAME-}
@@ -107,6 +109,7 @@ services:
   forum-worker:
     build: *backend-build
     restart: unless-stopped
+    networks: [default, diamonda6_net]
     environment: *backend-environment
     scale: 2
     command: ["php", "artisan", "queue:work", "database", "--queue=forum-interactions,forum-accounts", "--sleep=0.25", "--timeout=65", "--max-time=3600"]
@@ -117,6 +120,7 @@ services:
   scheduler:
     build: *backend-build
     restart: unless-stopped
+    networks: [default, diamonda6_net]
     environment: *backend-environment
     command: ["php", "artisan", "schedule:work"]
     depends_on:

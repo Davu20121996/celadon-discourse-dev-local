@@ -56,6 +56,9 @@
                 {!! $icons['image'] !!}
                 <span>Giao diện Mini App</span>
             </a>
+            <a class="nav-link" href="{{ route('admin.miniapp-content.edit', absolute: false) }}#featured-events">
+                <span>Sự kiện nổi bật</span>
+            </a>
             <a class="nav-link {{ request()->routeIs('admin.documents.*') ? 'is-active' : '' }}"
                 href="{{ route('admin.documents.index', absolute: false) }}" @if (request()->routeIs('admin.documents.*')) aria-current="page" @endif>
                 {!! $icons['link'] !!}

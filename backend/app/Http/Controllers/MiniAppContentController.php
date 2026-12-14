@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Services\DiscourseMiniAppSettings;
 use App\Services\MiniAppContent;
 use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Contracts\View\View;
@@ -47,13 +48,25 @@ final class MiniAppContentController extends Controller
             'hero.reset_logo' => ['sometimes', 'boolean'],
             'hero.reset_image' => ['sometimes', 'boolean'],
             'slides' => ['required', 'array:'.implode(',', $keys), 'required_array_keys:'.implode(',', $keys)],
-            'slides.*' => ['array:title,heading,description,image,reset_image'],
+            'slides.*' => ['array:title,heading,description,topic,image,reset_image'],
             'slides.*.title' => ['required', 'string', 'max:32'],
             'slides.*.heading' => ['required', 'string', 'max:72'],
             'slides.*.description' => ['nullable', 'string', 'max:120'],
+            'slides.*.topic' => ['nullable', 'string', 'max:1024'],
             'slides.*.image' => $image,
             'slides.*.reset_image' => ['sometimes', 'boolean'],
         ]);
+
+        $forum = DiscourseMiniAppSettings::current()['base_url'];
+        foreach ($data['slides'] as $key => $slide) {
+            if (filled($slide['topic'] ?? null)) {
+                $id = DiscourseMiniAppSettings::topicId($slide['topic'], $forum);
+                if ($id === null) {
+                    return $this->editor()->withErrors(['slides.'.$key.'.topic' => 'Nhập ID hoặc link bài viết trên diễn đàn đã cấu hình.'])->withInput();
+                }
+                $data['slides'][$key]['topic'] = $id;
+            }
+        }
 
         try {
             $this->content->save($data);
@@ -84,6 +97,7 @@ final class MiniAppContentController extends Controller
                 'title' => $slide['title'],
                 'heading' => $slide['heading'],
                 'description' => $slide['description'],
+                'topic_id' => $slide['topic'] ?? null,
                 'image_url' => $this->content->imageUrl($slide['image']),
             ];
         }

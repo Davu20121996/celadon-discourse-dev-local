@@ -8,25 +8,36 @@
       "key": "tenders",
       "label": "Chào thầu",
       "icon": "tender",
-      "tone": "amethyst"
+      "tone": "amethyst",
+      "path": "/c/chao-thau/43"
+    },
+    {
+      "key": "events",
+      "label": "Hoạt động",
+      "icon": "activityCalendar",
+      "tone": "amethyst",
+      "path": "/c/su-kien/10"
     },
     {
       "key": "resident-offers",
       "label": "Ưu đãi cho cư dân",
       "icon": "offerTag",
-      "tone": "mauve"
+      "tone": "mauve",
+      "path": "/c/tai-tro-uu-dai-cho-cu-dan/uu-dai-cho-cu-dan/50"
     },
     {
       "key": "law",
-      "label": "Pháp luật",
+      "label": "Pháp luật & Nội quy",
       "icon": "lawBook",
-      "tone": "amethyst"
+      "tone": "amethyst",
+      "path": "/c/phap-luat/7"
     },
     {
       "key": "meeting",
-      "label": "Hội nghị nhà chung cư",
+      "label": "Hội nghị NCC",
       "icon": "meeting",
-      "tone": "iris"
+      "tone": "iris",
+      "path": "/c/hoi-nghi-nha-chung-cu/11"
     },
     {
       "key": "management",
@@ -38,55 +49,57 @@
       "key": "operations",
       "label": "Báo cáo vận hành",
       "icon": "report",
-      "tone": "iris"
+      "tone": "iris",
+      "path": "/c/general/4"
     },
     {
       "key": "maintenance",
       "label": "Lịch Bảo trì/Diễn tập",
       "icon": "calendar",
-      "tone": "iris"
+      "tone": "iris",
+      "path": "/c/general/lich-bao-tri-dien-tap/46"
     },
     {
       "key": "feedback",
-      "label": "Góp ý của cư dân",
+      "label": "Góp ý",
       "icon": "suggestion",
-      "tone": "mauve"
-    },
-    {
-      "key": "events",
-      "label": "Sự kiện & hoạt động cộng đồng",
-      "icon": "eventTicket",
-      "tone": "amethyst"
+      "tone": "mauve",
+      "path": "/c/gop-y-sang-kien-cua-cu-dan/52"
     },
     {
       "key": "experts",
       "label": "Cộng đồng Chuyên gia Alnata Plus",
       "icon": "expertBadge",
-      "tone": "wisteria"
+      "tone": "wisteria",
+      "path": "/c/cong-dong-chuyen-gia-alnata-plus/14"
     },
     {
       "key": "clubs",
       "label": "Câu lạc bộ theo chủ đề",
       "icon": "club",
-      "tone": "heather"
+      "tone": "heather",
+      "path": "/c/cau-lac-bo-theo-chu-de/22"
     },
     {
       "key": "kids",
       "label": "Câu lạc bộ dành cho bé",
       "icon": "kite",
-      "tone": "mauve"
+      "tone": "mauve",
+      "path": "/c/cau-lac-bo-danh-cho-be/32"
     },
     {
       "key": "market",
       "label": "Chợ Alnata Plus",
       "icon": "shoppingBag",
-      "tone": "heather"
+      "tone": "heather",
+      "path": "/c/cho-alnata-plus/38"
     },
     {
       "key": "sponsorship",
       "label": "Tài Trợ",
       "icon": "sponsorship",
-      "tone": "wisteria"
+      "tone": "wisteria",
+      "path": "/c/tai-tro-uu-dai-cho-cu-dan/tai-tro/47"
     }
   ],
   "banners": [

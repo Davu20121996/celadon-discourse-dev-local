@@ -11,7 +11,6 @@ use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
 use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 
@@ -81,7 +80,7 @@ final class DiscourseInteractionDelivery
     {
         $key = config('services.discourse.interactions_api_key') ?: ServiceConnection::settings('discourse')['credentials']['api_key'];
 
-        return Http::baseUrl($forum)->acceptJson()->withoutRedirecting()->connectTimeout(2)->timeout(5)
+        return DiscourseHttp::client($forum)->acceptJson()->withoutRedirecting()->connectTimeout(2)->timeout(5)
             ->withHeaders(['Api-Key' => $key, 'Api-Username' => $username, 'Cache-Control' => 'no-cache']);
     }
 

@@ -35,7 +35,7 @@ final class DiscourseAccountProvisioning
             return null;
         }
 
-        return Http::baseUrl($baseUrl)->acceptJson()->withoutRedirecting()->connectTimeout(3)->timeout(6)
+        return DiscourseHttp::client($baseUrl)->acceptJson()->withoutRedirecting()->connectTimeout(3)->timeout(6)
             ->withHeaders(['Api-Key' => $key, 'Api-Username' => $apiUsername]);
     }
 
@@ -165,7 +165,7 @@ final class DiscourseAccountProvisioning
 
         $key = config('services.discourse.interactions_api_key');
         abort_if(blank($key), 409, 'Cần cấu hình DISCOURSE_INTERACTIONS_API_KEY để đồng bộ tên và ảnh đại diện.');
-        $client = Http::baseUrl($forum)->acceptJson()->withoutRedirecting()->connectTimeout(3)->timeout(8)
+        $client = DiscourseHttp::client($forum)->acceptJson()->withoutRedirecting()->connectTimeout(3)->timeout(8)
             ->withHeaders(['Api-Key' => $key, 'Api-Username' => $account['username']]);
         $profile = '/u/'.rawurlencode($account['username']);
 

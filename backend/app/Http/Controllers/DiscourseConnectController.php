@@ -10,6 +10,7 @@ use App\Models\ServiceConnection;
 use App\Models\User;
 use App\Services\AuthentikWebLogin;
 use App\Services\DiscourseAccountProvisioning;
+use App\Services\DiscourseHttp;
 use App\Services\DiscourseMiniAppSettings;
 use App\Services\DiscourseVisitorProvisioning;
 use App\Services\MiniAppSso;
@@ -23,7 +24,6 @@ use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
@@ -148,7 +148,7 @@ final class DiscourseConnectController extends Controller
 
         $forum = Str::beforeLast($destination, '/session/sso_login');
         $entry = $forum.'/session/sso';
-        if ($this->forumEndpointStatus($entry) === 404) {
+        if ($this->forumEndpointStatus($forum, '/session/sso') === 404) {
             abort_if($useZaloSession, 503, 'Diễn đàn chưa bật DiscourseConnect. Vui lòng liên hệ Ban Quản trị.');
 
             return $this->nativeLogin($request, $forum, $handoff);
@@ -273,7 +273,7 @@ final class DiscourseConnectController extends Controller
     {
         $topic = $forum.$handoff['return_path'];
         $entry = $forum.'/auth/oidc';
-        if ($this->forumEndpointStatus($entry) === 404) {
+        if ($this->forumEndpointStatus($forum, '/auth/oidc') === 404) {
             return redirect()->away($topic);
         }
 
@@ -283,11 +283,11 @@ final class DiscourseConnectController extends Controller
         return redirect()->away($entry.'?'.http_build_query(['origin' => $topic], '', '&', PHP_QUERY_RFC3986));
     }
 
-    private function forumEndpointStatus(string $endpoint): int
+    private function forumEndpointStatus(string $forum, string $path): int
     {
-        return Cache::remember('discourse-auth-status:'.hash('sha256', $endpoint), 60, function () use ($endpoint): int {
+        return Cache::remember('discourse-auth-status:'.hash('sha256', $forum.$path), 60, function () use ($forum, $path): int {
             try {
-                return Http::withoutRedirecting()->connectTimeout(2)->timeout(3)->get($endpoint)->status();
+                return DiscourseHttp::client($forum)->connectTimeout(2)->timeout(3)->get($path)->status();
             } catch (ConnectionException) {
                 return 0;
             }

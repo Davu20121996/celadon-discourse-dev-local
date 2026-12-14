@@ -83,7 +83,9 @@
                         </div>
                     </fieldset>
 
-                    @foreach ($content['slides'] as $key => $slide)
+                    <h2 id="featured-events">Sự kiện nổi bật</h2>
+                    <p>Ảnh và nội dung hiển thị theo thứ tự dưới đây. Để trống link để dùng bài viết mặc định của banner.</p>
+                    @foreach (['banner-events' => $content['slides']['banner-events']] + $content['slides'] as $key => $slide)
                         <fieldset class="content-section" @disabled(! $ready)>
                             <legend>Slide {{ $slide['title'] }}</legend>
                             <div class="settings-grid">
@@ -94,6 +96,8 @@
                                     <input id="{{ $key }}-heading" name="slides[{{ $key }}][heading]" maxlength="72" required value="{{ $textValue('slides.'.$key.'.heading', $slide['heading']) }}">
                                     <label for="{{ $key }}-description">Mô tả</label>
                                     <input id="{{ $key }}-description" name="slides[{{ $key }}][description]" maxlength="120" value="{{ $textValue('slides.'.$key.'.description', $slide['description']) }}">
+                                    <label for="{{ $key }}-topic">Link bài viết Discourse hoặc ID topic</label>
+                                    <input id="{{ $key }}-topic" name="slides[{{ $key }}][topic]" maxlength="1024" placeholder="https://forum.alnataplus.com/t/ten-bai-viet/93" value="{{ $textValue('slides.'.$key.'.topic', $slide['topic'] ?? '') }}">
                                 </div>
                                 <div class="field">
                                     <label for="{{ $key }}-image">Ảnh slide</label>

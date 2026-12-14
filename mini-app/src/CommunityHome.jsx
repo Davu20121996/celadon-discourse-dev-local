@@ -88,7 +88,7 @@ function CommunityBanners({ onTopic, slides }) {
   return (
     <section className="community-banners" aria-labelledby="banners-title">
       <div className="section-heading">
-        <h2 id="banners-title">Nổi bật</h2>
+        <h2 id="banners-title">Sự kiện nổi bật</h2>
         <div className="banner-arrows">
           <button aria-label="Banner trước" onClick={() => selectBanner(active - 1)}><Icon name="chevron" /></button>
           <button aria-label="Banner tiếp theo" onClick={() => selectBanner(active + 1)}><Icon name="chevron" /></button>
@@ -100,7 +100,7 @@ function CommunityBanners({ onTopic, slides }) {
             const custom = slides?.[key];
             const detail = custom?.description ?? description;
             return (
-              <button className="banner-card" key={key} onClick={() => onTopic(key)}>
+              <button className="banner-card" key={key} onClick={() => onTopic(custom?.topic_id ?? key)}>
                 <Artwork source={contentImageUrl(custom?.image_url)} fallback={image} alt=""
                   style={{ objectPosition: position }} />
                 <span className="banner-accent" aria-hidden="true" />
@@ -183,11 +183,11 @@ export function CommunityHome({ member, navigate, onProfile, onTopic, onCategory
           <CategoryGrid onCategory={onCategory} items={homeCategories} />
         </section>
 
-        <button className="invitation" onClick={() => onTopic('banner-mod')}>
+        <button className="invitation" onClick={() => onTopic('93')}>
           <span className="invitation-icon"><Icon name="megaphone" /></span>
           <span className="invitation-copy">
             <strong>Lời mời từ Ban Quản trị</strong>
-            <span>Đọc lời mời phụ trách các nhóm và hoạt động cộng đồng Diamond A6.</span>
+            <span>Đăng ký làm điều phối viên diễn đàn cư dân Diamond Alnata Plus.</span>
           </span>
           <Icon name="chevron" />
         </button>

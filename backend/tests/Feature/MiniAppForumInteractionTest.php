@@ -345,15 +345,19 @@ final class MiniAppForumInteractionTest extends TestCase
 
     public function test_verified_resident_can_queue_comments_and_hearts_under_their_discourse_account(): void
     {
+        $internal = 'http://a6a_discourse_web';
+        config(['services.discourse.internal_url' => $internal.':80']);
         $raw = 'Một bình luận của cư dân trên bài viết.';
         Http::fake([
             'https://graph.zalo.me/v2.0/me?fields=id' => fn (Request $request) => Http::response([
                 'id' => $request->hasHeader('access_token', 'another-resident') ? 'other-zalo-user' : 'zalo-resident',
             ]),
-            self::FORUM.'/u/by-external/*' => Http::response(['user' => ['id' => 92, 'username' => 'resident']]),
-            self::FORUM.'/t/42.json' => Http::response($this->topic()),
-            self::FORUM.'/posts.json' => function (Request $request) use ($raw) {
+            $internal.'/u/by-external/*' => Http::response(['user' => ['id' => 92, 'username' => 'resident']]),
+            $internal.'/t/42.json' => Http::response($this->topic()),
+            $internal.'/posts.json' => function (Request $request) use ($raw) {
                 $this->assertTrue($request->hasHeader('Api-Username', 'resident'));
+                $this->assertTrue($request->hasHeader('Host', parse_url(self::FORUM, PHP_URL_HOST)));
+                $this->assertTrue($request->hasHeader('X-Forwarded-Proto', 'https'));
                 $this->assertTrue($request->hasHeader('Api-Key', 'writer-key'));
                 $this->assertSame(42, $request['topic_id']);
                 $this->assertStringStartsWith($raw, $request['raw']);
@@ -362,8 +366,8 @@ final class MiniAppForumInteractionTest extends TestCase
                 return Http::response(['id' => 77, 'topic_id' => 42, 'user_id' => 92,
                     'post_number' => 2, 'post_type' => 1, 'username' => 'resident', 'cooked' => '<p>'.$raw.'</p>']);
             },
-            self::FORUM.'/posts/15.json' => Http::response(['id' => 15, 'topic_id' => 42, 'actions_summary' => []]),
-            self::FORUM.'/post_actions.json' => function (Request $request) {
+            $internal.'/posts/15.json' => Http::response(['id' => 15, 'topic_id' => 42, 'actions_summary' => []]),
+            $internal.'/post_actions.json' => function (Request $request) {
                 $this->assertTrue($request->hasHeader('Api-Username', 'resident'));
                 $this->assertSame(['id' => 15, 'post_action_type_id' => 2], $request->data());
 
@@ -383,7 +387,7 @@ final class MiniAppForumInteractionTest extends TestCase
         $this->postJson($url, $credentials + ['request_id' => (string) Str::uuid(), 'kind' => 'heart'])->assertAccepted();
         $this->assertDatabaseCount('jobs', 2);
         $this->assertStringNotContainsString($raw, ForumInteraction::findOrFail($receipt)->getRawOriginal('body'));
-        Http::assertNotSent(fn (Request $request) => $request->method() === 'POST' && str_starts_with($request->url(), self::FORUM));
+        Http::assertNotSent(fn (Request $request) => $request->method() === 'POST' && str_starts_with($request->url(), $internal));
         $this->postJson(self::API.'/42/status', ['access_token' => 'another-resident'])->assertOk()->assertExactJson(['data' => []]);
 
         $this->work();

@@ -77,7 +77,7 @@
                     <legend>{{ $groupLabel }}</legend>
                     <p class="optional">{{ $isCategory
                         ? 'Dán link chuyên mục, ví dụ https://forum.example.com/c/ban-quan-tri/12, để mở toàn bộ chủ đề trong mục đó.'
-                        : 'Dán link topic hoặc nhập ID bài viết cho từng banner.' }}</p>
+                        : 'Link hoặc ID mặc định của từng banner. Link trong Sự kiện nổi bật được ưu tiên.' }}</p>
                     <div class="settings-grid">
                         @foreach ($topicCatalog[$group] as $topic)
                             @php($key = $topic['key'])
