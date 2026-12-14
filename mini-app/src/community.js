@@ -39,6 +39,16 @@ export const forumFeedUrl = (page, categoryKey, subcategory, top) => serviceUrl(
 export const miniAppContentUrl = serviceUrl(backendUrl, '/api/v1/miniapp/content');
 export const heroCopy = topicCatalog.hero;
 
+/**
+ * URL API JSON cho tài liệu HTML — dùng trên Zalo Mini App để render inline
+ * thay vì <iframe> (bị Zalo WebView chặn).
+ * Chỉ trả tài liệu tĩnh (interactive=false).
+ */
+export function documentInlineApiUrl(documentId) {
+  if (!documentId || typeof documentId !== 'string') return null;
+  return serviceUrl(backendUrl, '/api/v1/documents/' + encodeURIComponent(documentId));
+}
+
 export function contentImageUrl(value) {
   if (typeof value !== 'string' || !value || !miniAppContentUrl) return null;
   try {

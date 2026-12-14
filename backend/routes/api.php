@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\DiscourseConnectController;
 use App\Http\Controllers\GlpiSsoController;
+use App\Http\Controllers\HtmlDocumentController;
 use App\Http\Controllers\MiniAppAuthController;
 use App\Http\Controllers\MiniAppContentController;
 use App\Http\Controllers\MiniAppEnrollmentController;
@@ -35,6 +36,12 @@ Route::middleware('throttle:90,1')->prefix('v1/forum')->group(function (): void 
     Route::get('/categories/{category}/topics', [PublicForumController::class, 'category'])
         ->where('category', '[a-z0-9-]{1,60}');
 });
+
+// Tài liệu HTML cho Zalo Mini App — render inline thay vì <iframe>
+Route::get('v1/documents/{id}', [HtmlDocumentController::class, 'apiShow'])
+    ->whereUuid('id')
+    ->middleware('throttle:120,1')
+    ->name('api.documents.show');
 
 Route::prefix('v1/auth/zalo/miniapp')->group(function (): void {
     Route::post('/', [MiniAppAuthController::class, 'store'])->middleware('throttle:miniapp')->name('api.miniapp.auth');

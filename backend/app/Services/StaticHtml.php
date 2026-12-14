@@ -63,6 +63,27 @@ final class StaticHtml
 
     private function interactiveViewer(string $source): string
     {
+        // A tall section may never reach the report's IntersectionObserver threshold
+        // inside a phone WebView. Keep the actual report visible even if the observer stalls.
+        if (str_contains($source, 'reveal')) {
+            $style = <<<'HTML'
+                <style>
+                  @media (max-width: 768px), (pointer: coarse), (prefers-reduced-motion: reduce) {
+                    section.reveal, .page-grid > .reveal {
+                      opacity: 1 !important;
+                      visibility: visible !important;
+                      content-visibility: visible !important;
+                      transform: none !important;
+                      transition: none !important;
+                      animation: none !important;
+                    }
+                  }
+                </style>
+                HTML;
+            $headEnd = stripos($source, '</head>');
+            $source = $headEnd === false ? $source.$style : substr_replace($source, $style, $headEnd, 0);
+        }
+
         // Resolve common Chart.js imports locally. Never fetch a URL from an upload.
         $source = preg_replace_callback(
             '~<script\b[^>]*\bsrc\s*=\s*(["\x27])(?:https:)?//(?:cdn\.jsdelivr\.net/npm/chart\.js|unpkg\.com/chart\.js|cdnjs\.cloudflare\.com/ajax/libs/Chart\.js)(?:[@/?][^"\x27]*)?\1[^>]*>\s*</script\s*>~i',
@@ -83,13 +104,20 @@ final class StaticHtml
     private function staticFallback(string $html): string
     {
         // Older uploads were stored without the script that reveals sections as the reader scrolls.
-        if (! str_contains($html, 'reveal') && ! str_contains($html, '<canvas')) {
+        if (! str_contains($html, 'reveal') && ! str_contains($html, '<canvas') && ! str_contains($html, 'month-grid')) {
             return $html;
         }
+        // Stripping controls leaves indentation as text nodes, which prevents :empty from matching.
+        $html = preg_replace(
+            '~(<(nav|div)\b[^>]*\sclass="(?:toc-strip|filter-row|month-grid)"[^>]*>)\s*(</\2>)~i',
+            '$1$3',
+            $html
+        ) ?? $html;
         $css = <<<'HTML'
             <style>
               .reveal { opacity:1!important; visibility:visible!important; transform:none!important; animation:none!important }
               .toc-strip:empty,.filter-row:empty { display:none!important }
+              #sec-months:has(> .month-grid:empty + .month-detail-panel) > :is(.section-heading,.prose) { display:none!important }
               .chart-canvas-wrap:has(>canvas) { height:auto!important; min-height:0!important; aspect-ratio:auto!important }
               .chart-canvas-wrap>canvas { display:none!important }
               .chart-canvas-wrap:has(>canvas)::before,.month-grid:empty::before {
@@ -101,6 +129,29 @@ final class StaticHtml
             HTML;
 
         return str_replace('</head>', $css.'</head>', $html);
+    }
+
+    /**
+     * Trả innerHTML của <body> từ tài liệu tĩnh đã qua prepare().
+     * Dùng cho API JSON — mini-app render inline thay vì qua <iframe>.
+     * Chỉ gọi với tài liệu interactive=false (không có script).
+     */
+    public function preparedBodyHtml(string $html): string
+    {
+        // Tài liệu đã được sanitize khi lưu (xem prepare()). Chỉ cần extract <body>.
+        $dom = new DOMDocument('1.0', 'UTF-8');
+        $dom->loadHTML('<?xml encoding="UTF-8">'.$html,
+            LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING | LIBXML_HTML_NODEFDTD);
+        $body = $dom->getElementsByTagName('body')->item(0);
+        if (! $body) {
+            return $html;
+        }
+        $inner = '';
+        foreach ($body->childNodes as $child) {
+            $inner .= $dom->saveHTML($child);
+        }
+
+        return trim($inner);
     }
 
     public function render(string $html, int $status = 200, bool $interactive = false): Response

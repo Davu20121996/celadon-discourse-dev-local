@@ -244,7 +244,7 @@ final class HtmlDocumentTest extends TestCase
         $this->assertTrue($doc->interactive);
         $this->assertSame('https://forum.example.test/t/15', $doc->discourse_topic_url);
         foreach ([$url, $path.'/preview'] as $link) {
-            $response = $this->get($link)->assertOk()->assertSee('sandbox="allow-scripts" srcdoc="', false)
+            $response = $this->get($link)->assertOk()->assertSee('sandbox="allow-scripts"', false)->assertSee('srcdoc="', false)
                 ->assertDontSee('<script', false)->assertDontSee('cdn.jsdelivr.net')
                 ->assertSee('Chart.js v4.5.1')->assertSee('<b>February</b>');
             $policy = $response->headers->get('Content-Security-Policy');
@@ -257,6 +257,49 @@ final class HtmlDocumentTest extends TestCase
         ])->assertSessionHasNoErrors();
         $this->get($url)->assertOk()->assertSee('Static')->assertDontSee('run()')->assertDontSee('srcdoc');
         $this->assertFalse($doc->refresh()->interactive);
+    }
+
+    public function test_interactive_phone_view_reveals_long_sections_without_disabling_chart_scripts(): void
+    {
+        $source = <<<'HTML'
+            <html><head><style>.reveal{opacity:0}</style></head><body>
+            <canvas id="chart"></canvas><section class="reveal">After chart</section>
+            <script>document.querySelector('canvas').getContext('2d')</script>
+            </body></html>
+            HTML;
+        $doc = new HtmlDocument;
+        $doc->forceFill(['title' => 'Report', 'html' => $source, 'published' => true, 'interactive' => true])->save();
+        $page = $this->get($doc->publicUrl())->assertOk();
+        $viewer = new \DOMDocument;
+        $viewer->loadHTML($page->getContent(), LIBXML_NOERROR | LIBXML_NOWARNING | LIBXML_NONET);
+        $frame = $viewer->getElementsByTagName('iframe')->item(0);
+        $this->assertSame('allow-scripts', $frame->getAttribute('sandbox'));
+        $srcdoc = $frame->getAttribute('srcdoc');
+        $this->assertStringContainsString('@media (max-width: 768px), (pointer: coarse)', $srcdoc);
+        $this->assertStringContainsString('section.reveal', $srcdoc);
+        $this->assertStringContainsString('opacity: 1 !important', $srcdoc);
+        $this->assertStringContainsString("getContext('2d')", $srcdoc);
+        $this->assertStringNotContainsString('chart-canvas-wrap>canvas', $srcdoc);
+        $this->assertSame($source, $doc->refresh()->html);
+    }
+
+    public function test_static_report_recognizes_indented_controls_after_buttons_are_removed(): void
+    {
+        $doc = new HtmlDocument;
+        $doc->forceFill([
+            'title' => 'Report', 'published' => true,
+            'html' => '<html><head></head><body><nav class="toc-strip">  </nav>'
+                .'<div class="filter-row" role="group">  </div><section id="sec-months">'
+                .'<div class="month-grid" role="tablist">'."\n   \t".'</div>'
+                .'<div class="month-detail-panel">January</div></section>'
+                .'<div class="month-grid">Keep this text</div></body></html>',
+        ])->save();
+        $this->get($doc->publicUrl())->assertOk()
+            ->assertSee('<nav class="toc-strip"></nav>', false)
+            ->assertSee('<div class="filter-row" role="group"></div>', false)
+            ->assertSee('<div class="month-grid" role="tablist"></div>', false)
+            ->assertSee('Bản tĩnh chỉ hiển thị thông tin tháng đã lưu.')
+            ->assertSee('January')->assertSee('Keep this text');
     }
 
     public function test_interactive_upload_cannot_escape_viewer_and_draft_is_not_public(): void
