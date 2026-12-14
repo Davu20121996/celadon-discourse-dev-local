@@ -41,6 +41,11 @@ final class DiscourseCategoryDirectory
             return ['error' => 'Discourse chưa trả danh sách chuyên mục hợp lệ.'];
         }
 
+        return ['links' => $this->links($rows, $forumUrl)];
+    }
+
+    public function links(array $rows, string $forumUrl): array
+    {
         $categories = [];
         foreach ($rows as $row) {
             $id = is_array($row) ? ($row['id'] ?? null) : null;
@@ -54,9 +59,11 @@ final class DiscourseCategoryDirectory
         foreach ($categories as $id => $category) {
             $slugs = [];
             $names = [];
+            $restricted = false;
             $current = $id;
             while ((is_int($current) || is_string($current)) && isset($categories[$current]) && ! isset($slugs[$current])) {
                 $row = $categories[$current];
+                $restricted = $restricted || ($row['read_restricted'] ?? false);
                 $slugs[$current] = rawurlencode($row['slug']);
                 $names[] = $row['name'];
                 $current = $row['parent_category_id'] ?? null;
@@ -71,11 +78,12 @@ final class DiscourseCategoryDirectory
                     'id' => $id,
                     'name' => implode(' / ', array_reverse($names)),
                     'url' => $forumUrl.$path,
-                    'restricted' => ($category['read_restricted'] ?? false) === true,
+                    'restricted' => $restricted,
+                    'lineage' => array_keys($slugs),
                 ];
             }
         }
 
-        return ['links' => $links];
+        return $links;
     }
 }

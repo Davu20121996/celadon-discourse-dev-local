@@ -842,6 +842,9 @@ h1, h2, p { margin: 0; }
 .forum-list-copy { display: grid; gap: 4px; min-width: 0; overflow-wrap: anywhere; }
 .forum-list-copy strong { font-size: 14px; font-weight: 680; line-height: 1.35; }
 .forum-list-copy small { color: #6f5b79; font-size: 12px; }
+.forum-sort { display: flex; gap: 4px; padding: 4px; margin: 10px 0; border-radius: 14px; background: #f8f3fb; }
+.forum-sort button { flex: 1; min-height: 40px; border: 0; border-radius: 11px; background: transparent; color: var(--plum); font-size: 14px; font-weight: 600; }
+.forum-sort button[aria-pressed="true"] { background: var(--plum); color: white; }
 .forum-pagination {
   display: flex;
   align-items: center;

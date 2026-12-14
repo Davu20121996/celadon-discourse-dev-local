@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\BackendAdmin;
 use App\Models\HtmlDocument;
+use App\Models\ServiceConnection;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Http;
@@ -32,6 +33,30 @@ final class HtmlDocumentTest extends TestCase
         $this->actingAs($admin, 'backend_admin');
     }
 
+    private function forum(int $status = 200): void
+    {
+        $forum = 'https://forum.example.test';
+        config(['services.discourse.base_url' => $forum, 'services.discourse.api_key' => 'test-key',
+            'services.discourse.api_username' => 'editor']);
+        ServiceConnection::create([
+            'service' => 'discourse_miniapp', 'base_url' => $forum,
+            'credentials' => ['secret' => 'unused', 'categories' => ['management' => '/c/management/18']],
+        ]);
+        Http::preventStrayRequests();
+        Http::fake([
+            $forum.'/site.json' => Http::response(['categories' => [
+                ['id' => 18, 'name' => 'Board', 'slug' => 'management'],
+                ['id' => 19, 'name' => 'Meetings', 'slug' => 'meetings', 'parent_category_id' => 18],
+                ['id' => 20, 'name' => 'Unmapped', 'slug' => 'unmapped'],
+                ['id' => 21, 'name' => 'Private', 'slug' => 'staff', 'read_restricted' => true, 'parent_category_id' => 18],
+                ['id' => 22, 'name' => 'Private child', 'slug' => 'secret', 'parent_category_id' => 21],
+            ]]),
+            $forum.'/posts.json' => Http::response($status === 200 ? ['topic_id' => 15] : ['errors' => ['Rejected']], $status),
+            $forum.'/c/management/18/l/latest.json*' => Http::response(['topic_list' => ['topics' => [['id' => 15, 'title' => 'Notice']]]]),
+            $forum.'/c/management/meetings/19/l/latest.json*' => Http::response(['topic_list' => ['topics' => [['id' => 15, 'title' => 'Notice']]]]),
+        ]);
+    }
+
     public function test_document_lifecycle_and_guest_post(): void
     {
         $this->get(self::ADMIN)->assertRedirect('/admin/login');
@@ -55,8 +80,22 @@ final class HtmlDocumentTest extends TestCase
             ->assertSee('h1{color:green}', false)->assertSee('data:image/png;base64,AAAA', false)
             ->assertDontSee('bad()')->assertDontSee('outside.test')->assertDontSee('<form', false)
             ->assertDontSee('<iframe', false)->assertDontSee('<script', false);
-        $this->post($path.'/publication', ['published' => 1])->assertRedirect(self::ADMIN);
-        $this->get(self::ADMIN)->assertOk()->assertSee($url)->assertSee('Gỡ công khai');
+        $this->forum();
+        $this->get(self::ADMIN)->assertSee('Board / Meetings')->assertDontSee('Unmapped')->assertDontSee('Private child');
+        $this->post($path.'/publication', ['published' => 1])->assertSessionHasErrors('category_id');
+        foreach ([20, 21, 22, 999] as $invalid) {
+            $this->post($path.'/publication', ['published' => 1, 'category_id' => $invalid])->assertSessionHasErrors('category_id');
+        }
+        Http::assertNotSent(fn ($request) => $request->method() === 'POST');
+        $this->get($url)->assertNotFound();
+        $this->post($path.'/publication', ['published' => 1, 'category_id' => 19])->assertRedirect(self::ADMIN);
+        Http::assertSent(fn ($request) => $request->url() === 'https://forum.example.test/posts.json'
+            && $request->hasHeader('Api-Username', 'editor') && $request->hasHeader('Api-Key', 'test-key')
+            && $request['category'] === 19 && $request['title'] === 'Hồ bơi' && str_contains($request['raw'], $url));
+        $this->get(self::ADMIN)->assertOk()->assertSee($url)->assertSee('Gỡ công khai')
+            ->assertSee('https://forum.example.test/t/15')->assertSee('Board / Meetings');
+        $this->getJson('/api/v1/forum/categories/management/topics?subcategory=19&sort=latest')
+            ->assertOk()->assertJsonPath('topics.0.id', '15');
         $this->post($path, [
             'title' => 'Cập nhật', 'file' => UploadedFile::fake()->createWithContent('new.htm', '<p>Updated</p>'),
         ])->assertSessionHasNoErrors();
@@ -70,7 +109,7 @@ final class HtmlDocumentTest extends TestCase
         $this->assertStringContainsString("sandbox; default-src 'none'", $response->headers->get('Content-Security-Policy'));
         $this->assertStringContainsString('no-store', $response->headers->get('Cache-Control'));
 
-        config(['bridge.discourse.callback' => 'https://forum.example.test/session/sso_login']);
+        $this->assertCount(1, Http::recorded(fn ($request) => $request->method() === 'POST'));
         Http::fake(['https://forum.example.test/t/15.json' => Http::response([
             'id' => 15, 'title' => 'Notice',
             'post_stream' => ['posts' => [['post_number' => 1, 'cooked' => '<p><a class="onebox" href="'.$url.'">Notice</a></p><iframe src="https://outside.test"></iframe>']]],
@@ -82,6 +121,26 @@ final class HtmlDocumentTest extends TestCase
         $this->actingAs(BackendAdmin::sole(), 'backend_admin');
         $this->post($path.'/publication', ['published' => 0])->assertRedirect(self::ADMIN);
         $this->get($url)->assertNotFound()->assertDontSee('Updated');
+        $this->post($path.'/publication', ['published' => 1])->assertRedirect(self::ADMIN);
+        $this->get($url)->assertOk()->assertSee('Updated');
+        Http::assertNotSent(fn ($request) => $request->method() === 'POST');
+    }
+
+    public function test_parent_category_has_a_latest_feed_and_failed_publication_keeps_draft_private(): void
+    {
+        $this->signIn();
+        $this->forum(422);
+        $this->getJson('/api/v1/forum/categories/management/topics?sort=latest')
+            ->assertOk()->assertJsonPath('hot', false)->assertJsonPath('topics.0.id', '15');
+        $this->post(self::ADMIN, [
+            'title' => 'Notice', 'file' => UploadedFile::fake()->createWithContent('test.html', '<p>Draft</p>'),
+        ])->assertSessionHasNoErrors();
+        $doc = HtmlDocument::sole();
+        $path = self::ADMIN.'/'.$doc->id.'/publication';
+        $this->post($path, ['published' => 1, 'category_id' => 18])->assertSessionHasErrors('category_id');
+        Http::assertSent(fn ($request) => $request->method() === 'POST' && $request['category'] === 18);
+        $this->get($doc->publicUrl())->assertNotFound();
+        $this->assertNull($doc->refresh()->discourse_topic_url);
     }
 
     public function test_rejects_invalid_or_empty_uploads(): void

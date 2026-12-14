@@ -108,12 +108,13 @@ function App() {
   const isFeed = ['forum', 'category', 'notifications'].includes(page);
   const feedCategory = page === 'notifications' ? 'management' : category?.key;
   const feedPath = category ? 'category/' + category.key : page;
+  const top = Boolean(feedCategory && params.get('sort') === 'top');
   const requestedSubcategory = params.get('subcategory');
   const subcategory = category && /^[1-9][0-9]{0,18}$/.test(requestedSubcategory ?? '') ? requestedSubcategory : null;
   const requestedPage = Number(params.get('page'));
   const feedPage = Number.isInteger(requestedPage) && requestedPage > 0 && requestedPage <= 1000 ? requestedPage : 1;
   const from = params.get('from') ?? '';
-  const fromFeed = /^(forum|notifications|category\/[a-z0-9-]{1,60})(\?(subcategory=[1-9][0-9]{0,18}(&page=[1-9][0-9]*)?|page=[1-9][0-9]*))?$/.test(from);
+  const fromFeed = /^(forum|notifications|category\/[a-z0-9-]{1,60})(\?(sort=top&)?(subcategory=[1-9][0-9]{0,18}(&page=[1-9][0-9]*)?|page=[1-9][0-9]*|sort=top))?$/.test(from);
   const back = page === 'topic' ? (fromFeed ? from : 'forum')
     : page === 'profile' && /^topic\/[a-z0-9-]{1,60}(\?.*)?$/.test(from) ? from
       : subcategory ? feedPath : category && category.key !== 'management' ? 'forum' : 'home';
@@ -152,8 +153,9 @@ function App() {
     }
   }
 
-  function feedRoute(nextPage) {
+  function feedRoute(nextPage, showTop = top) {
     const feedParams = new URLSearchParams();
+    if (showTop) feedParams.set('sort', 'top');
     if (subcategory) feedParams.set('subcategory', subcategory);
     if (nextPage > 1) feedParams.set('page', String(nextPage));
     const query = feedParams.toString();
@@ -235,6 +237,7 @@ function App() {
                   </section>
                 )}
                 <ForumFeed key={feedRoute(1)} categoryKey={feedCategory} subcategory={subcategory} page={feedPage}
+                  onSort={showTop => navigate(feedRoute(1, showTop))} top={top}
                   onSubcategory={category ? id => navigate(feedPath + '?subcategory=' + id) : undefined}
                   headingLabel={page === 'notifications' ? 'Thông báo Ban Quản trị' : undefined}
                   onPage={nextPage => navigate(feedRoute(nextPage))}

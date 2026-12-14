@@ -62,9 +62,9 @@ function ForumStatus({ result, message }) {
   );
 }
 
-export function ForumFeed({ categoryKey, subcategory, page, onPage, onTopic, onSubcategory, headingLabel }) {
+export function ForumFeed({ categoryKey, subcategory, page, onPage, onTopic, onSubcategory, headingLabel, top, onSort }) {
   const heading = useRef(null);
-  const result = useForum(forumFeedUrl(page, categoryKey, subcategory));
+  const result = useForum(forumFeedUrl(page, categoryKey, subcategory, top));
   const topics = result.data?.topics;
   const hasNext = result.data?.has_next === true;
   const configured = result.data?.configured !== false;
@@ -92,6 +92,12 @@ export function ForumFeed({ categoryKey, subcategory, page, onPage, onTopic, onS
         {headingLabel ?? (result.data?.hot ? 'Chủ đề nổi bật' : categoryKey ? 'Tất cả chủ đề' : 'Chủ đề mới nhất')}
         {result.data?.category_name && <> · {result.data.category_name}</>}
       </h2>
+      {result.data?.subcategories?.length > 0 && (
+        <div className="forum-sort" role="group" aria-label="Sắp xếp chủ đề">
+          <button type="button" aria-pressed={!top} onClick={() => onSort(false)}>Mới nhất</button>
+          <button type="button" aria-pressed={top} onClick={() => onSort(true)}>Nổi bật tuần này</button>
+        </div>
+      )}
       {topics?.length ? (
         <ul className="forum-list">
           {topics.map((topic) => (

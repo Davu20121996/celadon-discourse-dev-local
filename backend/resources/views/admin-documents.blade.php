@@ -26,7 +26,7 @@
             <div class="topbar-heading">
                 <p class="eyebrow"><span class="eyebrow-dot"></span> Quản trị nội dung</p>
                 <h1>Tài liệu HTML</h1>
-                <p class="topbar-subtitle">Dùng chung một đường dẫn cho bài viết Discourse và Zalo Mini App.</p>
+                <p class="topbar-subtitle">Tạo bài viết Discourse trong đúng chuyên mục hiển thị trên Zalo Mini App.</p>
             </div>
             <a class="button secondary" href="{{ route('admin.documents.component', absolute: false) }}">Tải gói Discourse (.zip)</a>
         </header>
@@ -61,18 +61,50 @@
                 <summary>Cách cài đặt và đăng bài</summary>
                 <ol>
                     <li>Tải gói Discourse ở đầu trang. Trong phần quản trị Discourse, nhập file ZIP vào mục Theme Components và bật cho các giao diện đang dùng. Chỉ cần cài một lần cho máy chủ <strong>{{ config('app.url') }}</strong>.</li>
-                    <li>Xem trước bản nháp và kiểm tra nội dung, sau đó chọn <strong>Công khai</strong>.</li>
-                    <li>Sao chép link, dán trên một dòng riêng trong bài viết công khai của Discourse. Mini App nhận link khi cư dân mở bài viết.</li>
+                    <li>Xem trước bản nháp. Chọn mục Mini App và chuyên mục Discourse tương ứng trong danh sách nơi đăng.</li>
+                    <li>Chọn <strong>Đăng lên Discourse</strong> để tạo một chủ đề mới với tiêu đề tài liệu. Thay file sẽ giữ nguyên bài viết và các bình luận.</li>
                 </ol>
             </details>
             <h2>Tài liệu đã tải lên</h2>
+            @if (isset($destinations['error']))
+                <p class="feedback error" role="alert">{{ $destinations['error'] }}
+                    <a href="{{ route('admin.index', absolute: false) }}#discourse-miniapp">Mở cấu hình Discourse</a>
+                </p>
+            @elseif (isset($destinations['options']))
+                <p class="optional">Đăng bằng tài khoản <strong>{{ $destinations['username'] }}</strong> trên {{ $destinations['forum'] }}.
+                    Chỉ hiển thị chuyên mục công khai đã liên kết với Mini App và các mục con.
+                    <a href="{{ route('admin.index', absolute: false) }}#discourse-miniapp">Cấu hình chuyên mục</a>
+                </p>
+            @endif
             @forelse ($documents as $document)
                 <article class="content-section">
                     <div class="doc-head">
                         <h2>{{ $document->title }}</h2>
-                        <span class="doc-state {{ $document->published ? 'doc-live' : '' }}">{{ $document->published ? 'Đã công khai' : 'Bản nháp' }}</span>
+                        <span class="doc-state {{ $document->published ? 'doc-live' : '' }}">{{ $document->published ? 'Đã công khai' : ($document->discourse_topic_url ? 'Đã ẩn tài liệu' : 'Bản nháp') }}</span>
                     </div>
                     <p class="optional">Cập nhật {{ $document->updated_at->timezone('Asia/Ho_Chi_Minh')->format('H:i · d/m/Y') }}</p>
+                    @if ($document->discourse_topic_url)
+                        <p class="editor-note"><strong>{{ $document->discourse_destination }}</strong>
+                            <a href="{{ $document->discourse_topic_url }}" target="_blank" rel="noopener noreferrer">Mở bài Discourse</a>
+                        </p>
+                    @elseif (isset($destinations['options']))
+                        <form class="actions" method="post" action="{{ route('admin.documents.publication', $document, false) }}">
+                            @csrf
+                            <input type="hidden" name="published" value="1">
+                            <label class="field doc-link">Nơi đăng · Mục Mini App → Chuyên mục Discourse
+                                <select name="category_id" required>
+                                    <option value="">Chọn chuyên mục hoặc chuyên mục con</option>
+                                    @foreach ($destinations['options'] as $id => $label)
+                                        <option value="{{ $id }}">{{ $label }}</option>
+                                    @endforeach
+                                </select>
+                            </label>
+                            <button type="submit">{{ $document->published ? 'Tạo bài Discourse mới' : 'Đăng lên Discourse' }}</button>
+                        </form>
+                        @if ($document->published)
+                            <p class="optional">Tài liệu đã có link công khai. Nếu đã đăng bài thủ công, không cần tạo thêm bài mới.</p>
+                        @endif
+                    @endif
                     @if ($document->published)
                         <div class="actions">
                             <input class="doc-link" readonly aria-label="Link tài liệu" value="{{ $document->publicUrl() }}">
@@ -81,18 +113,20 @@
                     @endif
                     <div class="actions">
                         <a class="button secondary" href="{{ route('admin.documents.preview', $document, false) }}" target="_blank" rel="noopener noreferrer">Xem trước</a>
+                        @if ($document->published || $document->discourse_topic_url)
                         <form method="post" action="{{ route('admin.documents.publication', $document, false) }}">
                             @csrf
                             <input type="hidden" name="published" value="{{ $document->published ? 0 : 1 }}">
-                            <button class="{{ $document->published ? 'danger' : '' }}" type="submit">{{ $document->published ? 'Gỡ công khai' : 'Công khai' }}</button>
+                            <button class="{{ $document->published ? 'danger' : '' }}" type="submit">{{ $document->published ? 'Gỡ công khai tài liệu' : 'Mở lại trong bài cũ' }}</button>
                         </form>
+                        @endif
                     </div>
                     <details class="doc-edit">
                         <summary>Thay file và giữ nguyên link</summary>
                         <form method="post" enctype="multipart/form-data" action="{{ route('admin.documents.save', $document, false) }}">
                             @csrf
                             <div class="settings-grid">
-                                <label class="field">Tiêu đề<input name="title" required maxlength="160" value="{{ $document->title }}"></label>
+                                <label class="field">{{ $document->discourse_topic_url ? 'Tên tài liệu trong Admin (giữ nguyên tiêu đề bài Discourse)' : 'Tiêu đề' }}<input name="title" required maxlength="160" value="{{ $document->title }}"></label>
                                 <label class="field">File thay thế<input type="file" name="file" accept=".htm,.html" required></label>
                             </div>
                             @if ($document->published)

@@ -33,9 +33,9 @@ export const forumTopicUrl = (selector, fallbackId) => serviceUrl(backendUrl,
 export const forumCommentsUrl = (topicId, before, expected, version) => serviceUrl(backendUrl,
   '/api/v1/forum/topics/' + encodeURIComponent(topicId) + '/comments',
   { ...(before ? { before } : {}), ...(expected ? { expected } : {}), ...(version ? { version } : {}) });
-export const forumFeedUrl = (page, categoryKey, subcategory) => serviceUrl(backendUrl,
+export const forumFeedUrl = (page, categoryKey, subcategory, top) => serviceUrl(backendUrl,
   categoryKey ? '/api/v1/forum/categories/' + encodeURIComponent(categoryKey) + '/topics' : '/api/v1/forum/topics',
-  { page, ...(categoryKey && subcategory ? { subcategory } : {}) });
+  { page, ...(categoryKey && subcategory ? { subcategory } : {}), ...(categoryKey && !top ? { sort: 'latest' } : {}) });
 export const miniAppContentUrl = serviceUrl(backendUrl, '/api/v1/miniapp/content');
 export const heroCopy = topicCatalog.hero;
 

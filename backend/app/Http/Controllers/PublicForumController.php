@@ -80,7 +80,7 @@ final class PublicForumController extends Controller
         $metadata = ['subcategories' => $children, 'hot' => $hot,
             'category_name' => $selected === $parent ? null : $this->content->text($tree[$selected]['name'] ?? '', 100)];
 
-        if ($hot) {
+        if ($hot && $request->query('sort') !== 'latest') {
             try {
                 return $this->feed($request, $path.'/l/top.json', ['period' => 'weekly'], $metadata);
             } catch (HttpExceptionInterface $error) {

@@ -3,10 +3,12 @@
 namespace App\Http\Controllers;
 
 use App\Models\HtmlDocument;
+use App\Services\HtmlDocumentPublisher;
 use App\Services\StaticHtml;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Str;
 use Illuminate\View\View;
 use PharData;
@@ -15,11 +17,15 @@ final class HtmlDocumentController extends Controller
 {
     public function __construct(private readonly StaticHtml $content) {}
 
-    public function index(): View
+    public function index(HtmlDocumentPublisher $publisher): View
     {
+        $documents = HtmlDocument::query()->latest('updated_at')->orderByDesc('id')
+            ->simplePaginate(10, ['id', 'title', 'published', 'updated_at', 'discourse_topic_url', 'discourse_destination']);
+
         return view('admin-documents', [
-            'documents' => HtmlDocument::query()->latest('updated_at')->orderByDesc('id')
-                ->simplePaginate(10, ['id', 'title', 'published', 'updated_at']),
+            'documents' => $documents,
+            'destinations' => $documents->getCollection()->contains('discourse_topic_url', null)
+                ? $publisher->destinations() : [],
         ]);
     }
 
@@ -43,17 +49,36 @@ final class HtmlDocumentController extends Controller
 
         return to_route('admin.documents.index')->with('status', $document->published
             ? 'Đã cập nhật tài liệu công khai. Đường dẫn vẫn giữ nguyên.'
-            : 'Đã lưu bản nháp. Hãy xem trước rồi công khai để lấy link.');
+            : 'Đã lưu bản nháp. Xem trước và chọn nơi đăng bên dưới.');
     }
 
-    public function publication(Request $request, HtmlDocument $document): RedirectResponse
+    public function publication(Request $request, HtmlDocument $document, HtmlDocumentPublisher $publisher): RedirectResponse
     {
-        $document->published = $request->validate(['published' => ['required', 'boolean']])['published'];
-        $document->save();
+        $request->validate(['published' => ['required', 'boolean']]);
+        $lock = Cache::lock('document-publication:'.$document->id, 30);
+        if (! $lock->get()) {
+            return back()->withErrors(['publication' => 'Tài liệu đang được xử lý. Vui lòng tải lại sau.']);
+        }
+        try {
+            $document->refresh();
+            if ($request->boolean('published') && ! $document->discourse_topic_url) {
+                $data = $request->validate(['category_id' => ['required', 'integer', 'min:1']], [
+                    'category_id.required' => 'Chọn chuyên mục hoặc chuyên mục con trước khi đăng.',
+                ]);
+                $publisher->publish($document, (string) $data['category_id']);
 
-        return to_route('admin.documents.index')->with('status', $document->published
-            ? 'Đã công khai. Sao chép link và dán vào bài viết Discourse.'
-            : 'Đã gỡ công khai. Đường dẫn cũ sẽ hoạt động lại khi công khai lần nữa.');
+                return to_route('admin.documents.index')->with('status', 'Đã đăng bài tại '.$document->discourse_destination.'.');
+            }
+
+            $document->published = $request->boolean('published');
+            $document->save();
+
+            return to_route('admin.documents.index')->with('status', $document->published
+                ? 'Đã mở lại tài liệu trong bài đã đăng.'
+                : 'Đã gỡ công khai tài liệu. Bài viết trên Discourse vẫn được giữ lại.');
+        } finally {
+            $lock->release();
+        }
     }
 
     public function preview(HtmlDocument $document): Response
