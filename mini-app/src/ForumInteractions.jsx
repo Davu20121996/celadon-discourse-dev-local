@@ -69,7 +69,7 @@ function ForumErrorPopup({ feedback, onClose }) {
   );
 }
 
-export function ForumInteractions({ topicId, replyTo, comments, closed, onSelectReply, onClearReply, onCommentSent, onEnrollmentChanged, composerRef, topicAuthor, children }) {
+export function ForumInteractions({ topicId, replyTo, comments, closed, onSelectReply, onClearReply, onCommentSent, onEnrollmentChanged, composerRef, topicAuthor, onOptimisticComment, onRemoveOptimistic, children }) {
   const inZalo = isZaloWebView();
   const request = useRef(null);
   const retry = useRef(null);
@@ -128,7 +128,8 @@ export function ForumInteractions({ topicId, replyTo, comments, closed, onSelect
     if (!posted.length) return;
     posted.forEach(entry => seenComments.current.add(entry.id));
     posted.forEach(entry => draftImages.current.delete(entry.id));
-    onCommentSent(posted.map(entry => entry.post_id).filter(Boolean), statusPage.current);
+    const requestIds = posted.map(entry => entry._requestId).filter(Boolean);
+    onCommentSent(posted.map(entry => entry.post_id).filter(Boolean), statusPage.current, requestIds);
     statusPage.current = null;
   }, [entries, onCommentSent]);
 
@@ -306,22 +307,43 @@ export function ForumInteractions({ topicId, replyTo, comments, closed, onSelect
       if (retry.current?.kind !== kind || retry.current?.body !== body || retry.current?.parentId !== parentId || retry.current?.images !== attachments) {
         retry.current = { kind, body, parentId, images: attachments, requestId: newRequestId() };
       }
-      const { data } = await forumInteractionRequest(`${topicId}/actions`, signal, {
-        kind, request_id: retry.current.requestId, ...(body ? { body } : {}),
-        ...(attachments?.length ? { images: attachments } : {}),
-        ...(parentId ? { reply_to_post_id: parentId } : {}),
-      });
-      if (signal.aborted) return;
-      trackedActions.current.add(data.id);
-      setEntries(current => [data, ...current.filter(entry => entry.id !== data.id)]);
+      const requestId = retry.current.requestId;
+
+      // Hiện comment optimistic ngay lập tức — không chờ server
+      if (kind === 'comment' && body && !attachments?.length) {
+        onOptimisticComment?.(requestId, body, replyTo);
+      }
+
+      let serverEntry;
+      try {
+        const { data } = await forumInteractionRequest(`${topicId}/actions`, signal, {
+          kind, request_id: requestId, ...(body ? { body } : {}),
+          ...(attachments?.length ? { images: attachments } : {}),
+          ...(parentId ? { reply_to_post_id: parentId } : {}),
+        });
+        serverEntry = data;
+      } catch (error) {
+        // Xóa optimistic ngay khi biết request thất bại
+        onRemoveOptimistic?.(requestId);
+        throw error;
+      }
+
+      if (signal.aborted) {
+        onRemoveOptimistic?.(requestId);
+        return;
+      }
+      trackedActions.current.add(serverEntry.id);
+      setEntries(current => [serverEntry, ...current.filter(entry => entry.id !== serverEntry.id)]);
       retry.current = null;
       if (kind === 'comment') {
-        pendingComments.current.add(data.id);
+        pendingComments.current.add(serverEntry.id);
         draftImages.current.clear();
-        if (images.length) draftImages.current.set(data.id, images);
+        if (attachments?.length) draftImages.current.set(serverEntry.id, attachments);
         setImages([]);
         setDraft('');
         onClearReply(parentId);
+        // Gắn requestId vào entry để ForumDiscussion biết xóa optimistic nào khi confirmed
+        serverEntry._requestId = requestId;
       }
     }, kind);
   }

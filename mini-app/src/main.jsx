@@ -246,7 +246,7 @@ function App() {
             )}
             {page === 'topic' && (
               <ForumTopic selector={selector} fallbackId={/^[1-9]\d{0,18}$/.test(fallbackId ?? '') ? fallbackId : undefined}
-                onEnrollmentChanged={session.updateForumEnrollment} />
+                onEnrollmentChanged={session.updateForumEnrollment} member={session.member} />
             )}
           </main>
         </>

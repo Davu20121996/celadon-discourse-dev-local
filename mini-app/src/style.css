@@ -941,6 +941,20 @@ h1, h2, p { margin: 0; }
 .forum-comment-html img.emoji, .forum-html img.emoji {
   display: inline-block; width: 1.25em; height: 1.25em; vertical-align: -.25em; margin: 0 .08em;
 }
+/* Optimistic comment — hiện ngay sau khi gửi, trước khi server confirm */
+.forum-comment--optimistic { opacity: .72; }
+.forum-comment--optimistic .forum-comment-body { white-space: pre-wrap; }
+.forum-comment-sending {
+  font-size: 11px; color: #8b6fa0; font-style: italic;
+  display: inline-flex; align-items: center; gap: 3px;
+}
+.forum-comment-sending::before {
+  content: ""; display: inline-block;
+  width: 8px; height: 8px; border-radius: 50%;
+  border: 1.5px solid #c4a8d4; border-top-color: #7a3a8a;
+  animation: comment-sending-spin .7s linear infinite;
+}
+@keyframes comment-sending-spin { to { transform: rotate(360deg); } }
 .forum-comment-form {
   display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; padding: 6px;
   background: #fcfafd; border: 1px solid #e5daeb; border-radius: 19px;

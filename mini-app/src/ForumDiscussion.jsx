@@ -24,7 +24,7 @@ function mergePage(current, data, before, reset) {
   return { ...data, loadedEarlier: false };
 }
 
-export function ForumDiscussion({ topicId, topicAuthor, topicAuthorUsername, initialDiscussion, onEnrollmentChanged, onReplyCount }) {
+export function ForumDiscussion({ topicId, topicAuthor, topicAuthorUsername, initialDiscussion, onEnrollmentChanged, onReplyCount, member }) {
   const headingId = useId();
   const composer = useRef(null);
   const request = useRef(null);
@@ -33,6 +33,9 @@ export function ForumDiscussion({ topicId, topicAuthor, topicAuthorUsername, ini
   const [notice, setNotice] = useState('');
   const [replyTo, setReplyTo] = useState(null);
   const [postedIds, setPostedIds] = useState([]);
+  // optimisticComments: Map<requestId, commentObject> — hiện ngay sau khi user gửi,
+  // swap silent khi real comment về, xóa nếu fail.
+  const [optimisticComments, setOptimisticComments] = useState(new Map());
   const openReplies = useRef(new Set());
   const version = useRef(initialDiscussion?.version);
   useEffect(() => {
@@ -112,7 +115,9 @@ export function ForumDiscussion({ topicId, topicAuthor, topicAuthorUsername, ini
     };
   }, [load, initialDiscussion]);
 
-  const refreshAfterComment = useCallback((ids, page) => {
+  const refreshAfterComment = useCallback((ids, page, requestIds) => {
+    // Xóa optimistic comments tương ứng — real comment sẽ thay thế
+    requestIds?.forEach(rid => removeOptimisticComment(rid));
     ids.forEach(id => openReplies.current.add(id));
     if (Array.isArray(page?.comments)) {
       request.current?.abort();
@@ -123,6 +128,34 @@ export function ForumDiscussion({ topicId, topicAuthor, topicAuthorUsername, ini
       setDiscussion(current => mergePage(current, page));
     }
     setPostedIds(current => [...new Set([...current, ...ids])].filter(id => !page?.comments?.some(post => post.id === id)));
+  }, [removeOptimisticComment]);
+
+  // Thêm comment optimistic ngay khi user nhấn Gửi — trước khi server xác nhận.
+  const addOptimisticComment = useCallback((requestId, body, replyToPost) => {
+    const fake = {
+      id: 'optimistic:' + requestId,
+      _requestId: requestId,
+      optimistic: true,
+      number: null,
+      author: member?.display_name ?? '',
+      username: null,
+      avatar: member?.avatar ?? null,
+      created_at: new Date().toISOString(),
+      body,
+      html: null,
+      reply_to_number: replyToPost?.number ?? null,
+      reply_to_username: replyToPost?.username ?? null,
+    };
+    setOptimisticComments(prev => new Map(prev).set(requestId, fake));
+  }, [member]);
+
+  // Khi server confirm thành công hoặc fail — xóa optimistic tương ứng.
+  const removeOptimisticComment = useCallback((requestId) => {
+    setOptimisticComments(prev => {
+      const next = new Map(prev);
+      next.delete(requestId);
+      return next;
+    });
   }, []);
 
   useEffect(() => {
@@ -148,11 +181,18 @@ export function ForumDiscussion({ topicId, topicAuthor, topicAuthorUsername, ini
       clearTimeout(timer);
     };
   }, [load, postedIds]);
-  const displayComments = discussion.comments;
-  const commentsByNumber = new Map(displayComments.map(comment => [comment.number, comment]));
+
+  // Gom real comments + optimistic để render.
+  // Optimistic comment chỉ hiện nếu chưa có real comment cùng requestId trong discussion.
+  const realIds = new Set(discussion.comments.map(c => c.id));
+  const pendingOptimistic = [...optimisticComments.values()].filter(c => !realIds.has(c.id));
+  const displayComments = [...discussion.comments, ...pendingOptimistic];
+
+  const commentsByNumber = new Map(displayComments.filter(c => c.number).map(comment => [comment.number, comment]));
   const repliesByNumber = new Map();
   const threadRoots = new Map();
   const rootComments = displayComments.filter(comment => {
+    if (comment.optimistic) return true; // optimistic luôn hiện ở cuối, không nest
     const parent = commentsByNumber.get(comment.reply_to_number);
     if (!parent || parent.number >= comment.number) return true;
     const rootNumber = threadRoots.get(parent.number) ?? parent.number;
@@ -182,13 +222,15 @@ export function ForumDiscussion({ topicId, topicAuthor, topicAuthorUsername, ini
     const date = comment.created_at && !Number.isNaN(Date.parse(comment.created_at)) ? new Date(comment.created_at) : null;
 
     return (
-      <li className="forum-comment" key={comment.id}>
+      <li className={`forum-comment${comment.optimistic ? ' forum-comment--optimistic' : ''}`} key={comment.id}>
         <AccountAvatar member={{ display_name: comment.author, avatar: comment.avatar }} />
         <div className="forum-comment-content">
           <header className="forum-comment-header">
             <strong>{comment.author || 'Thành viên'}</strong>
-            <span className="forum-comment-number">#{comment.number}</span>
-            {date && <time dateTime={comment.created_at}>{commentDate.format(date)}</time>}
+            {comment.number && <span className="forum-comment-number">#{comment.number}</span>}
+            {comment.optimistic
+              ? <span className="forum-comment-sending" aria-label="Đang gửi" aria-live="polite">Đang gửi…</span>
+              : date && <time dateTime={comment.created_at}>{commentDate.format(date)}</time>}
           </header>
           {comment.reply_to_number > 0 && (
             <p className="forum-comment-context">
@@ -203,7 +245,7 @@ export function ForumDiscussion({ topicId, topicAuthor, topicAuthorUsername, ini
             : comment.body
               ? <p className="forum-comment-body">{comment.body}</p>
               : null}
-          {!nested && !(comment.reply_to_number > 1) && !discussion.closed && canComment && (
+          {!nested && !(comment.reply_to_number > 1) && !discussion.closed && canComment && !comment.optimistic && (
             <button className="text-button forum-comment-reply" type="button" onClick={() => selectReply(comment.id)}
               aria-label={`Trả lời ${comment.author || 'thành viên'} ở bình luận ${comment.number}`}>
               <Icon name="reply" /> Trả lời
@@ -258,7 +300,8 @@ export function ForumDiscussion({ topicId, topicAuthor, topicAuthorUsername, ini
     <ForumInteractions topicId={topicId} replyTo={replyTo} onSelectReply={selectReply} onClearReply={clearReply}
       composerRef={composer} onEnrollmentChanged={onEnrollmentChanged}
       topicAuthor={topicAuthorUsername ? { username: topicAuthorUsername, name: topicAuthor } : null}
-      comments={displayComments} closed={discussion.closed} onCommentSent={refreshAfterComment}>
+      comments={displayComments} closed={discussion.closed} onCommentSent={refreshAfterComment}
+      onOptimisticComment={addOptimisticComment} onRemoveOptimistic={removeOptimisticComment}>
       {comments}
     </ForumInteractions>
   );
