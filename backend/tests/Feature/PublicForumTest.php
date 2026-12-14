@@ -12,6 +12,26 @@ final class PublicForumTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_privacy_tab_loads_the_policy_category_over_internal_http_for_existing_settings(): void
+    {
+        config(['services.discourse.internal_url' => 'http://forum_web:8080']);
+        ServiceConnection::create([
+            'service' => 'discourse_miniapp',
+            'base_url' => 'https://forum.alnataplus.com',
+            'credentials' => ['secret' => '', 'category_version' => 1, 'categories' => ['law' => '/c/phap-luat/7']],
+        ]);
+        Http::preventStrayRequests();
+        Http::fake([
+            'http://forum_web:8080/site.json' => Http::response(['categories' => []]),
+            'http://forum_web:8080/c/chinh-sach/45/l/latest.json*' => Http::response(['topic_list' => ['topics' => [
+                ['id' => 86, 'title' => 'Chính sách quyền riêng tư'],
+            ]]]),
+        ]);
+
+        $this->getJson('/api/v1/forum/categories/privacy/topics?sort=latest')->assertOk()
+            ->assertJsonPath('topics.0.id', '86');
+    }
+
     public function test_alnata_categories_and_announcements_use_internal_http(): void
     {
         config(['services.discourse.internal_url' => 'http://forum_web:8080']);

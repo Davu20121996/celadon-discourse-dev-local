@@ -87,4 +87,5 @@ export const banners = topicCatalog.banners.map(({ key, label: title, heading, d
   return { key, title, heading, description, ...bannerDetails[key] };
 });
 
-export const categories = topicCatalog.categories;
+// Privacy has its own tab and should not be duplicated in the category grids.
+export const categories = topicCatalog.categories.filter(({ key }) => key !== 'privacy');

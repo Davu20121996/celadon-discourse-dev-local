@@ -107,23 +107,25 @@ function App() {
   const category = categoryByKey.get(path.match(/^category\/([a-z0-9-]{1,60})$/)?.[1] ?? selector);
   const page = category ? 'category' : selector ? 'topic' : path !== 'topic' && Object.hasOwn(titles, path) ? path : 'home';
   const session = useResidentSession();
-  const isFeed = ['forum', 'category', 'notifications'].includes(page);
-  const feedCategory = page === 'notifications' ? 'notifications' : category?.key;
+  const isFeed = ['forum', 'category', 'notifications', 'privacy'].includes(page);
+  const feedCategory = ['notifications', 'privacy'].includes(page) ? page : category?.key;
+  const hasCategory = Boolean(category || page === 'privacy');
   const feedPath = category ? 'category/' + category.key : page;
   const top = Boolean(feedCategory && params.get('sort') === 'top');
   const requestedSubcategory = params.get('subcategory');
-  const subcategory = category && /^[1-9][0-9]{0,18}$/.test(requestedSubcategory ?? '') ? requestedSubcategory : null;
+  const subcategory = hasCategory && /^[1-9][0-9]{0,18}$/.test(requestedSubcategory ?? '') ? requestedSubcategory : null;
   const requestedPage = Number(params.get('page'));
   const feedPage = Number.isInteger(requestedPage) && requestedPage > 0 && requestedPage <= 1000 ? requestedPage : 1;
   const from = params.get('from') ?? '';
-  const fromFeed = /^(forum|notifications|category\/[a-z0-9-]{1,60})(\?(sort=top&)?(subcategory=[1-9][0-9]{0,18}(&page=[1-9][0-9]*)?|page=[1-9][0-9]*|sort=top))?$/.test(from);
+  const fromFeed = /^(forum|notifications|privacy|category\/[a-z0-9-]{1,60})(\?(sort=top&)?(subcategory=[1-9][0-9]{0,18}(&page=[1-9][0-9]*)?|page=[1-9][0-9]*|sort=top))?$/.test(from);
   const back = page === 'topic' ? (fromFeed ? from : 'forum')
     : page === 'profile' && /^topic\/[a-z0-9-]{1,60}(\?.*)?$/.test(from) ? from
       : subcategory ? feedPath : category && category.key !== 'management' ? 'forum' : 'home';
   const backLabel = back.startsWith('category/') ? 'Về chuyên mục'
     : back.startsWith('forum') ? 'Về diễn đàn'
       : back.startsWith('notifications') ? 'Về thông báo'
-        : back.startsWith('topic/') ? 'Về bài viết' : 'Về trang chủ';
+        : back.startsWith('privacy') ? 'Về quyền riêng tư'
+          : back.startsWith('topic/') ? 'Về bài viết' : 'Về trang chủ';
   const section = (page === 'topic' ? back : feedPath).split('?')[0];
   const activeTab = section.startsWith('category/') && section !== 'category/management' ? 'forum' : section;
   const fallbackId = bannerByKey.get(selector)?.fallbackId;
@@ -219,14 +221,6 @@ function App() {
               </section>
             )}
             {page === 'requests' && <MyRequests />}
-            {page === 'privacy' && (
-              <section className="surface flow-card">
-                <h2>Thông tin tài khoản Zalo</h2>
-                <p>Mini App dùng mã định danh Zalo để xác thực và liên kết tài khoản cư dân. Bạn có thể đọc bài viết và thông báo công khai ngay trong ứng dụng.</p>
-                <p>Khi bạn xác thực hồ sơ diễn đàn, tên và ảnh đại diện Zalo sẽ hiển thị trên diễn đàn. Bạn có thể chọn cung cấp số điện thoại để Ban Quản trị đối chiếu hồ sơ. Số điện thoại chỉ hiển thị cho Ban Quản trị.</p>
-                <p>Khi bạn chọn quét QR, Zalo có thể yêu cầu quyền camera để đọc mã.</p>
-              </section>
-            )}
             {page === 'qr' && (
               <section className="surface flow-card">
                 {qrContent && <p className="qr-content">{qrContent}</p>}
@@ -245,11 +239,19 @@ function App() {
                 )}
                 <ForumFeed key={feedRoute(1)} categoryKey={feedCategory} subcategory={subcategory} page={feedPage}
                   onSort={showTop => navigate(feedRoute(1, showTop))} top={top}
-                  onSubcategory={category ? id => navigate(feedPath + '?subcategory=' + id) : undefined}
-                  headingLabel={page === 'notifications' ? 'Thông báo' : undefined}
+                  onSubcategory={hasCategory ? id => navigate(feedPath + '?subcategory=' + id) : undefined}
+                  headingLabel={page === 'notifications' ? 'Thông báo' : page === 'privacy' ? 'Chính sách' : undefined}
                   onPage={nextPage => navigate(feedRoute(nextPage))}
                   onTopic={id => showTopic(id, feedRoute(feedPage))} />
               </>
+            )}
+            {page === 'privacy' && (
+              <section className="surface flow-card">
+                <h2>Thông tin tài khoản Zalo</h2>
+                <p>Mini App dùng mã định danh Zalo để xác thực và liên kết tài khoản cư dân. Bạn có thể đọc bài viết và thông báo công khai ngay trong ứng dụng.</p>
+                <p>Khi bạn xác thực hồ sơ diễn đàn, tên và ảnh đại diện Zalo sẽ hiển thị trên diễn đàn. Bạn có thể chọn cung cấp số điện thoại để Ban Quản trị đối chiếu hồ sơ. Số điện thoại chỉ hiển thị cho Ban Quản trị.</p>
+                <p>Khi bạn chọn quét QR, Zalo có thể yêu cầu quyền camera để đọc mã.</p>
+              </section>
             )}
             {page === 'topic' && (
               <ForumTopic selector={selector} fallbackId={/^[1-9]\d{0,18}$/.test(fallbackId ?? '') ? fallbackId : undefined}

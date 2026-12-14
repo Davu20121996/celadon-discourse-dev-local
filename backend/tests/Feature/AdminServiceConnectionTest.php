@@ -166,6 +166,32 @@ class AdminServiceConnectionTest extends TestCase
         Http::assertSentCount(4);
     }
 
+    public function test_policy_default_preserves_previous_admin_choices_and_can_be_saved_or_cleared(): void
+    {
+        config(['auth.backend_admin.enabled' => true]);
+        $this->signInAsAdmin();
+        $forum = 'https://forum.alnataplus.com';
+        $policy = $forum.'/c/chinh-sach/45';
+        $connection = ServiceConnection::create([
+            'service' => 'discourse_miniapp',
+            'base_url' => $forum,
+            'credentials' => ['secret' => '', 'category_version' => 1, 'categories' => ['law' => '/c/custom/7']],
+        ]);
+
+        $this->get('/admin')->assertOk()->assertSee('name="categories[privacy]"', false)
+            ->assertSee('value="'.$policy.'"', false)->assertSee($forum.'/c/custom/7')
+            ->assertDontSee($forum.'/c/general/4');
+        $this->post('/admin/discourse-miniapp', [
+            'discourse_url' => $forum, 'categories' => ['privacy' => $policy],
+        ])->assertSessionHas('discourse_saved');
+        $this->assertSame(['law' => '/c/custom/7', 'privacy' => '/c/chinh-sach/45'], $connection->refresh()->credentials['categories']);
+
+        $this->post('/admin/discourse-miniapp', [
+            'discourse_url' => $forum, 'categories' => ['privacy' => ''],
+        ])->assertSessionHas('discourse_saved');
+        $this->get('/admin')->assertOk()->assertDontSee($policy)->assertSee($forum.'/c/custom/7');
+    }
+
     public function test_admin_saves_category_links_and_banner_topics_for_miniapp_launch(): void
     {
         config([

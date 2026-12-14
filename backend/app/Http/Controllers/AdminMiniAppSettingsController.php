@@ -82,7 +82,8 @@ final class AdminMiniAppSettingsController extends Controller
 
         ServiceConnection::updateOrCreate(['service' => DiscourseMiniAppSettings::CONNECTION], [
             'base_url' => $url,
-            'credentials' => ['secret' => $secret, 'topics' => $topics, 'categories' => $categories, 'category_version' => 1],
+            'credentials' => ['secret' => $secret, 'topics' => $topics, 'categories' => $categories,
+                'category_version' => DiscourseMiniAppSettings::CATEGORY_VERSION],
         ]);
 
         return redirect()->route('admin.index')->with('discourse_saved', 'Đã lưu cấu hình Discourse cho Mini App.');

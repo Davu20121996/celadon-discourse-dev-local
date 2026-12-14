@@ -100,6 +100,13 @@
       "icon": "sponsorship",
       "tone": "wisteria",
       "path": "/c/tai-tro-uu-dai-cho-cu-dan/tai-tro/47"
+    },
+    {
+      "key": "privacy",
+      "label": "Chính sách",
+      "icon": "shield",
+      "tone": "amethyst",
+      "path": "/c/chinh-sach/45"
     }
   ],
   "banners": [

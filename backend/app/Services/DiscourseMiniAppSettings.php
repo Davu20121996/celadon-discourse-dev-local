@@ -9,6 +9,8 @@ final class DiscourseMiniAppSettings
 {
     public const CONNECTION = 'discourse_miniapp';
 
+    public const CATEGORY_VERSION = 2;
+
     public static function catalog(): array
     {
         return json_decode(file_get_contents(resource_path('community-topics.json')), true, flags: JSON_THROW_ON_ERROR);
@@ -39,13 +41,22 @@ final class DiscourseMiniAppSettings
     {
         $saved = ServiceConnection::find(self::CONNECTION);
         if ($saved !== null) {
+            $credentials = $saved->credentials;
+            $version = $credentials['category_version'] ?? 0;
+            $categories = $credentials['categories'] ?? [];
+            if ($version < 1) {
+                $categories = self::defaultCategories($saved->base_url) + $categories;
+            } elseif ($version < self::CATEGORY_VERSION) {
+                // Only add the new tab. Other empty mappings may have been cleared by an admin.
+                $categories += array_intersect_key(self::defaultCategories($saved->base_url), ['privacy' => true]);
+            }
+
             return [
                 'base_url' => $saved->base_url,
                 'callback' => $saved->base_url === '' ? '' : $saved->base_url.'/session/sso_login',
-                'secret' => $saved->credentials['secret'],
-                'topics' => $saved->credentials['topics'] ?? [],
-                'categories' => (($saved->credentials['category_version'] ?? 0) < 1
-                    ? self::defaultCategories($saved->base_url) : []) + ($saved->credentials['categories'] ?? []),
+                'secret' => $credentials['secret'],
+                'topics' => $credentials['topics'] ?? [],
+                'categories' => $categories,
             ];
         }
 
