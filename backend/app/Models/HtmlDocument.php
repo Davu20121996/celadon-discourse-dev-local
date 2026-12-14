@@ -12,7 +12,7 @@ final class HtmlDocument extends Model
 
     protected $hidden = ['html'];
 
-    protected $casts = ['published' => 'boolean'];
+    protected $casts = ['published' => 'boolean', 'interactive' => 'boolean'];
 
     public function newUniqueId(): string
     {

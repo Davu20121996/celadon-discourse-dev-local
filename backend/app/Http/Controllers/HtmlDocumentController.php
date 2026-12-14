@@ -20,7 +20,7 @@ final class HtmlDocumentController extends Controller
     public function index(HtmlDocumentPublisher $publisher): View
     {
         $documents = HtmlDocument::query()->latest('updated_at')->orderByDesc('id')
-            ->simplePaginate(10, ['id', 'title', 'published', 'updated_at', 'discourse_topic_url', 'discourse_destination']);
+            ->simplePaginate(10, ['id', 'title', 'published', 'interactive', 'updated_at', 'discourse_topic_url', 'discourse_destination']);
 
         return view('admin-documents', [
             'documents' => $documents,
@@ -34,6 +34,7 @@ final class HtmlDocumentController extends Controller
         $data = $request->validate([
             'title' => ['required', 'string', 'max:160'],
             'file' => ['required', 'file', 'extensions:html,htm', 'max:3072'],
+            'interactive' => ['sometimes', 'boolean'],
         ], [
             'title.required' => 'Nhập tiêu đề tài liệu.',
             'title.max' => 'Tiêu đề dài tối đa 160 ký tự.',
@@ -44,7 +45,8 @@ final class HtmlDocumentController extends Controller
         ]);
         $document ??= new HtmlDocument;
         $document->title = $data['title'];
-        $document->html = $this->content->prepare($data['file']->get());
+        $document->interactive = $request->boolean('interactive');
+        $document->html = $this->content->prepare($data['file']->get(), $document->interactive);
         $document->save();
 
         return to_route('admin.documents.index')->with('status', $document->published
@@ -83,16 +85,16 @@ final class HtmlDocumentController extends Controller
 
     public function preview(HtmlDocument $document): Response
     {
-        return $this->content->render($document->html);
+        return $this->content->render($document->html, interactive: $document->interactive);
     }
 
     public function show(string $id): Response
     {
-        $html = HtmlDocument::query()->whereKey($id)->where('published', true)->value('html');
+        $document = HtmlDocument::query()->whereKey($id)->where('published', true)->first(['html', 'interactive']);
 
-        return $html === null
+        return $document === null
             ? $this->content->render('<p>Tài liệu không còn được công khai.</p>', 404)
-            : $this->content->render($html);
+            : $this->content->render($document->html, interactive: $document->interactive);
     }
 
     public function component(): Response

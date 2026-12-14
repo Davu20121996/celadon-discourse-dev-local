@@ -216,6 +216,62 @@ final class HtmlDocumentTest extends TestCase
         $this->assertNull($doc->refresh()->discourse_topic_url);
     }
 
+    public function test_legacy_report_is_readable_and_replacement_runs_only_in_isolated_viewer(): void
+    {
+        $this->signIn();
+        $doc = new HtmlDocument;
+        $doc->forceFill([
+            'title' => 'Report',
+            'html' => '<html><head><style>.reveal{opacity:0}</style></head><body><section class="reveal">Data</section></body></html>',
+            'discourse_topic_url' => 'https://forum.example.test/t/15',
+            'published' => true,
+        ])->save();
+        $url = $doc->publicUrl();
+        $path = self::ADMIN.'/'.$doc->id;
+        $this->get($url)->assertOk()->assertSee('opacity:1!important')->assertSee('Data')->assertDontSee('<script', false);
+
+        $source = <<<'HTML'
+            <html><body><button onclick="change()">Next month</button><canvas id="chart"></canvas>
+            <script src="https://cdn.jsdelivr.net/npm/chart.js@4/dist/chart.umd.min.js"></script>
+            <script>function change(){ document.body.innerHTML = '<b>February</b>'; }</script>
+            </body></html>
+            HTML;
+        $this->post($path, [
+            'title' => 'Report', 'file' => UploadedFile::fake()->createWithContent('report.html', $source),
+            'interactive' => '1',
+        ])->assertSessionHasNoErrors();
+        $this->assertSame($source, $doc->refresh()->html);
+        $this->assertTrue($doc->interactive);
+        $this->assertSame('https://forum.example.test/t/15', $doc->discourse_topic_url);
+        foreach ([$url, $path.'/preview'] as $link) {
+            $response = $this->get($link)->assertOk()->assertSee('sandbox="allow-scripts" srcdoc="', false)
+                ->assertDontSee('<script', false)->assertDontSee('cdn.jsdelivr.net')
+                ->assertSee('Chart.js v4.5.1')->assertSee('<b>February</b>');
+            $policy = $response->headers->get('Content-Security-Policy');
+            $this->assertStringContainsString('sandbox allow-scripts;', $policy);
+            $this->assertStringContainsString("default-src 'none'", $policy);
+            $this->assertStringNotContainsString('allow-same-origin', $policy);
+        }
+        $this->post($path, [
+            'title' => 'Report', 'file' => UploadedFile::fake()->createWithContent('static.html', '<p>Static</p><script>run()</script>'),
+        ])->assertSessionHasNoErrors();
+        $this->get($url)->assertOk()->assertSee('Static')->assertDontSee('run()')->assertDontSee('srcdoc');
+        $this->assertFalse($doc->refresh()->interactive);
+    }
+
+    public function test_interactive_upload_cannot_escape_viewer_and_draft_is_not_public(): void
+    {
+        $this->signIn();
+        $this->post(self::ADMIN, [
+            'title' => 'Preview', 'interactive' => 1,
+            'file' => UploadedFile::fake()->createWithContent('draft.html', '<p>Text</p>"></iframe><script>run()</script>'),
+        ])->assertSessionHasNoErrors();
+        $doc = HtmlDocument::sole();
+        $this->get($doc->publicUrl())->assertNotFound()->assertDontSee('run()');
+        $this->get(self::ADMIN.'/'.$doc->id.'/preview')->assertOk()
+            ->assertSee('run()')->assertDontSee('</iframe><script>', false);
+    }
+
     public function test_rejects_invalid_or_empty_uploads(): void
     {
         $this->signIn();
@@ -249,6 +305,7 @@ final class HtmlDocumentTest extends TestCase
             $this->assertTrue(json_decode($zip['about.json']->getContent(), true)['component']);
             $module = $zip['javascripts/discourse/api-initializers/celadon-documents.js']->getContent();
             $this->assertStringContainsString('api.decorateCookedElement', $module);
+            $this->assertStringContainsString('frame.setAttribute("sandbox", "allow-scripts")', $module);
             $this->assertStringContainsString('embedDocuments(element, "'.self::ORIGIN.'")', $module);
             unset($zip);
         } finally {

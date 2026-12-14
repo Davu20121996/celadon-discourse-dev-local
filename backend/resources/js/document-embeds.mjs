@@ -27,7 +27,8 @@ export function embedDocuments(root, backend) {
     const frame = document.createElement("iframe");
     frame.title = link.textContent && !link.textContent.startsWith("http")
       ? link.textContent : "Tài liệu đính kèm";
-    frame.setAttribute("sandbox", "");
+    // Each response enforces its own CSP. Never grant the document the host's origin.
+    frame.setAttribute("sandbox", "allow-scripts");
     frame.referrerPolicy = "no-referrer";
     frame.loading = "lazy";
     frame.style.cssText = "display:block;width:100%;max-width:100%;height:72vh;max-height:900px;border:1px solid #d9e2e5;border-radius:10px;background:white;box-sizing:border-box;margin:12px 0";

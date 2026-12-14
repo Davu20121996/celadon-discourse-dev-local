@@ -53,7 +53,8 @@
                             <input type="file" name="file" accept=".htm,.html" required>
                         </label>
                     </div>
-                    <p class="optional">Chọn một file UTF-8 có sẵn CSS, ảnh và phông chữ nhúng. Trình đọc chặn JavaScript, biểu mẫu và tài nguyên bên ngoài.</p>
+                    <p class="optional">Chọn file UTF-8 có sẵn CSS, ảnh và phông chữ nhúng. Chế độ tĩnh loại bỏ JavaScript và các nút khi lưu.</p>
+                    @include('document-interactive')
                     <div class="actions"><button type="submit">Lưu bản nháp</button></div>
                 </fieldset>
             </form>
@@ -82,7 +83,7 @@
                         <h2>{{ $document->title }}</h2>
                         <span class="doc-state {{ $document->published ? 'doc-live' : '' }}">{{ $document->published ? 'Đã công khai' : ($document->discourse_topic_url ? 'Đã ẩn tài liệu' : 'Bản nháp') }}</span>
                     </div>
-                    <p class="optional">Cập nhật {{ $document->updated_at->timezone('Asia/Ho_Chi_Minh')->format('H:i · d/m/Y') }}</p>
+                    <p class="optional">{{ $document->interactive ? 'Tương tác' : 'Bản tĩnh' }} · Cập nhật {{ $document->updated_at->timezone('Asia/Ho_Chi_Minh')->format('H:i · d/m/Y') }}</p>
                     @if ($document->discourse_topic_url)
                         <p class="editor-note"><strong>{{ $document->discourse_destination }}</strong>
                             <a href="{{ $document->discourse_topic_url }}" target="_blank" rel="noopener noreferrer">Mở bài Discourse</a>
@@ -133,6 +134,7 @@
                                 <label class="field">{{ $document->discourse_topic_url ? 'Tên tài liệu trong Admin (giữ nguyên tiêu đề bài Discourse)' : 'Tiêu đề' }}<input name="title" required maxlength="160" value="{{ $document->title }}"></label>
                                 <label class="field">File thay thế<input type="file" name="file" accept=".htm,.html" required></label>
                             </div>
+                            @include('document-interactive')
                             @if ($document->published)
                                 <p class="optional">Thay đổi có hiệu lực ngay trên đường dẫn đang công khai. Gỡ công khai trước nếu muốn kiểm tra bản nháp.</p>
                             @endif

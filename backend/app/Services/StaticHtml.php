@@ -9,15 +9,21 @@ use Illuminate\Validation\ValidationException;
 
 final class StaticHtml
 {
-    public function prepare(string $source): string
+    public function prepare(string $source, bool $interactive = false): string
     {
         if (! mb_check_encoding($source, 'UTF-8') || str_contains($source, "\0")
             || ! preg_match('/<[a-z][a-z0-9-]*(?:\s|>)/i', $source)) {
             throw ValidationException::withMessages(['file' => 'Hãy chọn tài liệu HTML có nội dung, lưu ở dạng UTF-8.']);
         }
 
-        $dom = new DOMDocument('1.0', 'UTF-8');
         $source = str_starts_with($source, "\xEF\xBB\xBF") ? substr($source, 3) : $source;
+        if ($interactive) {
+            // DOMDocument's HTML4 parser corrupts JS templates containing closing HTML tags.
+            // Only serve this source escaped inside the isolated viewer below.
+            return $source;
+        }
+
+        $dom = new DOMDocument('1.0', 'UTF-8');
         $dom->loadHTML('<?xml encoding="UTF-8">'.$source,
             LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING | LIBXML_HTML_NODEFDTD);
         $xpath = new DOMXPath($dom);
@@ -55,12 +61,57 @@ final class StaticHtml
         return '<!doctype html>'.$dom->saveHTML($dom->documentElement);
     }
 
-    public function render(string $html, int $status = 200): Response
+    private function interactiveViewer(string $source): string
     {
-        return response($html, $status, [
+        // Resolve common Chart.js imports locally. Never fetch a URL from an upload.
+        $source = preg_replace_callback(
+            '~<script\b[^>]*\bsrc\s*=\s*(["\x27])(?:https:)?//(?:cdn\.jsdelivr\.net/npm/chart\.js|unpkg\.com/chart\.js|cdnjs\.cloudflare\.com/ajax/libs/Chart\.js)(?:[@/?][^"\x27]*)?\1[^>]*>\s*</script\s*>~i',
+            static fn () => "<script>\n".file_get_contents(resource_path('chartjs/chart.umd.min.js'))."\n</script>",
+            $source, 1
+        ) ?? $source;
+
+        // The upload must never become markup in the top-level page, even on a direct link.
+        $escaped = htmlspecialchars($source, ENT_QUOTES | ENT_SUBSTITUTE | ENT_HTML5, 'UTF-8');
+
+        return '<!doctype html><html lang="vi"><head><meta charset="utf-8">'
+            .'<meta name="viewport" content="width=device-width, initial-scale=1">'
+            .'<title>Báo cáo tương tác</title><style>html,body,iframe{display:block;margin:0;width:100%;height:100%;border:0}</style>'
+            .'</head><body><iframe title="Báo cáo tương tác" sandbox="allow-scripts" referrerpolicy="no-referrer" srcdoc="'
+            .$escaped.'"></iframe></body></html>';
+    }
+
+    private function staticFallback(string $html): string
+    {
+        // Older uploads were stored without the script that reveals sections as the reader scrolls.
+        if (! str_contains($html, 'reveal') && ! str_contains($html, '<canvas')) {
+            return $html;
+        }
+        $css = <<<'HTML'
+            <style>
+              .reveal { opacity:1!important; visibility:visible!important; transform:none!important; animation:none!important }
+              .toc-strip:empty,.filter-row:empty { display:none!important }
+              .chart-canvas-wrap:has(>canvas) { height:auto!important; min-height:0!important; aspect-ratio:auto!important }
+              .chart-canvas-wrap>canvas { display:none!important }
+              .chart-canvas-wrap:has(>canvas)::before,.month-grid:empty::before {
+                display:block; grid-column:1/-1; padding:1rem; border:1px dashed currentColor; border-radius:.6rem; font-size:.9rem;
+                content:"Bản tĩnh không có biểu đồ tương tác. Vui lòng xem số liệu trong phần nội dung."
+              }
+              .month-grid:empty::before { content:"Bản tĩnh chỉ hiển thị thông tin tháng đã lưu." }
+            </style>
+            HTML;
+
+        return str_replace('</head>', $css.'</head>', $html);
+    }
+
+    public function render(string $html, int $status = 200, bool $interactive = false): Response
+    {
+        $sandbox = $interactive ? "sandbox allow-scripts; script-src 'unsafe-inline';" : 'sandbox;';
+        $body = $interactive ? $this->interactiveViewer($html) : $this->staticFallback($html);
+
+        return response($body, $status, [
             'Content-Type' => 'text/html; charset=UTF-8',
-            'Content-Security-Policy' => "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'",
-            'Cache-Control' => 'private, no-store',
+            'Content-Security-Policy' => $sandbox." default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'",
+            'Cache-Control' => 'private, no-store, no-transform',
             'Referrer-Policy' => 'no-referrer',
             'X-Content-Type-Options' => 'nosniff',
             'X-Robots-Tag' => 'noindex, nofollow, noarchive',
