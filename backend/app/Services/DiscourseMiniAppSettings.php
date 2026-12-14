@@ -9,7 +9,7 @@ final class DiscourseMiniAppSettings
 {
     public const CONNECTION = 'discourse_miniapp';
 
-    public const CATEGORY_VERSION = 2;
+    public const CATEGORY_VERSION = 3;
 
     public static function catalog(): array
     {
@@ -46,9 +46,12 @@ final class DiscourseMiniAppSettings
             $categories = $credentials['categories'] ?? [];
             if ($version < 1) {
                 $categories = self::defaultCategories($saved->base_url) + $categories;
-            } elseif ($version < self::CATEGORY_VERSION) {
-                // Only add the new tab. Other empty mappings may have been cleared by an admin.
+            } elseif ($version < 2) {
+                // v1→v2: add privacy tab only.
                 $categories += array_intersect_key(self::defaultCategories($saved->base_url), ['privacy' => true]);
+            } elseif ($version < self::CATEGORY_VERSION) {
+                // v2→v3: add management tab (now has a Discourse path).
+                $categories += array_intersect_key(self::defaultCategories($saved->base_url), ['management' => true]);
             }
 
             return [

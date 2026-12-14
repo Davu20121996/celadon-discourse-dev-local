@@ -34,6 +34,39 @@ final class DiscoursePublicReader
         return $fresh ? $load() : Cache::remember('forum-public:'.hash('sha256', $baseUrl.$path), 30, $load);
     }
 
+    /**
+     * Fetch bằng system API key — dùng cho category/topic có read_restricted = true.
+     * Cache ngắn hơn (15s) vì nội dung có thể thay đổi theo quyền.
+     */
+    public function fetchWithKey(string $baseUrl, string $path, bool $fresh = false): array
+    {
+        abort_unless(ServiceConnection::validHttpsOrigin($baseUrl), 503);
+        $baseUrl = rtrim($baseUrl, '/');
+
+        $credentials = ServiceConnection::settings('discourse')['credentials'] ?? [];
+        $apiKey = $credentials['api_key'] ?? null;
+        $apiUsername = $credentials['api_username'] ?? 'system';
+        abort_unless(filled($apiKey), 503);
+
+        $load = function () use ($baseUrl, $path, $apiKey, $apiUsername): array {
+            try {
+                $response = DiscourseHttp::client($baseUrl)->acceptJson()->withoutRedirecting()->connectTimeout(3)->timeout(5)
+                    ->withHeaders(['Api-Key' => $apiKey, 'Api-Username' => $apiUsername, 'Cache-Control' => 'no-cache'])
+                    ->get($path);
+            } catch (ConnectionException) {
+                abort(503);
+            }
+
+            abort_if($response->redirect() || in_array($response->status(), [401, 403, 404], true), 404);
+            $data = $response->json();
+            abort_unless($response->ok() && is_array($data), 503);
+
+            return $data;
+        };
+
+        return $fresh ? $load() : Cache::remember('forum-auth:'.hash('sha256', $baseUrl.$path), 15, $load);
+    }
+
     public function topic(string $baseUrl, string $id, bool $fresh = false): array
     {
         $path = '/t/'.$id.'.json';

@@ -56,7 +56,7 @@ final class PublicForumController extends Controller
         }
         $tree = [];
         foreach (is_array($rows) ? $rows : [] as $row) {
-            if (! is_array($row) || ($row['read_restricted'] ?? false) || ! is_string($row['slug'] ?? null)) {
+            if (! is_array($row) || ! is_string($row['slug'] ?? null)) {
                 continue;
             }
             $id = DiscoursePublicReader::id($row['id'] ?? null);
@@ -85,9 +85,12 @@ final class PublicForumController extends Controller
         $metadata = ['subcategories' => $children, 'hot' => $hot,
             'category_name' => $selected === $parent ? null : $this->content->text($tree[$selected]['name'] ?? '', 100)];
 
+        // Kiểm tra category đang chọn có read_restricted không.
+        $restricted = (bool) ($tree[$selected]['read_restricted'] ?? false);
+
         if ($hot && $request->query('sort') !== 'latest') {
             try {
-                return $this->feed($request, $path.'/l/top.json', ['period' => 'weekly'], $metadata);
+                return $this->feed($request, $path.'/l/top.json', ['period' => 'weekly'], $metadata, $restricted);
             } catch (HttpExceptionInterface $error) {
                 if ($error->getStatusCode() !== 404) {
                     throw $error;
@@ -95,7 +98,7 @@ final class PublicForumController extends Controller
             }
         }
 
-        return $this->feed($request, $path.'/l/latest.json', metadata: array_replace($metadata, ['hot' => false]));
+        return $this->feed($request, $path.'/l/latest.json', metadata: array_replace($metadata, ['hot' => false]), restricted: $restricted);
     }
 
     private function notificationPath(): string
@@ -117,7 +120,7 @@ final class PublicForumController extends Controller
         return '/tag/thong-bao.json';
     }
 
-    private function feed(Request $request, ?string $path, array $filters = [], array $metadata = []): JsonResponse
+    private function feed(Request $request, ?string $path, array $filters = [], array $metadata = [], bool $restricted = false): JsonResponse
     {
         $validated = $request->validate(['page' => ['sometimes', 'integer', 'min:1', 'max:'.self::MAX_PAGE]]);
         $page = (int) ($validated['page'] ?? 1);
@@ -126,7 +129,12 @@ final class PublicForumController extends Controller
         }
 
         $query = http_build_query(['page' => $page - 1, 'per_page' => self::PAGE_SIZE] + $filters);
-        $list = $this->reader->fetch(DiscourseMiniAppSettings::current()['base_url'], $path.'?'.$query)['topic_list'] ?? null;
+        $settings = DiscourseMiniAppSettings::current();
+        $fullPath = $path.'?'.$query;
+        // Category read_restricted cần API key để Discourse trả nội dung.
+        $list = $restricted
+            ? $this->reader->fetchWithKey($settings['base_url'], $fullPath)['topic_list'] ?? null
+            : $this->reader->fetch($settings['base_url'], $fullPath)['topic_list'] ?? null;
         $topics = $list['topics'] ?? null;
         abort_unless(is_array($topics), 503);
 

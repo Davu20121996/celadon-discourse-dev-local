@@ -33,19 +33,6 @@
       "path": "/c/phap-luat/7"
     },
     {
-      "key": "meeting",
-      "label": "Hội nghị NCC",
-      "icon": "meeting",
-      "tone": "iris",
-      "path": "/c/hoi-nghi-nha-chung-cu/11"
-    },
-    {
-      "key": "management",
-      "label": "Ban Quản trị",
-      "icon": "management",
-      "tone": "wisteria"
-    },
-    {
       "key": "operations",
       "label": "Báo cáo vận hành",
       "icon": "report",
@@ -100,6 +87,20 @@
       "icon": "sponsorship",
       "tone": "wisteria",
       "path": "/c/tai-tro-uu-dai-cho-cu-dan/tai-tro/47"
+    },
+    {
+      "key": "management",
+      "label": "Ban Quản Trị",
+      "icon": "management",
+      "tone": "wisteria",
+      "path": "/c/ban-qu-n-tr/5"
+    },
+    {
+      "key": "meeting",
+      "label": "Hội nghị NCC",
+      "icon": "meeting",
+      "tone": "iris",
+      "path": "/c/hoi-nghi-nha-chung-cu/11"
     },
     {
       "key": "privacy",
