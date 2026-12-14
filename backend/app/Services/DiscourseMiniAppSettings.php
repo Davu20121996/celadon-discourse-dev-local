@@ -11,6 +11,13 @@ final class DiscourseMiniAppSettings
 
     public const CATEGORY_VERSION = 3;
 
+    public const MEMBER_CATEGORIES = ['management', 'maintenance'];
+
+    public static function memberCategoryIds(array $settings): array
+    {
+        return array_map('basename', array_intersect_key($settings['categories'], array_flip(self::MEMBER_CATEGORIES)));
+    }
+
     public static function catalog(): array
     {
         return json_decode(file_get_contents(resource_path('community-topics.json')), true, flags: JSON_THROW_ON_ERROR);
@@ -49,7 +56,8 @@ final class DiscourseMiniAppSettings
             } elseif ($version < 2) {
                 // v1→v2: add privacy tab only.
                 $categories += array_intersect_key(self::defaultCategories($saved->base_url), ['privacy' => true]);
-            } elseif ($version < self::CATEGORY_VERSION) {
+            }
+            if ($version < self::CATEGORY_VERSION) {
                 // v2→v3: add management tab (now has a Discourse path).
                 $categories += array_intersect_key(self::defaultCategories($saved->base_url), ['management' => true]);
             }

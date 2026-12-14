@@ -131,7 +131,7 @@ final class PublicForumTest extends TestCase
             'credentials' => [
                 'secret' => 'unused',
                 'topics' => ['management' => '15'],
-                'categories' => ['management' => '/c/community/management/18', 'operations' => '/c/operations/20'],
+                'categories' => ['feedback' => '/c/community/management/18', 'operations' => '/c/operations/20'],
             ],
         ]);
         Http::preventStrayRequests();
@@ -155,15 +155,15 @@ final class PublicForumTest extends TestCase
             'https://forum.example.test/c/operations/20/l/latest.json?page=0&per_page=8' => Http::response(['secret' => 'Private report'], 403),
         ]);
 
-        $this->getJson('/api/v1/forum/categories/management/topics')->assertOk()->assertJsonCount(2, 'topics')
+        $this->getJson('/api/v1/forum/categories/feedback/topics')->assertOk()->assertJsonCount(2, 'topics')
             ->assertJsonPath('topics.1.title', 'Meeting minutes')->assertJsonPath('has_next', true)
             ->assertJsonPath('hot', true)->assertJsonPath('subcategories', [['id' => '19', 'name' => 'Meetings']]);
-        $this->getJson('/api/v1/forum/categories/management/topics?page=2')->assertOk()->assertJsonCount(1, 'topics')
+        $this->getJson('/api/v1/forum/categories/feedback/topics?page=2')->assertOk()->assertJsonCount(1, 'topics')
             ->assertJsonPath('topics.0.title', 'Repairs')->assertJsonPath('has_next', false);
-        $this->getJson('/api/v1/forum/categories/management/topics?subcategory=19')->assertOk()
+        $this->getJson('/api/v1/forum/categories/feedback/topics?subcategory=19')->assertOk()
             ->assertJsonPath('category_name', 'Meetings')->assertJsonPath('hot', false)
             ->assertJsonPath('topics.0.title', 'Next meeting');
-        $this->getJson('/api/v1/forum/categories/management/topics?subcategory=21')->assertNotFound();
+        $this->getJson('/api/v1/forum/categories/feedback/topics?subcategory=21')->assertNotFound();
         $this->getJson('/api/v1/forum/categories/operations/topics')->assertNotFound()->assertDontSee('Private report');
         $this->getJson('/api/v1/forum/categories/law/topics')->assertOk()->assertJsonPath('configured', false);
         $this->getJson('/api/v1/forum/categories/banner-pool/topics')->assertNotFound();

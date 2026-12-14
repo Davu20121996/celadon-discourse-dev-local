@@ -98,6 +98,7 @@ function MyRequests() {
 
 function App() {
   const [route, setRoute] = useState(currentRoute);
+  const [calendar, setCalendar] = useState({});
   const [qrError, setQrError] = useState('');
   const [qrContent, setQrContent] = useState('');
   const qrScan = useRef(null);
@@ -127,6 +128,7 @@ function App() {
         : back.startsWith('privacy') ? 'Về quyền riêng tư'
           : back.startsWith('topic/') ? 'Về bài viết' : 'Về trang chủ';
   const section = (page === 'topic' ? back : feedPath).split('?')[0];
+  const memberSession = ['category/maintenance', 'category/management'].includes(section) ? session.status : undefined;
   const activeTab = section.startsWith('category/') && section !== 'category/management' ? 'forum' : section;
   const fallbackId = bannerByKey.get(selector)?.fallbackId;
 
@@ -238,6 +240,7 @@ function App() {
                   </section>
                 )}
                 <ForumFeed key={feedRoute(1)} categoryKey={feedCategory} subcategory={subcategory} page={feedPage}
+                  memberSession={memberSession} calendar={calendar} onCalendarChange={setCalendar}
                   onSort={showTop => navigate(feedRoute(1, showTop))} top={top}
                   onSubcategory={hasCategory ? id => navigate(feedPath + '?subcategory=' + id) : undefined}
                   headingLabel={page === 'notifications' ? 'Thông báo' : page === 'privacy' ? 'Chính sách' : undefined}
@@ -255,6 +258,7 @@ function App() {
             )}
             {page === 'topic' && (
               <ForumTopic selector={selector} fallbackId={/^[1-9]\d{0,18}$/.test(fallbackId ?? '') ? fallbackId : undefined}
+                memberSession={memberSession} sessionStatus={session.status}
                 onEnrollmentChanged={session.updateForumEnrollment} member={session.member} />
             )}
           </main>

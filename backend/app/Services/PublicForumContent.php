@@ -23,7 +23,7 @@ final class PublicForumContent
         $ids = array_slice($stream, $start, $end - $start);
         $key = 'forum-page:'.hash('sha256', implode('|', [$forum, $source['id'], $source['_snapshot'] ?? '',
             $start, $end, implode(',', $ids)]));
-        if (($cached = Cache::get($key)) !== null) {
+        if (! $this->reader->isMember() && ($cached = Cache::get($key)) !== null) {
             return $cached;
         }
         $comments = [];
@@ -53,7 +53,7 @@ final class PublicForumContent
             'replies' => $start + count($comments),
         ];
         $page['version'] = hash('sha256', serialize($page));
-        if (count($comments) === count($ids)) {
+        if (! $this->reader->isMember() && count($comments) === count($ids)) {
             Cache::put($key, $page, 30);
         }
 

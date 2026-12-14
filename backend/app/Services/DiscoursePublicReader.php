@@ -10,16 +10,42 @@ use Illuminate\Support\Str;
 
 final class DiscoursePublicReader
 {
+    private ?string $actor = null;
+
+    public function forMember(string $forum, ?array $account, DiscourseUserDirectory $directory): self
+    {
+        abort_unless($directory->baseUrl() === $forum && $forum === DiscourseMiniAppSettings::current()['base_url'], 503);
+        $id = self::id($account['id'] ?? null);
+        $username = $account['username'] ?? null;
+        abort_unless($id && is_string($username) && filled($username) && ($account['active'] ?? true) === true
+            && $directory->isResidentMember($id, $username), 403);
+
+        $reader = new self();
+        $reader->actor = $username;
+
+        return $reader;
+    }
+
+    public function isMember(): bool
+    {
+        return $this->actor !== null;
+    }
+
     public function fetch(string $baseUrl, string $path, bool $fresh = false): array
     {
         abort_unless(ServiceConnection::validHttpsOrigin($baseUrl), 503);
         $baseUrl = rtrim($baseUrl, '/');
 
         $load = function () use ($baseUrl, $path): array {
+            $headers = ['Cache-Control' => 'no-cache'];
+            if ($this->isMember()) {
+                $key = config('services.discourse.interactions_api_key') ?: ServiceConnection::settings('discourse')['credentials']['api_key'];
+                abort_unless(filled($key), 503);
+                $headers += ['Api-Key' => $key, 'Api-Username' => $this->actor];
+            }
             try {
                 $response = DiscourseHttp::client($baseUrl)->acceptJson()->withoutRedirecting()->connectTimeout(3)->timeout(5)
-                    ->withHeaders(['Cache-Control' => 'no-cache'])
-                    ->get($path);
+                    ->withHeaders($headers)->get($path);
             } catch (ConnectionException) {
                 abort(503);
             }
@@ -31,51 +57,27 @@ final class DiscoursePublicReader
             return $data;
         };
 
-        return $fresh ? $load() : Cache::remember('forum-public:'.hash('sha256', $baseUrl.$path), 30, $load);
-    }
-
-    /**
-     * Fetch bằng system API key — dùng cho category/topic có read_restricted = true.
-     * Cache ngắn hơn (15s) vì nội dung có thể thay đổi theo quyền.
-     */
-    public function fetchWithKey(string $baseUrl, string $path, bool $fresh = false): array
-    {
-        abort_unless(ServiceConnection::validHttpsOrigin($baseUrl), 503);
-        $baseUrl = rtrim($baseUrl, '/');
-
-        $credentials = ServiceConnection::settings('discourse')['credentials'] ?? [];
-        $apiKey = $credentials['api_key'] ?? null;
-        $apiUsername = $credentials['api_username'] ?? 'system';
-        abort_unless(filled($apiKey), 503);
-
-        $load = function () use ($baseUrl, $path, $apiKey, $apiUsername): array {
-            try {
-                $response = DiscourseHttp::client($baseUrl)->acceptJson()->withoutRedirecting()->connectTimeout(3)->timeout(5)
-                    ->withHeaders(['Api-Key' => $apiKey, 'Api-Username' => $apiUsername, 'Cache-Control' => 'no-cache'])
-                    ->get($path);
-            } catch (ConnectionException) {
-                abort(503);
-            }
-
-            abort_if($response->redirect() || in_array($response->status(), [401, 403, 404], true), 404);
-            $data = $response->json();
-            abort_unless($response->ok() && is_array($data), 503);
-
-            return $data;
-        };
-
-        return $fresh ? $load() : Cache::remember('forum-auth:'.hash('sha256', $baseUrl.$path), 15, $load);
+        return ($fresh || $this->isMember()) ? $load() : Cache::remember('forum-public:'.hash('sha256', $baseUrl.$path), 30, $load);
     }
 
     public function topic(string $baseUrl, string $id, bool $fresh = false): array
     {
         $path = '/t/'.$id.'.json';
+        $protectedIds = DiscourseMiniAppSettings::memberCategoryIds(DiscourseMiniAppSettings::current());
+        if ($this->isMember()) {
+            $topic = $this->fetch($baseUrl, $path);
+            abort_unless($this->canPreview($topic) && (string) $topic['id'] === $id
+                && in_array(self::id($topic['category_id'] ?? null), $protectedIds, true), 404);
+
+            return $topic;
+        }
         $revisionKey = $this->topicRevisionKey($baseUrl, $id);
         $revision = Cache::get($revisionKey, 'initial');
         $key = $revisionKey.':'.$revision;
-        $load = function () use ($baseUrl, $path, $id, $key) {
+        $load = function () use ($baseUrl, $path, $id, $key, $protectedIds) {
             $topic = $this->fetch($baseUrl, $path, fresh: true);
             abort_unless($this->canPreview($topic) && (string) $topic['id'] === $id, 404);
+            abort_if(in_array(self::id($topic['category_id'] ?? null), $protectedIds, true), 404);
             $topic['_snapshot'] = (string) Str::uuid();
             Cache::put($key, $topic, 30);
 
@@ -92,6 +94,7 @@ final class DiscoursePublicReader
             }
         }
         abort_unless($this->canPreview($topic) && (string) $topic['id'] === $id, 404);
+        abort_if(in_array(self::id($topic['category_id'] ?? null), $protectedIds, true), 404);
         if (! $fresh) {
             // A guest snapshot may predate writes by either worker. Only IDs cross
             // from the authenticated write path. Content still requires a guest GET.
@@ -131,7 +134,10 @@ final class DiscoursePublicReader
         $topicId = (string) $topic['id'];
         $posts = $fresh ? [] : $this->matchingPosts($topic['post_stream']['posts'] ?? [], $topicId, $ids);
         $missing = array_values(array_diff($ids, array_keys($posts)));
-        if ($missing) {
+        if ($missing && $this->isMember()) {
+            $path = '/t/'.$topicId.'/posts.json?'.self::postIdsQuery($missing);
+            $posts += $this->matchingPosts($this->fetch($baseUrl, $path)['post_stream']['posts'] ?? [], $topicId, $missing);
+        } elseif ($missing) {
             $prefix = $this->topicRevisionKey($baseUrl, $topicId).':post:'.($topic['_snapshot'] ?? 'initial').':';
             $load = function () use ($baseUrl, $topicId, $missing, $prefix, $fresh) {
                 $found = [];

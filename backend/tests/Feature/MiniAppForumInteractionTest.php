@@ -759,6 +759,83 @@ final class MiniAppForumInteractionTest extends TestCase
         $this->getJson('/api/v1/forum/topics/42/comments')->assertOk()->assertJsonCount(0, 'comments');
     }
 
+    public function test_resident_reads_only_the_two_mapped_categories_as_the_linked_user_until_membership_is_revoked(): void
+    {
+        $internal = 'http://forum_web:8080';
+        config(['services.discourse.internal_url' => $internal]);
+        \App\Models\ServiceConnection::create([
+            'service' => 'discourse_miniapp', 'base_url' => self::FORUM,
+            'credentials' => ['secret' => '', 'category_version' => 3, 'categories' => [
+                'management' => '/c/board/5', 'maintenance' => '/c/general/checks/46',
+            ]],
+        ]);
+        $allowed = false;
+        $topic = $this->topic() + ['category_id' => 46];
+        $topic['post_stream']['posts'][0]['cooked'] = 'Members only';
+        $event = [
+            'name' => 'Diễn tập PCCC', 'category_id' => 46, 'post' => ['topic' => ['id' => 42, 'title' => 'Training']],
+            'starts_at' => '2026-12-05T01:00:00Z', 'ends_at' => '2026-12-05T03:00:00Z',
+        ];
+        Http::fake([
+            'https://graph.zalo.me/v2.0/me?fields=id' => Http::response(['id' => 'resident']),
+            $internal.'/u/by-external/*' => Http::response(['user' => ['id' => 92, 'username' => 'resident']]),
+            $internal.'/groups/chung-cu/members.json?filter=resident' => function () use (&$allowed) {
+                return Http::response(['members' => [$allowed ? ['id' => 92, 'username' => 'resident']
+                    : ['id' => 921, 'username' => 'resident2']]]);
+            },
+            $internal.'/c/board/5/l/latest.json*' => function (Request $request) {
+                $this->assertTrue($request->hasHeader('Api-Username', 'resident'));
+                $this->assertTrue($request->hasHeader('Api-Key', 'writer-key'));
+
+                return Http::response(['topic_list' => ['topics' => [
+                    ['id' => 91, 'title' => 'Board', 'category_id' => 5],
+                    ['id' => 92, 'title' => 'Staff', 'category_id' => 3],
+                ]]]);
+            },
+            $internal.'/c/general/checks/46/l/latest.json*' => Http::response(['topic_list' => ['topics' => [$topic]]]),
+            $internal.'/discourse-post-event/events.json*' => function (Request $request) use ($event) {
+                $this->assertTrue($request->hasHeader('Api-Username', 'resident'));
+                $this->assertSame('46', $request['category_id']);
+
+                return Http::response(['events' => [$event, ['category_id' => 3, 'name' => 'Other'] + $event,
+                    ['is_private' => true, 'name' => 'Private'] + $event,
+                    ['starts_at' => '2027-01-01T01:00:00Z'] + $event]]);
+            },
+            $internal.'/t/42.json' => Http::response($topic),
+            $internal.'/t/100.json' => Http::response(['category_id' => 3, 'id' => 100] + $topic),
+            $internal.'/t/101.json' => Http::response([], 403),
+            $internal.'/latest.json*' => Http::response(['topic_list' => ['topics' => [$topic]]]),
+        ]);
+        $auth = ['access_token' => 'valid-resident-token', 'username' => 'system', 'groups' => ['chung-cu']];
+        $read = self::API.'/read/';
+        foreach (['management', 'maintenance'] as $category) {
+            $this->getJson('/api/v1/forum/categories/'.$category.'/topics')->assertForbidden();
+            $this->postJson($read.'category', $auth + ['category' => $category])->assertForbidden();
+        }
+        $this->postJson($read.'events', $auth + ['month' => '2026-12'])->assertForbidden();
+        $this->postJson($read.'events', $auth + ['month' => '2026-13'])->assertUnprocessable();
+        $this->postJson($read.'category?category=management', [])->assertUnprocessable();
+        $allowed = true;
+        $this->postJson($read.'category', $auth + ['category' => 'management'])->assertOk()
+            ->assertJsonCount(1, 'topics')->assertJsonPath('topics.0.id', '91');
+        $this->postJson($read.'category', $auth + ['category' => 'maintenance'])->assertOk()->assertJsonPath('topics.0.id', '42');
+        $this->postJson($read.'events?month=2026-12', $auth)->assertOk()->assertJsonCount(1, 'events')
+            ->assertJsonPath('events.0.title', 'Diễn tập PCCC')->assertJsonPath('events.0.topic_id', '42')
+            ->assertJsonPath('events.0.start', '2026-12-05 08:00')->assertJsonPath('events.0.end', '2026-12-05 10:00');
+        $this->postJson($read.'topic?topic_id=42&include_comments=1', $auth)
+            ->assertOk()->assertJsonPath('topic.body', 'Members only')->assertJsonCount(0, 'discussion.comments')
+            ->assertHeader('Cache-Control', 'no-store, private');
+        $this->postJson($read.'topic', $auth + ['topic_id' => '100'])->assertNotFound();
+        $this->postJson($read.'topic', $auth + ['topic_id' => '101'])->assertNotFound();
+        $this->postJson($read.'comments?topic_id=42', $auth)->assertOk()->assertJsonCount(0, 'comments');
+        $this->getJson('/api/v1/forum/topics')->assertOk()->assertJsonCount(0, 'topics');
+        $this->getJson('/api/v1/forum/topics/42')->assertNotFound();
+        $this->getJson('/api/v1/forum/topics/42/comments')->assertNotFound();
+        $allowed = false;
+        $this->postJson($read.'topic', $auth + ['topic_id' => '42'])->assertForbidden();
+        $this->postJson($read.'comments', $auth + ['topic_id' => '42'])->assertForbidden();
+    }
+
     private function topic(array $postIds = [15]): array
     {
         return ['id' => 42, 'title' => 'Tin cư dân', 'post_stream' => [

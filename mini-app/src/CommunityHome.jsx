@@ -125,7 +125,7 @@ function CommunityBanners({ onTopic, slides }) {
   );
 }
 
-const promotedCategories = new Set(['management', 'operations', 'feedback', 'maintenance']);
+const promotedCategories = new Set(['operations', 'feedback', 'maintenance']);
 const homeCategories = categories.filter(({ key }) => !promotedCategories.has(key));
 
 export function CategoryGrid({ onCategory, items = categories }) {

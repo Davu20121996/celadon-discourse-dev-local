@@ -51,6 +51,8 @@ Route::prefix('v1/auth/zalo/miniapp')->group(function (): void {
     Route::post('/glpi', [GlpiSsoController::class, 'issue'])->middleware('throttle:miniapp');
 
     Route::prefix('forum')->middleware('throttle:miniapp-forum')->group(function (): void {
+        Route::post('/read/{resource}', [MiniAppForumInteractionController::class, 'read'])
+            ->whereIn('resource', ['category', 'events', 'topic', 'comments']);
         Route::post('/account', [MiniAppForumInteractionController::class, 'account']);
         Route::post('/{topic}/actions', [MiniAppForumInteractionController::class, 'store'])->where('topic', '[1-9][0-9]{0,18}');
         Route::post('/{topic}/status', [MiniAppForumInteractionController::class, 'status'])->where('topic', '[1-9][0-9]{0,18}');

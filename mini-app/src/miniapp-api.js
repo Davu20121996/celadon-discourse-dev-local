@@ -123,6 +123,19 @@ export async function verifyMiniAppSession(signal, { reconcileAuthentik = false 
   };
 }
 
+export async function fetchForum(url, signal) {
+  const headers = { Accept: 'application/json' };
+  const options = { headers, credentials: 'omit', cache: 'no-store', signal, redirect: 'error' };
+  const prefix = forumInteractionUrl('read/');
+  if (!prefix || !url.startsWith(prefix)) return fetch(url, options);
+
+  const token = await getMiniAppAccessToken(signal);
+  headers['Content-Type'] = 'application/json';
+  const response = await fetch(url, { ...options, method: 'POST', body: JSON.stringify({ access_token: token }) });
+  if (response.status === 401 && cachedToken === token) cachedToken = null;
+  return response;
+}
+
 export async function forumInteractionRequest(path, signal, payload) {
   return postZaloAccessToken(forumInteractionUrl(path), signal, payload);
 }

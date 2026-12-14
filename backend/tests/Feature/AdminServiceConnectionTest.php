@@ -184,7 +184,7 @@ class AdminServiceConnectionTest extends TestCase
         $this->post('/admin/discourse-miniapp', [
             'discourse_url' => $forum, 'categories' => ['privacy' => $policy],
         ])->assertSessionHas('discourse_saved');
-        $this->assertSame(['law' => '/c/custom/7', 'privacy' => '/c/chinh-sach/45'], $connection->refresh()->credentials['categories']);
+        $this->assertSame(['law' => '/c/custom/7', 'privacy' => '/c/chinh-sach/45', 'management' => '/c/ban-qu-n-tr/5'], $connection->refresh()->credentials['categories']);
 
         $this->post('/admin/discourse-miniapp', [
             'discourse_url' => $forum, 'categories' => ['privacy' => ''],

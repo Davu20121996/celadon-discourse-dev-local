@@ -1,35 +1,39 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
-import { forumFeedUrl, forumTopicUrl } from './community';
+import { forumFeedUrl, forumTopicUrl, memberReadUrl } from './community';
+import { fetchForum } from './miniapp-api';
+import { MaintenanceCalendar, vietnamToday } from './MaintenanceCalendar';
 import { ForumDiscussion } from './ForumDiscussion';
 import { ForumHtml } from './ForumHtml';
 import { Icon } from './icons';
 
-function useForum(url, timeoutMs = 7500) {
+function useForum(url, timeoutMs = 7500, memberSession, memberFallback) {
   const [attempt, setAttempt] = useState(0);
   const [result, setResult] = useState({});
+  const retry = useCallback(() => setAttempt(value => value + 1), []);
 
   useEffect(() => {
-    if (!url) return undefined;
+    if (!url || (memberSession && memberSession !== 'verified')) return undefined;
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), timeoutMs);
     let active = true;
 
     async function load() {
       try {
-        const response = await fetch(url, {
-          headers: { Accept: 'application/json' },
-          credentials: 'omit',
-          cache: 'no-store',
-          signal: controller.signal,
-        });
+        let response = await fetchForum(url, controller.signal);
+        const useFallback = memberFallback && [403, 404].includes(response.status);
+        if (useFallback) response = await fetchForum(memberFallback, controller.signal);
+        if ((memberSession || useFallback) && [401, 403, 409].includes(response.status)) {
+          if (active) setResult({ url, attempt, denied: true });
+          return;
+        }
         if (response.status === 404 || response.status === 403) {
           if (active) setResult({ url, attempt, unavailable: true });
           return;
         }
         if (!response.ok) throw new Error('Forum unavailable');
         const data = await response.json();
-        if (active) setResult({ url, attempt, data });
+        if (active) setResult({ url, attempt, data, memberOnly: Boolean(memberSession || useFallback) });
       } catch {
         if (active) setResult({ url, attempt, failed: true });
       } finally {
@@ -43,15 +47,32 @@ function useForum(url, timeoutMs = 7500) {
       clearTimeout(timeout);
       controller.abort();
     };
-  }, [url, attempt, timeoutMs]);
+  }, [url, attempt, timeoutMs, memberSession, memberFallback]);
 
+  useEffect(() => {
+    if (memberSession !== 'verified' || !url?.includes('/read/category?')) return undefined;
+    function verifyOnResume() {
+      if (document.visibilityState === 'visible') retry();
+    }
+    document.addEventListener('visibilitychange', verifyOnResume);
+    return () => document.removeEventListener('visibilitychange', verifyOnResume);
+  }, [memberSession, url, retry]);
+
+  if (memberSession && memberSession !== 'verified') return memberSession === 'loading' ? { loading: true } : { signedOut: true };
   return {
     ...(!url ? { failed: true } : result.url === url && result.attempt === attempt ? result : { loading: true }),
-    retry: () => setAttempt((value) => value + 1),
+    retry,
   };
 }
 
 function ForumStatus({ result, message }) {
+  if (result.signedOut) return <p className="forum-status" role="status">Hãy mở Mini App trong Zalo và đăng nhập để xem mục này.</p>;
+  if (result.denied) return (
+    <div className="forum-status">
+      <p role="status">Tài khoản chưa có quyền xem. Vui lòng liên hệ Ban Quản trị để kiểm tra nhóm chung-cu trên diễn đàn.</p>
+      <button className="secondary-button" onClick={result.retry}>Kiểm tra lại</button>
+    </div>
+  );
   if (result.loading) return <p className="forum-status" role="status">Đang tải bài viết…</p>;
 
   return (
@@ -62,9 +83,19 @@ function ForumStatus({ result, message }) {
   );
 }
 
-export function ForumFeed({ categoryKey, subcategory, page, onPage, onTopic, onSubcategory, headingLabel, top, onSort }) {
+function MaintenanceSection({ calendar, onCalendarChange, onTopic, memberSession }) {
+  const today = vietnamToday();
+  const month = calendar.month || today.slice(0, 7);
+  const result = useForum(memberReadUrl('events', { month }), 16000, memberSession);
+  return <MaintenanceCalendar today={today} month={month} selected={calendar.day} onChange={onCalendarChange}
+    onTopic={onTopic} result={result} />;
+}
+
+export function ForumFeed({ categoryKey, subcategory, page, onPage, onTopic, onSubcategory, headingLabel, top, onSort,
+  memberSession, calendar, onCalendarChange }) {
   const heading = useRef(null);
-  const result = useForum(forumFeedUrl(page, categoryKey, subcategory, top));
+  const result = useForum(memberSession ? memberReadUrl('category', { category: categoryKey, page })
+    : forumFeedUrl(page, categoryKey, subcategory, top), memberSession ? 16000 : 7500, memberSession);
   const topics = result.data?.topics;
   const hasNext = result.data?.has_next === true;
   const configured = result.data?.configured !== false;
@@ -78,61 +109,69 @@ export function ForumFeed({ categoryKey, subcategory, page, onPage, onTopic, onS
   }
 
   return (
-    <section className="surface forum-feed" aria-labelledby="forum-feed-title">
-      {onSubcategory && result.data?.subcategories?.length > 0 && (
-        <nav className="category-grid forum-subcategories" aria-label="Chuyên mục con">
-          {result.data.subcategories.map(({ id, name }) => (
-            <button type="button" className="category-card tone-amethyst" key={id} onClick={() => onSubcategory(id)}>
-              <span className="category-icon"><Icon name="message" /></span><span>{name}</span>
-            </button>
-          ))}
-        </nav>
+    <>
+      {categoryKey === 'maintenance' && result.data && configured && (
+        <MaintenanceSection calendar={calendar} onCalendarChange={onCalendarChange} onTopic={onTopic} memberSession={memberSession} />
       )}
-      <h2 id="forum-feed-title" ref={heading} tabIndex={-1}>
-        {headingLabel ?? (result.data?.hot ? 'Chủ đề nổi bật' : categoryKey ? 'Tất cả chủ đề' : 'Chủ đề mới nhất')}
-        {result.data?.category_name && <> · {result.data.category_name}</>}
-      </h2>
-      {result.data?.subcategories?.length > 0 && (
-        <div className="forum-sort" role="group" aria-label="Sắp xếp chủ đề">
-          <button type="button" aria-pressed={!top} onClick={() => onSort(false)}>Mới nhất</button>
-          <button type="button" aria-pressed={top} onClick={() => onSort(true)}>Nổi bật tuần này</button>
-        </div>
-      )}
-      {topics?.length ? (
-        <ul className="forum-list">
-          {topics.map((topic) => (
-            <li key={topic.id}>
-              <button onClick={() => onTopic(topic.id)}>
-                <span className="forum-list-icon"><Icon name="message" /></span>
-                <span className="forum-list-copy">
-                  <strong>{topic.title}</strong>
-                  <small>{topic.replies} phản hồi</small>
-                </span>
-                <Icon name="chevron" />
+      <section className="surface forum-feed" aria-labelledby="forum-feed-title">
+        {onSubcategory && result.data?.subcategories?.length > 0 && (
+          <nav className="category-grid forum-subcategories" aria-label="Chuyên mục con">
+            {result.data.subcategories.map(({ id, name }) => (
+              <button type="button" className="category-card tone-amethyst" key={id} onClick={() => onSubcategory(id)}>
+                <span className="category-icon"><Icon name="message" /></span><span>{name}</span>
               </button>
-            </li>
-          ))}
-        </ul>
-      ) : (
-        <ForumStatus result={result} message={emptyMessage} />
-      )}
-      {(page > 1 || hasNext) && (
-        <nav className="forum-pagination" aria-label="Phân trang chủ đề">
-          <button type="button" className="secondary-button" disabled={page <= 1} onClick={() => changePage(page - 1)}>
-            Trang trước
-          </button>
-          <span role="status">Trang {page}</span>
-          <button type="button" className="secondary-button" disabled={!hasNext} onClick={() => changePage(page + 1)}>
-            Trang sau
-          </button>
-        </nav>
-      )}
-    </section>
+            ))}
+          </nav>
+        )}
+        <h2 id="forum-feed-title" ref={heading} tabIndex={-1}>
+          {headingLabel ?? (result.data?.hot ? 'Chủ đề nổi bật' : categoryKey ? 'Tất cả chủ đề' : 'Chủ đề mới nhất')}
+          {result.data?.category_name && <> · {result.data.category_name}</>}
+        </h2>
+        {result.data?.subcategories?.length > 0 && (
+          <div className="forum-sort" role="group" aria-label="Sắp xếp chủ đề">
+            <button type="button" aria-pressed={!top} onClick={() => onSort(false)}>Mới nhất</button>
+            <button type="button" aria-pressed={top} onClick={() => onSort(true)}>Nổi bật tuần này</button>
+          </div>
+        )}
+        {topics?.length ? (
+          <ul className="forum-list">
+            {topics.map((topic) => (
+              <li key={topic.id}>
+                <button onClick={() => onTopic(topic.id)}>
+                  <span className="forum-list-icon"><Icon name="message" /></span>
+                  <span className="forum-list-copy">
+                    <strong>{topic.title}</strong>
+                    <small>{topic.replies} phản hồi</small>
+                  </span>
+                  <Icon name="chevron" />
+                </button>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <ForumStatus result={result} message={emptyMessage} />
+        )}
+        {(page > 1 || hasNext) && (
+          <nav className="forum-pagination" aria-label="Phân trang chủ đề">
+            <button type="button" className="secondary-button" disabled={page <= 1} onClick={() => changePage(page - 1)}>
+              Trang trước
+            </button>
+            <span role="status">Trang {page}</span>
+            <button type="button" className="secondary-button" disabled={!hasNext} onClick={() => changePage(page + 1)}>
+              Trang sau
+            </button>
+          </nav>
+        )}
+      </section>
+    </>
   );
 }
 
-export function ForumTopic({ selector, fallbackId, onEnrollmentChanged, member }) {
-  const result = useForum(forumTopicUrl(selector, fallbackId), 12000);
+export function ForumTopic({ selector, fallbackId, onEnrollmentChanged, member, memberSession, sessionStatus }) {
+  const directId = /^[1-9]\d{0,18}$/.test(selector) ? selector : fallbackId;
+  const residentUrl = directId && memberReadUrl('topic', { topic_id: directId, include_comments: 1 });
+  const result = useForum(memberSession ? residentUrl : forumTopicUrl(selector, fallbackId), 16000, memberSession,
+    !memberSession && sessionStatus === 'verified' ? residentUrl : undefined);
   const topic = result.data?.topic;
   const [replies, setReplies] = useState(null);
   useEffect(() => setReplies(topic?.replies), [topic]);
@@ -150,7 +189,7 @@ export function ForumTopic({ selector, fallbackId, onEnrollmentChanged, member }
               : <p>Bài viết này chưa có nội dung văn bản.</p>}
           <ForumDiscussion key={topic.id} topicId={topic.id} topicAuthor={topic.author} topicAuthorUsername={topic.author_username}
             initialDiscussion={result.data.discussion} onEnrollmentChanged={onEnrollmentChanged} onReplyCount={setReplies}
-            member={member} />
+            member={member} memberOnly={result.memberOnly} onAccessLost={result.retry} />
         </>
       ) : (
         <ForumStatus result={result} message="Bài viết này chưa có bản đọc trong Mini App." />

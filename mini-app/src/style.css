@@ -122,7 +122,7 @@ h1, h2, p { margin: 0; }
   width: clamp(166px, 49vw, 212px);
   max-width: 100%;
   filter: drop-shadow(0 2px 3px #29132cdb) drop-shadow(0 0 2px #fff2d563);
-  transform: translateY(-15%);
+  transform: translateY(-30%);
 }
 
 .brand-logo img {

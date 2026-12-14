@@ -153,6 +153,18 @@ final class DiscourseUserDirectory
         abort(502, 'Discourse chưa xác nhận gán nhóm visitor (HTTP '.$response->status().').');
     }
 
+    public function isResidentMember(string $id, string $username): bool
+    {
+        $response = $this->send('GET', '/groups/chung-cu/members.json', ['query' => ['filter' => $username]]);
+        $this->ensureOk($response);
+        $rows = $response->json('members');
+        abort_unless(is_array($rows), 502);
+
+        return collect($rows)->contains(fn ($row) => is_array($row)
+            && DiscoursePublicReader::id($row['id'] ?? null) === $id
+            && is_string($row['username'] ?? null) && strcasecmp($row['username'], $username) === 0);
+    }
+
     public function findByExternalId(string $subject): ?array
     {
         $response = $this->send('GET', '/u/by-external/'.rawurlencode($subject).'.json');

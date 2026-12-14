@@ -9,7 +9,9 @@ use App\Models\ForumInteraction;
 use App\Services\DiscourseInteractionDelivery;
 use App\Services\DiscourseMiniAppSettings;
 use App\Services\DiscoursePublicReader;
+use App\Services\DiscourseUserDirectory;
 use App\Services\DiscourseVisitorProvisioning;
+use App\Services\MaintenanceCalendar;
 use App\Services\IdentityLinkResult;
 use App\Services\PublicForumContent;
 use App\Services\ZaloMiniAppService;
@@ -24,6 +26,34 @@ use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 final class MiniAppForumInteractionController extends Controller
 {
     public function __construct(private readonly ZaloMiniAppService $miniapp) {}
+
+    public function read(Request $request, string $resource, DiscourseVisitorProvisioning $visitors,
+        DiscourseInteractionDelivery $delivery, DiscoursePublicReader $reader, DiscourseUserDirectory $directory): JsonResponse
+    {
+        $data = $request->validate([
+            'category' => ['string', 'in:'.implode(',', DiscourseMiniAppSettings::MEMBER_CATEGORIES)],
+            'topic_id' => ['string', 'regex:/\A[1-9][0-9]{0,18}\z/'],
+            'month' => ['string', 'date_format:Y-m'],
+        ]);
+        abort_if($resource === 'category' && ! isset($data['category']), 422);
+        abort_if(in_array($resource, ['topic', 'comments'], true) && ! isset($data['topic_id']), 422);
+        abort_if($resource === 'events' && ! isset($data['month']), 422);
+
+        $resident = $this->resident($request);
+        $forum = $delivery->forum();
+        $account = $visitors->accountFor($resident->identity, $resident->user, $forum);
+        $reader = $reader->forMember($forum, $account, $directory);
+        $content = new PublicForumContent($reader);
+        $controller = new PublicForumController($reader, $content);
+        $response = match ($resource) {
+            'category' => $controller->category($request, $data['category']),
+            'events' => response()->json((new MaintenanceCalendar($reader, $content))->month($data['month'])),
+            'topic' => $controller->show($request, $data['topic_id']),
+            'comments' => $controller->comments($request, $data['topic_id']),
+        };
+
+        return $response->header('Cache-Control', 'private, no-store');
+    }
 
     public function account(Request $request, DiscourseVisitorProvisioning $visitors, DiscourseInteractionDelivery $delivery): JsonResponse
     {
@@ -59,7 +89,7 @@ final class MiniAppForumInteractionController extends Controller
     }
 
     public function store(Request $request, string $topic, DiscourseVisitorProvisioning $visitors,
-        DiscourseInteractionDelivery $delivery, DiscoursePublicReader $reader): JsonResponse
+        DiscourseInteractionDelivery $delivery): JsonResponse
     {
         $data = $request->validate([
             'request_id' => ['required', 'uuid'],
@@ -93,14 +123,14 @@ final class MiniAppForumInteractionController extends Controller
         if ($accountId === null) {
             return response()->json(['error' => 'forum_account_required'], 409);
         }
-        $publicTopic = $reader->topic($forum, $topic);
-        $firstPostId = DiscoursePublicReader::id($reader->firstPost($publicTopic)['id'] ?? null);
+        [$reader, $sourceTopic] = $delivery->readableTopic($forum, $topic, $account);
+        $firstPostId = DiscoursePublicReader::id($reader->firstPost($sourceTopic)['id'] ?? null);
         abort_if($firstPostId === null, 404, 'Không tìm được bài viết gốc.');
-        if ($data['kind'] === 'comment' && $reader->discussionClosed($publicTopic)) {
+        if ($data['kind'] === 'comment' && $reader->discussionClosed($sourceTopic)) {
             return response()->json(['error' => 'forum_topic_closed'], 409);
         }
         if ($replyTo !== null) {
-            $parent = $reader->replyTarget($forum, $publicTopic, $replyTo);
+            $parent = $reader->replyTarget($forum, $sourceTopic, $replyTo);
             if ($parent === null) {
                 return response()->json(['error' => 'forum_reply_target_unavailable'], 422);
             }

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 
-import { forumCommentsUrl } from './community';
+import { forumCommentsUrl, memberReadUrl } from './community';
+import { fetchForum } from './miniapp-api';
 import { ForumHtml } from './ForumHtml';
 import { ForumInteractions } from './ForumInteractions';
 import { LocalCommentImage } from './CommentTools';
@@ -25,7 +26,7 @@ function mergePage(current, data, before, reset) {
   return { ...data, loadedEarlier: false };
 }
 
-export function ForumDiscussion({ topicId, topicAuthor, topicAuthorUsername, initialDiscussion, onEnrollmentChanged, onReplyCount, member }) {
+export function ForumDiscussion({ topicId, topicAuthor, topicAuthorUsername, initialDiscussion, onEnrollmentChanged, onReplyCount, member, memberOnly, onAccessLost }) {
   const headingId = useId();
   const composer = useRef(null);
   const request = useRef(null);
@@ -57,12 +58,17 @@ export function ForumDiscussion({ topicId, topicAuthor, topicAuthorUsername, ini
     }
 
     try {
-      const url = forumCommentsUrl(topicId, before, expected, quiet && !expected ? version.current : undefined);
+      const currentVersion = quiet && !expected ? version.current : undefined;
+      const url = memberOnly ? memberReadUrl('comments', { topic_id: topicId, ...(before ? { before } : {}),
+        ...(expected ? { expected } : {}), ...(currentVersion ? { version: currentVersion } : {}) })
+        : forumCommentsUrl(topicId, before, expected, currentVersion);
       if (!url) throw new Error('Invalid discussion URL');
-      const response = await fetch(url, {
-        headers: { Accept: 'application/json' }, credentials: 'omit', cache: 'no-store', signal: controller.signal,
-      });
+      const response = await fetchForum(url, controller.signal);
       if (controller.signal.aborted) return;
+      if (memberOnly && [401, 403, 404].includes(response.status)) {
+        onAccessLost();
+        return;
+      }
       if (response.status === 409 && before) {
         setDiscussion(current => ({ ...current, before: null, loadedEarlier: false }));
         setNotice('Danh sách bình luận đã thay đổi. Hãy bấm Làm mới.');
@@ -93,7 +99,7 @@ export function ForumDiscussion({ topicId, topicAuthor, topicAuthorUsername, ini
         setLoading(null);
       }
     }
-  }, [topicId]);
+  }, [topicId, memberOnly, onAccessLost]);
 
   useEffect(() => {
     if (!initialDiscussion) load();

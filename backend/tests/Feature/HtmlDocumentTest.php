@@ -41,7 +41,7 @@ final class HtmlDocumentTest extends TestCase
             'services.discourse.api_username' => 'editor']);
         ServiceConnection::create([
             'service' => 'discourse_miniapp', 'base_url' => $forum,
-            'credentials' => ['secret' => 'unused', 'categories' => ['management' => '/c/management/18']],
+            'credentials' => ['secret' => 'unused', 'categories' => ['feedback' => '/c/management/18']],
         ]);
         Http::preventStrayRequests();
         Http::fake([
@@ -99,7 +99,7 @@ final class HtmlDocumentTest extends TestCase
             && $request['category'] === 19 && $request['title'] === 'Hồ bơi' && str_contains($request['raw'], $url));
         $this->get(self::ADMIN)->assertOk()->assertSee($url)->assertSee('Gỡ công khai')
             ->assertSee('https://forum.example.test/t/15')->assertSee('Board / Meetings');
-        $this->getJson('/api/v1/forum/categories/management/topics?subcategory=19&sort=latest')
+        $this->getJson('/api/v1/forum/categories/feedback/topics?subcategory=19&sort=latest')
             ->assertOk()->assertJsonPath('topics.0.id', '15');
         $this->post($path, [
             'title' => 'Cập nhật', 'file' => UploadedFile::fake()->createWithContent('new.htm', '<p>Updated</p>'),
@@ -203,7 +203,7 @@ final class HtmlDocumentTest extends TestCase
     {
         $this->signIn();
         $this->forum(422);
-        $this->getJson('/api/v1/forum/categories/management/topics?sort=latest')
+        $this->getJson('/api/v1/forum/categories/feedback/topics?sort=latest')
             ->assertOk()->assertJsonPath('hot', false)->assertJsonPath('topics.0.id', '15');
         $this->post(self::ADMIN, [
             'title' => 'Notice', 'file' => UploadedFile::fake()->createWithContent('test.html', '<p>Draft</p>'),

@@ -1,0 +1,26 @@
+.maintenance { padding: 10px 12px 12px; font-variant-numeric: tabular-nums; }
+.maintenance-head, .maintenance-summary { display: flex; align-items: center; gap: 4px; color: var(--brand-purple-deep); }
+.maintenance-head h2 { font-size: 16px; margin: 0; white-space: nowrap; }
+.maintenance-head button, .maintenance-summary button, .maintenance-grid button {
+  display: grid; place-items: center; min-height: 40px; padding: 0; border: 0; background: none; border-radius: 12px;
+}
+.maintenance-head svg { width: 18px; height: 18px; }
+.maintenance-head button { min-width: 34px; }
+.maintenance-head button:first-child svg { transform: rotate(180deg); }
+.maintenance-head .maintenance-today, .maintenance-summary button {
+  margin-left: auto; font-size: 13px; font-weight: 650; color: var(--brand-purple); padding-inline: 5px;
+}
+.maintenance-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); text-align: center; font-size: 14px; }
+.maintenance-grid span { padding-block: 8px; font-size: 12px; color: #74687c; font-weight: 600; }
+.maintenance-grid button { position: relative; margin: 1px; }
+.maintenance-grid button[aria-current="date"] { box-shadow: inset 0 0 0 1px var(--brand-purple); }
+.maintenance-grid .has-event { background: #fff3d7; color: #692e03; font-weight: 750; }
+.maintenance-grid .has-event::after {
+  content: ''; position: absolute; bottom: 4px; width: 5px; height: 5px; border-radius: 50%; background: #a45000;
+}
+.maintenance-grid button[aria-pressed="true"] { background: var(--brand-purple); color: white; }
+.maintenance-grid button[aria-pressed="true"]::after { background: #ffdc76; }
+.maintenance-summary { border-top: 1px solid var(--line); margin-top: 9px; min-height: 42px; font-size: 14px; }
+.maintenance .forum-list { margin-block: 0; }
+.maintenance .forum-list button { min-height: 56px; }
+.maintenance .forum-list-copy small { font-size: 13px; color: var(--purple); }

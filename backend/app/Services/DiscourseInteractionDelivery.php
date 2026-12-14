@@ -32,10 +32,25 @@ final class DiscourseInteractionDelivery
         return $forum;
     }
 
+    /** @return array{DiscoursePublicReader, array} */
+    public function readableTopic(string $forum, string $topicId, array $account): array
+    {
+        try {
+            return [$this->reader, $this->reader->topic($forum, $topicId)];
+        } catch (HttpExceptionInterface $error) {
+            if ($error->getStatusCode() !== 404 || ! DiscourseMiniAppSettings::memberCategoryIds(DiscourseMiniAppSettings::current())) {
+                throw $error;
+            }
+        }
+        $reader = $this->reader->forMember($forum, $account, $this->directory);
+
+        return [$reader, $reader->topic($forum, $topicId)];
+    }
+
     public function canComment(string $forum, string $topicId, string $username, string $accountId): ?bool
     {
         try {
-            $this->reader->topic($forum, $topicId);
+            $this->readableTopic($forum, $topicId, ['id' => $accountId, 'username' => $username]);
             return $this->actorPermission($this->actorClient($forum, $username), $forum, $topicId, $username, $accountId, true);
         } catch (ForumDeliveryException|HttpExceptionInterface) {
             return null;
@@ -58,7 +73,7 @@ final class DiscourseInteractionDelivery
             throw new ForumDeliveryException('account_required');
         }
 
-        $topic = $this->reader->topic($forum, $entry->topic_id);
+        [$reader, $topic] = $this->readableTopic($forum, $entry->topic_id, $actor);
         if (DiscoursePublicReader::id($this->reader->firstPost($topic)['id'] ?? null) !== $entry->first_post_id) {
             throw new ForumDeliveryException('topic_unavailable');
         }
@@ -69,8 +84,8 @@ final class DiscourseInteractionDelivery
             return $this->heart($client, $entry);
         }
 
-        $result = $this->comment($client, $entry, $forum, $topic, $actor['username']);
-        if ($result[0] === 'sent') {
+        $result = $this->comment($client, $entry, $forum, $topic, $actor['username'], $reader);
+        if (! $reader->isMember() && $result[0] === 'sent') {
             $this->reader->notePublishedPost($forum, $entry->topic_id, $result[1]);
         }
 
@@ -119,20 +134,20 @@ final class DiscourseInteractionDelivery
             (int) ($action['id'] ?? 0) === 2 && ($action['acted'] ?? false) === true);
     }
 
-    private function comment(PendingRequest $client, ForumInteraction $entry, string $forum, array $publicTopic, string $username): array
+    private function comment(PendingRequest $client, ForumInteraction $entry, string $forum, array $sourceTopic, string $username, DiscoursePublicReader $reader): array
     {
         $topicPath = '/t/'.$entry->topic_id;
         $marker = '<!-- miniapp:'.$entry->id.' -->';
 
         // Dùng lại publicTopic từ deliver() — đã verify first_post_id, không fetch lại
-        $stream = $this->reader->postIds($publicTopic);
+        $stream = $this->reader->postIds($sourceTopic);
         if (! in_array($entry->first_post_id, $stream, true)) {
             throw new ForumDeliveryException('topic_unavailable');
         }
 
         if ($entry->after_post_id !== null) {
             // Cần fetch topic mới nhất để tìm post vừa gửi — dùng reader cache
-            $freshTopic = $this->reader->topic($forum, $entry->topic_id, fresh: true);
+            $freshTopic = $reader->topic($forum, $entry->topic_id, fresh: true);
             $freshStream = $this->reader->postIds($freshTopic);
             $later = array_values(array_filter($freshStream, fn ($id) => (int) $id > (int) $entry->after_post_id));
             foreach (array_chunk(array_slice($later, 0, 80), 20) as $batch) {
@@ -151,7 +166,7 @@ final class DiscourseInteractionDelivery
             throw new ForumDeliveryException('delivery_unconfirmed', retryable: true);
         }
 
-        if ($this->reader->discussionClosed($publicTopic)) {
+        if ($this->reader->discussionClosed($sourceTopic)) {
             throw new ForumDeliveryException('topic_closed');
         }
 
@@ -161,7 +176,7 @@ final class DiscourseInteractionDelivery
 
         $payload = ['topic_id' => (int) $entry->topic_id];
         if ($entry->reply_to_post_id !== null) {
-            $parent = $this->reader->replyTarget($forum, $publicTopic, $entry->reply_to_post_id, fresh: false);
+            $parent = $reader->replyTarget($forum, $sourceTopic, $entry->reply_to_post_id, fresh: false);
             if ($parent === null || (int) ($parent['reply_to_post_number'] ?? 0) > 1) {
                 throw new ForumDeliveryException('reply_target_unavailable');
             }
