@@ -132,20 +132,54 @@ final class StaticHtml
     }
 
     /**
-     * Trả innerHTML của <body> từ tài liệu tĩnh đã qua prepare().
-     * Dùng cho API JSON — mini-app render inline thay vì qua <iframe>.
-     * Chỉ gọi với tài liệu interactive=false (không có script).
+     * Trả innerHTML của <body> để render inline trong Zalo Mini App.
+     *
+     * - interactive=false: HTML đã sanitize khi lưu → chỉ cần extract <body>.
+     * - interactive=true:  HTML gốc có script/chart → sanitize lại (strip script,
+     *   giữ text/bảng/ảnh) rồi extract <body>. Biểu đồ sẽ không chạy được nhưng
+     *   nội dung văn bản và bảng số liệu vẫn đọc được.
      */
-    public function preparedBodyHtml(string $html): string
+    public function preparedBodyHtml(string $html, bool $interactive = false): string
     {
-        // Tài liệu đã được sanitize khi lưu (xem prepare()). Chỉ cần extract <body>.
+        $source = $html;
+
+        if ($interactive) {
+            // Strip toàn bộ script, style, noscript và các thẻ nhúng nguy hiểm
+            $source = preg_replace(
+                '#<(script|style|noscript|iframe|frame|object|embed|canvas|svg)\b[^>]*>.*?</\1\s*>#is',
+                '',
+                $source
+            ) ?? $source;
+            // Strip self-closing script/style còn sót
+            $source = preg_replace('#<(script|style|link|meta|base)\b[^>]*/?\s*>#i', '', $source) ?? $source;
+        }
+
         $dom = new DOMDocument('1.0', 'UTF-8');
-        $dom->loadHTML('<?xml encoding="UTF-8">'.$html,
+        $dom->loadHTML('<?xml encoding="UTF-8">'.$source,
             LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING | LIBXML_HTML_NODEFDTD);
+
+        if ($interactive) {
+            // Lần 2: dùng DOMXPath để chắc chắn không còn script nào
+            $xpath = new DOMXPath($dom);
+            $remove = '//script|//noscript|//iframe|//frame|//object|//embed|//canvas|//base|//meta|//link'
+                .'|//form|//input|//button|//textarea|//select|//template';
+            foreach ($xpath->query($remove) as $node) {
+                $node->parentNode?->removeChild($node);
+            }
+            // Strip event handler attributes
+            foreach ($xpath->query('//@*') as $attr) {
+                $name = strtolower($attr->nodeName);
+                if (str_starts_with($name, 'on') || in_array($name, ['srcdoc', 'action', 'formaction'], true)) {
+                    $attr->ownerElement->removeAttributeNode($attr);
+                }
+            }
+        }
+
         $body = $dom->getElementsByTagName('body')->item(0);
         if (! $body) {
-            return $html;
+            return '';
         }
+
         $inner = '';
         foreach ($body->childNodes as $child) {
             $inner .= $dom->saveHTML($child);

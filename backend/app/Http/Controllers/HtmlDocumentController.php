@@ -101,15 +101,15 @@ final class HtmlDocumentController extends Controller
     /**
      * API dành cho Zalo Mini App: trả nội dung tài liệu dạng JSON để render inline,
      * tránh dùng <iframe> bị Zalo WebView chặn.
-     * Chỉ trả tài liệu tĩnh (interactive=false) vì tài liệu tương tác cần sandbox JavaScript.
+     * Hỗ trợ cả tài liệu tĩnh lẫn interactive — tài liệu interactive được sanitize
+     * (strip script/chart) trước khi trả về, nội dung văn bản và bảng vẫn đọc được.
      */
     public function apiShow(string $id): JsonResponse
     {
         $document = HtmlDocument::query()
             ->whereKey($id)
             ->where('published', true)
-            ->where('interactive', false)
-            ->first(['title', 'html']);
+            ->first(['title', 'html', 'interactive']);
 
         if ($document === null) {
             return response()->json(['error' => 'not_found'], 404)
@@ -118,7 +118,7 @@ final class HtmlDocumentController extends Controller
 
         return response()->json([
             'title' => $document->title,
-            'html' => $this->content->preparedBodyHtml($document->html),
+            'html' => $this->content->preparedBodyHtml($document->html, $document->interactive),
         ])->header('Cache-Control', 'private, max-age=120')
           ->header('Vary', 'Accept');
     }
