@@ -23,7 +23,8 @@ final class HtmlDocumentTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
-        config(['auth.backend_admin.enabled' => true, 'app.url' => self::ORIGIN]);
+        config(['auth.backend_admin.enabled' => true, 'app.url' => self::ORIGIN,
+            'services.discourse.interactions_api_key' => null, 'bridge.discourse.callback' => '']);
     }
 
     private function signIn(): void
@@ -134,6 +135,7 @@ final class HtmlDocumentTest extends TestCase
     {
         $this->signIn();
         $this->forum();
+        config(['services.discourse.interactions_api_key' => 'test-writer-key']);
         ServiceConnection::where('service', 'discourse_miniapp')->delete();
         $this->post(self::ADMIN, [
             'title' => 'Dev announcement', 'file' => UploadedFile::fake()->createWithContent('dev.html', '<p>Notice</p>'),
@@ -145,8 +147,40 @@ final class HtmlDocumentTest extends TestCase
             && $request->hasHeader('Api-Username', 'editor') && $request->hasHeader('Api-Key', 'test-key'));
         $this->post(self::ADMIN.'/'.$doc->id.'/publication', ['published' => 1, 'category_id' => 54])
             ->assertSessionHasNoErrors()->assertRedirect(self::ADMIN);
-        Http::assertSent(fn ($request) => $request->method() === 'POST' && $request['category'] === 54);
+        Http::assertSent(fn ($request) => $request->method() === 'POST' && $request['category'] === 54
+            && $request->hasHeader('Api-Key', 'test-writer-key') && $request->hasHeader('Api-Username', 'editor'));
         $this->assertSame(54, $doc->refresh()->discourse_category_id);
+    }
+
+    public function test_permission_error_identifies_writer_without_retry_or_publishing_file(): void
+    {
+        $this->signIn();
+        $this->forum(403);
+        config(['services.discourse.interactions_api_key' => 'private-test-writer']);
+        $this->post(self::ADMIN, [
+            'title' => 'Dev announcement', 'file' => UploadedFile::fake()->createWithContent('dev.html', '<p>Draft</p>'),
+        ]);
+        $doc = HtmlDocument::sole();
+        $this->post(self::ADMIN.'/'.$doc->id.'/publication', ['published' => 1, 'category_id' => 54])
+            ->assertSessionHasErrors('category_id');
+        $this->get(self::ADMIN)->assertSee('HTTP 403')->assertSee('DISCOURSE_INTERACTIONS_API_KEY')
+            ->assertSee('editor')->assertSee('Dev (#54)')->assertDontSee('private-test-writer');
+        $this->assertCount(1, Http::recorded(fn ($request) => $request->method() === 'POST'));
+        $this->get($doc->publicUrl())->assertNotFound();
+    }
+
+    public function test_writer_is_not_sent_to_another_forum(): void
+    {
+        $this->signIn();
+        $this->forum();
+        config(['services.discourse.interactions_api_key' => 'test-writer-key']);
+        ServiceConnection::findOrFail('discourse_miniapp')->update(['base_url' => 'https://other.example.test']);
+        $this->post(self::ADMIN, [
+            'title' => 'Another forum', 'file' => UploadedFile::fake()->createWithContent('dev.html', '<p>Notice</p>'),
+        ]);
+        $this->post(self::ADMIN.'/'.HtmlDocument::sole()->id.'/publication', ['published' => 1, 'category_id' => 54])
+            ->assertSessionHasNoErrors();
+        Http::assertNotSent(fn ($request) => $request->hasHeader('Api-Key', 'test-writer-key'));
     }
 
     public function test_restricted_category_requires_explicit_public_link_confirmation(): void

@@ -77,12 +77,16 @@ final class HtmlDocumentPublisher
 
         $forum = $destinations['forum'];
         $connection = ServiceConnection::settings('discourse');
-        if ($forum !== rtrim($connection['base_url'], '/')) {
+        if ($forum !== rtrim($connection['base_url'], '/') || $destinations['username'] !== ($connection['credentials']['api_username'] ?? null)) {
             throw ValidationException::withMessages(['category_id' => 'Kết nối Discourse vừa thay đổi. Hãy tải lại trang.']);
         }
+        // The directory credential can be read-only. Use the existing post writer only on its configured forum.
+        $writer = config('services.discourse.interactions_api_key');
+        $useWriter = filled($writer) && $forum === rtrim(DiscourseMiniAppSettings::current()['base_url'], '/');
+        $key = $useWriter ? $writer : $connection['credentials']['api_key'];
         try {
             $response = Http::acceptJson()->withoutRedirecting()->connectTimeout(3)->timeout(10)
-                ->withHeaders(['Api-Key' => $connection['credentials']['api_key'], 'Api-Username' => $destinations['username']])
+                ->withHeaders(['Api-Key' => $key, 'Api-Username' => $destinations['username']])
                 ->post($forum.'/posts.json', [
                     'title' => $document->title,
                     'category' => (int) $category,
@@ -94,9 +98,16 @@ final class HtmlDocumentPublisher
         }
         $topicId = DiscoursePublicReader::id($response->json('topic_id'));
         if (! $response->successful() || ! $topicId) {
+            if ($response->unauthorized() || $response->forbidden()) {
+                $source = $useWriter ? 'DISCOURSE_INTERACTIONS_API_KEY' : 'khóa trong Kết nối Discourse';
+                throw ValidationException::withMessages(['category_id' => sprintf(
+                    'Discourse từ chối đăng bài (HTTP %d). Kiểm tra quyền POST /posts.json của %s và quyền tạo chủ đề của tài khoản %s tại %s.',
+                    $response->status(), $source, $destinations['username'], $label
+                )]);
+            }
             $message = $response->json('errors.0');
             throw ValidationException::withMessages(['category_id' => is_string($message)
-                ? 'Discourse trả lời: '.mb_substr($message, 0, 300)
+                ? 'Discourse (HTTP '.$response->status().') · '.mb_substr($message, 0, 300)
                 : 'Discourse chưa xác nhận tạo bài (HTTP '.$response->status().'). Kiểm tra quyền tạo chủ đề và hàng chờ duyệt bài.']);
         }
 
