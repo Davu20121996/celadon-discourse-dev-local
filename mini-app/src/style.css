@@ -12,7 +12,6 @@
   --footer-height: 82px;
   --footer-base: #260731;
   --line: #eae1f0;
-  --header-lilac: #eadcf1;
   --app-width: 480px;
   --gutter: clamp(13px, 4vw, 18px);
   --safe-top: env(safe-area-inset-top, 0px);
@@ -44,12 +43,16 @@ h1, h2, p { margin: 0; }
 
 .app-shell--zalo { --status-bar-height: max(var(--safe-top), 52px); }
 
+.app-status-bar,
+.inner-header {
+  background: linear-gradient(90deg, #450f56, #300a40 60%, #260731);
+}
+
 .app-status-bar {
   position: sticky;
   top: 0;
   z-index: 13;
   height: var(--status-bar-height);
-  background: var(--header-lilac);
 }
 
 .forum-sync-toast {
@@ -755,14 +758,19 @@ h1, h2, p { margin: 0; }
   align-items: center;
   gap: 11px;
   padding: 13px var(--gutter);
-  border-bottom: 1px solid #e9deef;
-  background: var(--header-lilac);
-  color: #4b0b40;
-  box-shadow: 0 3px 12px #4b0b4010;
+  color: #fff;
+  box-shadow: 0 3px 12px #26073120;
+}
+.inner-header::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 0;
+  height: 2px;
+  background: linear-gradient(105deg, #b88b37, #f6df93 27%, #d3a646 58%, #f9e5a1 81%, #b58432);
 }
 .inner-header h1 { min-width: 0; font-size: clamp(17px, 5.3vw, 21px); line-height: 1.2; overflow-wrap: anywhere; }
-.inner-header .icon-button { flex: none; }
-.header-brand { flex: none; margin-left: auto; color: #675178; font-size: 12px; font-weight: 600; }
+.inner-header .icon-button { flex: none; border-color: #f6df9359; background: #ffffff12; color: #ffe7a8; }
+.header-brand { flex: none; margin-left: auto; color: #ffe7a8; font-size: 12px; font-weight: 600; }
 .icon-button { display: grid; place-items: center; width: 40px; height: 40px; border: 1px solid #ded0e7; border-radius: 12px; background: #fff8; }
 .icon-button svg { width: 20px; height: 20px; }
 .inner-content { display: grid; gap: 12px; padding: 16px var(--gutter); }

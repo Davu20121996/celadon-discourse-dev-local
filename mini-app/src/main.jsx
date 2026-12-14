@@ -126,6 +126,28 @@ function App() {
   const section = (page === 'topic' ? back : feedPath).split('?')[0];
   const activeTab = section.startsWith('category/') && section !== 'category/management' ? 'forum' : section;
   const fallbackId = bannerByKey.get(selector)?.fallbackId;
+  const isHome = page === 'home';
+
+  useEffect(() => {
+    if (isHome) return;
+    const theme = document.querySelector('meta[name="theme-color"]');
+    const original = theme?.content ?? '#eadcf1';
+    const color = '#300a40';
+    if (theme) theme.content = color;
+    // Keep the Zalo status bar transparent over the page artwork.
+    let active = true;
+    const sdk = isZaloWebView() ? import('zmp-sdk') : null;
+    sdk?.then(({ setNavigationBarColor }) => {
+      if (active) return setNavigationBarColor({ color, textColor: 'white' });
+    }).catch(() => {});
+    return () => {
+      active = false;
+      if (theme) theme.content = original;
+      sdk?.then(({ setNavigationBarColor }) =>
+        setNavigationBarColor({ color: original, textColor: 'black' })
+      ).catch(() => {});
+    };
+  }, [isHome]);
 
   useEffect(() => {
     function onHistoryChange() {
