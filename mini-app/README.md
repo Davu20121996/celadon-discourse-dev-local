@@ -21,7 +21,7 @@ Trình duyệt dùng để xem giao diện. Dùng bản Testing trong Zalo trên
 
 Trong Admin → Tài liệu HTML, chọn **Bật JavaScript cho báo cáo tương tác** khi tải file gốc có biểu đồ hoặc bộ lọc. Bản tĩnh đã bỏ mã JavaScript cần được thay bằng file gốc qua **Thay file và giữ nguyên link**. Kiểm tra bằng **Xem trước** trước khi đăng.
 
-Trên Zalo, cư dân có thể cuộn trong khung tài liệu ngay dưới tiêu đề bài. Nếu thiết bị chặn khung nhúng, dùng nút **Mở tài liệu toàn màn hình** phía trên. Nút này gọi `openWebview` với `config.style = "normal"` cho link HTTPS dạng `/documents/{uuid}` trên đúng máy chủ `VITE_API_BASE_URL`. Nếu Zalo không mở được, thử **Mở liên kết gốc**. Trang tài liệu chạy mã nhúng trong vùng cách ly và hỗ trợ Chart.js đóng gói tại backend. Các kết nối ngoài của file HTML vẫn bị chặn.
+Mini App hiển thị tài liệu theo chiều rộng bài viết, cuộn cùng trang xuống phần bình luận. Với liên kết `/documents/{uuid}` trên máy chủ `VITE_API_BASE_URL`, Mini App lấy `/api/v1/documents/{uuid}?view=embed` và đặt nội dung vào một iframe cách ly tự điều chỉnh chiều cao. Biểu đồ dùng Chart.js đóng gói tại backend. Triển khai backend trước Mini App. Nếu API chưa có bản nhúng, bài viết sẽ hiện liên kết gốc.
 
 ## API tương tác diễn đàn
 

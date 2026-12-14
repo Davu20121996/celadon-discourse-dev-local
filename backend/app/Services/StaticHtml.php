@@ -19,7 +19,7 @@ final class StaticHtml
         $source = str_starts_with($source, "\xEF\xBB\xBF") ? substr($source, 3) : $source;
         if ($interactive) {
             // DOMDocument's HTML4 parser corrupts JS templates containing closing HTML tags.
-            // Only serve this source escaped inside the isolated viewer below.
+            // Only display this source inside a sandboxed frame.
             return $source;
         }
 
@@ -61,7 +61,7 @@ final class StaticHtml
         return '<!doctype html>'.$dom->saveHTML($dom->documentElement);
     }
 
-    private function interactiveViewer(string $source): string
+    private function interactiveSource(string $source): string
     {
         // A tall section may never reach the report's IntersectionObserver threshold
         // inside a phone WebView. Keep the actual report visible even if the observer stalls.
@@ -85,14 +85,33 @@ final class StaticHtml
         }
 
         // Resolve common Chart.js imports locally. Never fetch a URL from an upload.
-        $source = preg_replace_callback(
+        return preg_replace_callback(
             '~<script\b[^>]*\bsrc\s*=\s*(["\x27])(?:https:)?//(?:cdn\.jsdelivr\.net/npm/chart\.js|unpkg\.com/chart\.js|cdnjs\.cloudflare\.com/ajax/libs/Chart\.js)(?:[@/?][^"\x27]*)?\1[^>]*>\s*</script\s*>~i',
             static fn () => "<script>\n".file_get_contents(resource_path('chartjs/chart.umd.min.js'))."\n</script>",
             $source, 1
         ) ?? $source;
+    }
 
+    /** Only for a sandboxed iframe's srcdoc. Never serve this as a standalone HTML response. */
+    public function embeddedSource(string $html, bool $interactive): string
+    {
+        $source = $interactive ? $this->interactiveSource($html) : $this->staticFallback($html);
+        $nonce = base64_encode(random_bytes(18));
+        // A static upload may run only our own size observer.
+        $scripts = $interactive ? "'unsafe-inline'" : "'nonce-{$nonce}'";
+        $policy = "default-src 'none'; script-src {$scripts}; style-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'";
+        $observer = file_get_contents(resource_path('js/document-size.js'));
+
+        return '<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="'.$policy.'">'
+            .'<meta name="referrer" content="no-referrer">'
+            .'<script nonce="'.$nonce.'">'.$observer.'</script>'
+            .(preg_replace('/^\s*<!doctype\s+html\s*>/i', '', $source) ?? $source);
+    }
+
+    private function interactiveViewer(string $source): string
+    {
         // The upload must never become markup in the top-level page, even on a direct link.
-        $escaped = htmlspecialchars($source, ENT_QUOTES | ENT_SUBSTITUTE | ENT_HTML5, 'UTF-8');
+        $escaped = htmlspecialchars($this->interactiveSource($source), ENT_QUOTES | ENT_SUBSTITUTE | ENT_HTML5, 'UTF-8');
 
         return '<!doctype html><html lang="vi"><head><meta charset="utf-8">'
             .'<meta name="viewport" content="width=device-width, initial-scale=1">'

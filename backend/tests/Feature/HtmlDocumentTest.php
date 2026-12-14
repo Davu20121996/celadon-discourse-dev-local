@@ -283,6 +283,33 @@ final class HtmlDocumentTest extends TestCase
         $this->assertSame($source, $doc->refresh()->html);
     }
 
+    public function test_embedded_report_is_published_only_and_uses_one_isolated_document(): void
+    {
+        $doc = new HtmlDocument;
+        $source = '<!doctype html><html><body><section class="reveal">Report</section>'
+            .'<script src="https://cdn.jsdelivr.net/npm/chart.js"></script><script>changeMonth()</script></body></html>';
+        $doc->forceFill(['title' => 'Report', 'html' => $source, 'published' => false, 'interactive' => true])->save();
+        $url = '/api/v1/documents/'.$doc->id;
+        $this->getJson($url.'?view=embed')->assertNotFound()->assertJsonMissingPath('srcdoc');
+        $doc->forceFill(['published' => true])->save();
+        $this->getJson($url)->assertOk()->assertJsonMissingPath('srcdoc')->assertDontSee('changeMonth()');
+        $report = $this->getJson($url.'?view=embed')->assertOk()->assertHeader('X-Content-Type-Options', 'nosniff')->json('srcdoc');
+        $this->assertStringContainsString("default-src 'none'", $report);
+        $this->assertStringContainsString('celadon:document-height', $report);
+        $this->assertStringContainsString('ResizeObserver', $report);
+        $this->assertStringContainsString('Chart.js v4.5.1', $report);
+        $this->assertStringContainsString('changeMonth()', $report);
+        $this->assertStringNotContainsString('cdn.jsdelivr.net', $report);
+        $this->assertStringNotContainsString('<iframe', $report);
+        $this->assertSame(1, substr_count($report, '<!doctype html>'));
+
+        $doc->forceFill(['html' => '<p>Static</p>', 'interactive' => false])->save();
+        $static = $this->getJson($url.'?view=embed')->assertOk()->json('srcdoc');
+        $this->assertStringContainsString("script-src 'nonce-", $static);
+        $this->assertStringNotContainsString("script-src 'unsafe-inline'", $static);
+        $this->assertStringContainsString('celadon:document-height', $static);
+    }
+
     public function test_static_report_recognizes_indented_controls_after_buttons_are_removed(): void
     {
         $doc = new HtmlDocument;

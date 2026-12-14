@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { runInNewContext } from 'node:vm';
 import { documentUrl, embedDocuments } from '../../backend/resources/js/document-embeds.mjs';
 import { bindDocumentWebviews } from '../src/document-webview.mjs';
 
@@ -43,7 +45,6 @@ function mockPost(t, ...hrefs) {
         style: {},
         setAttribute(name, value) { this[name] = value; },
         append(...children) { this.children = [...(this.children ?? []), ...children]; },
-        addEventListener(name, callback) { this[name] = callback; },
       };
     },
   };
@@ -76,49 +77,120 @@ test('Discourse embeds one isolated report and preserves a direct link across re
   assert.equal(viewer.children[1], frame);
 });
 
-test('Zalo opens only the canonical report on tap, in normal mode, once per pending request', async t => {
+function mockViewer(t, response = { ok: true, json: async () => ({ srcdoc: '<p>Report</p>' }) }) {
+  const events = new EventTarget();
+  const original = globalThis.window;
+  globalThis.window = events;
+  t.after(() => {
+    if (original) globalThis.window = original;
+    else delete globalThis.window;
+  });
+  const request = t.mock.method(globalThis, 'fetch', async () => response);
+  return {
+    request,
+    resize(source, height, origin = 'null') {
+      const data = { type: 'celadon:document-height', height };
+      events.dispatchEvent(Object.assign(new Event('message'), { data, source, origin }));
+    },
+  };
+}
+
+test('Zalo embeds one report with no nested viewer, fullscreen button or separate scroll', async t => {
+  const { request, resize } = mockViewer(t);
   const root = mockPost(t, backend + path + '?tracking=1#chart', backend + path,
     'https://unrelated.example.test' + path, backend + '/admin/documents');
-  const calls = [];
-  let finish;
-  bindDocumentWebviews(root, backend, options => {
-    calls.push(options);
-    return new Promise(resolve => { finish = resolve; });
-  });
-  assert.equal(calls.length, 0);
-  const [button, , fallback, frame] = root.links[0].replacement.children;
-  assert.equal(button.tag, 'button');
+  const dispose = bindDocumentWebviews(root, backend);
+  await new Promise(resolve => setImmediate(resolve));
+  const { children } = root.links[0].replacement;
+  assert.equal(children.length, 1);
+  const [frame] = children;
   assert.equal(frame.tag, 'iframe');
-  assert.equal(frame.src, backend + path);
+  assert.equal(request.mock.callCount(), 1);
+  const [url, options] = request.mock.calls[0].arguments;
+  assert.equal(url, backend + '/api/v1' + path + '?view=embed');
+  assert.equal(frame.src, undefined);
+  assert.equal(frame.srcdoc, '<p>Report</p>');
   assert.equal(frame.sandbox, 'allow-scripts');
-  assert.match(frame.style.cssText, /height:72vh/);
-  assert.equal(fallback.hidden, true);
+  assert.equal(frame.scrolling, 'no');
   assert.equal(root.links[1].replacement, '');
   assert.equal(root.links[2].replacement, undefined);
   assert.equal(root.links[3].replacement, undefined);
-  const pending = button.click();
-  await button.click();
-  assert.deepEqual(calls, [{ url: backend + path, config: { style: 'normal' } }]);
-  finish();
-  await pending;
-  assert.equal(root.links[0].replacement.children[3], frame);
-  assert.equal(button.disabled, false);
-  assert.equal(fallback.hidden, true);
+  const source = frame.contentWindow = {};
+  resize({}, 500);
+  resize(source, 500, 'https://other.test');
+  for (const bad of [0, -1, Infinity, '300', 300000]) resize(source, bad);
+  assert.equal(frame.style.height, undefined);
+  resize(source, 5100);
+  assert.equal(frame.style.height, '5100px');
+  resize(source, 1400);
+  assert.equal(frame.style.height, '1400px');
+  dispose();
+  assert.equal(options.signal.aborted, true);
+  resize(source, 5000);
+  assert.equal(frame.style.height, '1400px');
 });
 
-test('Zalo SDK rejection reveals the original report link and allows retry', async t => {
+test('Zalo keeps custom attachment titles above the embedded report', t => {
+  mockViewer(t);
   const root = mockPost(t, backend + path);
-  let attempts = 0;
-  bindDocumentWebviews(root, backend, async () => {
-    if (++attempts === 1) throw new Error('WebView unavailable');
+  root.links[0].textContent = 'Báo cáo vận hành';
+  const dispose = bindDocumentWebviews(root, backend);
+  const { children } = root.links[0].replacement;
+  assert.deepEqual(children.map(child => child.tag), ['strong', 'iframe']);
+  assert.equal(children[0].textContent, root.links[0].textContent);
+  assert.equal(children[1].title, root.links[0].textContent);
+  dispose();
+});
+
+test('Zalo preserves a usable link if the embed API is unavailable', async t => {
+  mockViewer(t, { ok: false });
+  const root = mockPost(t, backend + path);
+  const dispose = bindDocumentWebviews(root, backend);
+  const [frame] = root.links[0].replacement.children;
+  frame.replaceWith = link => { frame.fallback = link; };
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(frame.fallback.tag, 'a');
+  assert.equal(frame.fallback.href, backend + path);
+  dispose();
+});
+
+test('a blocked size observer falls back to the original link instead of a clipped report', async t => {
+  mockViewer(t);
+  let onTimeout;
+  t.mock.method(globalThis, 'setTimeout', callback => { onTimeout = callback; });
+  const root = mockPost(t, backend + path);
+  const dispose = bindDocumentWebviews(root, backend);
+  await new Promise(resolve => setImmediate(resolve));
+  const [frame] = root.links[0].replacement.children;
+  frame.replaceWith = link => { frame.fallback = link; };
+  onTimeout();
+  assert.equal(frame.fallback.href, backend + path);
+  dispose();
+});
+
+test('the report sends updated content height after layout changes without repeating unchanged sizes', () => {
+  const script = readFileSync(new URL('../../backend/resources/js/document-size.js', import.meta.url), 'utf8');
+  const sizes = [];
+  let measure;
+  let height = 2310.1;
+  runInNewContext(script, {
+    document: {
+      addEventListener(name, fn) { if (name === 'DOMContentLoaded') fn(); },
+      createElement: () => ({}),
+      head: { append() {} },
+      documentElement: { getBoundingClientRect: () => ({ height }) },
+      body: {},
+    },
+    window: { addEventListener() {} },
+    parent: { postMessage(message) {
+      assert.equal(message.type, 'celadon:document-height');
+      sizes.push(message.height);
+    } },
+    ResizeObserver: class {
+      constructor(fn) { measure = fn; }
+      observe() {}
+    },
   });
-  const [button, status, link] = root.links[0].replacement.children;
-  await button.click();
-  assert.equal(link.hidden, false);
-  assert.equal(link.href, backend + path);
-  assert.equal(link.rel, 'noopener noreferrer');
-  assert.ok(status.textContent);
-  await button.click();
-  assert.equal(link.hidden, true);
-  assert.equal(status.textContent, '');
+  for (height of [2310.1, 2800, 2800, 1650, 0]) measure();
+  assert.deepEqual(sizes, [2311, 2800, 1650]);
 });
