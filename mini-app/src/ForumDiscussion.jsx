@@ -247,7 +247,7 @@ export function ForumDiscussion({ topicId, topicAuthor, topicAuthorUsername, ini
         const secsLeft = Math.max(0, Math.ceil((comment.retryAt - Date.now()) / 1000));
         optimisticLabel = (
           <span className="forum-comment-waiting" aria-label="Đang chờ gửi" aria-live="polite">
-            ⏳ Tự gửi sau {secsLeft}s…
+            {secsLeft ? `Tự gửi lại sau ${secsLeft} giây` : 'Đang gửi lại…'}
           </span>
         );
       } else {

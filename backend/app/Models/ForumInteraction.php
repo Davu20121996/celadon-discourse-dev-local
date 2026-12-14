@@ -27,7 +27,7 @@ final class ForumInteraction extends Model
         // Tính retry_after (giây) từ available_at — dùng để mini app hiển thị countdown rate-limit.
         $retryAfter = null;
         if ($this->status === 'queued' && $this->available_at !== null) {
-            $secs = (int) now()->diffInSeconds($this->available_at, false);
+            $secs = (int) ceil(now()->diffInSeconds($this->available_at, false));
             if ($secs > 0) {
                 $retryAfter = $secs;
             }

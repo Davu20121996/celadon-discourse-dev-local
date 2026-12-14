@@ -48,22 +48,26 @@ final class DeliverForumInteraction implements ShouldQueue
             [$status, $postId] = $delivery->deliver($entry);
             $entry->update([
                 'status' => $status, 'discourse_post_id' => $postId, 'body' => null,
-                'last_error' => null, 'available_at' => null, 'finished_at' => now(),
+                'available_at' => null, 'finished_at' => now(),
             ]);
         } catch (ForumDeliveryException $error) {
-            $this->recordFailure($entry, $error->getMessage(), $error->retryable);
+            $this->recordFailure($entry, $error->getMessage(), $error->retryable, $error->retryAfter);
         } catch (HttpExceptionInterface $error) {
             $status = $error->getStatusCode();
             $this->recordFailure($entry, $status === 404 ? 'topic_unavailable' : 'dependency_http_'.$status, $status >= 500 || $status === 429);
         }
     }
 
-    private function recordFailure(ForumInteraction $entry, string $reason, bool $retryable): void
+    private function recordFailure(ForumInteraction $entry, string $reason, bool $retryable, ?int $retryAfter = null): void
     {
         $retry = $retryable && $this->attempts() < $this->tries;
-        $backoffSeconds = $this->backoff()[max(0, $this->attempts() - 1)];
+        $index = max(0, $this->attempts() - 1);
+        $limited = str_ends_with($reason, 'http_429');
+        $backoffSeconds = $limited
+            ? ($retryAfter ?? [2, 4, 8, 16, 30, 60, 120][$index] ?? 120)
+            : ($this->backoff()[$index] ?? 3600);
         // Nếu Discourse rate-limit (429), ghi lại thời điểm có thể gửi lại để mini app hiển thị countdown.
-        $availableAt = ($retry && $reason === 'http_429') ? now()->addSeconds($backoffSeconds) : null;
+        $availableAt = ($retry && $limited) ? now()->addSeconds($backoffSeconds) : null;
         $entry->update([
             'status' => $retry ? 'queued' : 'failed',
             'last_error' => $reason,

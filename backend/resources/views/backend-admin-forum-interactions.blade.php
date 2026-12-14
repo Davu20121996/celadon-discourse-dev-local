@@ -43,7 +43,7 @@
                         </form>
                         <div style="overflow-x: auto; margin-top: 1rem">
                             <table style="width: 100%; text-align: left; border-spacing: 0.65rem">
-                                <thead><tr><th>Nhận lúc (VN)</th><th>Chủ đề</th><th>Tài khoản Discourse</th><th>Thao tác</th><th>Trạng thái</th><th>Số lần thử</th><th>Mã lỗi</th><th>Mã yêu cầu</th></tr></thead>
+                                <thead><tr><th>Nhận lúc (VN)</th><th>Chủ đề</th><th>Tài khoản Discourse</th><th>Thao tác</th><th>Trạng thái</th><th>Số lần thử</th><th>Thời gian xử lý</th><th>Mã lỗi gần nhất</th><th>Mã yêu cầu</th></tr></thead>
                                 <tbody>
                                     @forelse ($entries as $entry)
                                         <tr>
@@ -56,6 +56,7 @@
                                             </td>
                                             <td>{{ $labels[$entry->status] ?? $entry->status }}</td>
                                             <td>{{ $entry->attempts }}</td>
+                                            <td>{{ $entry->finished_at ? (int) $entry->created_at->diffInSeconds($entry->finished_at).' giây' : '—' }}</td>
                                             <td>{{ match ($entry->last_error) {
                                                 'comment_reply_forbidden' => 'Tài khoản thiếu quyền Trả lời trong chuyên mục.',
                                                 'image_upload_http_403' => 'Discourse từ chối tải ảnh. Kiểm tra quyền tải ảnh của tài khoản và API Key tương tác.',
@@ -68,7 +69,7 @@
                                             <td><code>{{ $entry->id }}</code></td>
                                         </tr>
                                     @empty
-                                        <tr><td colspan="8">Chưa có thao tác khớp bộ lọc.</td></tr>
+                                        <tr><td colspan="9">Chưa có thao tác khớp bộ lọc.</td></tr>
                                     @endforelse
                                 </tbody>
                             </table>

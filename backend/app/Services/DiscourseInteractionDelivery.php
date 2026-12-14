@@ -8,6 +8,7 @@ use App\Models\ForumInteraction;
 use App\Models\ServiceConnection;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\PendingRequest;
+use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
@@ -214,8 +215,11 @@ final class DiscourseInteractionDelivery
                     throw new ForumDeliveryException('image_upload_timeout', retryable: true);
                 }
                 if (! $response->successful()) {
+                    if ($response->status() === 429) {
+                        throw $this->rateLimit($response, 'image_upload_http_429');
+                    }
                     throw new ForumDeliveryException('image_upload_http_'.$response->status(),
-                        retryable: $response->status() === 429 || $response->serverError());
+                        retryable: $response->serverError());
                 }
                 $url = $response->json('short_url');
                 if (! is_string($url) || ! preg_match('~\Aupload://[a-zA-Z0-9_-]{1,160}\.(?:jpe?g|png|webp|gif)\z~i', $url)) {
@@ -253,6 +257,19 @@ final class DiscourseInteractionDelivery
         return $allowed;
     }
 
+    private function rateLimit(Response $response, string $reason): ForumDeliveryException
+    {
+        $header = trim($response->header('Retry-After'));
+        $delay = is_numeric($header) ? (float) $header : 0;
+        if ($header !== '' && ! is_numeric($header)) {
+            $delay = (strtotime($header) ?: 0) - now()->timestamp;
+        }
+        $wait = $response->json('extras.wait_seconds') ?? $response->json('wait_seconds');
+        $seconds = (int) ceil(max(0, $delay, is_numeric($wait) ? (float) $wait : 0));
+
+        return new ForumDeliveryException($reason, retryable: true, retryAfter: $seconds ?: null);
+    }
+
     private function request(PendingRequest $client, string $method, string $path, array $options = []): array
     {
         try {
@@ -272,7 +289,10 @@ final class DiscourseInteractionDelivery
                 throw new ForumDeliveryException("http_{$status} {$method} {$path} ({$keySource})");
             }
 
-            throw new ForumDeliveryException('http_'.$status, retryable: $status === 429 || $status >= 500);
+            if ($status === 429) {
+                throw $this->rateLimit($response, 'http_429');
+            }
+            throw new ForumDeliveryException('http_'.$status, retryable: $status >= 500);
         }
 
         $data = $response->json();

@@ -448,6 +448,37 @@ final class MiniAppForumInteractionTest extends TestCase
         $this->assertDatabaseHas('forum_interactions', ['id' => $allowedId, 'status' => 'sent', 'discourse_post_id' => '89']);
     }
 
+    public function test_second_comment_waits_for_discourse_and_retries_only_when_due(): void
+    {
+        $this->travelTo(now()->startOfSecond());
+        Http::fake([
+            'https://graph.zalo.me/v2.0/me?fields=id' => Http::response(['id' => 'resident']),
+            self::FORUM.'/u/by-external/*' => Http::response(['user' => ['id' => 92, 'username' => 'resident']]),
+            self::FORUM.'/t/42.json' => Http::response($this->topic()),
+            self::FORUM.'/posts.json' => Http::sequence()
+                ->push(['id' => 77, 'topic_id' => 42, 'user_id' => 92])
+                ->push(['extras' => ['wait_seconds' => 2]], 429, ['Retry-After' => '3'])
+                ->push(['id' => 78, 'topic_id' => 42, 'user_id' => 92]),
+        ]);
+        $auth = ['access_token' => 'zalo-test-token'];
+        foreach ([1, 2] as $number) {
+            $id = $this->postJson(self::API.'/42/actions', $auth + [
+                'request_id' => (string) Str::uuid(), 'kind' => 'comment', 'body' => 'A resident comment number '.$number,
+            ])->assertAccepted()->json('data.id');
+            $this->work();
+        }
+        $this->postJson(self::API.'/42/status', $auth)->assertOk()
+            ->assertJsonFragment(['retry_after' => 3]);
+        $this->travel(2)->seconds();
+        $this->work();
+        $this->assertDatabaseHas('forum_interactions', ['id' => $id, 'status' => 'queued', 'after_post_id' => null]);
+        $this->travel(1)->seconds();
+        $this->work();
+        $this->assertDatabaseHas('forum_interactions', ['id' => $id, 'status' => 'sent', 'attempts' => 2,
+            'last_error' => 'http_429', 'discourse_post_id' => '78', 'available_at' => null]);
+        $this->assertDatabaseEmpty('jobs');
+    }
+
     public function test_comment_rejected_by_discourse_keeps_the_draft_for_the_resident(): void
     {
         Http::fake([

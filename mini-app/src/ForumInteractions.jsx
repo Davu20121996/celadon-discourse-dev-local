@@ -79,7 +79,6 @@ export function ForumInteractions({ topicId, replyTo, comments, closed, onSelect
   const pendingComments = useRef(new Set());
   const statusPage = useRef(null);
   const firstCheck = useRef(true);
-  const waitingIds = useRef([]);
   const trackedActions = useRef(new Set());
   const shownFailures = useRef(new Set());
   const [account, setAccount] = useState('checking');
@@ -98,13 +97,27 @@ export function ForumInteractions({ topicId, replyTo, comments, closed, onSelect
   const comment = entries.find(entry => entry.kind === 'comment');
   const heart = entries.find(entry => entry.kind === 'heart');
   const heartSent = heart?.status === 'sent';
-  const waiting = entries.some(pending);
-  waitingIds.current = entries.filter(pending).map(entry => entry.id).slice(0, 20);
+  const watchKey = entries.filter(pending).map(entry => entry.id).slice(0, 20).sort().join(',');
   const commentBlocked = canComment !== true;
   const commentLength = [...draft.trim()].length;
   const charactersRemaining = minCommentLength - commentLength;
 
   useEffect(() => () => request.current?.abort(), []);
+
+  useEffect(() => {
+    for (const entry of entries) {
+      if (!entry._requestId) continue;
+      if (entry.status === 'moderation') {
+        onRemoveOptimistic?.(entry._requestId);
+      } else if (pending(entry)) {
+        const limited = entry.status === 'queued' && entry.retry_after > 0;
+        onUpdateOptimistic?.(entry._requestId, {
+          optimisticStatus: limited ? 'rate_limited' : 'sending',
+          retryAt: limited ? Date.now() + entry.retry_after * 1000 : null,
+        });
+      }
+    }
+  }, [entries, onRemoveOptimistic, onUpdateOptimistic]);
 
   useEffect(() => {
     entries.filter(pending).forEach(entry => trackedActions.current.add(entry.id));
@@ -197,6 +210,7 @@ export function ForumInteractions({ topicId, replyTo, comments, closed, onSelect
 
   useEffect(() => {
     if (account !== 'ready') return;
+    const watch = watchKey ? watchKey.split(',') : [];
     const controller = new AbortController();
     let timer;
     let checks = 0;
@@ -205,14 +219,20 @@ export function ForumInteractions({ topicId, replyTo, comments, closed, onSelect
       const abortAttempt = () => attempt.abort();
       controller.signal.addEventListener('abort', abortAttempt, { once: true });
       const timeout = setTimeout(abortAttempt, 12000);
+      let retryDelay = 0;
       try {
         const result = await forumInteractionRequest(`${topicId}/status`, attempt.signal, {
-          watch: waitingIds.current, on_open: firstCheck.current,
+          watch, on_open: firstCheck.current,
         });
         if (!controller.signal.aborted) {
           if (firstCheck.current && result.discussion) onCommentSent([], result.discussion);
           else statusPage.current = result.discussion;
           firstCheck.current = false;
+          const remaining = result.data.filter(entry => watch.includes(entry.id) && pending(entry));
+          if (remaining.length && remaining.every(entry => entry.retry_after > 0)) {
+            retryDelay = Math.min(30, ...remaining.map(entry => entry.retry_after)) * 1000 + 150;
+            checks = 0;
+          }
           setEntries(current => {
             const returned = new Set(result.data.map(entry => entry.id));
             const combined = [...current.filter(entry => !returned.has(entry.id)), ...result.data];
@@ -223,14 +243,6 @@ export function ForumInteractions({ topicId, replyTo, comments, closed, onSelect
                 if (old?._requestId) entry._requestId = old._requestId;
               }
             });
-            // Nếu entry chuyển sang processing/sent, xóa trạng thái rate_limited trên optimistic
-            result.data.forEach(entry => {
-              if (['processing', 'sent'].includes(entry.status)) {
-                const old = current.find(e => e.id === entry.id);
-                const rid = old?._requestId ?? entry._requestId;
-                if (rid) onUpdateOptimistic?.(rid, { optimisticStatus: 'sending', retryAt: null });
-              }
-            });
             return combined.sort((a, b) => b.id.localeCompare(a.id));
           });
         }
@@ -239,19 +251,18 @@ export function ForumInteractions({ topicId, replyTo, comments, closed, onSelect
       } finally {
         clearTimeout(timeout);
         controller.signal.removeEventListener('abort', abortAttempt);
-        if (!controller.signal.aborted && (waiting || (firstCheck.current && checks < 2))) {
-          checks += 1;
-          timer = setTimeout(refresh, [300, 600, 1100, 2000, 3500][checks - 1] ?? 7000);
+        if (!controller.signal.aborted && (watch.length || (firstCheck.current && checks < 2))) {
+          timer = setTimeout(refresh, retryDelay || [300, 600, 1100, 2000][checks++] || 3000);
         }
       }
     }
-    if (waiting) timer = setTimeout(refresh, 150);
+    if (watch.length) timer = setTimeout(refresh, 150);
     else if (firstCheck.current) refresh();
     return () => {
       clearTimeout(timer);
       controller.abort();
     };
-  }, [account, topicId, waiting, onCommentSent]);
+  }, [account, topicId, watchKey, onCommentSent]);
 
   async function run(action, kind, optimisticRequestId) {
     if (request.current) return;
@@ -346,13 +357,6 @@ export function ForumInteractions({ topicId, replyTo, comments, closed, onSelect
       setEntries(current => [entryWithRequestId, ...current.filter(entry => entry.id !== serverEntry.id)]);
       retry.current = null;
       if (kind === 'comment') {
-        // Nếu server báo đang chờ rate-limit, cập nhật trạng thái optimistic comment.
-        if (hasOptimistic && serverEntry.status === 'queued' && serverEntry.retry_after > 0) {
-          onUpdateOptimistic?.(requestId, {
-            optimisticStatus: 'rate_limited',
-            retryAt: Date.now() + serverEntry.retry_after * 1000,
-          });
-        }
         pendingComments.current.add(serverEntry.id);
         draftImages.current.clear();
         if (attachments?.length) draftImages.current.set(serverEntry.id, attachments);
