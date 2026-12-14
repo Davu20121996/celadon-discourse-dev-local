@@ -101,6 +101,7 @@ final class BackendAdminController extends Controller
     {
         $allowed = match ($service) {
             'discourse' => ['api_key', 'provisioning_api_key', 'interactions_api_key'],
+            'discourse_miniapp' => ['secret'],
             'authentik' => ['api_token'],
             'authentik_provider' => ['client_secret', 'signing_key'],
             'glpi' => ['user_token', 'app_token'],
@@ -109,6 +110,7 @@ final class BackendAdminController extends Controller
         abort_unless(in_array($field, $allowed, true), 404);
         $key = match (true) {
             $service === 'authentik_provider' => AuthentikProviderSettings::current()[$field] ?? null,
+            $service === 'discourse_miniapp' => DiscourseMiniAppSettings::current()['secret'] ?? null,
             in_array($field, ['provisioning_api_key', 'interactions_api_key'], true) => config('services.discourse.'.$field),
             default => ServiceConnection::settings($service)['credentials'][$field] ?? null,
         };

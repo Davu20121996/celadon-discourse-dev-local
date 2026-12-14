@@ -126,9 +126,15 @@
                                         @endif
                                         <div class="field">
                                             <label for="{{ $service }}-token">{{ $tokenLabel }}</label>
-                                            <input id="{{ $service }}-token" type="password" name="{{ $tokenField }}" autocomplete="new-password"
-                                                {{ $connection['has_token'] ? '' : 'required' }}
-                                                placeholder="{{ $connection['has_token'] ? 'Đã cấu hình · để trống để giữ lại' : '' }}">
+                                            <span class="secret-control">
+                                                <input id="{{ $service }}-token" type="password" name="{{ $tokenField }}" autocomplete="new-password"
+                                                    {{ $connection['has_token'] ? '' : 'required' }}
+                                                    placeholder="{{ $connection['has_token'] ? 'Đã cấu hình · để trống để giữ lại' : '' }}">
+                                                @include('backend-admin-secret-toggle', ['secretToggleFor' => $service.'-token'])
+                                            </span>
+                                            @if (! $connection['has_token'])
+                                                <small class="field-hint">Dán token mới, kiểm tra kết nối rồi lưu cấu hình.</small>
+                                            @endif
                                             @if ($connection['has_token'])
                                                 @include('backend-admin-copy-credential', ['credentialService' => $service, 'credentialField' => $tokenField, 'credentialLabel' => $tokenLabel])
                                             @endif
@@ -143,8 +149,11 @@
                                         @if ($service === 'glpi')
                                             <div class="field">
                                                 <label for="glpi-app-token">App-Token <span class="optional">(tùy cấu hình)</span></label>
-                                                <input id="glpi-app-token" type="password" name="app_token" autocomplete="new-password"
-                                                    placeholder="{{ $connection['has_app_token'] ? 'Đã cấu hình · để trống để giữ lại' : '' }}">
+                                                <span class="secret-control">
+                                                    <input id="glpi-app-token" type="password" name="app_token" autocomplete="new-password"
+                                                        placeholder="{{ $connection['has_app_token'] ? 'Đã cấu hình · để trống để giữ lại' : '' }}">
+                                                    @include('backend-admin-secret-toggle', ['secretToggleFor' => 'glpi-app-token'])
+                                                </span>
                                                 @if ($connection['has_app_token'])
                                                     @include('backend-admin-copy-credential', ['credentialService' => 'glpi', 'credentialField' => 'app_token', 'credentialLabel' => 'App-Token'])
                                                 @endif
@@ -165,8 +174,14 @@
                                         @endif
 
                                         <div class="actions">
-                                            <button type="submit" name="action" value="save">Lưu</button>
-                                            <button class="secondary" type="submit" name="action" value="test">Kiểm tra</button>
+                                            <button type="submit" name="action" value="save">
+                                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2Z"/><path d="M17 21v-8H7v8M7 3v5h8"/></svg>
+                                                <span>Lưu</span>
+                                            </button>
+                                            <button class="secondary" type="submit" name="action" value="test">
+                                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m8.5 12.5 2.5 2.5 4.5-5"/></svg>
+                                                <span>Kiểm tra</span>
+                                            </button>
                                         </div>
                                     </form>
                                 </section>
@@ -253,7 +268,10 @@
                     </div>
                     <div class="field">
                         <label for="password">Mật khẩu</label>
-                        <input id="password" name="password" type="password" autocomplete="current-password" required>
+                        <span class="secret-control">
+                            <input id="password" name="password" type="password" autocomplete="current-password" required>
+                            @include('backend-admin-secret-toggle', ['secretToggleFor' => 'password'])
+                        </span>
                     </div>
                     @foreach ($errors->all() as $error)
                         <p class="feedback error" role="alert">{{ $error }}</p>
@@ -267,8 +285,6 @@
             </section>
         </main>
     @endif
-    @if ($admin)
-        <script defer src="/backend-admin-credentials.js?v={{ filemtime(public_path('backend-admin-credentials.js')) }}"></script>
-    @endif
+    <script defer src="/backend-admin-credentials.js?v={{ filemtime(public_path('backend-admin-credentials.js')) }}"></script>
 </body>
 </html>

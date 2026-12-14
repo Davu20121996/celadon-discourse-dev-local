@@ -58,8 +58,14 @@
                 @unless (config('bridge.discourse.provision_via_api') || config('bridge.discourse.use_native_oidc'))
                     <div class="field">
                         <label for="discourse-connect-secret">Khóa DiscourseConnect</label>
-                        <input id="discourse-connect-secret" type="password" name="discourse_secret" autocomplete="new-password"
-                            placeholder="{{ $discourse['has_secret'] ? 'Đã có khóa · để trống để giữ lại' : '' }}">
+                        <span class="secret-control">
+                            <input id="discourse-connect-secret" type="password" name="discourse_secret" autocomplete="new-password"
+                                placeholder="{{ $discourse['has_secret'] ? 'Đã có khóa · để trống để giữ lại' : '' }}">
+                            @include('backend-admin-secret-toggle', ['secretToggleFor' => 'discourse-connect-secret'])
+                        </span>
+                        @if ($discourse['has_secret'])
+                            @include('backend-admin-copy-credential', ['credentialService' => 'discourse_miniapp', 'credentialField' => 'secret', 'credentialLabel' => 'Khóa DiscourseConnect'])
+                        @endif
                     </div>
                 @endunless
             </div>
@@ -169,8 +175,11 @@
                 </div>
                 <div class="field">
                     <label for="oidc-client-secret">Client Secret</label>
-                    <input id="oidc-client-secret" type="password" name="oidc_client_secret" autocomplete="new-password"
-                        placeholder="{{ $provider['has_secret'] ? 'Đã lưu · để trống để giữ lại' : '' }}">
+                    <span class="secret-control">
+                        <input id="oidc-client-secret" type="password" name="oidc_client_secret" autocomplete="new-password"
+                            placeholder="{{ $provider['has_secret'] ? 'Đã lưu · để trống để giữ lại' : '' }}">
+                        @include('backend-admin-secret-toggle', ['secretToggleFor' => 'oidc-client-secret'])
+                    </span>
                     @if ($provider['has_secret'])
                         @include('backend-admin-copy-credential', ['credentialService' => 'authentik_provider', 'credentialField' => 'client_secret', 'credentialLabel' => 'Client Secret'])
                     @endif

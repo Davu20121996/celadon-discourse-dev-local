@@ -18,6 +18,7 @@ class AdminServiceConnectionTest extends TestCase
     {
         $path = '/admin/connections/discourse/reveal/api_key';
         config(['auth.backend_admin.enabled' => true, 'services.discourse.api_key' => 'discourse-test-secret',
+            'bridge.discourse.secret' => 'discourse-connect-test-secret',
             'services.discourse.interactions_api_key' => 'interactions-test-secret',
             'services.authentik.provision_token' => 'authentik-test-secret',
             'services.authentik.web.client_secret' => 'oidc-test-secret',
@@ -27,7 +28,9 @@ class AdminServiceConnectionTest extends TestCase
         $this->post($path)->assertRedirect('/admin/login');
         $this->signInAsAdmin();
         $this->get('/admin')->assertOk()->assertDontSee('test-secret')->assertDontSee('public-test-key')
-            ->assertSee('Hiện Client Secret')->assertSee('Sao chép');
+            ->assertSee('Hiện Client Secret')->assertSee('Sao chép')
+            ->assertSee('credential-vault', false)->assertSee('data-secret-toggle', false)
+            ->assertSee('Hiện Khóa DiscourseConnect');
         $this->post($path)->assertOk()->assertContent('discourse-test-secret')->assertHeader('Cache-Control', 'no-store, private');
         $this->post('/admin/connections/discourse/reveal/interactions_api_key')->assertOk()->assertContent('interactions-test-secret');
         $this->post('/admin/connections/authentik/reveal/api_token')->assertOk()->assertContent('authentik-test-secret');
@@ -35,6 +38,7 @@ class AdminServiceConnectionTest extends TestCase
         $this->post('/admin/connections/authentik_provider/reveal/signing_key')->assertOk()->assertContent("public-test-key\nsecond-line");
         $this->post('/admin/connections/glpi/reveal/user_token')->assertOk()->assertContent('glpi-user-test-secret');
         $this->post('/admin/connections/glpi/reveal/app_token')->assertOk()->assertContent('glpi-app-test-secret');
+        $this->post('/admin/connections/discourse_miniapp/reveal/secret')->assertOk()->assertContent('discourse-connect-test-secret');
         $this->post('/admin/connections/discourse/reveal/client_secret')->assertNotFound();
     }
 

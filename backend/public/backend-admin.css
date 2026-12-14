@@ -577,6 +577,16 @@ code {
 }
 .service-state--on { background: var(--success-soft); color: var(--success); }
 .service-state--off { background: var(--warning-soft); color: var(--warning); }
+.service-state::before {
+    display: inline-block;
+    width: .42rem;
+    height: .42rem;
+    margin-right: .38rem;
+    border-radius: 50%;
+    background: currentColor;
+    content: "";
+    vertical-align: .08em;
+}
 
 .service-link {
     display: inline-flex;
@@ -884,9 +894,107 @@ button:disabled {
 .callout > p { margin: 0 0 .6rem; }
 .callout > p:last-child { margin-bottom: 0; }
 .callout a { font-weight: 650; }
-.credential-copy { display: grid; gap: .4rem; min-width: 0; }
-.credential-copy textarea { width: 100%; font-family: monospace; }
-.credential-copy [hidden], .credential-copy small:empty { display: none; }
+/* Saved-token vault: masked by default, revealed only on demand */
+.credential-vault {
+    overflow: hidden;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-sm);
+    background: linear-gradient(180deg, #fbfdfc, #f4f9f7);
+}
+.credential-vault__row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .45rem .65rem;
+    padding: .55rem .6rem .55rem .7rem;
+}
+.credential-vault__icon {
+    display: grid;
+    flex: 0 0 2rem;
+    width: 2rem;
+    height: 2rem;
+    place-items: center;
+    border-radius: .6rem;
+    background: var(--brand-soft);
+    color: var(--brand-dark);
+}
+.credential-vault__icon svg { width: 1rem; height: 1rem; }
+.credential-vault__meta { display: grid; flex: 1 1 7rem; min-width: 6.5rem; line-height: 1.3; }
+.credential-vault__label {
+    color: var(--ink-soft);
+    font-size: .8rem;
+    font-weight: 700;
+    overflow-wrap: anywhere;
+}
+.credential-vault__hint {
+    color: var(--muted);
+    font-size: .66rem;
+    font-weight: 700;
+    letter-spacing: .08em;
+    text-transform: uppercase;
+}
+.credential-vault__mask {
+    flex: 0 0 auto;
+    margin-left: auto;
+    color: #8fa6a0;
+    font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+    font-size: .8rem;
+    letter-spacing: .22em;
+    user-select: none;
+}
+.credential-vault__actions { display: flex; flex: 0 0 auto; gap: .4rem; }
+.credential-btn {
+    padding: .44rem .62rem;
+    border-color: var(--line-strong);
+    border-radius: .55rem;
+    background: #fff;
+    color: var(--brand-dark);
+    font-size: .76rem;
+    font-weight: 650;
+    box-shadow: none;
+}
+.credential-btn svg { width: .95rem; height: .95rem; }
+.credential-btn:hover { background: var(--brand-softer); color: var(--brand-dark); box-shadow: none; }
+.credential-btn[hidden] { display: none; }
+.credential-vault__value { display: grid; gap: .4rem; padding: 0 .7rem .7rem; }
+.credential-vault__value[hidden] { display: none; }
+.credential-vault__value textarea {
+    width: 100%;
+    border-color: var(--line-strong);
+    background: #fff;
+    font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+    font-size: .8rem;
+}
+.credential-vault__value small { color: var(--success); font-size: .78rem; font-weight: 600; }
+.credential-vault__value small:empty { display: none; }
+
+/* Password / token inputs with an inline show-hide toggle */
+.secret-control { position: relative; display: block; }
+.secret-control input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]) { padding-right: 2.9rem; }
+.secret-toggle {
+    position: absolute;
+    top: 50%;
+    right: .42rem;
+    width: 2rem;
+    height: 2rem;
+    padding: 0;
+    border: 1px solid transparent;
+    border-radius: .55rem;
+    background: transparent;
+    color: var(--muted);
+    box-shadow: none;
+    transform: translateY(-50%);
+}
+.secret-toggle svg { width: 1.05rem; height: 1.05rem; }
+.secret-toggle svg[hidden] { display: none; }
+.secret-toggle:hover {
+    border-color: transparent;
+    background: var(--brand-softer);
+    color: var(--brand-dark);
+    box-shadow: none;
+    transform: translateY(-50%);
+}
+.field-hint { color: var(--muted); font-size: .76rem; line-height: 1.45; }
 
 .settings-card fieldset { margin: 1rem 0 0; padding: 0; border: 0; }
 .settings-card legend { padding: 0; font-weight: 700; }
@@ -1414,6 +1522,9 @@ button:disabled {
     .login-brand h1 { font-size: 1.85rem; }
     .copy-row { flex-wrap: wrap; }
     .copy-row button { width: 100%; }
+    .credential-vault__row { flex-wrap: wrap; }
+    .credential-vault__mask { display: none; }
+    .credential-vault__actions { margin-left: auto; }
     .sticky-save { justify-content: stretch; }
     .sticky-save button { width: 100%; }
 }
