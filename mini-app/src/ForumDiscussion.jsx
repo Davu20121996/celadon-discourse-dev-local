@@ -115,20 +115,14 @@ export function ForumDiscussion({ topicId, topicAuthor, topicAuthorUsername, ini
     };
   }, [load, initialDiscussion]);
 
-  const refreshAfterComment = useCallback((ids, page, requestIds) => {
-    // Xóa optimistic comments tương ứng — real comment sẽ thay thế
-    requestIds?.forEach(rid => removeOptimisticComment(rid));
-    ids.forEach(id => openReplies.current.add(id));
-    if (Array.isArray(page?.comments)) {
-      request.current?.abort();
-      request.current = null;
-      setLoading(null);
-      setNotice('');
-      version.current = page.version;
-      setDiscussion(current => mergePage(current, page));
-    }
-    setPostedIds(current => [...new Set([...current, ...ids])].filter(id => !page?.comments?.some(post => post.id === id)));
-  }, [removeOptimisticComment]);
+  // Khi server confirm thành công hoặc fail — xóa optimistic tương ứng.
+  const removeOptimisticComment = useCallback((requestId) => {
+    setOptimisticComments(prev => {
+      const next = new Map(prev);
+      next.delete(requestId);
+      return next;
+    });
+  }, []);
 
   // Thêm comment optimistic ngay khi user nhấn Gửi — trước khi server xác nhận.
   const addOptimisticComment = useCallback((requestId, body, replyToPost) => {
@@ -149,14 +143,20 @@ export function ForumDiscussion({ topicId, topicAuthor, topicAuthorUsername, ini
     setOptimisticComments(prev => new Map(prev).set(requestId, fake));
   }, [member]);
 
-  // Khi server confirm thành công hoặc fail — xóa optimistic tương ứng.
-  const removeOptimisticComment = useCallback((requestId) => {
-    setOptimisticComments(prev => {
-      const next = new Map(prev);
-      next.delete(requestId);
-      return next;
-    });
-  }, []);
+  const refreshAfterComment = useCallback((ids, page, requestIds) => {
+    // Xóa optimistic comments tương ứng — real comment sẽ thay thế
+    requestIds?.forEach(rid => removeOptimisticComment(rid));
+    ids.forEach(id => openReplies.current.add(id));
+    if (Array.isArray(page?.comments)) {
+      request.current?.abort();
+      request.current = null;
+      setLoading(null);
+      setNotice('');
+      version.current = page.version;
+      setDiscussion(current => mergePage(current, page));
+    }
+    setPostedIds(current => [...new Set([...current, ...ids])].filter(id => !page?.comments?.some(post => post.id === id)));
+  }, [removeOptimisticComment]);
 
   useEffect(() => {
     if (!postedIds.length) return;
