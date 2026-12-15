@@ -67,7 +67,7 @@ final class MiniAppForumInteractionController extends Controller
             $content = new PublicForumContent($reader);
             $controller = new PublicForumController($reader, $content);
             if ($resource === 'events') {
-                $reader->requireResident();
+                $reader->requireMember();
             }
             $response = match ($resource) {
                 'category' => $controller->category($request, $data['category']),
@@ -76,7 +76,7 @@ final class MiniAppForumInteractionController extends Controller
                 'comments' => $controller->comments($request, $data['topic_id']),
             };
         } catch (HttpExceptionInterface $error) {
-            $code = str_starts_with($error->getMessage(), 'forum_group_') || $error->getMessage() === 'forum_actor_denied'
+            $code = $error->getMessage() === 'forum_actor_denied'
                 ? $error->getMessage() : 'forum_read_unavailable';
 
             return response()->json(['error' => $code], $error->getStatusCode())->header('Cache-Control', 'private, no-store');
@@ -155,17 +155,15 @@ final class MiniAppForumInteractionController extends Controller
         if ($accountId === null) {
             return response()->json(['error' => 'forum_account_required'], 409);
         }
-        [$reader, $sourceTopic, $actor] = $delivery->readableTopic($forum, $topic, $account);
+        [$reader, $sourceTopic] = $delivery->readableTopic($forum, $topic, $account);
         $firstPostId = DiscoursePublicReader::id($reader->firstPost($sourceTopic)['id'] ?? null);
         abort_if($firstPostId === null, 404, 'Không tìm được bài viết gốc.');
         if ($data['kind'] === 'comment' && $reader->discussionClosed($sourceTopic)) {
             return response()->json(['error' => 'forum_topic_closed'], 409);
         }
-        if ($data['kind'] === 'comment' && ! $actor->hasCommentGroup($sourceTopic)) {
-            return response()->json(['error' => 'forum_reply_forbidden'], 403);
-        }
-        if ($data['kind'] === 'comment' && $reader->isMember()) {
-            $allowed = $reader->replyPermission($sourceTopic);
+        if ($data['kind'] === 'comment') {
+            $allowed = $reader->isMember() ? $reader->replyPermission($sourceTopic)
+                : $delivery->canComment($forum, $topic, $account);
             if ($allowed !== true) {
                 return response()->json(['error' => $allowed === false ? 'forum_reply_forbidden' : 'forum_permission_unavailable'],
                     $allowed === false ? 403 : 503);

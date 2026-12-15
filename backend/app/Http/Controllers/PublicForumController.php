@@ -45,7 +45,7 @@ final class PublicForumController extends Controller
         $protected = in_array($category, DiscourseMiniAppSettings::MEMBER_CATEGORIES, true)
             || ($path && in_array(basename($path), $memberIds, true));
         if ($protected) {
-            $this->reader->requireResident();
+            $this->reader->requireMember();
         }
         $data = $request->validate(['subcategory' => ['sometimes', 'string', 'regex:/\A[1-9][0-9]{0,18}\z/']]);
         if ($path === null) {

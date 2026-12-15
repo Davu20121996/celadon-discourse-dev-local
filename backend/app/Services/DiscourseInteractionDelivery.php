@@ -49,7 +49,7 @@ final class DiscourseInteractionDelivery
     {
         try {
             [$reader, $topic, $actor] = $this->readableTopic($forum, $topicId, $account);
-            if ($reader->discussionClosed($topic) || ! $actor->hasCommentGroup($topic)) {
+            if ($reader->discussionClosed($topic)) {
                 return false;
             }
 

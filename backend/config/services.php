@@ -57,7 +57,6 @@ return [
 
     'discourse' => [
         'internal_url' => env('DISCOURSE_INTERNAL_URL', 'http://a6a_discourse_web:80'),
-        'resident_group' => env('DISCOURSE_RESIDENT_GROUP', 'cu-dan'),
         'demo_category_id' => env('DISCOURSE_DEMO_CATEGORY_ID', '0'),
         'base_url' => env('FORUM_BASE_URL'),
         'api_key' => env('DISCOURSE_API_KEY'),

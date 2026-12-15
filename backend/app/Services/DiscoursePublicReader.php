@@ -12,10 +12,6 @@ final class DiscoursePublicReader
 {
     private ?string $actor = null;
 
-    private ?\Closure $groupCheck = null;
-
-    private array $membership = [];
-
     public function forMember(string $forum, ?array $account, DiscourseUserDirectory $directory): self
     {
         abort_unless($directory->baseUrl() === $forum && $forum === DiscourseMiniAppSettings::current()['base_url'], 503);
@@ -25,36 +21,12 @@ final class DiscoursePublicReader
 
         $reader = new self();
         $reader->actor = $username;
-        $reader->groupCheck = fn (array $names) => $directory->isMemberOfAny($id, $username,
-            is_array($account['groups'] ?? null) ? $account['groups'] : null, $names);
-
         return $reader;
     }
 
-    public function requireResident(): void
+    public function requireMember(): void
     {
-        abort_unless($this->matchesGroup(false), 403, 'forum_group_required');
-    }
-
-    public function hasCommentGroup(array $topic): bool
-    {
-        // Use the category supplied by Discourse. A moved topic loses the visitor exception.
-        $category = self::id($topic['category_id'] ?? null);
-        $demo = $category !== null && $category === DiscourseMiniAppSettings::demoCategoryId()
-            && ! in_array($category, DiscourseMiniAppSettings::memberCategoryIds(DiscourseMiniAppSettings::current()), true);
-
-        return $this->matchesGroup($demo);
-    }
-
-    private function matchesGroup(bool $allowVisitor): bool
-    {
-        $names = [trim((string) config('services.discourse.resident_group'))];
-        if ($allowVisitor) {
-            $names[] = 'visitor';
-        }
-
-        // A positive Dev check must never count as proof of residency.
-        return $this->membership[(int) $allowVisitor] ??= $this->groupCheck !== null && ($this->groupCheck)($names);
+        abort_unless($this->isMember(), 403, 'forum_account_required');
     }
 
     public function isMember(): bool
@@ -105,9 +77,6 @@ final class DiscoursePublicReader
             $categoryId = self::id($topic['category_id'] ?? null);
             abort_unless($this->canPreview($topic) && (string) $topic['id'] === $id
                 && in_array($categoryId, DiscourseMiniAppSettings::mappedCategoryIds($settings), true), 404);
-            if (in_array($categoryId, $protectedIds, true)) {
-                $this->requireResident();
-            }
 
             return $topic;
         }
@@ -264,7 +233,7 @@ final class DiscoursePublicReader
 
     public function replyPermission(array $topic): ?bool
     {
-        if ($this->discussionClosed($topic) || ! $this->hasCommentGroup($topic)) {
+        if ($this->discussionClosed($topic)) {
             return false;
         }
         $allowed = $topic['details']['can_create_post'] ?? null;
