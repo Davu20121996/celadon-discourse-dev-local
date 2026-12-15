@@ -23,4 +23,10 @@ final class HtmlDocument extends Model
     {
         return rtrim(config('app.url'), '/').route('documents.show', $this, absolute: false);
     }
+
+    public function discourseEmbed(): string
+    {
+        return '<iframe src="'.e($this->publicUrl()).'" width="100%" height="1000" frameborder="0"'
+            .' style="border:none; border-radius:12px;"></iframe>';
+    }
 }

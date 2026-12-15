@@ -89,7 +89,7 @@ final class HtmlDocumentPublisher
                 ->post('/posts.json', [
                     'title' => $document->title,
                     'category' => (int) $category,
-                    'raw' => '[Xem tài liệu đính kèm]('.$document->publicUrl().')',
+                    'raw' => $document->discourseEmbed(),
                     'external_id' => 'celadon-html-'.$document->id,
                 ]);
         } catch (ConnectionException) {

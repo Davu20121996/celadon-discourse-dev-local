@@ -106,8 +106,19 @@ final class PublicForumContent
             return '';
         }
 
-        // Xoá tag nguy hiểm cùng toàn bộ nội dung bên trong
-        $html = preg_replace('#<(script|style|iframe|object|embed|form)\b[^>]*>.*?</\1\s*>#is', '', $value) ?? '';
+        // The Mini App builds its own isolated, auto-sized viewer from a document link.
+        // Never forward the original iframe, its attributes or its contents.
+        $html = preg_replace_callback('#<(script|style|iframe|object|embed|form)\b([^>]*)>.*?</\1\s*>#is', static function (array $tag): string {
+            if (strtolower($tag[1]) !== 'iframe' || ! preg_match('/\ssrc\s*=\s*(["\'])(.*?)\1/i', $tag[2], $src)) {
+                return '';
+            }
+            $prefix = rtrim(config('app.url'), '/').'/documents/';
+            if (! str_starts_with($src[2], $prefix) || ! Str::isUuid(substr($src[2], strlen($prefix)))) {
+                return '';
+            }
+
+            return '<a href="'.e($src[2]).'">Xem tài liệu đính kèm</a>';
+        }, $value) ?? '';
 
         // Cho phép các tag an toàn, strip phần còn lại
         $allowed = '<p><br><strong><b><em><i><u><s><del><ins>'

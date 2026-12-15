@@ -61,9 +61,10 @@
             <details class="content-section doc-setup" @if ($documents->isEmpty()) open @endif>
                 <summary>Cách cài đặt và đăng bài</summary>
                 <ol>
-                    <li>Tải gói Discourse ở đầu trang. Trong phần quản trị Discourse, nhập file ZIP vào mục Theme Components và bật cho các giao diện đang dùng. Chỉ cần cài một lần cho máy chủ <strong>{{ config('app.url') }}</strong>.</li>
+                    <li>Trong cài đặt Discourse, kiểm tra <strong>Allowed iframes</strong> đã cho phép <code>{{ rtrim(config('app.url'), '/') }}/documents/</code>.</li>
                     <li>Xem trước bản nháp và chọn chuyên mục Discourse. Tên mục tương ứng trên Mini App sẽ hiện bên cạnh nếu đã liên kết.</li>
-                    <li>Chọn <strong>Đăng lên Discourse</strong> để tạo một chủ đề mới với tiêu đề tài liệu. Thay file sẽ giữ nguyên bài viết và các bình luận.</li>
+                    <li>Chọn <strong>Đăng lên Discourse</strong> để tạo chủ đề mới có tài liệu nhúng rộng 100%, cao 1.000 px. Thay file sẽ giữ nguyên bài viết và các bình luận.</li>
+                    <li>Với bài cũ chỉ có liên kết, chọn <strong>Sao chép mã nhúng</strong> rồi thay liên kết bằng mã này khi sửa bài trên Discourse. Gói Discourse ở đầu trang vẫn dùng được cho các bài chỉ có liên kết.</li>
                 </ol>
             </details>
             <h2>Tài liệu đã tải lên</h2>
@@ -114,6 +115,10 @@
                         <div class="actions">
                             <input class="doc-link" readonly aria-label="Link tài liệu" value="{{ $document->publicUrl() }}">
                             <button type="button" data-copy aria-live="polite">Sao chép link</button>
+                        </div>
+                        <div class="actions">
+                            <input class="doc-link" readonly aria-label="Mã nhúng Discourse" value="{{ $document->discourseEmbed() }}">
+                            <button type="button" data-copy aria-live="polite">Sao chép mã nhúng</button>
                         </div>
                     @endif
                     <div class="actions">
@@ -166,6 +171,7 @@
         updateWarning();
     });
     document.querySelectorAll('[data-copy]').forEach(button => {
+        const label = button.textContent;
         button.addEventListener('click', async () => {
             const input = button.previousElementSibling;
             try {
@@ -175,7 +181,7 @@
                 input.select();
                 button.textContent = 'Sao chép phần đã chọn';
             }
-            setTimeout(() => button.textContent = 'Sao chép link', 2500);
+            setTimeout(() => button.textContent = label, 2500);
         });
     });
 </script>

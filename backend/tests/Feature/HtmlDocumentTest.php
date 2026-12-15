@@ -60,6 +60,26 @@ final class HtmlDocumentTest extends TestCase
         ]);
     }
 
+    public function test_mini_app_turns_only_our_document_iframe_into_one_viewer_link(): void
+    {
+        config(['services.discourse.base_url' => 'https://forum.example.test']);
+        $path = '/documents/'.Str::uuid();
+        $url = self::ORIGIN.$path;
+        $cooked = '<p>Report</p><iframe width="100%" src="'.$url.'" height="1000" onload="bad()">ignored</iframe>'
+            .'<iframe src="https://outside.test'.$path.'"></iframe>'
+            .'<iframe src="'.self::ORIGIN.'.outside.test'.$path.'"></iframe>'
+            .'<iframe src="'.self::ORIGIN.'/admin/documents"></iframe>'
+            .'<iframe src="'.$url.'/preview"></iframe>'
+            .'<iframe data-src="'.$url.'"></iframe>';
+        Http::preventStrayRequests();
+        Http::fake(['https://forum.example.test/t/122.json' => Http::response([
+            'id' => 122, 'title' => 'Report', 'post_stream' => ['posts' => [['post_number' => 1, 'cooked' => $cooked]]],
+        ])]);
+
+        $this->getJson('/api/v1/forum/topics/122')->assertOk()->assertJsonPath('topic.html',
+            '<p>Report</p><a href="'.$url.'" target="_blank" rel="noopener noreferrer">Xem tài liệu đính kèm</a>');
+    }
+
     public function test_document_lifecycle_and_guest_post(): void
     {
         $this->get(self::ADMIN)->assertRedirect('/admin/login');
@@ -94,10 +114,12 @@ final class HtmlDocumentTest extends TestCase
         Http::assertNotSent(fn ($request) => $request->method() === 'POST');
         $this->get($url)->assertNotFound();
         $this->post($path.'/publication', ['published' => 1, 'category_id' => 19])->assertRedirect(self::ADMIN);
+        $embed = '<iframe src="'.$url.'" width="100%" height="1000" frameborder="0" style="border:none; border-radius:12px;"></iframe>';
         Http::assertSent(fn ($request) => $request->url() === 'https://forum.example.test/posts.json'
             && $request->hasHeader('Api-Username', 'editor') && $request->hasHeader('Api-Key', 'test-key')
-            && $request['category'] === 19 && $request['title'] === 'Hồ bơi' && str_contains($request['raw'], $url));
+            && $request['category'] === 19 && $request['title'] === 'Hồ bơi' && $request['raw'] === $embed);
         $this->get(self::ADMIN)->assertOk()->assertSee($url)->assertSee('Gỡ công khai')
+            ->assertSee('Sao chép mã nhúng')->assertSee($embed)->assertDontSee('<iframe', false)
             ->assertSee('https://forum.example.test/t/15')->assertSee('Board / Meetings');
         $this->getJson('/api/v1/forum/categories/feedback/topics?subcategory=19&sort=latest')
             ->assertOk()->assertJsonPath('topics.0.id', '15');
