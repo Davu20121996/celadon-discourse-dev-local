@@ -53,6 +53,12 @@ Laravel đọc bài viết và bình luận công khai qua API JSON của Discou
 
 Deploy cả `forum-worker` và `scheduler` cùng backend. Compose chạy hai bản sao của cùng dịch vụ `forum-worker` (scale: 2), cùng đọc hai hàng đợi PostgreSQL `forum-accounts` và `forum-interactions` và cùng dùng Redis để khóa job. Mini App theo dõi yêu cầu cấp tài khoản ở chế độ `api` và chỉ mở tương tác khi Discourse xác nhận tài khoản đang hoạt động. Scheduler dọn nhật ký đã xử lý xong sau 3 ngày. Xem nhật ký tại **Admin Laravel → Nhật ký tương tác diễn đàn**.
 
+### Emoji trong bình luận Mini App
+
+Triển khai `app` và `scheduler` cùng phiên bản, sau đó phát hành Mini App. Khi khởi động, `app` chạy migration tạo bảng `discourse_emojis`. Mỗi phút, `scheduler` kiểm tra thời điểm đồng bộ gần nhất. Khi chưa có dữ liệu hoặc sau 6 giờ, backend gọi `GET /emojis.json` qua HTTP nội bộ và thay danh mục trong một giao dịch. Nếu đồng bộ lỗi, danh mục cũ vẫn dùng được. Để cập nhật ngay sau khi thêm emoji, chạy `php artisan forum:sync-emojis` trong container `app`.
+
+Kiểm tra `GET /api/v1/forum/emojis?page=1` trên backend. Mỗi trang có tối đa 56 mục trong `items`. Dùng `groups` để lọc theo `group`, `q` để tìm tên và `more` để biết còn trang tiếp theo hay không. Nếu nhận `emoji_sync_pending`, kiểm tra dịch vụ `scheduler`, kết nối nội bộ và kết quả lệnh đồng bộ. Mini App vẫn có các biểu cảm nhanh trong lúc chờ.
+
 Khi DiscourseConnect tắt, đặt `DISCOURSE_MINIAPP_MODE=api`. Trong **Kết nối Discourse**, lưu API key **Chỉ đọc** cho tài khoản quản trị cùng **API Username**. Worker dùng khóa này để xác minh tài khoản theo ID và tra cứu liên kết cũ. Giữ cùng URL diễn đàn ở **Kết nối Discourse** và **Discourse Mini App**. Backend dùng lại `discourse_user_contacts` cho tài khoản đã liên kết.
 
 Tạo thêm API key **Dạng hạt** cho cùng API Username. Chọn `users → create` để gọi `POST /users.json` và `groups → manage_groups` để thêm thành viên. Nếu giới hạn quyền theo tham số, điền `id` bằng ID của nhóm `visitor`. Lưu khóa mới vào **Dockhand → Environment → `DISCOURSE_PROVISION_API_KEY`** dưới dạng **Secret**, rồi deploy lại `app` và `forum-worker`. Khi biến này để trống, hai thao tác tiếp tục dùng khóa đã lưu trong **Kết nối Discourse**.

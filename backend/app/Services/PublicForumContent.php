@@ -157,10 +157,13 @@ final class PublicForumContent
                 }
                 $url = html_entity_decode($url, ENT_QUOTES | ENT_HTML5, 'UTF-8');
                 $altText = htmlspecialchars($alt[2] ?? '', ENT_QUOTES, 'UTF-8');
+                $emoji = preg_match('/\bclass\s*=\s*(["\'])[^"\']*\bemoji\b[^"\']*\1/i', $attrs);
+                if ($emoji) {
+                    $url = preg_replace_callback('/[^\x00-\x7f]+/', static fn ($m) => rawurlencode($m[0]), $url);
+                }
                 if (! filter_var($url, FILTER_VALIDATE_URL) || ! preg_match('#\Ahttps://#i', $url)) {
                     return $altText;
                 }
-                $emoji = preg_match('/\bclass\s*=\s*(["\'])[^"\']*\bemoji\b[^"\']*\1/i', $attrs);
 
                 return '<img src="'.htmlspecialchars($url, ENT_QUOTES, 'UTF-8').'" alt="'.$altText.'"'
                     .($emoji ? ' class="emoji"' : '').' loading="lazy" referrerpolicy="no-referrer">';

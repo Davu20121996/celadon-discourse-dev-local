@@ -1,8 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { AccountAvatar, Icon } from './icons';
 import { preparePhoto } from './comment-images.mjs';
-
-const reactions = ['👍', '❤️', '😊', '🙏', '👏', '🎉', '😂', '😍', '😮', '😢', '🤝', '🌷'];
+import { EmojiPicker } from './EmojiPicker';
+import { emojiText } from './emoji-catalog.mjs';
 
 export function LocalCommentImage({ image, prepare = false }) {
   const [src, setSrc] = useState('');
@@ -30,11 +30,16 @@ export function CommentTools({ editor, draft, setDraft, images, setImages, busy,
   const picker = useRef(null);
   const form = useRef(null);
   const selection = useRef(null);
+  const emojiCursor = useRef(null);
 
   useLayoutEffect(() => {
     const field = editor.current;
     field.style.height = 'auto';
     field.style.height = field.scrollHeight + 'px';
+    if (emojiCursor.current !== null) {
+      field.setSelectionRange(emojiCursor.current, emojiCursor.current);
+      emojiCursor.current = null;
+    }
   }, [draft, editor]);
 
   useEffect(() => {
@@ -54,7 +59,7 @@ export function CommentTools({ editor, draft, setDraft, images, setImages, busy,
     }
   }, [busy]);
 
-  function replace(start, end, text, from = text.length, to = from) {
+  function replace(start, end, text, from = text.length, to = from, focus = true) {
     const field = editor.current;
     const next = draft.slice(0, start) + text + draft.slice(end);
     if (next.length > field.maxLength) {
@@ -62,8 +67,20 @@ export function CommentTools({ editor, draft, setDraft, images, setImages, busy,
       return;
     }
     setDraft(next);
+    if (!focus) {
+      // Keep the picker open without summoning the mobile keyboard after each tap.
+      if (next === draft) field.setSelectionRange(start + from, start + to);
+      else emojiCursor.current = start + from;
+      return;
+    }
     field.focus({ preventScroll: true });
     requestAnimationFrame(() => editor.current?.setSelectionRange(start + from, start + to));
+  }
+
+  function pickEmoji(name, quick) {
+    const { selectionStart: start, selectionEnd: end } = editor.current;
+    const value = quick ?? emojiText(name, draft, start, end);
+    replace(start, end, value, value.length, value.length, false);
   }
 
   function insert(prefix, suffix = '', placeholder = '') {
@@ -202,9 +219,7 @@ export function CommentTools({ editor, draft, setDraft, images, setImages, busy,
         <button type="submit" className="comment-send" disabled={busy || picking || sending}
           aria-label={sending ? 'Đang gửi' : replyTo ? 'Gửi trả lời' : 'Gửi bình luận'}><Icon name="send" /></button>
       </div>
-      {panel === 'emoji' && <div className="comment-emoji-grid">
-        {reactions.map(emoji => <button key={emoji} type="button" onClick={() => insert(emoji)}>{emoji}</button>)}
-      </div>}
+      {panel === 'emoji' && <EmojiPicker onPick={pickEmoji} />}
       {panel === 'format' && <div className="comment-format">
         <button type="button" aria-label="In đậm" onClick={() => insert('**', '**', 'Chữ đậm')}><b>Đậm</b></button>
         <button type="button" aria-label="In nghiêng" onClick={() => insert('*', '*', 'Chữ nghiêng')}><i>Nghiêng</i></button>

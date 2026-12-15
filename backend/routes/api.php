@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\DiscourseConnectController;
+use App\Http\Controllers\ForumEmojiController;
 use App\Http\Controllers\GlpiSsoController;
 use App\Http\Controllers\HtmlDocumentController;
 use App\Http\Controllers\MiniAppAuthController;
@@ -25,6 +26,8 @@ Route::middleware('throttle:120,1')->prefix('v1/miniapp/content')->group(functio
     Route::get('/images/{filename}', [MiniAppContentController::class, 'image'])
         ->where('filename', MiniAppContent::IMAGE_PATTERN)->name('api.miniapp.content.image');
 });
+
+Route::get('v1/forum/emojis', ForumEmojiController::class)->middleware('throttle:180,1')->name('api.forum.emojis');
 
 Route::middleware('throttle:90,1')->prefix('v1/forum')->group(function (): void {
     Route::get('/link', [PublicForumController::class, 'link']);

@@ -3,6 +3,7 @@
 use App\Models\BackendAdmin;
 use App\Models\ForumAccountRequest;
 use App\Models\ForumInteraction;
+use App\Services\DiscourseEmojiCatalog;
 use Illuminate\Foundation\Inspiring;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
@@ -19,6 +20,23 @@ Artisan::command('forum:prune-interactions', function (): void {
 })->purpose('Remove finalized forum logs after three days');
 
 Schedule::command('forum:prune-interactions')->hourly()->withoutOverlapping();
+
+Artisan::command('forum:sync-emojis {--if-due}', function (DiscourseEmojiCatalog $catalog): int {
+    try {
+        $count = $catalog->sync($this->option('if-due'));
+    } catch (Throwable $error) {
+        $this->error('Đồng bộ emoji thất bại. '.$error->getMessage());
+
+        return 1;
+    }
+    if ($count !== null) {
+        $this->info("Đã đồng bộ {$count} emoji.");
+    }
+
+    return 0;
+})->purpose('Đồng bộ emoji từ Discourse cho Mini App');
+
+Schedule::command('forum:sync-emojis --if-due')->everyMinute()->withoutOverlapping(2);
 
 Artisan::command('inspire', function () {
     $this->comment(Inspiring::quote());
