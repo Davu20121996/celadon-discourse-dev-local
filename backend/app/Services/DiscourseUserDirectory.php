@@ -154,6 +154,48 @@ final class DiscourseUserDirectory
         abort(502, 'Discourse chưa xác nhận gán nhóm visitor (HTTP '.$response->status().').');
     }
 
+    public function isMemberOfAny(string $id, string $username, ?array $groups, array $names): bool
+    {
+        $names = array_unique(array_map('strtolower', $names));
+        foreach ($names as $name) {
+            abort_unless(preg_match('/\A[a-z0-9_-]{1,100}\z/', $name), 503, 'forum_group_invalid');
+        }
+        // Only use membership from a fresh server-side Discourse account lookup.
+        foreach ($groups ?? [] as $row) {
+            if (is_string($row['name'] ?? null) && in_array(strtolower($row['name']), $names, true)) {
+                return true;
+            }
+        }
+
+        if ($groups !== null) {
+            return false;
+        }
+        foreach ($names as $name) {
+            if ($this->lookupGroupMember($id, $username, $name)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private function lookupGroupMember(string $id, string $username, string $group): bool
+    {
+        // Some profile responses omit groups. Match both identifiers, never a partial filter hit.
+        $response = $this->send('GET', '/groups/'.$group.'/members.json', ['query' => ['filter' => $username]]);
+        if ($response->notFound()) {
+            return false;
+        }
+        abort_if($response->unauthorized() || $response->forbidden(), 502, 'forum_group_api_denied');
+        abort_if($response->status() === 429, 429, 'forum_group_rate_limit');
+        $rows = $response->json('members');
+        abort_unless($response->ok() && is_array($rows), 502, 'forum_group_unavailable');
+
+        return collect($rows)->contains(fn ($row) => is_array($row)
+            && DiscoursePublicReader::id($row['id'] ?? null) === $id
+            && is_string($row['username'] ?? null) && strcasecmp($row['username'], $username) === 0);
+    }
+
     public function findByExternalId(string $subject): ?array
     {
         $response = $this->send('GET', '/u/by-external/'.rawurlencode($subject).'.json');

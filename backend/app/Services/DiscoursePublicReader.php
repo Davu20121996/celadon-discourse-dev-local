@@ -11,6 +11,7 @@ use Illuminate\Support\Str;
 final class DiscoursePublicReader
 {
     private ?string $actor = null;
+    private ?\Closure $commentGroup = null;
 
     public function forMember(string $forum, ?array $account, DiscourseUserDirectory $directory): self
     {
@@ -21,6 +22,18 @@ final class DiscoursePublicReader
 
         $reader = new self();
         $reader->actor = $username;
+        $reader->commentGroup = static function (bool $demo) use ($directory, $id, $username, $account): bool {
+            $groups = [trim((string) config('services.discourse.resident_group'))];
+            if ($demo) {
+                $groups[] = 'visitor';
+            }
+            $groups[] = 'ban-quan-tri';
+            $groups[] = 'chuyen-gia';
+
+            return $directory->isMemberOfAny($id, $username,
+                is_array($account['groups'] ?? null) ? $account['groups'] : null, $groups);
+        };
+
         return $reader;
     }
 
@@ -238,7 +251,16 @@ final class DiscoursePublicReader
         }
         $allowed = $topic['details']['can_create_post'] ?? null;
 
-        return is_bool($allowed) ? $allowed : null;
+        if ($allowed !== true) {
+            return $allowed === false ? false : null;
+        }
+
+        // Only the actor's Discourse response determines the category and reply permission.
+        $category = self::id($topic['category_id'] ?? null);
+        $demo = $category !== null && $category === DiscourseMiniAppSettings::demoCategoryId()
+            && ! in_array($category, DiscourseMiniAppSettings::memberCategoryIds(DiscourseMiniAppSettings::current()), true);
+
+        return $this->commentGroup !== null && ($this->commentGroup)($demo);
     }
 
     public static function postIdsQuery(array $ids): string

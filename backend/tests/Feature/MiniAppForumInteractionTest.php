@@ -801,14 +801,14 @@ final class MiniAppForumInteractionTest extends TestCase
             self::FORUM.'/groups/cu-dan/members.json*' => Http::response(['members' => [
                 ['id' => 931, 'username' => 'visitor2'],
             ]]),
-            self::FORUM.'/t/42.json' => function (Request $request) use ($topic, $private, &$member) {
+            self::FORUM.'/t/42.json' => function (Request $request) use ($topic, $private) {
                 if (! $request->hasHeader('Api-Key')) {
                     return $private ? Http::response([], 404) : Http::response($topic);
                 }
                 $this->assertTrue($request->hasHeader('Api-Key', 'writer-key'));
                 $this->assertContains($request->header('Api-Username')[0], ['resident', 'visitor']);
 
-                $topic['details']['can_create_post'] = $member && $request->hasHeader('Api-Username', 'resident');
+                // Both accounts have Discourse reply permission. Only verified members pass the spam gate.
                 return Http::response($topic);
             },
         ]);
@@ -900,7 +900,7 @@ final class MiniAppForumInteractionTest extends TestCase
         $this->postJson($comments, $auth)->assertForbidden();
         $topic['details']['can_create_post'] = true;
         $account['groups'] = [['name' => 'visitor-other']];
-        $this->postJson($permission, $auth)->assertOk()->assertJsonPath('can_comment', true);
+        $this->postJson($permission, $auth)->assertOk()->assertJsonPath('can_comment', false);
         unset($account['groups']);
         $this->postJson($permission, $auth)->assertOk()->assertJsonPath('can_comment', true);
         $account['groups'] = [['name' => 'cu-dan']];
@@ -914,7 +914,7 @@ final class MiniAppForumInteractionTest extends TestCase
         $this->assertDatabaseHas('forum_interactions', ['status' => 'failed']);
     }
 
-    public function test_discourse_permission_overrides_local_group_and_demo_settings(): void
+    public function test_visitor_exception_is_limited_to_demo_and_privileged_groups_still_need_reply_permission(): void
     {
         \App\Models\ServiceConnection::create([
             'service' => 'discourse_miniapp', 'base_url' => self::FORUM,
@@ -932,11 +932,21 @@ final class MiniAppForumInteractionTest extends TestCase
         $this->assertFalse($reader->replyPermission(['category_id' => 54, 'closed' => true] + $topic));
         foreach ([5, 46] as $protected) {
             config(['services.discourse.demo_category_id' => (string) $protected]);
-            $this->assertTrue($reader->replyPermission(['category_id' => $protected] + $topic));
+            $this->assertFalse($reader->replyPermission(['category_id' => $protected] + $topic));
         }
         config(['services.discourse.demo_category_id' => '0']);
-        $this->assertTrue($reader->replyPermission(['category_id' => 54] + $topic));
-        $this->assertTrue($reader->replyPermission($topic));
+        $this->assertFalse($reader->replyPermission(['category_id' => 54] + $topic));
+        $this->assertFalse($reader->replyPermission($topic));
+
+        foreach (['cu-dan', 'ban-quan-tri', 'chuyen-gia', 'visitor', 'other'] as $group) {
+            $actor = app(\App\Services\DiscoursePublicReader::class)->forMember(self::FORUM, [
+                'id' => 92, 'username' => 'reviewer', 'groups' => [['name' => $group]],
+            ], app(\App\Services\DiscourseUserDirectory::class));
+            $this->assertSame(in_array($group, ['cu-dan', 'ban-quan-tri', 'chuyen-gia'], true),
+                $actor->replyPermission(['category_id' => 14] + $topic));
+            $this->assertFalse($actor->replyPermission(['details' => ['can_create_post' => false]]));
+            $this->assertNull($actor->replyPermission([]));
+        }
     }
 
     public function test_private_expert_replies_use_the_linked_account_and_recheck_permissions_before_upload(): void
@@ -955,7 +965,7 @@ final class MiniAppForumInteractionTest extends TestCase
         $denied = false;
         Http::fake([
             'https://graph.zalo.me/v2.0/me?fields=id' => Http::response(['id' => 'expert-zalo']),
-            $internal.'/u/by-external/*' => Http::response(['user' => ['id' => 92, 'groups' => [['name' => 'cu-dan']], 'username' => 'expert']]),
+            $internal.'/u/by-external/*' => Http::response(['user' => ['id' => 92, 'groups' => [['name' => 'chuyen-gia']], 'username' => 'expert']]),
             $internal.'/c/experts/14/l/latest.json*' => function (Request $request) use ($topic) {
                 return $request->hasHeader('Api-Username', 'expert')
                     ? Http::response(['topic_list' => ['topics' => [$topic, ['id' => 99, 'category_id' => 5] + $topic]]])
@@ -1049,7 +1059,9 @@ final class MiniAppForumInteractionTest extends TestCase
         Http::fake([
             'https://graph.zalo.me/v2.0/me?fields=id' => Http::response(['id' => 'resident']),
             $internal.'/u/by-external/*' => Http::response(['user' => ['id' => 92, 'username' => 'resident']]),
-
+            $internal.'/groups/cu-dan/members.json?filter=resident' => Http::response([
+                'members' => [['id' => 92, 'username' => 'resident']],
+            ]),
             $internal.'/c/board/5/l/latest.json*' => function (Request $request) use (&$allowed) {
                 if (! $allowed) {
                     return Http::response([], 403);
