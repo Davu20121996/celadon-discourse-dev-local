@@ -10,6 +10,7 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
 use Illuminate\View\View;
 use PharData;
@@ -163,7 +164,24 @@ final class HtmlDocumentController extends Controller
 
         if ($document->external_url) {
             if ($request->query('view') === 'embed') {
-                return response()->json(['url' => $document->external_url])
+                $payload = ['url' => $document->external_url];
+                $source = explode('#', $document->external_url, 2)[0];
+                // Fetch only self-contained reports from our CDN, never arbitrary admin URLs.
+                if (str_starts_with($source, 'https://a6a-discourse-cdn.alnataplus.com/BCVH/')) {
+                    try {
+                        $report = Http::withoutRedirecting()->timeout(8)->connectTimeout(3)
+                            ->withOptions(['stream' => true])->get($source);
+                        if ($report->ok() && str_starts_with(strtolower($report->header('Content-Type')), 'text/html')) {
+                            $html = stream_get_contents($report->resource(), 3145729);
+                            if ($html && strlen($html) <= 3145728 && mb_check_encoding($html, 'UTF-8')) {
+                                $payload['srcdoc'] = $this->content->embeddedSource($html, true);
+                            }
+                        }
+                    } catch (\Illuminate\Http\Client\ConnectionException|\RuntimeException $e) {
+                        // The Mini App can still display the original URL in a sandbox.
+                    }
+                }
+                return response()->json($payload)
                     ->header('Cache-Control', 'private, no-store')->header('X-Content-Type-Options', 'nosniff');
             }
 

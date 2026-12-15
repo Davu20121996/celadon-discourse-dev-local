@@ -120,10 +120,10 @@ final class PublicForumContent
             // admin-registered links become a viewer link in the Mini App.
             $srcUrl = html_entity_decode($src[2], ENT_QUOTES, 'UTF-8');
             if (str_starts_with($srcUrl, 'https://') && ! str_contains($srcUrl, '\\')
-                && \App\Models\HtmlDocument::query()->where('published', true)
+                && ($id = \App\Models\HtmlDocument::query()->where('published', true)
                     ->where(fn ($query) => $query->where('external_url', $srcUrl)
-                        ->orWhere('external_url', strtok($srcUrl, '#') ?: $srcUrl))->exists()) {
-                return '<a href="'.e($srcUrl).'">Xem tài liệu đính kèm</a>';
+                        ->orWhere('external_url', strtok($srcUrl, '#') ?: $srcUrl))->value('id'))) {
+                return '<a href="'.e($prefix.$id).'">Xem tài liệu đính kèm</a>';
             }
 
             return '';

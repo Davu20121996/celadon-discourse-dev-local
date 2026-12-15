@@ -444,8 +444,13 @@ final class HtmlDocumentTest extends TestCase
             && str_contains($request->url(), '/posts.json')));
 
         $this->get('/documents/'.$doc->id)->assertRedirect($external);
-        $this->getJson('/api/v1/documents/'.$doc->id.'?view=embed')
-            ->assertOk()->assertExactJson(['url' => $external]);
+        Http::fake(['https://a6a-discourse-cdn.alnataplus.com/*' => Http::response(
+            '<section id="sec-cases">Full report</section>', 200, ['Content-Type' => 'text/html']
+        )]);
+        $embedResponse = $this->getJson('/api/v1/documents/'.$doc->id.'?view=embed')
+            ->assertOk()->assertJsonPath('url', $external);
+        $this->assertStringContainsString('Full report', $embedResponse->json('srcdoc'));
+        $this->assertStringContainsString('celadon:document-height', $embedResponse->json('srcdoc'));
         $this->getJson('/api/v1/documents/'.$doc->id)->assertOk()
             ->assertJsonPath('url', $external)
             ->assertJsonPath('html', '<p><a href="'.$external.'" target="_blank" rel="noopener noreferrer">Xem tài liệu đính kèm</a></p>');
@@ -456,7 +461,7 @@ final class HtmlDocumentTest extends TestCase
             'post_stream' => ['posts' => [['post_number' => 1, 'cooked' => '<p>Report</p>'.$embed]]],
         ])]);
         $this->getJson('/api/v1/forum/topics/15')->assertOk()->assertJsonPath('topic.html',
-            '<p>Report</p><a href="'.$external.'" target="_blank" rel="noopener noreferrer">Xem tài liệu đính kèm</a>');
+            '<p>Report</p><a href="http://localhost/documents/'.$doc->id.'" target="_blank" rel="noopener noreferrer">Xem tài liệu đính kèm</a>');
 
         $this->get(self::ADMIN)->assertOk()->assertSee('Ẩn link trong Mini App');
         Http::fake();

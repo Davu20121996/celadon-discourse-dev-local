@@ -9,20 +9,36 @@ function showOriginal(frame, url) {
   frame.replaceWith(link);
 }
 
+function cdnReport(url) {
+  return /^https:\/\/a6a-discourse-cdn\.alnataplus\.com\/[^?#]+\.html?(?:[?#]|$)/i.test(url);
+}
+
+function displayExternal(frame, url) {
+  frame.removeAttribute('srcdoc');
+  frame.setAttribute('scrolling', 'auto');
+  frame.style.height = '80vh';
+  frame.src = url;
+}
+
 async function loadDocument(frame, url, signal) {
+  if (cdnReport(url)) return displayExternal(frame, url);
   try {
     const { origin, pathname } = new URL(url);
     const response = await fetch(origin + '/api/v1' + pathname + '?view=embed', {
       signal, credentials: 'omit', redirect: 'error',
     });
     if (!response.ok) throw new Error('Document unavailable');
-    const { srcdoc } = await response.json();
-    if (typeof srcdoc !== 'string' || !srcdoc) throw new Error('Missing report');
+    const { srcdoc, url: external } = await response.json();
     if (signal.aborted) return;
+    const fallback = () => {
+      if (typeof external === 'string' && external.startsWith('https://')) displayExternal(frame, external);
+      else showOriginal(frame, url);
+    };
+    if (typeof srcdoc !== 'string' || !srcdoc) return fallback();
     frame.srcdoc = srcdoc;
     // If the host blocks srcdoc scripts, avoid leaving a clipped, unscrollable preview.
     const timer = setTimeout(() => {
-      if (!frame.style.height) showOriginal(frame, url);
+      if (!frame.style.height) fallback();
     }, 8000);
     signal.addEventListener('abort', () => clearTimeout(timer), { once: true });
   } catch {
@@ -35,7 +51,8 @@ export function bindDocumentWebviews(root, backend) {
   const frames = new Map();
   for (const link of root.querySelectorAll('a[href]')) {
     if (link.closest('.report-launch, blockquote, pre, code')) continue;
-    const url = documentUrl(link.getAttribute('href'), backend);
+    const href = link.getAttribute('href');
+    const url = documentUrl(href, backend) || (cdnReport(href) && href);
     if (!url || !root.contains(link)) continue;
     const box = link.closest('aside.onebox') || link;
     if (frames.has(url)) {

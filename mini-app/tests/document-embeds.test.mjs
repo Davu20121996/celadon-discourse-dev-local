@@ -43,6 +43,7 @@ function mockPost(t, ...hrefs) {
       return {
         tag,
         style: {},
+        removeAttribute(name) { delete this[name]; },
         setAttribute(name, value) { this[name] = value; },
         append(...children) { this.children = [...(this.children ?? []), ...children]; },
       };
@@ -94,6 +95,22 @@ function mockViewer(t, response = { ok: true, json: async () => ({ srcdoc: '<p>R
     },
   };
 }
+
+test('Zalo displays cached CDN links and URL-only API responses inside a scrollable sandbox', async t => {
+  const url = 'https://a6a-discourse-cdn.alnataplus.com/BCVH/report.html#sec-cases';
+  mockViewer(t, { ok: true, json: async () => ({ url }) });
+  const root = mockPost(t, url, backend + path, 'https://other.test/report.html');
+  const dispose = bindDocumentWebviews(root, backend);
+  await new Promise(resolve => setImmediate(resolve));
+  for (const link of root.links.slice(0, 2)) {
+    const [frame] = link.replacement.children;
+    assert.equal(frame.src, url);
+    assert.equal(frame.scrolling, 'auto');
+    assert.equal(frame.sandbox, 'allow-scripts');
+  }
+  assert.equal(root.links[2].replacement, undefined);
+  dispose();
+});
 
 test('Zalo embeds one report with no nested viewer, fullscreen button or separate scroll', async t => {
   const { request, resize } = mockViewer(t);
