@@ -26,12 +26,16 @@ final class HtmlDocument extends Model
 
     public function publicUrl(): string
     {
-        return $this->external_url ?: rtrim(config('app.url'), '/').route('documents.show', $this, absolute: false);
+        if ($this->external_url && ! filled($this->html)) {
+            return $this->external_url;
+        }
+
+        return rtrim(config('app.url'), '/').route('documents.show', $this, absolute: false);
     }
 
     public function discourseEmbed(): string
     {
-        if ($this->external_url) {
+        if ($this->external_url && ! filled($this->html)) {
             $label = str_replace(['[', ']', "\n", "\r"], '', $this->title) ?: 'Tài liệu đính kèm';
 
             return '['.$label.']('.e($this->external_url).")\n\n".$this->external_url;

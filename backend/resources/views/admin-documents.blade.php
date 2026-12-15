@@ -70,7 +70,8 @@
                             <input type="url" name="external_url" required maxlength="2048" value="{{ old('external_url') }}" placeholder="https://…/bao-cao-2024.html#sec-cases">
                         </label>
                     </div>
-                    <p class="optional">Dùng khi tài liệu đã nằm trên CDN/máy chủ khác (giống thư viện tài liệu hiện tại). Hệ thống không tải file về: khi đăng lên Discourse, bài viết sẽ chứa liên kết này để cư dân mở trang HTML ở tab mới.</p>
+                    @include('document-interactive')
+                    <p class="optional">Dùng khi tài liệu đã nằm trên CDN/máy chủ khác (giống thư viện tài liệu hiện tại). Hệ thống tải file HTML từ link về lưu trong thư viện như khi upload file, rồi đăng bài Discourse với mã nhúng iframe tới tài liệu đã lưu.</p>
                     <div class="actions"><button type="submit">Lưu tài liệu theo link</button></div>
                 </fieldset>
             </form>
@@ -78,7 +79,7 @@
                 <summary>Cách cài đặt và đăng bài</summary>
                 <ol>
                     <li>Trong cài đặt Discourse, kiểm tra <strong>Allowed iframes</strong> đã cho phép <code>{{ rtrim(config('app.url'), '/') }}/documents/</code>.</li>
-                    <li>Xem trước bản nháp và chọn chuyên mục Discourse. Tên mục tương ứng trên Mini App sẽ hiện bên cạnh nếu đã liên kết. Với tài liệu theo link, “Xem trước” mở thẳng trang HTML ngoài.</li>
+                    <li>Xem trước bản nháp và chọn chuyên mục Discourse. Tên mục tương ứng trên Mini App sẽ hiện bên cạnh nếu đã liên kết. Với tài liệu theo link, hệ thống đã tải file về thư viện nên xem trước và mã nhúng hoạt động như tài liệu upload.</li>
                     <li>Chọn <strong>Đăng lên Discourse</strong> để tạo chủ đề mới có tài liệu nhúng rộng 100%, cao 1.000 px. Thay file sẽ giữ nguyên bài viết và các bình luận.</li>
                     <li>Với bài cũ chỉ có liên kết, chọn <strong>Sao chép mã nhúng</strong> rồi thay liên kết bằng mã này khi sửa bài trên Discourse. Gói Discourse ở đầu trang vẫn dùng được cho các bài chỉ có liên kết.</li>
                 </ol>
@@ -102,7 +103,7 @@
                     </div>
                     <p class="optional">{{ $document->interactive ? 'Tương tác' : 'Bản tĩnh' }} · Cập nhật {{ $document->updated_at->timezone('Asia/Ho_Chi_Minh')->format('H:i · d/m/Y') }}</p>
                     @if ($document->external_url)
-                        <p class="optional">Link ngoài: <a href="{{ $document->external_url }}" target="_blank" rel="noopener noreferrer">{{ $document->external_url }}</a></p>
+                        <p class="optional">Link nguồn: <a href="{{ $document->external_url }}" target="_blank" rel="noopener noreferrer">{{ $document->external_url }}</a></p>
                     @endif
                     @if ($document->discourse_topic_url)
                         <p class="editor-note"><strong>{{ $document->discourse_destination }}</strong>
@@ -159,8 +160,9 @@
                                     <label class="field">Tiêu đề<input name="title" required maxlength="160" value="{{ $document->title }}"></label>
                                     <label class="field">Link HTML (https)<input type="url" name="external_url" required maxlength="2048" value="{{ $document->external_url }}"></label>
                                 </div>
+                                @include('document-interactive')
                                 @if ($document->discourse_topic_url)
-                                    <p class="optional">Bài trên Discourse vẫn giữ link cũ. Link mới áp dụng cho xem trước, link sao chép và các bài đăng mới.</p>
+                                    <p class="optional">Bài trên Discourse vẫn giữ nguyên link tài liệu đã lưu. Đổi link ở đây sẽ tải lại file mới về thư viện cho các lần xem tiếp theo.</p>
                                 @endif
                                 <div class="actions"><button type="submit">Cập nhật link</button></div>
                             </form>
