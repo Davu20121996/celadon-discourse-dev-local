@@ -17,7 +17,7 @@ function Artwork({ source, fallback, className, fallbackClassName, ...props }) {
     onError={showSource ? () => setFailed(source) : undefined} />;
 }
 
-export function CommunityHero({ member, onProfile, content }) {
+export function CommunityHero({ member, onProfile, onTopic, content }) {
   const [playIntro] = useState(() => !heroIntroPlayed);
   const [failedLogo, setFailedLogo] = useState(null);
   const logo = contentImageUrl(content?.logo_url);
@@ -44,10 +44,19 @@ export function CommunityHero({ member, onProfile, content }) {
             <img className="brand-logo-wordmark" width="308" height="110" src={diamondWordmark} alt="Diamond Alnata Plus" />
           </span>
         )}
-        <p className="hero-motto">
-          <span>{line1}</span>
-          {line2 && <span>{line2}</span>}
-        </p>
+        <div className="hero-caption">
+          <p className="hero-motto">
+            <span>{line1}</span>
+            {line2 && <span>{line2}</span>}
+          </p>
+          {content?.contact_topic_id && (
+            <button type="button" className="hero-contact" aria-label="Liên hệ khẩn cấp"
+              onClick={() => onTopic(content.contact_topic_id)}>
+              <Icon name="phone" />
+              Liên hệ
+            </button>
+          )}
+        </div>
       </div>
       <div className="account-band">
         <button type="button" className="account-panel" onClick={onProfile}
@@ -161,7 +170,7 @@ export function CommunityHome({ member, navigate, onProfile, onTopic, onCategory
 
   return (
     <>
-      <CommunityHero member={member} onProfile={onProfile} content={content?.hero} />
+      <CommunityHero member={member} onProfile={onProfile} onTopic={onTopic} content={content?.hero} />
       <main className="home-content" id="main-content">
         <nav className="quick-nav" aria-label="Dịch vụ cư dân">
           {shortcuts.map(({ page, icon, label }) => (

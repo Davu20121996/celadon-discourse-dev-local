@@ -83,6 +83,7 @@ final class MiniAppContent
                 'hero' => [
                     'line1' => $hero['line1'],
                     'line2' => $hero['line2'] ?? '',
+                    'contact_topic' => $hero['contact_topic'] ?? null,
                     'logo' => $this->replaceImage($hero, 'logo', $current['hero']['logo']),
                     'image' => $this->replaceImage($hero, 'image', $current['hero']['image']),
                 ],

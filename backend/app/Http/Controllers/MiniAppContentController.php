@@ -40,7 +40,8 @@ final class MiniAppContentController extends Controller
         $image = ['nullable', 'file', 'image', 'mimes:jpg,jpeg,png,webp,gif', 'max:3072', 'dimensions:max_width=5000,max_height=5000'];
         $data = $request->validate([
             'revision' => ['nullable', 'uuid'],
-            'hero' => ['required', 'array:line1,line2,logo,image,reset_logo,reset_image'],
+            'hero' => ['required', 'array:line1,line2,contact_topic,logo,image,reset_logo,reset_image'],
+            'hero.contact_topic' => ['nullable', 'string', 'max:1024'],
             'hero.line1' => ['required', 'string', 'max:65'],
             'hero.line2' => ['nullable', 'string', 'max:65'],
             'hero.logo' => $image,
@@ -58,6 +59,13 @@ final class MiniAppContentController extends Controller
         ]);
 
         $forum = DiscourseMiniAppSettings::current()['base_url'];
+        if (filled($data['hero']['contact_topic'] ?? null)) {
+            $id = DiscourseMiniAppSettings::topicId($data['hero']['contact_topic'], $forum);
+            if ($id === null) {
+                return $this->editor()->withErrors(['hero.contact_topic' => 'Liên hệ cần link bài viết trên diễn đàn đã cấu hình hoặc ID topic.'])->withInput();
+            }
+            $data['hero']['contact_topic'] = $id;
+        }
         foreach ($data['slides'] as $key => $slide) {
             if (filled($slide['topic'] ?? null)) {
                 $id = DiscourseMiniAppSettings::topicId($slide['topic'], $forum);
@@ -105,6 +113,7 @@ final class MiniAppContentController extends Controller
         return response()->json(['hero' => [
             'line1' => $hero['line1'],
             'line2' => $hero['line2'],
+            'contact_topic_id' => $hero['contact_topic'] ?? null,
             'logo_url' => $this->content->imageUrl($hero['logo']),
             'image_url' => $this->content->imageUrl($hero['image']),
         ], 'slides' => $slides])->header('Cache-Control', 'public, max-age=30');

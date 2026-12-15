@@ -62,6 +62,9 @@ final class MiniAppContentTest extends TestCase
         $content['slides']['banner-events']['topic'] = 'https://other.test/t/test/123';
         $this->post($path, $content)->assertSessionHasErrors('slides.banner-events.topic');
         $content['slides']['banner-events']['topic'] = 'https://forum.example.test/t/test/123/2';
+        $content['hero']['contact_topic'] = 'https://other.test/t/contact/456';
+        $this->post($path, $content)->assertSessionHasErrors('hero.contact_topic');
+        $content['hero']['contact_topic'] = 'https://forum.example.test/t/contact/456';
         $content['hero']['line1'] = 'Chào cư dân';
         $content['hero']['logo'] = UploadedFile::fake()->image('logo.png', 80, 25);
         $content['slides']['banner-events']['heading'] = 'Lịch sinh hoạt mới';
@@ -73,6 +76,7 @@ final class MiniAppContentTest extends TestCase
 
         $public = $this->getJson('/api/v1/miniapp/content')->assertOk()
             ->assertJsonPath('slides.banner-events.topic_id', '123')
+            ->assertJsonPath('hero.contact_topic_id', '456')
             ->assertJsonPath('slides.banner-events.heading', 'Lịch sinh hoạt mới')
             ->assertJsonPath('hero.line1', 'Chào cư dân')->assertJsonMissingPath('revision')
             ->assertDontSee('fake-test-secret');
@@ -93,6 +97,7 @@ final class MiniAppContentTest extends TestCase
         $next['revision'] = $stored['revision'];
         $next['hero']['line1'] = 'Nội dung thử cập nhật';
         $next['hero']['reset_logo'] = true;
+        $next['hero']['contact_topic'] = '';
         $rejectManifestWrite = true;
         $this->post($path, $next)->assertSessionHasErrors('storage');
         $this->assertSame($stored, json_decode($objects['content.json'], true, flags: JSON_THROW_ON_ERROR));
@@ -100,6 +105,7 @@ final class MiniAppContentTest extends TestCase
         $rejectManifestWrite = false;
         $this->post($path, $next)->assertSessionHas('miniapp_content_saved');
         $this->getJson('/api/v1/miniapp/content')->assertOk()->assertJsonPath('hero.logo_url', null)
+            ->assertJsonPath('hero.contact_topic_id', null)
             ->assertJsonPath('hero.line1', 'Nội dung thử cập nhật');
     }
 

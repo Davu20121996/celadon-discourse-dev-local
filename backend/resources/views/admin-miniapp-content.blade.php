@@ -66,6 +66,13 @@
                                 <label for="hero-line2">Chữ vàng dòng 2</label>
                                 <input id="hero-line2" name="hero[line2]" maxlength="65" value="{{ $textValue('hero.line2', $content['hero']['line2']) }}">
                             </div>
+                            <div class="field">
+                                <label for="hero-contact">Liên hệ · Link bài viết Discourse hoặc ID topic</label>
+                                <input id="hero-contact" name="hero[contact_topic]" maxlength="1024"
+                                    placeholder="https://forum.alnataplus.com/t/cac-so-lien-he-khan-cap/…"
+                                    value="{{ $textValue('hero.contact_topic', $content['hero']['contact_topic'] ?? '') }}">
+                                <small>Dán link bài “Các số liên hệ khẩn cấp”. Để trống để ẩn nút Liên hệ trên trang chủ.</small>
+                            </div>
                             @foreach (['logo' => 'Logo tùy chỉnh', 'image' => 'Ảnh nền header'] as $field => $label)
                                 <div class="field">
                                     <label for="hero-{{ $field }}">{{ $label }}</label>
