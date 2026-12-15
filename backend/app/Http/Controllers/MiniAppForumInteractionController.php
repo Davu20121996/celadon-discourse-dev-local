@@ -50,6 +50,18 @@ final class MiniAppForumInteractionController extends Controller
         if ($account === null || ($account['active'] ?? true) !== true) {
             return response()->json(['error' => 'forum_account_required'], 403)->header('Cache-Control', 'private, no-store');
         }
+        // Public topics may be outside the configured private categories. Keep their
+        // public comment cache, but check the current Zalo account before serving it.
+        if ($resource === 'comments' && $request->boolean('public')) {
+            $allowed = $delivery->canComment($forum, $data['topic_id'], $account);
+            if ($allowed !== true) {
+                return response()->json(['error' => $allowed === false ? 'forum_reply_forbidden' : 'forum_permission_unavailable'],
+                    $allowed === false ? 403 : 503)->header('Cache-Control', 'private, no-store');
+            }
+
+            return (new PublicForumController($reader, new PublicForumContent($reader)))
+                ->comments($request, $data['topic_id'])->header('Cache-Control', 'private, no-store');
+        }
         try {
             $reader = $reader->forMember($forum, $account, $directory);
             $content = new PublicForumContent($reader);
@@ -143,11 +155,14 @@ final class MiniAppForumInteractionController extends Controller
         if ($accountId === null) {
             return response()->json(['error' => 'forum_account_required'], 409);
         }
-        [$reader, $sourceTopic] = $delivery->readableTopic($forum, $topic, $account);
+        [$reader, $sourceTopic, $actor] = $delivery->readableTopic($forum, $topic, $account);
         $firstPostId = DiscoursePublicReader::id($reader->firstPost($sourceTopic)['id'] ?? null);
         abort_if($firstPostId === null, 404, 'Không tìm được bài viết gốc.');
         if ($data['kind'] === 'comment' && $reader->discussionClosed($sourceTopic)) {
             return response()->json(['error' => 'forum_topic_closed'], 409);
+        }
+        if ($data['kind'] === 'comment' && ! $actor->isResident()) {
+            return response()->json(['error' => 'forum_reply_forbidden'], 403);
         }
         if ($data['kind'] === 'comment' && $reader->isMember()) {
             $allowed = $reader->replyPermission($sourceTopic);
@@ -198,7 +213,8 @@ final class MiniAppForumInteractionController extends Controller
         return response()->json(['data' => $entry->publicStatus()], 202);
     }
 
-    public function status(Request $request, string $topic, DiscoursePublicReader $reader, PublicForumContent $content): JsonResponse
+    public function status(Request $request, string $topic, DiscoursePublicReader $reader, PublicForumContent $content,
+        DiscourseVisitorProvisioning $visitors, DiscourseInteractionDelivery $delivery): JsonResponse
     {
         $resident = $this->resident($request);
         $forum = rtrim(DiscourseMiniAppSettings::current()['base_url'], '/');
@@ -213,7 +229,10 @@ final class MiniAppForumInteractionController extends Controller
                 || ($request->boolean('on_open') && $row->finished_at?->gt(now()->subSeconds(45)))));
         if ($published) {
             try {
-                $response['discussion'] = $content->discussionPage($forum, $reader->topic($forum, $topic), null);
+                $account = $visitors->accountFor($resident->identity, $resident->user, $forum);
+                if ($this->accountId($account) !== null && $delivery->canComment($forum, $topic, $account) === true) {
+                    $response['discussion'] = $content->discussionPage($forum, $reader->topic($forum, $topic), null);
+                }
             } catch (HttpExceptionInterface) {
                 // A public read can lag a successful write. The receipt is still authoritative.
             }

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 
-import { forumCommentsUrl, memberReadUrl } from './community';
+import { memberReadUrl } from './community';
 import { fetchForum } from './miniapp-api';
 import { ForumHtml } from './ForumHtml';
 import { ForumInteractions } from './ForumInteractions';
@@ -60,25 +60,18 @@ export function ForumDiscussion({ topicId, topicAuthor, topicAuthorUsername, onE
 
     try {
       const currentVersion = quiet && !expected ? version.current : undefined;
-      const url = memberOnly ? memberReadUrl('comments', { topic_id: topicId, ...(before ? { before } : {}),
-        ...(expected ? { expected } : {}), ...(currentVersion ? { version: currentVersion } : {}) })
-        : forumCommentsUrl(topicId, before, expected, currentVersion);
+      const url = memberReadUrl('comments', { topic_id: topicId, ...(!memberOnly ? { public: 1 } : {}),
+        ...(before ? { before } : {}), ...(expected ? { expected } : {}), ...(currentVersion ? { version: currentVersion } : {}) });
       if (!url) throw new Error('Invalid discussion URL');
       const response = await fetchForum(url, controller.signal);
       if (controller.signal.aborted) return;
-      if (memberOnly && [401, 403, 404].includes(response.status)) {
+      if ([401, 403, 404].includes(response.status)) {
         onAccessLost();
         return;
       }
       if (response.status === 409 && before) {
         setDiscussion(current => ({ ...current, before: null, loadedEarlier: false }));
         setNotice('Danh sách bình luận đã thay đổi. Hãy bấm Làm mới.');
-        return;
-      }
-      if (response.status === 403 || response.status === 404) {
-        version.current = null;
-        setDiscussion({ comments: [], before: null, closed: true, loadedEarlier: false });
-        setNotice('Phần thảo luận của bài viết hiện không khả dụng.');
         return;
       }
       if (!response.ok) throw new Error('Discussion unavailable');

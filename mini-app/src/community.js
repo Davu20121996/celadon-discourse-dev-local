@@ -32,9 +32,6 @@ export const memberReadUrl = (resource, params) => serviceUrl(backendUrl,
 export const forumTopicUrl = (selector, fallbackId) => serviceUrl(backendUrl,
   '/api/v1/forum/topics' + (selector ? '/' + encodeURIComponent(selector) : ''),
   fallbackId ? { topic_id: fallbackId } : {});
-export const forumCommentsUrl = (topicId, before, expected, version) => serviceUrl(backendUrl,
-  '/api/v1/forum/topics/' + encodeURIComponent(topicId) + '/comments',
-  { ...(before ? { before } : {}), ...(expected ? { expected } : {}), ...(version ? { version } : {}) });
 export const forumFeedUrl = (page, categoryKey, subcategory, top) => serviceUrl(backendUrl,
   categoryKey ? '/api/v1/forum/categories/' + encodeURIComponent(categoryKey) + '/topics' : '/api/v1/forum/topics',
   { page, ...(categoryKey && subcategory ? { subcategory } : {}), ...(categoryKey && !top ? { sort: 'latest' } : {}) });

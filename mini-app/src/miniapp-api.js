@@ -22,6 +22,17 @@ let cachedToken = null;
 let cachedTokenExpiry = 0;
 let tokenFetchPromise = null;
 
+// Zalo may resume the same WebView under a different account.
+if (typeof document !== 'undefined') {
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') {
+      cachedToken = null;
+      cachedTokenExpiry = 0;
+      tokenFetchPromise = null;
+    }
+  });
+}
+
 async function getMiniAppAccessToken(signal) {
   const now = Date.now();
   if (cachedToken && now < cachedTokenExpiry) {
@@ -30,19 +41,21 @@ async function getMiniAppAccessToken(signal) {
   }
   // Deduplicate: nếu đang fetch thì dùng lại promise hiện có
   if (!tokenFetchPromise) {
-    tokenFetchPromise = (async () => {
+    const pending = (async () => {
       try {
         const { getAccessToken } = await import('zmp-sdk');
         const token = await getAccessToken();
+        if (tokenFetchPromise !== pending) throw new Error('Zalo account changed.');
         if (typeof token === 'string' && token) {
           cachedToken = token;
           cachedTokenExpiry = Date.now() + 50_000; // 50s
         }
         return token;
       } finally {
-        tokenFetchPromise = null;
+        if (tokenFetchPromise === pending) tokenFetchPromise = null;
       }
     })();
+    tokenFetchPromise = pending;
   }
   const accessToken = await tokenFetchPromise;
   if (signal.aborted || typeof accessToken !== 'string' || !accessToken) {

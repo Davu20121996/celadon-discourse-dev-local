@@ -31,31 +31,30 @@ final class DiscourseInteractionDelivery
         return $forum;
     }
 
-    /** @return array{DiscoursePublicReader, array} */
+    /** @return array{DiscoursePublicReader, array, DiscoursePublicReader} Content reader, topic, linked user. */
     public function readableTopic(string $forum, string $topicId, array $account): array
     {
+        $actor = $this->reader->forMember($forum, $account, $this->directory);
         try {
-            return [$this->reader, $this->reader->topic($forum, $topicId)];
+            return [$this->reader, $this->reader->topic($forum, $topicId), $actor];
         } catch (HttpExceptionInterface $error) {
             if ($error->getStatusCode() !== 404 || ! DiscourseMiniAppSettings::mappedCategoryIds(DiscourseMiniAppSettings::current())) {
                 throw $error;
             }
         }
-        $reader = $this->reader->forMember($forum, $account, $this->directory);
-
-        return [$reader, $reader->topic($forum, $topicId)];
+        return [$actor, $actor->topic($forum, $topicId), $actor];
     }
 
     public function canComment(string $forum, string $topicId, array $account): ?bool
     {
         try {
-            [$reader, $topic] = $this->readableTopic($forum, $topicId, $account);
-            if ($reader->discussionClosed($topic)) {
+            [$reader, $topic, $actor] = $this->readableTopic($forum, $topicId, $account);
+            if ($reader->discussionClosed($topic) || ! $actor->isResident()) {
                 return false;
             }
 
             return $reader->isMember() ? $reader->replyPermission($topic)
-                : $this->actorPermission($this->actorClient($forum, $account['username']), $topicId);
+                : $this->actorPermission($this->actorClient($forum, $account['username']), $topicId, $actor);
         } catch (ForumDeliveryException|HttpExceptionInterface) {
             return null;
         }
@@ -77,7 +76,7 @@ final class DiscourseInteractionDelivery
             throw new ForumDeliveryException('account_required');
         }
 
-        [$reader, $topic] = $this->readableTopic($forum, $entry->topic_id, $actor);
+        [$reader, $topic, $actorReader] = $this->readableTopic($forum, $entry->topic_id, $actor);
         if (DiscoursePublicReader::id($this->reader->firstPost($topic)['id'] ?? null) !== $entry->first_post_id) {
             throw new ForumDeliveryException('topic_unavailable');
         }
@@ -88,7 +87,7 @@ final class DiscourseInteractionDelivery
             return $this->heart($client, $entry);
         }
 
-        $result = $this->comment($client, $entry, $forum, $topic, $reader);
+        $result = $this->comment($client, $entry, $forum, $topic, $reader, $actorReader);
         if (! $reader->isMember() && $result[0] === 'sent') {
             $this->reader->notePublishedPost($forum, $entry->topic_id, $result[1]);
         }
@@ -141,7 +140,8 @@ final class DiscourseInteractionDelivery
             (int) ($action['id'] ?? 0) === 2 && ($action['acted'] ?? false) === true);
     }
 
-    private function comment(PendingRequest $client, ForumInteraction $entry, string $forum, array $sourceTopic, DiscoursePublicReader $reader): array
+    private function comment(PendingRequest $client, ForumInteraction $entry, string $forum, array $sourceTopic,
+        DiscoursePublicReader $reader, DiscoursePublicReader $actor): array
     {
         $topicPath = '/t/'.$entry->topic_id;
         $marker = '<!-- miniapp:'.$entry->id.' -->';
@@ -178,7 +178,7 @@ final class DiscourseInteractionDelivery
         }
 
         // Recheck the actor before uploads and writes. Member reads are already fresh and authenticated.
-        $allowed = $reader->isMember() ? $reader->replyPermission($sourceTopic) : $this->actorPermission($client, $entry->topic_id);
+        $allowed = $reader->isMember() ? $reader->replyPermission($sourceTopic) : $this->actorPermission($client, $entry->topic_id, $actor);
         if ($allowed !== true) {
             throw new ForumDeliveryException($allowed === false ? 'comment_reply_forbidden' : 'comment_permission_unavailable');
         }
@@ -258,14 +258,17 @@ final class DiscourseInteractionDelivery
         return $blocks;
     }
 
-    private function actorPermission(PendingRequest $client, string $topicId): ?bool
+    private function actorPermission(PendingRequest $client, string $topicId, DiscoursePublicReader $actor): ?bool
     {
-        $topic = $this->request($client, 'GET', '/t/-/'.$topicId.'.json');
+        if (! $actor->isResident()) {
+            return false;
+        }
+        $topic = $this->request($client, 'GET', '/t/'.$topicId.'.json');
         if (DiscoursePublicReader::id($topic['id'] ?? null) !== $topicId || ! $this->reader->canPreview($topic)) {
             throw new ForumDeliveryException('topic_unavailable');
         }
 
-        return $this->reader->replyPermission($topic);
+        return $actor->replyPermission($topic);
     }
 
     private function rateLimit(Response $response, string $reason): ForumDeliveryException

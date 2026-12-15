@@ -14,6 +14,8 @@ final class DiscoursePublicReader
 
     private ?\Closure $residentCheck = null;
 
+    private ?bool $resident = null;
+
     public function forMember(string $forum, ?array $account, DiscourseUserDirectory $directory): self
     {
         abort_unless($directory->baseUrl() === $forum && $forum === DiscourseMiniAppSettings::current()['base_url'], 503);
@@ -31,7 +33,13 @@ final class DiscoursePublicReader
 
     public function requireResident(): void
     {
-        abort_unless($this->residentCheck && ($this->residentCheck)(), 403, 'forum_group_required');
+        abort_unless($this->isResident(), 403, 'forum_group_required');
+    }
+
+    public function isResident(): bool
+    {
+        // Only reuse membership on this request's authenticated reader.
+        return $this->resident ??= $this->residentCheck !== null && ($this->residentCheck)();
     }
 
     public function isMember(): bool
@@ -78,7 +86,7 @@ final class DiscoursePublicReader
         $settings = DiscourseMiniAppSettings::current();
         $protectedIds = DiscourseMiniAppSettings::memberCategoryIds($settings);
         if ($this->isMember()) {
-            $topic = $this->fetch($baseUrl, '/t/-/'.$id.'.json');
+            $topic = $this->fetch($baseUrl, $path);
             $categoryId = self::id($topic['category_id'] ?? null);
             abort_unless($this->canPreview($topic) && (string) $topic['id'] === $id
                 && in_array($categoryId, DiscourseMiniAppSettings::mappedCategoryIds($settings), true), 404);
@@ -241,7 +249,7 @@ final class DiscoursePublicReader
 
     public function replyPermission(array $topic): ?bool
     {
-        if ($this->discussionClosed($topic)) {
+        if ($this->discussionClosed($topic) || ! $this->isResident()) {
             return false;
         }
         $allowed = $topic['details']['can_create_post'] ?? null;

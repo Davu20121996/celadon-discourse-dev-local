@@ -84,6 +84,7 @@ export function ForumInteractions({ topicId, replyTo, comments, closed, onSelect
   const shownFailures = useRef(new Set());
   const [account, setAccount] = useState('checking');
   const [canComment, setCanComment] = useState(null);
+  const [checkingPermission, setCheckingPermission] = useState(false);
   const [consent, setConsent] = useState(false);
   const [busy, setBusy] = useState(false);
   const [draft, setDraft] = useState('');
@@ -98,9 +99,9 @@ export function ForumInteractions({ topicId, replyTo, comments, closed, onSelect
   const heart = entries.find(entry => entry.kind === 'heart');
   const heartSent = heart?.status === 'sent';
   const watchKey = entries.filter(pending).map(entry => entry.id).slice(0, 20).sort().join(',');
-  const permitted = inZalo && account === 'ready' && canComment === true;
-  const showDiscussion = permitted && !closed;
-  useEffect(() => onDiscussionVisibilityChange(permitted), [permitted, onDiscussionVisibilityChange]);
+  const keepEditor = inZalo && account === 'ready' && canComment === true && !closed;
+  const showDiscussion = keepEditor && !checkingPermission;
+  useEffect(() => onDiscussionVisibilityChange(showDiscussion), [showDiscussion, onDiscussionVisibilityChange]);
   const commentLength = [...draft.trim()].length;
   const charactersRemaining = minCommentLength - commentLength;
 
@@ -158,12 +159,14 @@ export function ForumInteractions({ topicId, replyTo, comments, closed, onSelect
     let timer;
     async function refresh() {
       if (stopped || controller) return;
-      controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 15000);
+      const current = new AbortController();
+      controller = current;
+      setCheckingPermission(true);
+      const timeout = setTimeout(() => current.abort(), 15000);
       let keepPolling = false;
       try {
-        const result = await forumInteractionRequest('account', controller.signal, { topic_id: String(topicId) });
-        if (stopped) return;
+        const result = await forumInteractionRequest('account', current.signal, { topic_id: String(topicId) });
+        if (stopped || controller !== current) return;
         setMinCommentLength(result.min_comment_length ?? defaultMinCommentLength);
         setCanComment(result.can_comment ?? null);
         const enrollment = result.forum_enrollment;
@@ -181,19 +184,27 @@ export function ForumInteractions({ topicId, replyTo, comments, closed, onSelect
           setNotice('Chưa cấp được tài khoản diễn đàn. Hãy thử lại hoặc liên hệ Ban Quản trị.');
         }
       } catch {
-        if (stopped) return;
+        if (stopped || controller !== current) return;
         if (account === 'pending') keepPolling = true;
         else if (account === 'ready') setCanComment(null);
         else setAccount('failed');
       } finally {
         clearTimeout(timeout);
-        controller = null;
-        if (!stopped && keepPolling) timer = setTimeout(refresh, 8000);
+        if (!stopped && controller === current) {
+          controller = null;
+          setCheckingPermission(false);
+          if (keepPolling) timer = setTimeout(refresh, 8000);
+        }
       }
     }
 
     function refreshOnReturn() {
-      if (document.visibilityState === 'visible') refresh();
+      if (document.visibilityState === 'hidden') {
+        controller?.abort();
+        controller = null;
+        // The native image picker can hide the WebView. Keep it mounted until permissions return.
+        setCheckingPermission(true);
+      } else if (document.visibilityState === 'visible') refresh();
     }
     if (account === 'ready') {
       refreshPermissions.current = refresh;
@@ -373,7 +384,8 @@ export function ForumInteractions({ topicId, replyTo, comments, closed, onSelect
   }
 
   const composer = (
-    <section ref={composerRef} className="forum-composer forum-interactions" aria-label="Viết bình luận">
+    <section ref={composerRef} className="forum-composer forum-interactions" aria-label="Viết bình luận"
+      style={keepEditor && checkingPermission ? { display: 'none' } : undefined}>
       {replyTo && showDiscussion && (
         <div className="forum-reply-target">
           <strong>Đang trả lời {replyTo.number ? `#${replyTo.number}` : 'bình luận đã chọn'}
@@ -427,8 +439,14 @@ export function ForumInteractions({ topicId, replyTo, comments, closed, onSelect
           <Icon name="heart" />
         </button>
       </div>}
+      {inZalo && account === 'ready' && canComment === null && !checkingPermission && !closed && (
+        <div role="status">
+          Chưa xác minh được quyền với diễn đàn.{' '}
+          <button type="button" className="text-button" onClick={() => refreshPermissions.current?.()}>Thử lại</button>
+        </div>
+      )}
       {showDiscussion && children(() => refreshPermissions.current?.())}
-      {(showDiscussion || (inZalo && !['checking', 'ready'].includes(account))) && composer}
+      {(keepEditor || (inZalo && !['checking', 'ready'].includes(account))) && composer}
       {feedback && <ForumErrorPopup feedback={feedback} onClose={() => setFeedback(null)} />}
     </>
   );
