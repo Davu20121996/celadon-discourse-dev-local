@@ -161,13 +161,11 @@ h1, h2, p { margin: 0; }
 }
 
 .hero-contact {
-  display: inline-flex; flex: none; flex-direction: column; align-items: center; justify-content: center;
-  min-width: 54px; min-height: 48px; gap: 3px; padding: 5px 7px; border-radius: 14px;
-  color: #ffe4a1; background: #300a40e6; border: 1px solid #ffe4a17a;
-  box-shadow: 0 2px 6px #20092c42; font-size: 11px; line-height: 1.15; font-weight: 600;
+  display: grid; place-items: center; width: 44px; height: 44px; padding: 0;
+  color: #fff; background: transparent; border: 0;
 }
-.hero-contact svg { width: 21px; height: 21px; }
-.hero-contact:active { background: var(--purple); }
+.hero-contact svg { width: 24px; height: 24px; }
+.hero-contact:active { opacity: .7; }
 .contact-notice { grid-column: 1 / -1; font-size: 13px; color: #fff8f3; }
 .hero-motto {
   min-width: 0;

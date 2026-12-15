@@ -67,7 +67,6 @@ export function CommunityHero({ member, onProfile, onTopic, content }) {
         <button type="button" className="hero-contact" aria-label="Liên hệ khẩn cấp"
           onClick={() => contactId ? onTopic(contactId) : setContactNotice(value => !value)}>
           <Icon name="phone" />
-          Liên hệ
         </button>
         {contactNotice && !contactId && (
           <p className="contact-notice" role="status">Hiện chưa có thông tin liên hệ. Vui lòng thử lại sau.</p>
