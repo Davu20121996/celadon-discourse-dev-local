@@ -70,8 +70,7 @@
                             <input type="url" name="external_url" required maxlength="2048" value="{{ old('external_url') }}" placeholder="https://…/bao-cao-2024.html#sec-cases">
                         </label>
                     </div>
-                    @include('document-interactive')
-                    <p class="optional">Dùng khi tài liệu đã nằm trên CDN/máy chủ khác (giống thư viện tài liệu hiện tại). Hệ thống tải file HTML từ link về lưu trong thư viện như khi upload file, rồi đăng bài Discourse với mã nhúng iframe tới tài liệu đã lưu.</p>
+                    <p class="optional">Discourse nhúng trực tiếp trang HTML từ link này. Giữ phần sau dấu # để mở đúng mục trong báo cáo. Khi nội dung tại cùng link thay đổi, người đọc sẽ thấy bản mới sau khi tải lại. Kiểm tra địa chỉ nguồn trong <strong>Allowed iframes</strong> của Discourse.</p>
                     <div class="actions"><button type="submit">Lưu tài liệu theo link</button></div>
                 </fieldset>
             </form>
@@ -79,7 +78,7 @@
                 <summary>Cách cài đặt và đăng bài</summary>
                 <ol>
                     <li>Trong cài đặt Discourse, kiểm tra <strong>Allowed iframes</strong> đã cho phép <code>{{ rtrim(config('app.url'), '/') }}/documents/</code>.</li>
-                    <li>Xem trước bản nháp và chọn chuyên mục Discourse. Tên mục tương ứng trên Mini App sẽ hiện bên cạnh nếu đã liên kết. Với tài liệu theo link, hệ thống đã tải file về thư viện nên xem trước và mã nhúng hoạt động như tài liệu upload.</li>
+                    <li>Xem trước bản nháp và chọn chuyên mục Discourse. Tên mục tương ứng trên Mini App sẽ hiện bên cạnh nếu đã liên kết. Với tài liệu theo link, bài đăng nhúng trực tiếp link bằng iframe.</li>
                     <li>Chọn <strong>Đăng lên Discourse</strong> để tạo chủ đề mới có tài liệu nhúng rộng 100%, cao 1.000 px. Thay file sẽ giữ nguyên bài viết và các bình luận.</li>
                     <li>Với bài cũ chỉ có liên kết, chọn <strong>Sao chép mã nhúng</strong> rồi thay liên kết bằng mã này khi sửa bài trên Discourse. Gói Discourse ở đầu trang vẫn dùng được cho các bài chỉ có liên kết.</li>
                 </ol>
@@ -101,7 +100,7 @@
                         <h2>{{ $document->title }}</h2>
                         <span class="doc-state {{ $document->published ? 'doc-live' : '' }}">{{ $document->published ? 'Đã công khai' : ($document->discourse_topic_url ? 'Đã ẩn tài liệu' : 'Bản nháp') }}</span>
                     </div>
-                    <p class="optional">{{ $document->interactive ? 'Tương tác' : 'Bản tĩnh' }} · Cập nhật {{ $document->updated_at->timezone('Asia/Ho_Chi_Minh')->format('H:i · d/m/Y') }}</p>
+                    <p class="optional">{{ $document->isExternal() ? 'HTML từ link ngoài' : ($document->interactive ? 'Tương tác' : 'Bản tĩnh') }} · Cập nhật {{ $document->updated_at->timezone('Asia/Ho_Chi_Minh')->format('H:i · d/m/Y') }}</p>
                     @if ($document->external_url)
                         <p class="optional">Link nguồn: <a href="{{ $document->external_url }}" target="_blank" rel="noopener noreferrer">{{ $document->external_url }}</a></p>
                     @endif
@@ -147,10 +146,19 @@
                         <form method="post" action="{{ route('admin.documents.publication', $document, false) }}">
                             @csrf
                             <input type="hidden" name="published" value="{{ $document->published ? 0 : 1 }}">
-                            <button class="{{ $document->published ? 'danger' : '' }}" type="submit">{{ $document->published ? 'Gỡ công khai tài liệu' : 'Mở lại trong bài cũ' }}</button>
+                            <button class="{{ $document->published ? 'danger' : '' }}" type="submit">
+                                @if ($document->isExternal())
+                                    {{ $document->published ? 'Ẩn link trong Mini App' : 'Hiện lại link trong Mini App' }}
+                                @else
+                                    {{ $document->published ? 'Gỡ công khai tài liệu' : 'Mở lại trong bài cũ' }}
+                                @endif
+                            </button>
                         </form>
                         @endif
                     </div>
+                    @if ($document->isExternal() && $document->discourse_topic_url)
+                        <p class="optional">Ẩn link trong Mini App vẫn giữ nguyên khung nhúng trên Discourse và tài liệu tại nguồn.</p>
+                    @endif
                     <details class="doc-edit">
                         <summary>{{ $document->external_url ? 'Đổi link ngoài' : 'Thay file và giữ nguyên link' }}</summary>
                         @if ($document->external_url)
@@ -160,9 +168,8 @@
                                     <label class="field">Tiêu đề<input name="title" required maxlength="160" value="{{ $document->title }}"></label>
                                     <label class="field">Link HTML (https)<input type="url" name="external_url" required maxlength="2048" value="{{ $document->external_url }}"></label>
                                 </div>
-                                @include('document-interactive')
                                 @if ($document->discourse_topic_url)
-                                    <p class="optional">Bài trên Discourse vẫn giữ nguyên link tài liệu đã lưu. Đổi link ở đây sẽ tải lại file mới về thư viện cho các lần xem tiếp theo.</p>
+                                    <p class="optional">Bài trên Discourse vẫn giữ link cũ. Đổi link ở đây áp dụng cho các bài đăng mới và link sao chép.</p>
                                 @endif
                                 <div class="actions"><button type="submit">Cập nhật link</button></div>
                             </form>

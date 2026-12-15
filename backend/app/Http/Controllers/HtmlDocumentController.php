@@ -60,7 +60,6 @@ final class HtmlDocumentController extends Controller
     {
         $data = $request->validate([
             'title' => ['required', 'string', 'max:160'],
-            'interactive' => ['sometimes', 'boolean'],
             'external_url' => ['required', 'string', 'max:2048', 'url:https', function (string $attribute, mixed $value, \Closure $fail): void {
                 $parts = is_string($value) ? parse_url($value) : false;
                 $host = strtolower((string) ($parts['host'] ?? ''));
@@ -84,51 +83,13 @@ final class HtmlDocumentController extends Controller
         $document ??= new HtmlDocument;
         $document->title = $data['title'];
         $document->external_url = $data['external_url'];
-        $document->interactive = $request->boolean('interactive');
-        $document->html = $this->importExternal($data['external_url'], $document->interactive);
+        $document->html = '';
+        $document->interactive = false;
         $document->save();
 
         return to_route('admin.documents.index')->with('status', $document->published
             ? 'Đã cập nhật link tài liệu công khai.'
             : 'Đã lưu tài liệu theo link. Xem trước và chọn nơi đăng bên dưới.');
-    }
-
-    /** Download a linked HTML file into the library, exactly like an upload. */
-    private function importExternal(string $url, bool $interactive): string
-    {
-        try {
-            $response = \Illuminate\Support\Facades\Http::connectTimeout(4)->timeout(10)->withoutRedirecting()
-                ->withHeaders(['Accept' => 'text/html', 'User-Agent' => 'Celadon-Admin-Importer'])
-                ->get($url);
-        } catch (\Illuminate\Http\Client\ConnectionException) {
-            throw \Illuminate\Validation\ValidationException::withMessages([
-                'external_url' => 'Không tải được file HTML từ link. Kiểm tra lại link rồi thử lại.',
-            ]);
-        }
-        if (! $response->successful()) {
-            throw \Illuminate\Validation\ValidationException::withMessages([
-                'external_url' => 'Link trả HTTP '.$response->status().'. Chỉ nhận file HTML truy cập trực tiếp (không chuyển hướng).',
-            ]);
-        }
-        $contentType = (string) $response->header('Content-Type', '');
-        if ($contentType !== '' && ! str_contains($contentType, 'text/html')) {
-            throw \Illuminate\Validation\ValidationException::withMessages([
-                'external_url' => 'Link không trả file HTML (Content-Type: '.mb_substr($contentType, 0, 80).').',
-            ]);
-        }
-        $body = $response->body();
-        if (strlen($body) > 3072 * 1024) {
-            throw \Illuminate\Validation\ValidationException::withMessages([
-                'external_url' => 'File tại link vượt quá dung lượng tối đa 3 MB.',
-            ]);
-        }
-        try {
-            return $this->content->prepare($body, $interactive);
-        } catch (\Illuminate\Validation\ValidationException $e) {
-            throw \Illuminate\Validation\ValidationException::withMessages([
-                'external_url' => $e->getMessage(),
-            ]);
-        }
     }
 
     public function publication(Request $request, HtmlDocument $document, HtmlDocumentPublisher $publisher): RedirectResponse
@@ -152,6 +113,12 @@ final class HtmlDocumentController extends Controller
             $document->published = $request->boolean('published');
             $document->save();
 
+            if ($document->isExternal()) {
+                return to_route('admin.documents.index')->with('status', $document->published
+                    ? 'Đã bật lại link tài liệu cho Mini App.'
+                    : 'Đã ẩn link trong Mini App. Bài Discourse và tài liệu tại nguồn vẫn giữ nguyên.');
+            }
+
             return to_route('admin.documents.index')->with('status', $document->published
                 ? 'Đã mở lại tài liệu trong bài đã đăng.'
                 : 'Đã gỡ công khai tài liệu. Bài viết trên Discourse vẫn được giữ lại.');
@@ -162,7 +129,7 @@ final class HtmlDocumentController extends Controller
 
     public function preview(HtmlDocument $document): Response|RedirectResponse
     {
-        if ($document->external_url && ! filled($document->html)) {
+        if ($document->external_url) {
             return redirect()->away($document->external_url);
         }
 
@@ -173,7 +140,7 @@ final class HtmlDocumentController extends Controller
     {
         $document = HtmlDocument::query()->whereKey($id)->where('published', true)->first(['html', 'interactive', 'external_url']);
 
-        if ($document?->external_url && ! filled($document->html)) {
+        if ($document?->external_url) {
             return redirect()->away($document->external_url);
         }
 
@@ -194,7 +161,7 @@ final class HtmlDocumentController extends Controller
                 ->header('Cache-Control', 'no-store');
         }
 
-        if ($document->external_url && ! filled($document->html)) {
+        if ($document->external_url) {
             if ($request->query('view') === 'embed') {
                 return response()->json(['url' => $document->external_url])
                     ->header('Cache-Control', 'private, no-store')->header('X-Content-Type-Options', 'nosniff');

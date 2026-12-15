@@ -1,13 +1,44 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { forumEmojiUrl } from './community';
+import { Icon } from './icons';
 import { columns, emojiPage, emojiWindow, rowHeight, visibleRows } from './emoji-catalog.mjs';
 
 const quick = ['👍', '❤️', '😊', '🙏', '👏', '🎉', '😂', '😍', '😮', '😢', '🤝', '🌷'];
-const labels = new Map([
-  ['smileys_&_emotion', 'Cảm xúc'], ['people_&_body', 'Con người'], ['animals_&_nature', 'Thiên nhiên'],
-  ['food_&_drink', 'Ăn uống'], ['travel_&_places', 'Địa điểm'], ['activities', 'Hoạt động'],
-  ['objects', 'Đồ vật'], ['symbols', 'Ký hiệu'], ['flags', 'Cờ'], ['custom', 'Tùy chỉnh'],
+const tabs = new Map([
+  ['', ['Tất cả', <Icon name="grid" />]], ['smileys_&_emotion', ['Cảm xúc', '😊']],
+  ['people_&_body', ['Cử chỉ', '👋']], ['animals_&_nature', ['Thiên nhiên', '🐻']],
+  ['food_&_drink', ['Ăn uống', '🍉']], ['travel_&_places', ['Du lịch', '🚗']],
+  ['activities', ['Hoạt động', '⚽']], ['objects', ['Đồ vật', '💡']],
+  ['symbols', ['Ký hiệu', '💕']], ['flags', ['Cờ', '🚩']], ['custom', ['Tùy chỉnh', '✨']],
 ]);
+
+function EmojiTabs({ id, groups, selected, onSelect }) {
+  const list = useRef(null);
+  const keys = ['', ...groups];
+  function choose(index) {
+    const tab = list.current.children[index];
+    tab.focus({ preventScroll: true });
+    tab.scrollIntoView({ inline: 'nearest', block: 'nearest' });
+    onSelect(keys[index]);
+  }
+  function navigate(event, index) {
+    const target = { ArrowRight: (index + 1) % keys.length, ArrowLeft: (index + keys.length - 1) % keys.length,
+      Home: 0, End: keys.length - 1 }[event.key];
+    if (typeof target !== 'number') return;
+    event.preventDefault();
+    choose(target);
+  }
+  return <div ref={list} role="tablist" aria-label="Nhóm emoji" className="emoji-tabs">
+    {keys.map((key, index) => {
+      const [label, icon] = tabs.get(key) || [key.replaceAll('_', ' '), '✨'];
+      return <button type="button" role="tab" key={key} id={id + '-tab-' + index}
+        aria-controls={id} aria-selected={selected === key} tabIndex={selected === key ? 0 : -1}
+        onClick={() => choose(index)} onKeyDown={event => navigate(event, index)}>
+        <span aria-hidden="true">{icon}</span>{label}
+      </button>;
+    })}
+  </div>;
+}
 
 function EmojiButton({ item, onPick }) {
   const [failed, setFailed] = useState(false);
@@ -94,6 +125,7 @@ export function EmojiPicker({ onPick }) {
   const [term, setTerm] = useState('');
   const [group, setGroup] = useState('');
   const [groups, setGroups] = useState([]);
+  const id = useId();
   const panel = useRef(null);
 
   useEffect(() => {
@@ -105,18 +137,20 @@ export function EmojiPicker({ onPick }) {
   }, [query]);
 
   return <section className="emoji-picker" ref={panel} aria-label="Chọn biểu cảm">
-    <div className="emoji-quick" aria-label="Biểu cảm nhanh">
-      {quick.map(emoji => <button key={emoji} type="button" onClick={() => onPick(null, emoji)}>{emoji}</button>)}
-    </div>
-    <div className="emoji-filters">
-      <input type="search" inputMode="search" placeholder="Tìm emoji" aria-label="Tìm theo tên emoji"
+    <label className="emoji-search">
+      <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+        <circle cx="10" cy="10" r="6.5" /><path d="m15 15 5 5" />
+      </svg>
+      <input type="search" inputMode="search" placeholder="Tìm emoji theo tên" aria-label="Tìm theo tên emoji"
         maxLength={64} value={query} onChange={event => setQuery(event.target.value)}
         onKeyDown={event => { if (event.key === 'Enter') event.preventDefault(); }} />
-      <select aria-label="Nhóm emoji" value={group} onChange={event => setGroup(event.target.value)}>
-        <option value="">Tất cả</option>
-        {groups.map(name => <option key={name} value={name}>{labels.get(name) || name}</option>)}
-      </select>
+    </label>
+    <EmojiTabs id={id} groups={groups} selected={group} onSelect={setGroup} />
+    <div id={id} role="tabpanel" aria-labelledby={id + '-tab-' + (groups.indexOf(group) + 1)}>
+      {!group && !term && <div className="emoji-quick" aria-label="Biểu cảm nhanh">
+        {quick.map(emoji => <button key={emoji} type="button" onClick={() => onPick(null, emoji)}>{emoji}</button>)}
+      </div>}
+      <EmojiResults key={JSON.stringify([group, term])} group={group} term={term} onGroups={setGroups} onPick={onPick} />
     </div>
-    <EmojiResults key={JSON.stringify([group, term])} group={group} term={term} onGroups={setGroups} onPick={onPick} />
   </section>;
 }

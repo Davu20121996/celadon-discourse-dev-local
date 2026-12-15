@@ -113,11 +113,20 @@ final class PublicForumContent
                 return '';
             }
             $prefix = rtrim(config('app.url'), '/').'/documents/';
-            if (! str_starts_with($src[2], $prefix) || ! Str::isUuid(substr($src[2], strlen($prefix)))) {
-                return '';
+            if (str_starts_with($src[2], $prefix) && Str::isUuid(substr($src[2], strlen($prefix)))) {
+                return '<a href="'.e($src[2]).'">Xem tài liệu đính kèm</a>';
+            }
+            // Linked HTML documents are embedded by their source URL; only
+            // admin-registered links become a viewer link in the Mini App.
+            $srcUrl = html_entity_decode($src[2], ENT_QUOTES, 'UTF-8');
+            if (str_starts_with($srcUrl, 'https://') && ! str_contains($srcUrl, '\\')
+                && \App\Models\HtmlDocument::query()->where('published', true)
+                    ->where(fn ($query) => $query->where('external_url', $srcUrl)
+                        ->orWhere('external_url', strtok($srcUrl, '#') ?: $srcUrl))->exists()) {
+                return '<a href="'.e($srcUrl).'">Xem tài liệu đính kèm</a>';
             }
 
-            return '<a href="'.e($src[2]).'">Xem tài liệu đính kèm</a>';
+            return '';
         }, $value) ?? '';
 
         // Cho phép các tag an toàn, strip phần còn lại
