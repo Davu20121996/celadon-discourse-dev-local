@@ -15,7 +15,17 @@ final class DiscourseMiniAppSettings
 
     public static function mappedCategoryIds(array $settings): array
     {
-        return array_map('basename', array_intersect_key($settings['categories'], array_flip(self::categoryKeys())));
+        $ids = array_map('basename', array_intersect_key($settings['categories'], array_flip(self::categoryKeys())));
+        if (($demo = self::demoCategoryId()) !== null) {
+            $ids[] = $demo;
+        }
+
+        return $ids;
+    }
+
+    public static function demoCategoryId(): ?string
+    {
+        return DiscoursePublicReader::id(config('services.discourse.demo_category_id'));
     }
 
     public static function memberCategoryIds(array $settings): array

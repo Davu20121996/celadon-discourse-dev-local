@@ -161,7 +161,7 @@ final class MiniAppForumInteractionController extends Controller
         if ($data['kind'] === 'comment' && $reader->discussionClosed($sourceTopic)) {
             return response()->json(['error' => 'forum_topic_closed'], 409);
         }
-        if ($data['kind'] === 'comment' && ! $actor->isResident()) {
+        if ($data['kind'] === 'comment' && ! $actor->hasCommentGroup($sourceTopic)) {
             return response()->json(['error' => 'forum_reply_forbidden'], 403);
         }
         if ($data['kind'] === 'comment' && $reader->isMember()) {

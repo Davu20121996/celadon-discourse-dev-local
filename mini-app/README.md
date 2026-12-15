@@ -38,7 +38,7 @@ Các endpoint `POST` dưới `/api/v1/auth/zalo/miniapp/forum` nhận `access_to
 
 Backend dùng ID chủ đề do API bài viết trả về. Với lượt thả tim, backend lấy ID bài đầu tiên của chủ đề từ Discourse. Sau khi ghi hàng đợi, worker gửi thay mặt đúng tài khoản. Khi phản hồi đăng bình luận bị gián đoạn, worker kiểm tra lại trên Discourse trước khi ghi kết quả. Trong **Admin Laravel → Nhật ký tương tác diễn đàn**, có thể tra theo ID chủ đề, trạng thái và mã yêu cầu. Scheduler xóa bản ghi đã xử lý quá 3 ngày.
 
-Trên cả bài công khai và bài riêng tư, Mini App chỉ hiện danh sách bình luận và ô nhập khi tài khoản Discourse đã liên kết thuộc nhóm `DISCOURSE_RESIDENT_GROUP` (mặc định `cu-dan`), đọc được chủ đề, chủ đề còn mở và `details.can_create_post` là `true`. Quyền đọc nội dung bài viết được xét riêng. Mini App tải bình luận qua `/read/comments` kèm token Zalo, thêm `public=1` cho bài công khai.
+Mini App hiện danh sách bình luận và ô nhập cho thành viên `DISCOURSE_RESIDENT_GROUP` (mặc định `cu-dan`). Thành viên `visitor` cũng được tham gia riêng tại chuyên mục `DISCOURSE_DEMO_CATEGORY_ID` (Dev, ID `54` trên Docker). Mọi tài khoản đều phải đọc được chủ đề, chủ đề còn mở và `details.can_create_post` là `true`. Quyền đọc nội dung bài viết được xét riêng. Mini App tải bình luận qua `/read/comments` kèm token Zalo, thêm `public=1` cho bài công khai.
 
 Backend tra `GET /t/{id}.json` qua HTTP nội bộ, dùng `Api-Username` của tài khoản đã liên kết. Worker kiểm tra lại trước khi tải ảnh và gửi bài. Nếu Discourse trả 401 hoặc 403, kiểm tra khóa tra tài khoản trong Kết nối Discourse và khóa `DISCOURSE_INTERACTIONS_API_KEY` dùng cho đọc và ghi thay mặt người dùng. Nếu khóa tương tác để trống, backend dùng khóa trong Kết nối Discourse. Không đưa khóa vào Mini App.
 

@@ -154,17 +154,30 @@ final class DiscourseUserDirectory
         abort(502, 'Discourse chưa xác nhận gán nhóm visitor (HTTP '.$response->status().').');
     }
 
-    public function isResidentMember(string $id, string $username, ?array $groups = null): bool
+    public function isMemberOfAny(string $id, string $username, ?array $groups, array $names): bool
     {
-        $group = trim((string) config('services.discourse.resident_group'));
-        abort_unless(preg_match('/\A[a-zA-Z0-9_-]{1,100}\z/', $group), 503, 'forum_group_invalid');
+        $names = array_unique(array_map('strtolower', $names));
+        foreach ($names as $name) {
+            abort_unless(preg_match('/\A[a-z0-9_-]{1,100}\z/', $name), 503, 'forum_group_invalid');
+        }
         // Only use membership from a fresh server-side Discourse account lookup.
         foreach ($groups ?? [] as $row) {
-            if (is_string($row['name'] ?? null) && strcasecmp($row['name'], $group) === 0) {
+            if (is_string($row['name'] ?? null) && in_array(strtolower($row['name']), $names, true)) {
                 return true;
             }
         }
 
+        foreach ($names as $name) {
+            if ($this->lookupGroupMember($id, $username, $name)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private function lookupGroupMember(string $id, string $username, string $group): bool
+    {
         // Some profile responses omit groups. Match both identifiers, never a partial filter hit.
         $response = $this->send('GET', '/groups/'.$group.'/members.json', ['query' => ['filter' => $username]]);
         abort_if($response->notFound(), 502, 'forum_group_not_found');

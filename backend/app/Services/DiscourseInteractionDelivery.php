@@ -49,7 +49,7 @@ final class DiscourseInteractionDelivery
     {
         try {
             [$reader, $topic, $actor] = $this->readableTopic($forum, $topicId, $account);
-            if ($reader->discussionClosed($topic) || ! $actor->isResident()) {
+            if ($reader->discussionClosed($topic) || ! $actor->hasCommentGroup($topic)) {
                 return false;
             }
 
@@ -260,9 +260,6 @@ final class DiscourseInteractionDelivery
 
     private function actorPermission(PendingRequest $client, string $topicId, DiscoursePublicReader $actor): ?bool
     {
-        if (! $actor->isResident()) {
-            return false;
-        }
         $topic = $this->request($client, 'GET', '/t/'.$topicId.'.json');
         if (DiscoursePublicReader::id($topic['id'] ?? null) !== $topicId || ! $this->reader->canPreview($topic)) {
             throw new ForumDeliveryException('topic_unavailable');

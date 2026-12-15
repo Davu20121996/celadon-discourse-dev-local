@@ -12,9 +12,9 @@ final class DiscoursePublicReader
 {
     private ?string $actor = null;
 
-    private ?\Closure $residentCheck = null;
+    private ?\Closure $groupCheck = null;
 
-    private ?bool $resident = null;
+    private array $membership = [];
 
     public function forMember(string $forum, ?array $account, DiscourseUserDirectory $directory): self
     {
@@ -25,21 +25,36 @@ final class DiscoursePublicReader
 
         $reader = new self();
         $reader->actor = $username;
-        $reader->residentCheck = fn () => $directory->isResidentMember($id, $username,
-            is_array($account['groups'] ?? null) ? $account['groups'] : null);
+        $reader->groupCheck = fn (array $names) => $directory->isMemberOfAny($id, $username,
+            is_array($account['groups'] ?? null) ? $account['groups'] : null, $names);
 
         return $reader;
     }
 
     public function requireResident(): void
     {
-        abort_unless($this->isResident(), 403, 'forum_group_required');
+        abort_unless($this->matchesGroup(false), 403, 'forum_group_required');
     }
 
-    public function isResident(): bool
+    public function hasCommentGroup(array $topic): bool
     {
-        // Only reuse membership on this request's authenticated reader.
-        return $this->resident ??= $this->residentCheck !== null && ($this->residentCheck)();
+        // Use the category supplied by Discourse. A moved topic loses the visitor exception.
+        $category = self::id($topic['category_id'] ?? null);
+        $demo = $category !== null && $category === DiscourseMiniAppSettings::demoCategoryId()
+            && ! in_array($category, DiscourseMiniAppSettings::memberCategoryIds(DiscourseMiniAppSettings::current()), true);
+
+        return $this->matchesGroup($demo);
+    }
+
+    private function matchesGroup(bool $allowVisitor): bool
+    {
+        $names = [trim((string) config('services.discourse.resident_group'))];
+        if ($allowVisitor) {
+            $names[] = 'visitor';
+        }
+
+        // A positive Dev check must never count as proof of residency.
+        return $this->membership[(int) $allowVisitor] ??= $this->groupCheck !== null && ($this->groupCheck)($names);
     }
 
     public function isMember(): bool
@@ -249,7 +264,7 @@ final class DiscoursePublicReader
 
     public function replyPermission(array $topic): ?bool
     {
-        if ($this->discussionClosed($topic) || ! $this->isResident()) {
+        if ($this->discussionClosed($topic) || ! $this->hasCommentGroup($topic)) {
             return false;
         }
         $allowed = $topic['details']['can_create_post'] ?? null;

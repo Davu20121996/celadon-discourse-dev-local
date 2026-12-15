@@ -33,6 +33,8 @@ Giữ URL công khai `https://forum.alnataplus.com` trong cả hai mục cấu h
 
 Hai mục **Ban Quản trị** và **Lịch Bảo trì/Diễn tập** yêu cầu tài khoản diễn đàn đã liên kết với Zalo thuộc nhóm `DISCOURSE_RESIDENT_GROUP`. Giá trị mặc định là `cu-dan`, lấy từ đường dẫn [nhóm Cư dân](https://forum.alnataplus.com/g/cu-dan). Chỉ nhập tên nhóm sau `/g/`. Nếu đổi nhóm, triển khai lại `app` và `forum-worker` cùng cấu hình. Quyền đọc từng bài vẫn do Discourse quyết định theo tài khoản của cư dân.
 
+Để nhóm `visitor` thử bình luận trong [Dev](https://forum.alnataplus.com/c/dev/54), giữ `DISCOURSE_RESIDENT_GROUP=cu-dan` và `DISCOURSE_DEMO_CATEGORY_ID=54`. Docker dùng mặc định ID `54`. Đặt `DISCOURSE_DEMO_CATEGORY_ID=0` để tắt quyền thử nghiệm. Triển khai lại cả `app` và `forum-worker` khi đổi cấu hình. Quyền này áp dụng cho mọi thành viên `visitor` ở đúng chuyên mục đã chọn, không bao gồm chuyên mục con, Ban Quản trị hay Lịch Bảo trì/Diễn tập. Discourse vẫn phải cho phép tài khoản xem và trả lời bài.
+
 Nếu Mini App báo không tìm thấy nhóm, kiểm tra tên nhóm trong Dockhand. Nếu báo lỗi kiểm tra nhóm, xem nhật ký `discourse.api_failed` với `operation=lookup_resident_members` và mã HTTP. Backend kiểm tra danh sách thành viên khi hồ sơ Discourse chưa xác nhận được nhóm. Không cần cấp quyền quản trị cho cư dân.
 
 Trước khi mở cho cư dân, kiểm tra tên container bằng `docker network inspect diamonda6_net`. Chạy lệnh sau trong terminal của cả app và worker để kiểm tra kết nối đọc công khai.
