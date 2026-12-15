@@ -160,10 +160,6 @@ h1, h2, p { margin: 0; }
   50% { filter: drop-shadow(0 0 6px #ffe8a6) drop-shadow(0 0 9px #ffc348ae); }
 }
 
-.hero-caption {
-  display: flex; align-items: center; justify-content: space-between; gap: 10px;
-  width: 100%; min-width: 0;
-}
 .hero-contact {
   display: inline-flex; flex: none; flex-direction: column; align-items: center; justify-content: center;
   min-width: 54px; min-height: 48px; gap: 3px; padding: 5px 7px; border-radius: 14px;
@@ -172,6 +168,7 @@ h1, h2, p { margin: 0; }
 }
 .hero-contact svg { width: 21px; height: 21px; }
 .hero-contact:active { background: var(--purple); }
+.contact-notice { grid-column: 1 / -1; font-size: 13px; color: #fff8f3; }
 .hero-motto {
   min-width: 0;
   overflow-wrap: anywhere;
@@ -210,7 +207,8 @@ h1, h2, p { margin: 0; }
 .account-band {
   position: relative;
   isolation: isolate;
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
@@ -287,11 +285,12 @@ h1, h2, p { margin: 0; }
 
 
 .account-panel {
+  min-width: 0;
+  max-width: 100%;
   display: flex;
   align-items: center;
   gap: 10px;
   width: fit-content;
-  max-width: 100%;
   min-height: 44px;
   padding: 4px 6px;
   border: 0;

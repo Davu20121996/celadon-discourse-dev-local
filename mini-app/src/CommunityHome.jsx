@@ -20,6 +20,8 @@ function Artwork({ source, fallback, className, fallbackClassName, ...props }) {
 export function CommunityHero({ member, onProfile, onTopic, content }) {
   const [playIntro] = useState(() => !heroIntroPlayed);
   const [failedLogo, setFailedLogo] = useState(null);
+  const [contactNotice, setContactNotice] = useState(false);
+  const contactId = content?.contact_topic_id;
   const logo = contentImageUrl(content?.logo_url);
   const customLogo = logo && logo !== failedLogo;
   const line1 = content?.line1 ?? heroCopy.line1;
@@ -44,19 +46,10 @@ export function CommunityHero({ member, onProfile, onTopic, content }) {
             <img className="brand-logo-wordmark" width="308" height="110" src={diamondWordmark} alt="Diamond Alnata Plus" />
           </span>
         )}
-        <div className="hero-caption">
-          <p className="hero-motto">
-            <span>{line1}</span>
-            {line2 && <span>{line2}</span>}
-          </p>
-          {content?.contact_topic_id && (
-            <button type="button" className="hero-contact" aria-label="Liên hệ khẩn cấp"
-              onClick={() => onTopic(content.contact_topic_id)}>
-              <Icon name="phone" />
-              Liên hệ
-            </button>
-          )}
-        </div>
+        <p className="hero-motto">
+          <span>{line1}</span>
+          {line2 && <span>{line2}</span>}
+        </p>
       </div>
       <div className="account-band">
         <button type="button" className="account-panel" onClick={onProfile}
@@ -71,6 +64,14 @@ export function CommunityHero({ member, onProfile, onTopic, content }) {
           </span>
           <span className="account-accent" aria-hidden="true"><Icon name="chevron" /></span>
         </button>
+        <button type="button" className="hero-contact" aria-label="Liên hệ khẩn cấp"
+          onClick={() => contactId ? onTopic(contactId) : setContactNotice(value => !value)}>
+          <Icon name="phone" />
+          Liên hệ
+        </button>
+        {contactNotice && !contactId && (
+          <p className="contact-notice" role="status">Hiện chưa có thông tin liên hệ. Vui lòng thử lại sau.</p>
+        )}
       </div>
     </header>
   );

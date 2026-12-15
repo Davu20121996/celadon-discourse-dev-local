@@ -71,7 +71,7 @@
                                 <input id="hero-contact" name="hero[contact_topic]" maxlength="1024"
                                     placeholder="https://forum.alnataplus.com/t/cac-so-lien-he-khan-cap/…"
                                     value="{{ $textValue('hero.contact_topic', $content['hero']['contact_topic'] ?? '') }}">
-                                <small>Dán link bài “Các số liên hệ khẩn cấp”. Để trống để ẩn nút Liên hệ trên trang chủ.</small>
+                                <small>Dán link bài “Các số liên hệ khẩn cấp” cho nút Liên hệ cạnh ảnh đại diện. Nếu để trống, nút sẽ báo chưa có thông tin liên hệ.</small>
                             </div>
                             @foreach (['logo' => 'Logo tùy chỉnh', 'image' => 'Ảnh nền header'] as $field => $label)
                                 <div class="field">
