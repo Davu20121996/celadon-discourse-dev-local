@@ -31,6 +31,8 @@ Route::prefix('admin')->name('admin.')->middleware(EnsureBackendAdminEnabled::cl
             Route::get('/', 'index')->name('index');
             Route::get('/component', 'component')->middleware('throttle:10,1')->name('component');
             Route::get('/{document}/preview', 'preview')->name('preview');
+            Route::post('/external', 'saveExternal')->middleware('throttle:15,1')->name('external');
+            Route::post('/{document}/external', 'saveExternal')->middleware('throttle:15,1')->name('external.update');
             Route::post('/{document?}', 'save')->middleware('throttle:15,1')->name('save');
             Route::post('/{document}/publication', 'publication')->middleware('throttle:30,1')->name('publication');
         });

@@ -19,13 +19,24 @@ final class HtmlDocument extends Model
         return (string) Str::uuid();
     }
 
+    public function isExternal(): bool
+    {
+        return filled($this->external_url);
+    }
+
     public function publicUrl(): string
     {
-        return rtrim(config('app.url'), '/').route('documents.show', $this, absolute: false);
+        return $this->external_url ?: rtrim(config('app.url'), '/').route('documents.show', $this, absolute: false);
     }
 
     public function discourseEmbed(): string
     {
+        if ($this->external_url) {
+            $label = str_replace(['[', ']', "\n", "\r"], '', $this->title) ?: 'Tài liệu đính kèm';
+
+            return '['.$label.']('.e($this->external_url).")\n\n".$this->external_url;
+        }
+
         return '<iframe src="'.e($this->publicUrl()).'" width="100%" height="1000" frameborder="0"'
             .' style="border:none; border-radius:12px;"></iframe>';
     }

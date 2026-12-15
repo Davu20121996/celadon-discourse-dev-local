@@ -407,4 +407,74 @@ final class HtmlDocumentTest extends TestCase
             unlink($path);
         }
     }
+
+    public function test_admin_can_save_publish_and_relink_an_external_html_document(): void
+    {
+        $this->signIn();
+        $this->forum();
+        $external = 'https://a6a-discourse-cdn.alnataplus.com/BCVH/A6A_Bao_cao_van_hanh_2024.html#sec-cases';
+
+        $this->post(self::ADMIN.'/external', ['title' => 'Báo cáo vận hành 2024', 'external_url' => $external])
+            ->assertSessionHasNoErrors()->assertRedirect(self::ADMIN);
+        $doc = HtmlDocument::sole();
+        $this->assertSame($external, $doc->external_url);
+        $this->assertSame('', $doc->html);
+        $this->assertFalse($doc->published);
+        $this->assertSame($external, $doc->publicUrl());
+        $this->assertStringContainsString('['.$doc->title.']('.$external.')', $doc->discourseEmbed());
+
+        // Drafts are not public; preview goes straight to the external page.
+        $this->get('/documents/'.$doc->id)->assertNotFound();
+        $this->get(self::ADMIN.'/'.$doc->id.'/preview')->assertRedirect($external);
+
+        // External links do not depend on this backend's public APP_URL.
+        config(['app.url' => 'http://localhost']);
+        $this->post(self::ADMIN.'/'.$doc->id.'/publication', ['published' => 1, 'category_id' => 19])
+            ->assertSessionHasNoErrors()->assertRedirect(self::ADMIN);
+        Http::assertSent(fn ($request) => $request->url() === 'https://forum.example.test/posts.json'
+            && $request['category'] === 19 && str_contains($request['raw'], $external)
+            && ! str_contains($request['raw'], '<iframe'));
+        $this->assertTrue($doc->refresh()->published);
+        $this->assertSame('https://forum.example.test/t/15', $doc->discourse_topic_url);
+        $this->assertCount(1, Http::recorded(fn ($request) => $request->method() === 'POST'
+            && str_contains($request->url(), '/posts.json')));
+
+        $this->get('/documents/'.$doc->id)->assertRedirect($external);
+        $this->getJson('/api/v1/documents/'.$doc->id.'?view=embed')
+            ->assertOk()->assertExactJson(['url' => $external]);
+
+        // Mini App topic view keeps the external link as a normal anchor.
+        Http::fake(['https://forum.example.test/t/15.json' => Http::response([
+            'id' => 15, 'title' => 'Báo cáo vận hành 2024',
+            'post_stream' => ['posts' => [['post_number' => 1, 'cooked' => '<p><a href="'.$external.'">Báo cáo</a></p>']]],
+        ])]);
+        $this->getJson('/api/v1/forum/topics/15')->assertOk()
+            ->assertJsonPath('topic.html', '<p><a href="'.$external.'" target="_blank" rel="noopener noreferrer">Báo cáo</a></p>');
+
+        // Editing the link keeps the already-posted Discourse topic untouched.
+        $replacement = 'https://cdn.example.test/BCVH/bao-cao-2025.html';
+        $this->post(self::ADMIN.'/'.$doc->id.'/external', ['title' => 'Báo cáo vận hành 2025', 'external_url' => $replacement])
+            ->assertSessionHasNoErrors()->assertRedirect(self::ADMIN);
+        $doc->refresh();
+        $this->assertSame($replacement, $doc->external_url);
+        $this->assertTrue($doc->published);
+        $this->assertSame('https://forum.example.test/t/15', $doc->discourse_topic_url);
+    }
+
+    public function test_external_html_link_validation_rejects_unsafe_urls(): void
+    {
+        $this->signIn();
+        foreach ([
+            'http://cdn.example.test/report.html',
+            'https://user:secret@cdn.example.test/report.html',
+            'https://localhost/report.html',
+            'https://127.0.0.1/report.html',
+            'https://10.0.0.5/report.html',
+            'not-a-url',
+        ] as $url) {
+            $this->post(self::ADMIN.'/external', ['title' => 'Test', 'external_url' => $url])
+                ->assertSessionHasErrors('external_url');
+        }
+        $this->assertDatabaseCount('html_documents', 0);
+    }
 }

@@ -21,7 +21,7 @@ final class HtmlDocumentController extends Controller
     public function index(HtmlDocumentPublisher $publisher): View
     {
         $documents = HtmlDocument::query()->latest('updated_at')->orderByDesc('id')
-            ->simplePaginate(10, ['id', 'title', 'published', 'interactive', 'updated_at', 'discourse_topic_url', 'discourse_destination']);
+            ->simplePaginate(10, ['id', 'title', 'published', 'interactive', 'updated_at', 'discourse_topic_url', 'discourse_destination', 'external_url']);
 
         return view('admin-documents', [
             'documents' => $documents,
@@ -48,11 +48,48 @@ final class HtmlDocumentController extends Controller
         $document->title = $data['title'];
         $document->interactive = $request->boolean('interactive');
         $document->html = $this->content->prepare($data['file']->get(), $document->interactive);
+        $document->external_url = null;
         $document->save();
 
         return to_route('admin.documents.index')->with('status', $document->published
             ? 'Đã cập nhật tài liệu công khai. Đường dẫn vẫn giữ nguyên.'
             : 'Đã lưu bản nháp. Xem trước và chọn nơi đăng bên dưới.');
+    }
+
+    public function saveExternal(Request $request, ?HtmlDocument $document = null): RedirectResponse
+    {
+        $data = $request->validate([
+            'title' => ['required', 'string', 'max:160'],
+            'external_url' => ['required', 'string', 'max:2048', 'url:https', function (string $attribute, mixed $value, \Closure $fail): void {
+                $parts = is_string($value) ? parse_url($value) : false;
+                $host = strtolower((string) ($parts['host'] ?? ''));
+                $isIp = filter_var($host, FILTER_VALIDATE_IP) !== false;
+                $isPublicIp = $isIp && filter_var($host, FILTER_VALIDATE_IP,
+                    (str_contains($host, ':') ? FILTER_FLAG_IPV6 : FILTER_FLAG_IPV4)
+                    | FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) !== false;
+                if ($parts === false || isset($parts['user']) || isset($parts['pass']) || $host === 'localhost'
+                    || str_ends_with($host, '.local') || str_ends_with($host, '.internal')
+                    || ($isIp && ! $isPublicIp)) {
+                    $fail('Link phải là địa chỉ HTTPS công khai, không chứa tài khoản/mật khẩu.');
+                }
+            }],
+        ], [
+            'title.required' => 'Nhập tiêu đề tài liệu.',
+            'title.max' => 'Tiêu đề dài tối đa 160 ký tự.',
+            'external_url.required' => 'Dán link file HTML.',
+            'external_url.url' => 'Link phải bắt đầu bằng https://.',
+            'external_url.max' => 'Link quá dài.',
+        ]);
+        $document ??= new HtmlDocument;
+        $document->title = $data['title'];
+        $document->external_url = $data['external_url'];
+        $document->html = '';
+        $document->interactive = false;
+        $document->save();
+
+        return to_route('admin.documents.index')->with('status', $document->published
+            ? 'Đã cập nhật link tài liệu công khai.'
+            : 'Đã lưu tài liệu theo link. Xem trước và chọn nơi đăng bên dưới.');
     }
 
     public function publication(Request $request, HtmlDocument $document, HtmlDocumentPublisher $publisher): RedirectResponse
@@ -84,14 +121,22 @@ final class HtmlDocumentController extends Controller
         }
     }
 
-    public function preview(HtmlDocument $document): Response
+    public function preview(HtmlDocument $document): Response|RedirectResponse
     {
+        if ($document->external_url) {
+            return redirect()->away($document->external_url);
+        }
+
         return $this->content->render($document->html, interactive: $document->interactive);
     }
 
-    public function show(string $id): Response
+    public function show(string $id): Response|RedirectResponse
     {
-        $document = HtmlDocument::query()->whereKey($id)->where('published', true)->first(['html', 'interactive']);
+        $document = HtmlDocument::query()->whereKey($id)->where('published', true)->first(['html', 'interactive', 'external_url']);
+
+        if ($document?->external_url) {
+            return redirect()->away($document->external_url);
+        }
 
         return $document === null
             ? $this->content->render('<p>Tài liệu không còn được công khai.</p>', 404)
@@ -103,11 +148,25 @@ final class HtmlDocumentController extends Controller
         $document = HtmlDocument::query()
             ->whereKey($id)
             ->where('published', true)
-            ->first(['title', 'html', 'interactive']);
+            ->first(['title', 'html', 'interactive', 'external_url']);
 
         if ($document === null) {
             return response()->json(['error' => 'not_found'], 404)
                 ->header('Cache-Control', 'no-store');
+        }
+
+        if ($document->external_url) {
+            if ($request->query('view') === 'embed') {
+                return response()->json(['url' => $document->external_url])
+                    ->header('Cache-Control', 'private, no-store')->header('X-Content-Type-Options', 'nosniff');
+            }
+
+            return response()->json([
+                'title' => $document->title,
+                'url' => $document->external_url,
+                'html' => '<p><a href="'.e($document->external_url).'" target="_blank" rel="noopener noreferrer">Xem tài liệu đính kèm</a></p>',
+            ])->header('Cache-Control', 'private, max-age=120')
+              ->header('Vary', 'Accept');
         }
 
         if ($request->query('view') === 'embed') {

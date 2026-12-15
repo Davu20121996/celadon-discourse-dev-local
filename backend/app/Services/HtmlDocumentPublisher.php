@@ -60,8 +60,9 @@ final class HtmlDocumentPublisher
 
     public function publish(HtmlDocument $document, string $category, bool $confirmPublicLink): void
     {
-        if (! ServiceConnection::validHttpsOrigin(config('app.url'))
-            || in_array(parse_url(config('app.url'), PHP_URL_HOST), ['localhost', '127.0.0.1', '[::1]'], true)) {
+        if (! $document->external_url
+            && (! ServiceConnection::validHttpsOrigin(config('app.url'))
+            || in_array(parse_url(config('app.url'), PHP_URL_HOST), ['localhost', '127.0.0.1', '[::1]'], true))) {
             throw ValidationException::withMessages(['category_id' => 'Cần đặt APP_URL công khai trước khi đăng bài.']);
         }
         $destinations = $this->destinations();
