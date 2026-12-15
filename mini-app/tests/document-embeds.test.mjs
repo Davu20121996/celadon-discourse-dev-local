@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { runInNewContext } from 'node:vm';
 import { documentUrl, embedDocuments } from '../../backend/resources/js/document-embeds.mjs';
-import { bindDocumentWebviews } from '../src/document-webview.mjs';
+import { bindDocumentWebviews, upgradeReportObserver } from '../src/document-webview.mjs';
 
 const backend = 'https://mini.example.test';
 const path = '/documents/11ca9545-7426-4ff4-9c5c-35fb4ca3274f';
@@ -182,6 +182,44 @@ test('a blocked size observer falls back to the original link instead of a clipp
   frame.replaceWith = link => { frame.fallback = link; };
   onTimeout();
   assert.equal(frame.fallback.href, backend + path);
+  dispose();
+});
+
+test('report menu scrolls the Mini App below its header without navigating srcdoc', async t => {
+  mockViewer(t);
+  const root = mockPost(t, backend + path);
+  const dispose = bindDocumentWebviews(root, backend);
+  await new Promise(resolve => setImmediate(resolve));
+  const [frame] = root.links[0].replacement.children;
+  frame.contentWindow = {};
+  frame.offsetHeight = 5000;
+  frame.getBoundingClientRect = () => ({ top: -200 });
+  frame.closest = () => ({ querySelector: () => ({ getBoundingClientRect: () => ({ bottom: 92 }) }) });
+  const moves = [];
+  window.scrollBy = (x, y) => moves.push(y);
+  const send = (data, source = frame.contentWindow) =>
+    window.dispatchEvent(Object.assign(new Event('message'), { data, source, origin: 'null' }));
+  let click;
+  const legacy = '<script nonce="abc">// celadon:document-height</script><script>selectMonth(1)</script>';
+  const observer = readFileSync(new URL('../../backend/resources/js/document-size.js', import.meta.url), 'utf8');
+  const upgraded = upgradeReportObserver(legacy, observer);
+  assert.equal(upgraded, '<script nonce="abc">' + observer + '</script><script>selectMonth(1)</script>');
+  runInNewContext(upgraded.split('</script>')[0].split('nonce="abc">')[1], {
+    document: {
+      addEventListener(name, fn) { if (name === 'click') click = fn; },
+      getElementById: id => id === 'sec-cases' && { getBoundingClientRect: () => ({ top: 1500 }) },
+      getElementsByName: () => [],
+    },
+    requestAnimationFrame: fn => fn(), window: { scrollY: 0 }, parent: { postMessage: data => send(data) },
+  });
+  const prevented = [];
+  for (const href of ['#sec-cases', '#missing', '#bad%', 'https://other.test']) {
+    click({ target: { closest: () => ({ getAttribute: () => href }) }, preventDefault: () => prevented.push(href) });
+  }
+  send({ type: 'celadon:document-anchor', top: 8000 });
+  send({ type: 'celadon:document-anchor', top: 42 }, {});
+  assert.deepEqual(prevented, ['#sec-cases', '#missing', '#bad%']);
+  assert.deepEqual(moves, [1200]);
   dispose();
 });
 

@@ -20,7 +20,14 @@ function displayExternal(frame, url) {
   frame.src = url;
 }
 
-async function loadDocument(frame, url, signal) {
+// Older API responses include only the height observer. Keep the original CSP and nonce.
+export function upgradeReportObserver(srcdoc, observer) {
+  if (!observer) return srcdoc;
+  return srcdoc.replace(/(<script nonce="[^"]+">)([\s\S]*?)<\/script>/i, (script, opening, body) =>
+    body.includes('celadon:document-height') ? opening + observer + '</script>' : script);
+}
+
+async function loadDocument(frame, url, signal, observer) {
   if (cdnReport(url)) return displayExternal(frame, url);
   try {
     const { origin, pathname } = new URL(url);
@@ -35,7 +42,7 @@ async function loadDocument(frame, url, signal) {
       else showOriginal(frame, url);
     };
     if (typeof srcdoc !== 'string' || !srcdoc) return fallback();
-    frame.srcdoc = srcdoc;
+    frame.srcdoc = upgradeReportObserver(srcdoc, observer);
     // If the host blocks srcdoc scripts, avoid leaving a clipped, unscrollable preview.
     const timer = setTimeout(() => {
       if (!frame.style.height) fallback();
@@ -47,7 +54,7 @@ async function loadDocument(frame, url, signal) {
 }
 
 // Never run the uploaded HTML in the Mini App's DOM.
-export function bindDocumentWebviews(root, backend) {
+export function bindDocumentWebviews(root, backend, observer) {
   const frames = new Map();
   for (const link of root.querySelectorAll('a[href]')) {
     if (link.closest('.report-launch, blockquote, pre, code')) continue;
@@ -80,20 +87,28 @@ export function bindDocumentWebviews(root, backend) {
 
   if (!frames.size) return;
   // Sandboxed srcdoc has an opaque origin. Match the sending window to this post.
-  function resize(event) {
-    if (event.origin !== 'null' || !event.source || event.data?.type !== 'celadon:document-height') return;
-    const { height } = event.data;
-    if (!Number.isSafeInteger(height) || height < 1 || height > 200000) return;
+  function onReportMessage(event) {
+    if (event.origin !== 'null' || !event.source || !event.data) return;
+    const { type, height, top } = event.data;
     for (const frame of frames.values()) {
-      if (event.source === frame.contentWindow) frame.style.height = height + 'px';
+      if (event.source !== frame.contentWindow || !frame.srcdoc) continue;
+      if (type === 'celadon:document-height' && Number.isSafeInteger(height) && height > 0 && height <= 200000) {
+        frame.style.height = height + 'px';
+      }
+      if (type === 'celadon:document-anchor' && Number.isSafeInteger(top) && top >= 0 && top < frame.offsetHeight) {
+        const header = frame.closest('.app-shell')?.querySelector('.inner-header');
+        const inset = Math.max(0, header?.getBoundingClientRect().bottom || 0) + 8;
+        window.scrollBy(0, frame.getBoundingClientRect().top + top - inset);
+      }
+      return;
     }
   }
 
   const controller = new AbortController();
-  window.addEventListener('message', resize);
-  for (const [url, frame] of frames) loadDocument(frame, url, controller.signal);
+  window.addEventListener('message', onReportMessage);
+  for (const [url, frame] of frames) loadDocument(frame, url, controller.signal, observer);
   return () => {
-    window.removeEventListener('message', resize);
+    window.removeEventListener('message', onReportMessage);
     controller.abort();
   };
 }
