@@ -439,6 +439,9 @@ export function ForumInteractions({ topicId, replyTo, comments, closed, onSelect
           <Icon name="heart" />
         </button>
       </div>}
+      {inZalo && account === 'ready' && !checkingPermission && (canComment === false || closed) && (
+        <p className="forum-comment-notice" role="status">Tài khoản chưa thể tương tác chuyên mục này.</p>
+      )}
       {inZalo && account === 'ready' && canComment === null && !checkingPermission && !closed && (
         <div role="status">
           Chưa xác minh được quyền với diễn đàn.{' '}
