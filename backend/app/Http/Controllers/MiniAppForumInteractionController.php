@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Auth\Zalo\ZaloUpstreamException;
+use App\Exceptions\DiscourseApiAccessDenied;
 use App\Jobs\DeliverForumInteraction;
 use App\Models\ExternalIdentity;
 use App\Models\ForumInteraction;
@@ -31,7 +32,7 @@ final class MiniAppForumInteractionController extends Controller
         DiscourseInteractionDelivery $delivery, DiscoursePublicReader $reader, DiscourseUserDirectory $directory): JsonResponse
     {
         $data = $request->validate([
-            'category' => ['string', 'in:'.implode(',', DiscourseMiniAppSettings::MEMBER_CATEGORIES)],
+            'category' => ['string', 'in:'.implode(',', DiscourseMiniAppSettings::categoryKeys())],
             'topic_id' => ['string', 'regex:/\A[1-9][0-9]{0,18}\z/'],
             'month' => ['string', 'date_format:Y-m'],
         ]);
@@ -41,32 +42,33 @@ final class MiniAppForumInteractionController extends Controller
 
         $resident = $this->resident($request);
         $forum = $delivery->forum();
-        $account = $visitors->accountFor($resident->identity, $resident->user, $forum);
+        try {
+            $account = $visitors->accountFor($resident->identity, $resident->user, $forum);
+        } catch (DiscourseApiAccessDenied) {
+            return response()->json(['error' => 'forum_api_denied'], 502)->header('Cache-Control', 'private, no-store');
+        }
         if ($account === null || ($account['active'] ?? true) !== true) {
             return response()->json(['error' => 'forum_account_required'], 403)->header('Cache-Control', 'private, no-store');
         }
         try {
             $reader = $reader->forMember($forum, $account, $directory);
-        } catch (HttpExceptionInterface $error) {
-            $code = match ($error->getStatusCode()) {
-                403 => 'forum_group_required',
-                429 => 'forum_group_rate_limit',
-                default => match ($error->getMessage()) {
-                    'forum_group_not_found', 'forum_group_invalid', 'forum_group_api_denied' => $error->getMessage(),
-                    default => 'forum_group_unavailable',
-                },
+            $content = new PublicForumContent($reader);
+            $controller = new PublicForumController($reader, $content);
+            if ($resource === 'events') {
+                $reader->requireResident();
+            }
+            $response = match ($resource) {
+                'category' => $controller->category($request, $data['category']),
+                'events' => response()->json((new MaintenanceCalendar($reader, $content))->month($data['month'])),
+                'topic' => $controller->show($request, $data['topic_id']),
+                'comments' => $controller->comments($request, $data['topic_id']),
             };
+        } catch (HttpExceptionInterface $error) {
+            $code = str_starts_with($error->getMessage(), 'forum_group_') || $error->getMessage() === 'forum_actor_denied'
+                ? $error->getMessage() : 'forum_read_unavailable';
 
             return response()->json(['error' => $code], $error->getStatusCode())->header('Cache-Control', 'private, no-store');
         }
-        $content = new PublicForumContent($reader);
-        $controller = new PublicForumController($reader, $content);
-        $response = match ($resource) {
-            'category' => $controller->category($request, $data['category']),
-            'events' => response()->json((new MaintenanceCalendar($reader, $content))->month($data['month'])),
-            'topic' => $controller->show($request, $data['topic_id']),
-            'comments' => $controller->comments($request, $data['topic_id']),
-        };
 
         return $response->header('Cache-Control', 'private, no-store');
     }
@@ -81,7 +83,9 @@ final class MiniAppForumInteractionController extends Controller
         if ($enrollment === null || $enrollment->finished_at !== null) {
             try {
                 $forum = $delivery->forum();
-                $account = $visitors->recentAccount($resident->identity, $resident->user, $forum);
+                $account = $topicId === null
+                    ? $visitors->recentAccount($resident->identity, $resident->user, $forum)
+                    : $visitors->accountFor($resident->identity, $resident->user, $forum);
             } catch (HttpExceptionInterface $error) {
                 if ($enrollment?->status !== 'failed' || $error->getStatusCode() < 500) {
                     throw $error;
@@ -98,7 +102,7 @@ final class MiniAppForumInteractionController extends Controller
             'email_required' => false,
             'min_comment_length' => config('services.discourse.min_comment_length'),
             ...($topicId === null ? [] : [
-                'can_comment' => $accountId === null ? null : $delivery->canComment($forum, $topicId, $account['username'], $accountId),
+                'can_comment' => $accountId === null ? null : $delivery->canComment($forum, $topicId, $account),
             ]),
             ...($enrollment === null ? [] : ['forum_enrollment' => $enrollment->publicStatus()]),
         ])->header('Cache-Control', 'no-store');
@@ -134,7 +138,7 @@ final class MiniAppForumInteractionController extends Controller
         }
 
         $forum = $delivery->forum();
-        $account = $visitors->recentAccount($resident->identity, $resident->user, $forum);
+        $account = $visitors->accountFor($resident->identity, $resident->user, $forum);
         $accountId = $this->accountId($account);
         if ($accountId === null) {
             return response()->json(['error' => 'forum_account_required'], 409);
@@ -144,6 +148,13 @@ final class MiniAppForumInteractionController extends Controller
         abort_if($firstPostId === null, 404, 'Không tìm được bài viết gốc.');
         if ($data['kind'] === 'comment' && $reader->discussionClosed($sourceTopic)) {
             return response()->json(['error' => 'forum_topic_closed'], 409);
+        }
+        if ($data['kind'] === 'comment' && $reader->isMember()) {
+            $allowed = $reader->replyPermission($sourceTopic);
+            if ($allowed !== true) {
+                return response()->json(['error' => $allowed === false ? 'forum_reply_forbidden' : 'forum_permission_unavailable'],
+                    $allowed === false ? 403 : 503);
+            }
         }
         if ($replyTo !== null) {
             $parent = $reader->replyTarget($forum, $sourceTopic, $replyTo);

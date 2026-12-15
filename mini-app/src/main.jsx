@@ -240,7 +240,7 @@ function App() {
                   </section>
                 )}
                 <ForumFeed key={feedRoute(1)} categoryKey={feedCategory} subcategory={subcategory} page={feedPage}
-                  memberSession={memberSession} calendar={calendar} onCalendarChange={setCalendar}
+                  memberSession={memberSession} sessionStatus={session.status} calendar={calendar} onCalendarChange={setCalendar}
                   onSort={showTop => navigate(feedRoute(1, showTop))} top={top}
                   onSubcategory={hasCategory ? id => navigate(feedPath + '?subcategory=' + id) : undefined}
                   headingLabel={page === 'notifications' ? 'Thông báo' : page === 'privacy' ? 'Chính sách' : undefined}

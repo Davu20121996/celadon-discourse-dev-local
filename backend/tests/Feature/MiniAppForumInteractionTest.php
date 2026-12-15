@@ -102,6 +102,7 @@ final class MiniAppForumInteractionTest extends TestCase
 
                 return Http::response(['members' => [['id' => 92, 'username' => $forumUser['username']]]]);
             },
+            self::FORUM.'/t/-/42.json' => Http::response($this->topic() + ['details' => ['can_create_post' => true]]),
             self::FORUM.'/t/42.json' => Http::response($this->topic()),
             'https://avatar.zadn.vn/resident.jpg' => fn () => Http::response(base64_decode('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7')),
             self::FORUM.'/u/*/preferences/avatar/pick.json' => function (Request $request) use (&$forumUser) {
@@ -354,6 +355,7 @@ final class MiniAppForumInteractionTest extends TestCase
                 'id' => $request->hasHeader('access_token', 'another-resident') ? 'other-zalo-user' : 'zalo-resident',
             ]),
             $internal.'/u/by-external/*' => Http::response(['user' => ['id' => 92, 'username' => 'resident']]),
+            $internal.'/t/-/42.json' => Http::response($this->topic() + ['details' => ['can_create_post' => true]]),
             $internal.'/t/42.json' => Http::response($this->topic()),
             $internal.'/posts.json' => function (Request $request) use ($raw) {
                 $this->assertTrue($request->hasHeader('Api-Username', 'resident'));
@@ -405,9 +407,10 @@ final class MiniAppForumInteractionTest extends TestCase
         Http::fake([
             'https://graph.zalo.me/v2.0/me?fields=id' => Http::response(['id' => 'resident']),
             self::FORUM.'/u/by-external/*' => Http::response(['user' => ['id' => 92, 'username' => 'resident']]),
-            self::FORUM.'/t/42.json' => function (Request $request) use (&$canReply) {
+            self::FORUM.'/t/42.json' => Http::response($this->topic()),
+            self::FORUM.'/t/-/42.json' => function (Request $request) use (&$canReply) {
                 $residentRequest = $request->hasHeader('Api-Username', 'resident');
-                $details = $residentRequest && $canReply ? ['can_create_post' => true] : ['can_edit' => false];
+                $details = ['can_create_post' => $residentRequest && $canReply, 'can_edit' => false];
 
                 return Http::response($this->topic() + ['details' => $details]);
             },
@@ -455,6 +458,7 @@ final class MiniAppForumInteractionTest extends TestCase
         Http::fake([
             'https://graph.zalo.me/v2.0/me?fields=id' => Http::response(['id' => 'resident']),
             self::FORUM.'/u/by-external/*' => Http::response(['user' => ['id' => 92, 'username' => 'resident']]),
+            self::FORUM.'/t/-/42.json' => Http::response($this->topic() + ['details' => ['can_create_post' => true]]),
             self::FORUM.'/t/42.json' => Http::response($this->topic()),
             self::FORUM.'/posts.json' => Http::sequence()
                 ->push(['id' => 77, 'topic_id' => 42, 'user_id' => 92])
@@ -485,6 +489,7 @@ final class MiniAppForumInteractionTest extends TestCase
         Http::fake([
             'https://graph.zalo.me/v2.0/me?fields=id' => Http::response(['id' => 'resident']),
             self::FORUM.'/u/by-external/*' => Http::response(['user' => ['id' => 92, 'username' => 'resident']]),
+            self::FORUM.'/t/-/42.json' => Http::response($this->topic() + ['details' => ['can_create_post' => true]]),
             self::FORUM.'/t/42.json' => Http::response($this->topic()),
             self::FORUM.'/posts.json' => Http::sequence()
                 ->push(['errors' => ['private upstream detail']], 422)
@@ -568,7 +573,8 @@ final class MiniAppForumInteractionTest extends TestCase
         Http::fake([
             'https://graph.zalo.me/v2.0/me?fields=id' => Http::response(['id' => 'resident']),
             self::FORUM.'/u/by-external/*' => Http::response(['user' => ['id' => 92, 'username' => 'resident']]),
-            self::FORUM.'/t/42.json' => Http::sequence()->push($this->topic())->push($this->topic())
+            self::FORUM.'/t/-/42.json' => Http::response($this->topic() + ['details' => ['can_create_post' => true]]),
+            self::FORUM.'/t/42.json' => Http::sequence()->push($this->topic())
                 ->push($this->topic([15, 77]))->push($this->topic([15, 77])),
             self::FORUM.'/posts.json' => Http::response([], 502),
             self::FORUM.'/t/42/posts.json*' => fn () => Http::response(['post_stream' => ['posts' => [[
@@ -600,6 +606,7 @@ final class MiniAppForumInteractionTest extends TestCase
         Http::fake([
             'https://graph.zalo.me/v2.0/me?fields=id' => Http::response(['id' => 'resident']),
             self::FORUM.'/u/by-external/*' => Http::response(['user' => ['id' => 92, 'username' => 'resident']]),
+            self::FORUM.'/t/-/42.json' => Http::response($this->topic() + ['details' => ['can_create_post' => true]]),
             self::FORUM.'/t/42.json' => Http::response($topic),
             self::FORUM.'/t/42/posts.json*' => fn () => Http::response(['post_stream' => ['posts' => [$parent]]]),
             self::FORUM.'/posts.json' => function (Request $request) {
@@ -672,7 +679,8 @@ final class MiniAppForumInteractionTest extends TestCase
         Http::fake([
             'https://graph.zalo.me/v2.0/me?fields=id' => Http::response(['id' => 'resident']),
             self::FORUM.'/u/by-external/*' => Http::response(['user' => ['id' => 92, 'username' => 'resident']]),
-            self::FORUM.'/t/42.json' => fn (Request $request) => Http::response($topic + ['details' => [
+            self::FORUM.'/t/42.json' => Http::response($topic),
+            self::FORUM.'/t/-/42.json' => fn (Request $request) => Http::response($topic + ['details' => [
                 'can_create_post' => $request->hasHeader('Api-Username', 'resident'),
             ]]),
             self::FORUM.'/uploads.json' => function (Request $request) use (&$uploads) {
@@ -724,7 +732,8 @@ final class MiniAppForumInteractionTest extends TestCase
         $this->getJson('/api/v1/forum/topics/42?include_comments=1')->assertJsonCount(2, 'discussion.comments');
         $this->getJson('/api/v1/forum/topics/42/comments?version='.$result->json('discussion.version'))->assertExactJson(['unchanged' => true]);
         $this->assertCount(1, Http::recorded(fn (Request $r) => str_contains($r->url(), '/t/42/posts.json')));
-        $this->assertCount(2, Http::recorded(fn (Request $r) => $r->url() === self::FORUM.'/t/42.json'));
+        $this->assertCount(1, Http::recorded(fn (Request $r) => $r->url() === self::FORUM.'/t/42.json'));
+        $this->assertCount(3, Http::recorded(fn (Request $r) => $r->url() === self::FORUM.'/t/-/42.json'));
     }
 
     public function test_image_only_comment_stops_on_denial_and_never_publishes_moderated_content(): void
@@ -741,6 +750,7 @@ final class MiniAppForumInteractionTest extends TestCase
         Http::fake([
             'https://graph.zalo.me/v2.0/me?fields=id' => Http::response(['id' => 'resident']),
             self::FORUM.'/u/by-external/*' => Http::response(['user' => ['id' => 92, 'username' => 'resident']]),
+            self::FORUM.'/t/-/42.json' => Http::response($this->topic() + ['details' => ['can_create_post' => true]]),
             self::FORUM.'/t/42.json' => Http::response($this->topic() + ['details' => ['can_create_post' => true]]),
             self::FORUM.'/uploads.json' => Http::sequence()->push([], 403)->push(['short_url' => 'upload://abc.gif']),
             self::FORUM.'/posts.json' => Http::response(['action' => 'enqueued', 'success' => true]),
@@ -759,6 +769,94 @@ final class MiniAppForumInteractionTest extends TestCase
         $this->getJson('/api/v1/forum/topics/42/comments')->assertOk()->assertJsonCount(0, 'comments');
     }
 
+    public function test_private_expert_replies_use_the_linked_account_and_recheck_permissions_before_upload(): void
+    {
+        $internal = 'http://forum_web:8080';
+        config(['services.discourse.internal_url' => $internal]);
+        \App\Models\ServiceConnection::create([
+            'service' => 'discourse_miniapp', 'base_url' => self::FORUM,
+            'credentials' => ['secret' => '', 'category_version' => 3, 'categories' => [
+                'experts' => '/c/experts/14', 'management' => '/c/board/5',
+            ]],
+        ]);
+        $topic = $this->topic([15, 40]) + ['category_id' => 14, 'details' => ['can_create_post' => true]];
+        $topic['post_stream']['posts'][0]['cooked'] = 'Private expert discussion';
+        $topic['post_stream']['posts'][] = ['id' => 40, 'topic_id' => 42, 'post_number' => 2, 'post_type' => 1, 'cooked' => 'Question'];
+        $denied = false;
+        Http::fake([
+            'https://graph.zalo.me/v2.0/me?fields=id' => Http::response(['id' => 'expert-zalo']),
+            $internal.'/u/by-external/*' => Http::response(['user' => ['id' => 92, 'username' => 'expert']]),
+            $internal.'/c/experts/14/l/latest.json*' => function (Request $request) use ($topic) {
+                return $request->hasHeader('Api-Username', 'expert')
+                    ? Http::response(['topic_list' => ['topics' => [$topic, ['id' => 99, 'category_id' => 5] + $topic]]])
+                    : Http::response([], 403);
+            },
+            $internal.'/site.json' => Http::response(['categories' => []]),
+            $internal.'/t/42.json' => Http::response([], 404),
+            $internal.'/t/-/42.json' => function (Request $request) use (&$topic, &$denied) {
+                $this->assertTrue($request->hasHeader('Api-Key', 'writer-key'));
+                $this->assertTrue($request->hasHeader('Api-Username', 'expert'));
+
+                return $denied ? Http::response([], 403) : Http::response($topic);
+            },
+            $internal.'/posts.json' => function (Request $request) {
+                $this->assertTrue($request->hasHeader('Api-Username', 'expert'));
+                $this->assertSame(2, $request['reply_to_post_number']);
+
+                return Http::response(['id' => 77, 'topic_id' => 42, 'user_id' => 92]);
+            },
+        ]);
+        $auth = ['access_token' => 'expert-token', 'username' => 'system', 'can_create_post' => true];
+        $account = self::API.'/account?topic_id=42';
+        $action = self::API.'/42/actions';
+        $form = $auth + ['kind' => 'comment', 'body' => 'Expert answer to the private question.', 'reply_to_post_id' => '40'];
+        $this->getJson('/api/v1/forum/categories/experts/topics')->assertNotFound();
+        $this->postJson(self::API.'/read/category?category=experts', $auth)->assertOk()
+            ->assertJsonCount(1, 'topics')->assertJsonPath('topics.0.id', '42');
+        $this->postJson(self::API.'/read/topic?topic_id=42', $auth)->assertOk()
+            ->assertJsonPath('topic.body', 'Private expert discussion')->assertHeader('Cache-Control', 'no-store, private');
+        $this->postJson(self::API.'/read/comments?topic_id=42', $auth)->assertOk()->assertJsonPath('comments.0.id', '40');
+        $this->postJson($account, $auth)->assertJsonPath('can_comment', true);
+        $this->postJson($action, $form + ['request_id' => (string) Str::uuid()])->assertAccepted();
+        $this->work();
+        $this->assertDatabaseHas('forum_interactions', ['status' => 'sent', 'discourse_post_id' => '77']);
+        $this->getJson('/api/v1/forum/topics/42')->assertNotFound();
+
+        $gif = base64_decode('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7');
+        $this->postJson($action, $form + ['request_id' => (string) Str::uuid(),
+            'images' => [UploadedFile::fake()->createWithContent('a.gif', $gif)]])->assertAccepted();
+        $topic['details'] = ['can_create_post' => false, 'can_edit' => true, 'can_reply_as_new_topic' => true];
+        $this->work();
+        $this->assertDatabaseHas('forum_interactions', ['status' => 'failed', 'last_error' => 'comment_reply_forbidden']);
+        $this->postJson($account, $auth)->assertJsonPath('can_comment', false);
+        $this->postJson(self::API.'/read/topic?topic_id=42&include_comments=1', $auth)
+            ->assertOk()->assertJsonPath('topic.body', 'Private expert discussion')
+            ->assertJsonMissingPath('discussion')->assertJsonMissingPath('topic.replies')->assertDontSee('Question');
+        $this->postJson(self::API.'/read/comments?topic_id=42', $auth)->assertForbidden()
+            ->assertJsonPath('error', 'forum_reply_forbidden')->assertDontSee('Question');
+        $this->postJson($action, $form + ['request_id' => (string) Str::uuid()])->assertForbidden()->assertJsonPath('error', 'forum_reply_forbidden');
+        unset($topic['details']);
+        $this->postJson(self::API.'/read/comments?topic_id=42', $auth)->assertForbidden();
+        $this->postJson($account, $auth)->assertJsonPath('can_comment', null);
+        $this->postJson($action, $form + ['request_id' => (string) Str::uuid()])->assertStatus(503);
+        $topic['details'] = ['can_create_post' => true];
+        $topic['closed'] = true;
+        $this->postJson(self::API.'/read/topic?topic_id=42&include_comments=1', $auth)->assertOk()->assertJsonMissingPath('discussion');
+        $this->postJson($account, $auth)->assertJsonPath('can_comment', false);
+        $this->postJson($action, $form + ['request_id' => (string) Str::uuid()])->assertConflict();
+        $topic['closed'] = false;
+        $topic['archetype'] = 'private_message';
+        $this->postJson(self::API.'/read/topic?topic_id=42', $auth)->assertNotFound();
+        unset($topic['archetype']);
+        $denied = true;
+        $this->postJson($account, $auth)->assertJsonPath('can_comment', null);
+        $this->postJson(self::API.'/read/comments?topic_id=42', $auth)->assertNotFound()
+            ->assertJsonPath('error', 'forum_actor_denied');
+        $this->assertDatabaseEmpty('jobs');
+        Http::assertNotSent(fn (Request $r) => str_contains($r->url(), '/uploads.json') || str_contains($r->url(), '/groups/'));
+        $this->assertCount(1, Http::recorded(fn (Request $r) => $r->url() === $internal.'/posts.json'));
+    }
+
     public function test_resident_reads_only_the_two_mapped_categories_as_the_linked_user_until_membership_is_revoked(): void
     {
         $internal = 'http://forum_web:8080';
@@ -770,7 +868,7 @@ final class MiniAppForumInteractionTest extends TestCase
             ]],
         ]);
         $allowed = false;
-        $topic = $this->topic() + ['category_id' => 46];
+        $topic = $this->topic() + ['category_id' => 46, 'details' => ['can_create_post' => true]];
         $topic['post_stream']['posts'][0]['cooked'] = 'Members only';
         $event = [
             'name' => 'Diễn tập PCCC', 'category_id' => 46, 'post' => ['topic' => ['id' => 42, 'title' => 'Training']],
@@ -802,8 +900,9 @@ final class MiniAppForumInteractionTest extends TestCase
                     ['starts_at' => '2027-01-01T01:00:00Z'] + $event]]);
             },
             $internal.'/t/42.json' => Http::response($topic),
-            $internal.'/t/100.json' => Http::response(['category_id' => 3, 'id' => 100] + $topic),
-            $internal.'/t/101.json' => Http::response([], 403),
+            $internal.'/t/-/42.json' => Http::response($topic),
+            $internal.'/t/-/100.json' => Http::response(['category_id' => 3, 'id' => 100] + $topic),
+            $internal.'/t/-/101.json' => Http::response([], 403),
             $internal.'/latest.json*' => Http::response(['topic_list' => ['topics' => [$topic]]]),
         ]);
         $auth = ['access_token' => 'valid-resident-token', 'username' => 'system', 'groups' => ['cu-dan']];
@@ -828,12 +927,18 @@ final class MiniAppForumInteractionTest extends TestCase
         $this->postJson($read.'topic', $auth + ['topic_id' => '100'])->assertNotFound();
         $this->postJson($read.'topic', $auth + ['topic_id' => '101'])->assertNotFound();
         $this->postJson($read.'comments?topic_id=42', $auth)->assertOk()->assertJsonCount(0, 'comments');
+        $this->postJson(self::API.'/account?topic_id=42', $auth)->assertOk()->assertJsonPath('can_comment', true);
         $this->getJson('/api/v1/forum/topics')->assertOk()->assertJsonCount(0, 'topics');
         $this->getJson('/api/v1/forum/topics/42')->assertNotFound();
         $this->getJson('/api/v1/forum/topics/42/comments')->assertNotFound();
         $allowed = false;
         $this->postJson($read.'topic', $auth + ['topic_id' => '42'])->assertForbidden();
         $this->postJson($read.'comments', $auth + ['topic_id' => '42'])->assertForbidden();
+        $this->postJson(self::API.'/account?topic_id=42', $auth)->assertOk()->assertJsonPath('can_comment', null);
+        $this->postJson(self::API.'/42/actions', $auth + [
+            'request_id' => (string) Str::uuid(), 'kind' => 'comment', 'body' => 'Group membership has been revoked.',
+        ])->assertForbidden();
+        $this->assertDatabaseEmpty('jobs');
     }
 
     public function test_member_access_uses_fresh_discourse_groups_and_reports_group_lookup_failures(): void

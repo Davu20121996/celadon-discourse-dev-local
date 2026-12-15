@@ -44,7 +44,9 @@ final class PublicForumController extends Controller
         $memberIds = DiscourseMiniAppSettings::memberCategoryIds($settings);
         $protected = in_array($category, DiscourseMiniAppSettings::MEMBER_CATEGORIES, true)
             || ($path && in_array(basename($path), $memberIds, true));
-        abort_if($protected !== $this->reader->isMember(), 403);
+        if ($protected) {
+            $this->reader->requireResident();
+        }
         $data = $request->validate(['subcategory' => ['sometimes', 'string', 'regex:/\A[1-9][0-9]{0,18}\z/']]);
         if ($path === null) {
             return $this->feed($request, null);
@@ -52,7 +54,7 @@ final class PublicForumController extends Controller
         $parent = basename($path);
         $slugPath = substr($path, 0, strrpos($path, '/'));
         $selected = $data['subcategory'] ?? $parent;
-        if ($protected) {
+        if ($this->reader->isMember()) {
             abort_unless($selected === $parent, 404);
 
             return $this->feed($request, $path.'/l/latest.json', categoryId: $parent);
@@ -193,7 +195,9 @@ final class PublicForumController extends Controller
             'html' => $this->content->sanitizeHtml($first['cooked'], $settings['base_url']),
             'replies' => max(0, (int) ($topic['posts_count'] ?? 1) - 1),
         ]];
-        if ($request->boolean('include_comments')) {
+        if ($this->reader->isMember() && $this->reader->replyPermission($topic) !== true) {
+            unset($response['topic']['replies']);
+        } elseif ($request->boolean('include_comments')) {
             try {
                 $response['discussion'] = $this->content->discussionPage($settings['base_url'], $topic, null);
                 $response['topic']['replies'] = $response['discussion']['replies'];
@@ -217,6 +221,9 @@ final class PublicForumController extends Controller
         $source = $this->reader->topic($forum, $topic);
         if (isset($data['expected']) && ! in_array($data['expected'], $this->reader->postIds($source), true)) {
             $source = $this->reader->topic($forum, $topic, fresh: true);
+        }
+        if ($this->reader->isMember() && $this->reader->replyPermission($source) !== true) {
+            return response()->json(['error' => 'forum_reply_forbidden'], 403)->header('Cache-Control', 'private, no-store');
         }
         $page = $this->content->discussionPage($forum, $source, $data['before'] ?? null);
         if (isset($page['version']) && $request->query('version') === $page['version']) {

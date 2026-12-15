@@ -87,6 +87,12 @@ async function postZaloAccessToken(url, signal, data = {}, { accessToken, accept
     if (body?.error === 'forum_topic_closed') {
       throw new MiniAppApiError('Chủ đề đã đóng bình luận.', body.error);
     }
+    if (body?.error === 'forum_reply_forbidden') {
+      throw new MiniAppApiError('Tài khoản của bạn chỉ có quyền đọc chủ đề này.', body.error);
+    }
+    if (body?.error === 'forum_permission_unavailable') {
+      throw new MiniAppApiError('Chưa xác minh được quyền bình luận với diễn đàn. Vui lòng thử lại.', body.error);
+    }
     if (body?.error === 'forum_comment_too_short' && typeof body.message === 'string') {
       throw new MiniAppApiError(body.message, body.error);
     }

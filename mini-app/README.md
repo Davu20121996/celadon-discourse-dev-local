@@ -31,11 +31,14 @@ Các endpoint `POST` dưới `/api/v1/auth/zalo/miniapp/forum` nhận `access_to
 
 | Đường dẫn | Dữ liệu và kết quả |
 | --- | --- |
-| `/account` | Trả `registered` theo tài khoản Discourse gắn với danh tính Zalo. |
+| `/account` | Trả `registered` theo tài khoản Discourse gắn với danh tính Zalo. Mini App chỉ tải và hiển thị phần thảo luận của bài khi `can_comment` là `true`. Giá trị `null` cho biết chưa xác minh được quyền. |
+| `/read/category`, `/read/topic`, `/read/comments` | Đọc chuyên mục đã cấu hình và bài viết theo tài khoản Discourse của người dùng. Ban Quản trị và Lịch bảo trì còn yêu cầu nhóm `DISCOURSE_RESIDENT_GROUP`. |
 | `/{topic}/actions` | Nhận `request_id` dạng UUID, `kind` là `comment` hoặc `heart`, và `body` cho bình luận. Để trả lời một bình luận cụ thể, gửi `reply_to_post_id` từ danh sách công khai. Trả `202` kèm mã theo dõi. Dùng lại `request_id` khi chưa nhận được phản hồi để tránh ghi hai lần. |
 | `/{topic}/status` | Trả trạng thái gần nhất của các thao tác do chính cư dân đã yêu cầu trên chủ đề. |
 
 Backend dùng ID chủ đề do API bài viết trả về. Với lượt thả tim, backend lấy ID bài đầu tiên của chủ đề từ Discourse. Sau khi ghi hàng đợi, worker gửi thay mặt đúng tài khoản. Khi phản hồi đăng bình luận bị gián đoạn, worker kiểm tra lại trên Discourse trước khi ghi kết quả. Trong **Admin Laravel → Nhật ký tương tác diễn đàn**, có thể tra theo ID chủ đề, trạng thái và mã yêu cầu. Scheduler xóa bản ghi đã xử lý quá 3 ngày.
+
+Backend tra `GET /t/-/{id}.json` qua HTTP nội bộ, dùng `Api-Username` của tài khoản đã liên kết. Chỉ cho phép bình luận khi `details.can_create_post` là `true` và chủ đề còn mở. Worker kiểm tra lại trước khi tải ảnh và gửi bài. Nếu Discourse trả 401 hoặc 403, kiểm tra khóa tra tài khoản trong Kết nối Discourse và khóa `DISCOURSE_INTERACTIONS_API_KEY` dùng cho đọc và ghi thay mặt người dùng. Nếu khóa tương tác để trống, backend dùng khóa trong Kết nối Discourse. Không đưa khóa vào Mini App.
 
 ## Kết nối Authentik cho luồng web
 

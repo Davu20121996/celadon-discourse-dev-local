@@ -8,7 +8,7 @@ import { CommentTools } from './CommentTools';
 
 const pending = (entry) => entry && ['queued', 'processing'].includes(entry.status);
 const defaultMinCommentLength = 20;
-const commentUnavailable = 'Tài khoản chưa thể để lại bình luận.';
+const commentUnavailable = 'Tài khoản của bạn chưa có quyền bình luận trong chủ đề này.';
 
 function newRequestId() {
   const bytes = crypto.getRandomValues(new Uint8Array(16));
@@ -27,6 +27,7 @@ function receiptMessage(entry) {
   if (entry.error === 'reply_target_unavailable') return 'Bình luận gốc đã thay đổi hoặc không còn hiển thị.';
   if (entry.error === 'topic_closed') return 'Chủ đề đã đóng bình luận.';
   if (entry.error === 'comment_reply_forbidden') return commentUnavailable;
+  if (entry.error === 'comment_permission_unavailable') return 'Chưa xác minh được quyền bình luận với diễn đàn.';
   if (entry.error === 'image_upload_http_403') return 'Tài khoản chưa được phép tải ảnh lên diễn đàn.';
   if (entry.error?.startsWith('image_upload_')) return 'Chưa tải được ảnh lên diễn đàn. Hãy kiểm tra ảnh và thử lại.';
   if (entry.error === 'comment_duplicate') return 'Bình luận quá giống nội dung bạn vừa đăng.';
@@ -69,7 +70,7 @@ function ForumErrorPopup({ feedback, onClose }) {
   );
 }
 
-export function ForumInteractions({ topicId, replyTo, comments, closed, onSelectReply, onClearReply, onCommentSent, onEnrollmentChanged, composerRef, topicAuthor, onOptimisticComment, onRemoveOptimistic, onUpdateOptimistic, children }) {
+export function ForumInteractions({ topicId, replyTo, comments, closed, onSelectReply, onClearReply, onCommentSent, onEnrollmentChanged, onDiscussionVisibilityChange, composerRef, topicAuthor, onOptimisticComment, onRemoveOptimistic, onUpdateOptimistic, children }) {
   const inZalo = isZaloWebView();
   const request = useRef(null);
   const retry = useRef(null);
@@ -83,7 +84,6 @@ export function ForumInteractions({ topicId, replyTo, comments, closed, onSelect
   const shownFailures = useRef(new Set());
   const [account, setAccount] = useState('checking');
   const [canComment, setCanComment] = useState(null);
-  const [checkingPermission, setCheckingPermission] = useState(false);
   const [consent, setConsent] = useState(false);
   const [busy, setBusy] = useState(false);
   const [draft, setDraft] = useState('');
@@ -98,7 +98,9 @@ export function ForumInteractions({ topicId, replyTo, comments, closed, onSelect
   const heart = entries.find(entry => entry.kind === 'heart');
   const heartSent = heart?.status === 'sent';
   const watchKey = entries.filter(pending).map(entry => entry.id).slice(0, 20).sort().join(',');
-  const commentBlocked = canComment !== true;
+  const permitted = inZalo && account === 'ready' && canComment === true;
+  const showDiscussion = permitted && !closed;
+  useEffect(() => onDiscussionVisibilityChange(permitted), [permitted, onDiscussionVisibilityChange]);
   const commentLength = [...draft.trim()].length;
   const charactersRemaining = minCommentLength - commentLength;
 
@@ -125,6 +127,8 @@ export function ForumInteractions({ topicId, replyTo, comments, closed, onSelect
       && !shownFailures.current.has(entry.id));
     if (!failed.length) return;
     failed.forEach(entry => shownFailures.current.add(entry.id));
+    if (failed.some(entry => entry.error === 'comment_reply_forbidden')) setCanComment(false);
+    else if (failed.some(entry => entry.error === 'comment_permission_unavailable')) setCanComment(null);
     // Xóa optimistic comment tương ứng khi Discourse từ chối sau khi đã nhận
     failed.forEach(entry => { if (entry._requestId) onRemoveOptimistic?.(entry._requestId); });
     setFeedback({ title: failed[0].kind === 'comment' ? 'Chưa gửi được bình luận' : 'Chưa thả tim được',
@@ -155,7 +159,6 @@ export function ForumInteractions({ topicId, replyTo, comments, closed, onSelect
     async function refresh() {
       if (stopped || controller) return;
       controller = new AbortController();
-      if (account === 'ready') setCheckingPermission(true);
       const timeout = setTimeout(() => controller.abort(), 15000);
       let keepPolling = false;
       try {
@@ -185,7 +188,6 @@ export function ForumInteractions({ topicId, replyTo, comments, closed, onSelect
       } finally {
         clearTimeout(timeout);
         controller = null;
-        if (!stopped) setCheckingPermission(false);
         if (!stopped && keepPolling) timer = setTimeout(refresh, 8000);
       }
     }
@@ -221,11 +223,11 @@ export function ForumInteractions({ topicId, replyTo, comments, closed, onSelect
       let retryDelay = 0;
       try {
         const result = await forumInteractionRequest(`${topicId}/status`, attempt.signal, {
-          watch, on_open: firstCheck.current,
+          watch, on_open: firstCheck.current && showDiscussion,
         });
         if (!controller.signal.aborted) {
-          if (firstCheck.current && result.discussion) onCommentSent([], result.discussion);
-          else statusPage.current = result.discussion;
+          if (showDiscussion && firstCheck.current && result.discussion) onCommentSent([], result.discussion);
+          else statusPage.current = showDiscussion ? result.discussion : null;
           firstCheck.current = false;
           const remaining = result.data.filter(entry => watch.includes(entry.id) && pending(entry));
           if (remaining.length && remaining.every(entry => entry.retry_after > 0)) {
@@ -261,7 +263,7 @@ export function ForumInteractions({ topicId, replyTo, comments, closed, onSelect
       clearTimeout(timer);
       controller.abort();
     };
-  }, [account, topicId, watchKey, onCommentSent]);
+  }, [account, topicId, watchKey, onCommentSent, showDiscussion]);
 
   async function run(action, kind, optimisticRequestId) {
     if (request.current) return;
@@ -278,8 +280,11 @@ export function ForumInteractions({ topicId, replyTo, comments, closed, onSelect
       if (optimisticRequestId) onRemoveOptimistic?.(optimisticRequestId);
       if (request.current === controller) {
         if (error.code === 'forum_account_required') setAccount('required');
+        if (error.code === 'forum_reply_forbidden') setCanComment(false);
+        if (error.code === 'forum_permission_unavailable') setCanComment(null);
         if (kind === 'comment' || kind === 'heart') {
-          const known = ['forum_image_invalid', 'forum_account_required', 'forum_reply_target_unavailable', 'forum_topic_closed', 'forum_comment_too_short'].includes(error.code);
+          const known = ['forum_image_invalid', 'forum_account_required', 'forum_reply_target_unavailable', 'forum_topic_closed',
+            'forum_reply_forbidden', 'forum_permission_unavailable', 'forum_comment_too_short'].includes(error.code);
           setFeedback({
             title: kind === 'comment' ? 'Chưa gửi được bình luận' : 'Chưa thả tim được',
             message: known ? error.message : 'Chưa nhận được phản hồi từ máy chủ. Vui lòng thử lại.',
@@ -326,7 +331,7 @@ export function ForumInteractions({ topicId, replyTo, comments, closed, onSelect
     const body = kind === 'comment' ? draft.trim() : null;
     const parentId = kind === 'comment' ? replyTo?.id : undefined;
     if (kind === 'comment') {
-      if (closed || commentBlocked || picking || pending(comment)) return;
+      if (!showDiscussion || picking || pending(comment)) return;
       if (!images.length && charactersRemaining > 0) {
         setFeedback({ title: 'Bình luận quá ngắn', message: `Vui lòng nhập ít nhất ${minCommentLength} ký tự.` });
         return;
@@ -369,7 +374,7 @@ export function ForumInteractions({ topicId, replyTo, comments, closed, onSelect
 
   const composer = (
     <section ref={composerRef} className="forum-composer forum-interactions" aria-label="Viết bình luận">
-      {replyTo && !closed && !commentBlocked && (
+      {replyTo && showDiscussion && (
         <div className="forum-reply-target">
           <strong>Đang trả lời {replyTo.number ? `#${replyTo.number}` : 'bình luận đã chọn'}
             {replyTo.author && <> của {replyTo.author}</>}
@@ -377,9 +382,7 @@ export function ForumInteractions({ topicId, replyTo, comments, closed, onSelect
           <button type="button" className="text-button" disabled={busy} onClick={() => onClearReply(replyTo.id)}>Bỏ chọn</button>
         </div>
       )}
-      {!inZalo ? <p>Mở Mini App trong Zalo để bình luận và thả tim.</p> : account === 'checking' ? (
-        <p role="status">Đang kiểm tra tài khoản diễn đàn…</p>
-      ) : account === 'pending' ? (
+      {account === 'pending' ? (
         <p role="status">Đã nhận yêu cầu. Đang chờ cấp tài khoản diễn đàn…</p>
       ) : ['failed', 'inactive'].includes(account) ? (
         <>
@@ -398,19 +401,9 @@ export function ForumInteractions({ topicId, replyTo, comments, closed, onSelect
         </>
       ) : (
         <>
-          {closed ? <p>Chủ đề đã đóng bình luận.</p> : commentBlocked ? (
-            <>
-              <p role="status">{checkingPermission ? 'Đang kiểm tra quyền bình luận…'
-                : canComment === false ? commentUnavailable : 'Chưa kiểm tra được quyền bình luận.'}</p>
-              <button className="text-button" type="button" disabled={checkingPermission} onClick={() => refreshPermissions.current?.()}>
-                Kiểm tra lại quyền bình luận
-              </button>
-            </>
-          ) : (
-            <CommentTools {...{ editor, draft, setDraft, images, setImages, busy, replyTo, comments, topicAuthor, setFeedback, picking, setPicking }}
-              sending={pending(comment)} onSend={() => submit('comment')} />
-          )}
-          {comment?.status === 'failed' && (comment.draft || draftImages.current.has(comment.id)) && !commentBlocked && !draft && !images.length && !closed && (
+          <CommentTools {...{ editor, draft, setDraft, images, setImages, busy, replyTo, comments, topicAuthor, setFeedback, picking, setPicking }}
+            sending={pending(comment)} onSend={() => submit('comment')} />
+          {comment?.status === 'failed' && (comment.draft || draftImages.current.has(comment.id)) && !draft && !images.length && (
             <button className="secondary-button" type="button" onClick={() => {
               setDraft(comment.draft ?? '');
               setImages(draftImages.current.get(comment.id) ?? []);
@@ -434,8 +427,8 @@ export function ForumInteractions({ topicId, replyTo, comments, closed, onSelect
           <Icon name="heart" />
         </button>
       </div>}
-      {children(account === 'ready' && !commentBlocked, () => refreshPermissions.current?.())}
-      {composer}
+      {showDiscussion && children(() => refreshPermissions.current?.())}
+      {(showDiscussion || (inZalo && !['checking', 'ready'].includes(account))) && composer}
       {feedback && <ForumErrorPopup feedback={feedback} onClose={() => setFeedback(null)} />}
     </>
   );

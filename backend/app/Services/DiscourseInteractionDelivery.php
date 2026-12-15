@@ -9,7 +9,6 @@ use App\Models\ServiceConnection;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Client\Response;
-use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -38,7 +37,7 @@ final class DiscourseInteractionDelivery
         try {
             return [$this->reader, $this->reader->topic($forum, $topicId)];
         } catch (HttpExceptionInterface $error) {
-            if ($error->getStatusCode() !== 404 || ! DiscourseMiniAppSettings::memberCategoryIds(DiscourseMiniAppSettings::current())) {
+            if ($error->getStatusCode() !== 404 || ! DiscourseMiniAppSettings::mappedCategoryIds(DiscourseMiniAppSettings::current())) {
                 throw $error;
             }
         }
@@ -47,11 +46,16 @@ final class DiscourseInteractionDelivery
         return [$reader, $reader->topic($forum, $topicId)];
     }
 
-    public function canComment(string $forum, string $topicId, string $username, string $accountId): ?bool
+    public function canComment(string $forum, string $topicId, array $account): ?bool
     {
         try {
-            $this->readableTopic($forum, $topicId, ['id' => $accountId, 'username' => $username]);
-            return $this->actorPermission($this->actorClient($forum, $username), $forum, $topicId, $username, $accountId, true);
+            [$reader, $topic] = $this->readableTopic($forum, $topicId, $account);
+            if ($reader->discussionClosed($topic)) {
+                return false;
+            }
+
+            return $reader->isMember() ? $reader->replyPermission($topic)
+                : $this->actorPermission($this->actorClient($forum, $account['username']), $topicId);
         } catch (ForumDeliveryException|HttpExceptionInterface) {
             return null;
         }
@@ -84,7 +88,7 @@ final class DiscourseInteractionDelivery
             return $this->heart($client, $entry);
         }
 
-        $result = $this->comment($client, $entry, $forum, $topic, $actor['username'], $reader);
+        $result = $this->comment($client, $entry, $forum, $topic, $reader);
         if (! $reader->isMember() && $result[0] === 'sent') {
             $this->reader->notePublishedPost($forum, $entry->topic_id, $result[1]);
         }
@@ -95,6 +99,9 @@ final class DiscourseInteractionDelivery
     private function actorClient(string $forum, string $username): PendingRequest
     {
         $key = config('services.discourse.interactions_api_key') ?: ServiceConnection::settings('discourse')['credentials']['api_key'];
+        if (blank($key) || blank($username)) {
+            throw new ForumDeliveryException('actor_unavailable');
+        }
 
         return DiscourseHttp::client($forum)->acceptJson()->withoutRedirecting()->connectTimeout(2)->timeout(5)
             ->withHeaders(['Api-Key' => $key, 'Api-Username' => $username, 'Cache-Control' => 'no-cache']);
@@ -134,7 +141,7 @@ final class DiscourseInteractionDelivery
             (int) ($action['id'] ?? 0) === 2 && ($action['acted'] ?? false) === true);
     }
 
-    private function comment(PendingRequest $client, ForumInteraction $entry, string $forum, array $sourceTopic, string $username, DiscoursePublicReader $reader): array
+    private function comment(PendingRequest $client, ForumInteraction $entry, string $forum, array $sourceTopic, DiscoursePublicReader $reader): array
     {
         $topicPath = '/t/'.$entry->topic_id;
         $marker = '<!-- miniapp:'.$entry->id.' -->';
@@ -170,8 +177,10 @@ final class DiscourseInteractionDelivery
             throw new ForumDeliveryException('topic_closed');
         }
 
-        if ($this->actorPermission($client, $forum, $entry->topic_id, $username, $entry->discourse_user_id) === false) {
-            throw new ForumDeliveryException('comment_reply_forbidden');
+        // Recheck the actor before uploads and writes. Member reads are already fresh and authenticated.
+        $allowed = $reader->isMember() ? $reader->replyPermission($sourceTopic) : $this->actorPermission($client, $entry->topic_id);
+        if ($allowed !== true) {
+            throw new ForumDeliveryException($allowed === false ? 'comment_reply_forbidden' : 'comment_permission_unavailable');
         }
 
         $payload = ['topic_id' => (int) $entry->topic_id];
@@ -249,27 +258,14 @@ final class DiscourseInteractionDelivery
         return $blocks;
     }
 
-    private function actorPermission(PendingRequest $client, string $forum, string $topicId,
-        string $username, string $accountId, bool $refresh = false): ?bool
+    private function actorPermission(PendingRequest $client, string $topicId): ?bool
     {
-        // Only reuse a recent positive check for this actor. Discourse still enforces permissions on POST.
-        $key = 'forum-reply:'.hash('sha256', implode('|', [$forum, $topicId, $accountId, $username]));
-        if (! $refresh && Cache::get($key) === true) {
-            return true;
-        }
-        $topic = $this->request($client, 'GET', '/t/'.$topicId.'.json');
-        if (DiscoursePublicReader::id($topic['id'] ?? null) !== $topicId) {
+        $topic = $this->request($client, 'GET', '/t/-/'.$topicId.'.json');
+        if (DiscoursePublicReader::id($topic['id'] ?? null) !== $topicId || ! $this->reader->canPreview($topic)) {
             throw new ForumDeliveryException('topic_unavailable');
         }
-        $details = $topic['details'] ?? null;
-        $allowed = is_array($details) ? ($details['can_create_post'] ?? false) === true : null;
-        if ($allowed) {
-            Cache::put($key, true, 15);
-        } else {
-            Cache::forget($key);
-        }
 
-        return $allowed;
+        return $this->reader->replyPermission($topic);
     }
 
     private function rateLimit(Response $response, string $reason): ForumDeliveryException

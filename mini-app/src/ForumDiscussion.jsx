@@ -26,12 +26,13 @@ function mergePage(current, data, before, reset) {
   return { ...data, loadedEarlier: false };
 }
 
-export function ForumDiscussion({ topicId, topicAuthor, topicAuthorUsername, initialDiscussion, onEnrollmentChanged, onReplyCount, member, memberOnly, onAccessLost }) {
+export function ForumDiscussion({ topicId, topicAuthor, topicAuthorUsername, onEnrollmentChanged, onReplyCount, member, memberOnly, onAccessLost }) {
   const headingId = useId();
   const composer = useRef(null);
   const request = useRef(null);
-  const [discussion, setDiscussion] = useState({ comments: [], before: null, ...initialDiscussion, loadedEarlier: false });
-  const [loading, setLoading] = useState(initialDiscussion ? null : 'latest');
+  const [visible, setVisible] = useState(false);
+  const [discussion, setDiscussion] = useState({ comments: [], before: null, loadedEarlier: false });
+  const [loading, setLoading] = useState('latest');
   const [notice, setNotice] = useState('');
   const [replyTo, setReplyTo] = useState(null);
   const [postedIds, setPostedIds] = useState([]);
@@ -39,10 +40,10 @@ export function ForumDiscussion({ topicId, topicAuthor, topicAuthorUsername, ini
   // swap silent khi real comment về, xóa nếu fail.
   const [optimisticComments, setOptimisticComments] = useState(new Map());
   const openReplies = useRef(new Set());
-  const version = useRef(initialDiscussion?.version);
+  const version = useRef(null);
   useEffect(() => {
-    if (Number.isInteger(discussion.replies)) onReplyCount(discussion.replies);
-  }, [discussion.replies, onReplyCount]);
+    onReplyCount(visible && !discussion.closed && Number.isInteger(discussion.replies) ? discussion.replies : null);
+  }, [visible, discussion.closed, discussion.replies, onReplyCount]);
 
   const load = useCallback(async (before, quiet = false, reset = false, expected) => {
     if (request.current) {
@@ -102,8 +103,15 @@ export function ForumDiscussion({ topicId, topicAuthor, topicAuthorUsername, ini
   }, [topicId, memberOnly, onAccessLost]);
 
   useEffect(() => {
-    if (!initialDiscussion) load();
-    // Only request a changed public page while the topic is visible.
+    if (!visible) {
+      version.current = null;
+      setDiscussion({ comments: [], before: null, loadedEarlier: false });
+      setReplyTo(null);
+      setPostedIds([]);
+      setOptimisticComments(new Map());
+      return;
+    }
+    load();
     const refresh = setInterval(() => {
       if (document.visibilityState !== 'hidden') load(undefined, true);
     }, 6000);
@@ -120,7 +128,7 @@ export function ForumDiscussion({ topicId, topicAuthor, topicAuthorUsername, ini
       request.current = null;
       pending?.abort();
     };
-  }, [load, initialDiscussion]);
+  }, [load, visible]);
 
   // Khi server confirm thành công hoặc fail — xóa optimistic tương ứng.
   const removeOptimisticComment = useCallback((requestId) => {
@@ -186,7 +194,7 @@ export function ForumDiscussion({ topicId, topicAuthor, topicAuthorUsername, ini
   }, [removeOptimisticComment, updateOptimisticComment]);
 
   useEffect(() => {
-    if (!postedIds.length) return;
+    if (!visible || !postedIds.length) return;
     let stopped = false;
     let timer;
     const missing = new Set(postedIds);
@@ -207,7 +215,7 @@ export function ForumDiscussion({ topicId, topicAuthor, topicAuthorUsername, ini
       stopped = true;
       clearTimeout(timer);
     };
-  }, [load, postedIds]);
+  }, [visible, load, postedIds]);
 
   // Keep the local preview until the public read catches up or the bounded refresh ends.
   useEffect(() => {
@@ -257,7 +265,7 @@ export function ForumDiscussion({ topicId, topicAuthor, topicAuthorUsername, ini
     setReplyTo(current => current?.id === postId ? null : current);
   }
 
-  function renderComment(comment, canComment, nested = false) {
+  function renderComment(comment, nested = false) {
     const replies = nested ? [] : (repliesByNumber.get(comment.number) ?? []);
     const parent = commentsByNumber.get(comment.reply_to_number);
     const replyingToTopic = comment.reply_to_number === 1;
@@ -314,7 +322,7 @@ export function ForumDiscussion({ topicId, topicAuthor, topicAuthorUsername, ini
               {comment.images.map((image, index) => <LocalCommentImage key={index} image={image} />)}
             </div>
           )}
-          {!nested && !(comment.reply_to_number > 1) && !discussion.closed && canComment && !comment.optimistic && (
+          {!nested && !(comment.reply_to_number > 1) && !comment.optimistic && (
             <button className="text-button forum-comment-reply" type="button" onClick={() => selectReply(comment.id)}
               aria-label={`Trả lời ${comment.author || 'thành viên'} ở bình luận ${comment.number}`}>
               <Icon name="reply" /> Trả lời
@@ -330,7 +338,7 @@ export function ForumDiscussion({ topicId, topicAuthor, topicAuthorUsername, ini
           }}>
             <summary>{replies.length} phản hồi <Icon name="chevron" /></summary>
             <ol className="forum-comment-list">
-              {replies.map(reply => renderComment(reply, canComment, true))}
+              {replies.map(reply => renderComment(reply, true))}
             </ol>
           </details>
         )}
@@ -338,7 +346,7 @@ export function ForumDiscussion({ topicId, topicAuthor, topicAuthorUsername, ini
     );
   }
 
-  const comments = (canComment, refreshPermissions) => (
+  const comments = (refreshPermissions) => (
     <section className="forum-discussion" aria-labelledby={headingId}>
       <div className="forum-discussion-heading">
         <h3 id={headingId}>Thảo luận</h3>
@@ -359,7 +367,7 @@ export function ForumDiscussion({ topicId, topicAuthor, topicAuthorUsername, ini
       {!loading && !notice && !displayComments.length && !discussion.before && <p>Chưa có bình luận.</p>}
       {displayComments.length > 0 && (
         <ol className="forum-comment-list">
-          {rootComments.map(comment => renderComment(comment, canComment))}
+          {rootComments.map(comment => renderComment(comment))}
         </ol>
       )}
     </section>
@@ -367,7 +375,7 @@ export function ForumDiscussion({ topicId, topicAuthor, topicAuthorUsername, ini
 
   return (
     <ForumInteractions topicId={topicId} replyTo={replyTo} onSelectReply={selectReply} onClearReply={clearReply}
-      composerRef={composer} onEnrollmentChanged={onEnrollmentChanged}
+      composerRef={composer} onEnrollmentChanged={onEnrollmentChanged} onDiscussionVisibilityChange={setVisible}
       topicAuthor={topicAuthorUsername ? { username: topicAuthorUsername, name: topicAuthor } : null}
       comments={displayComments} closed={discussion.closed} onCommentSent={refreshAfterComment}
       onOptimisticComment={addOptimisticComment} onRemoveOptimistic={removeOptimisticComment}

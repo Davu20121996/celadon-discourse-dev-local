@@ -12,18 +12,26 @@ final class DiscoursePublicReader
 {
     private ?string $actor = null;
 
+    private ?\Closure $residentCheck = null;
+
     public function forMember(string $forum, ?array $account, DiscourseUserDirectory $directory): self
     {
         abort_unless($directory->baseUrl() === $forum && $forum === DiscourseMiniAppSettings::current()['base_url'], 503);
         $id = self::id($account['id'] ?? null);
         $username = $account['username'] ?? null;
-        abort_unless($id && is_string($username) && filled($username) && ($account['active'] ?? true) === true
-            && $directory->isResidentMember($id, $username, is_array($account['groups'] ?? null) ? $account['groups'] : null), 403);
+        abort_unless($id && is_string($username) && filled($username) && ($account['active'] ?? true) === true, 403);
 
         $reader = new self();
         $reader->actor = $username;
+        $reader->residentCheck = fn () => $directory->isResidentMember($id, $username,
+            is_array($account['groups'] ?? null) ? $account['groups'] : null);
 
         return $reader;
+    }
+
+    public function requireResident(): void
+    {
+        abort_unless($this->residentCheck && ($this->residentCheck)(), 403, 'forum_group_required');
     }
 
     public function isMember(): bool
@@ -50,6 +58,10 @@ final class DiscoursePublicReader
                 abort(503);
             }
 
+            // An upstream 403 can be a rejected key or an ACL denial. Do not infer read-only access.
+            if ($this->isMember() && ($response->unauthorized() || $response->forbidden())) {
+                abort(404, 'forum_actor_denied');
+            }
             abort_if($response->redirect() || in_array($response->status(), [401, 403, 404], true), 404);
             $data = $response->json();
             abort_unless($response->ok() && is_array($data), 503);
@@ -63,11 +75,16 @@ final class DiscoursePublicReader
     public function topic(string $baseUrl, string $id, bool $fresh = false): array
     {
         $path = '/t/'.$id.'.json';
-        $protectedIds = DiscourseMiniAppSettings::memberCategoryIds(DiscourseMiniAppSettings::current());
+        $settings = DiscourseMiniAppSettings::current();
+        $protectedIds = DiscourseMiniAppSettings::memberCategoryIds($settings);
         if ($this->isMember()) {
-            $topic = $this->fetch($baseUrl, $path);
+            $topic = $this->fetch($baseUrl, '/t/-/'.$id.'.json');
+            $categoryId = self::id($topic['category_id'] ?? null);
             abort_unless($this->canPreview($topic) && (string) $topic['id'] === $id
-                && in_array(self::id($topic['category_id'] ?? null), $protectedIds, true), 404);
+                && in_array($categoryId, DiscourseMiniAppSettings::mappedCategoryIds($settings), true), 404);
+            if (in_array($categoryId, $protectedIds, true)) {
+                $this->requireResident();
+            }
 
             return $topic;
         }
@@ -220,6 +237,16 @@ final class DiscoursePublicReader
     public function discussionClosed(array $topic): bool
     {
         return ($topic['closed'] ?? false) === true || ($topic['archived'] ?? false) === true;
+    }
+
+    public function replyPermission(array $topic): ?bool
+    {
+        if ($this->discussionClosed($topic)) {
+            return false;
+        }
+        $allowed = $topic['details']['can_create_post'] ?? null;
+
+        return is_bool($allowed) ? $allowed : null;
     }
 
     public static function postIdsQuery(array $ids): string

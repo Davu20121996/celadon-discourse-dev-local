@@ -8,6 +8,8 @@ import { ForumHtml } from './ForumHtml';
 import { Icon } from './icons';
 
 const accessMessages = {
+  forum_api_denied: 'Diễn đàn từ chối yêu cầu xác minh tài khoản. Vui lòng báo Ban Quản trị kiểm tra kết nối.',
+  forum_actor_denied: 'Diễn đàn từ chối yêu cầu xem nội dung. Nếu bạn đã được cấp quyền, vui lòng báo Ban Quản trị kiểm tra kết nối.',
   forum_account_required: 'Tài khoản Zalo chưa liên kết với tài khoản diễn đàn đang hoạt động. Hãy kiểm tra mục Cá nhân.',
   forum_group_required: 'Tài khoản diễn đàn chưa thuộc nhóm được phép xem mục này. Vui lòng liên hệ Ban Quản trị.',
   forum_group_invalid: 'Cấu hình nhóm cư dân chưa hợp lệ. Vui lòng báo Ban Quản trị.',
@@ -31,8 +33,19 @@ function useForum(url, timeoutMs = 7500, memberSession, memberFallback) {
     async function load() {
       try {
         let response = await fetchForum(url, controller.signal);
-        const useFallback = memberFallback && [403, 404].includes(response.status);
-        if (useFallback) response = await fetchForum(memberFallback, controller.signal);
+        let useFallback = memberFallback && [403, 404].includes(response.status);
+        let data;
+        if (memberFallback && response.ok && memberFallback.includes('/read/category?')) {
+          data = await response.json();
+          // Some restricted categories return an empty list to a guest.
+          if (data.configured !== false && data.topics?.length === 0 && !data.subcategories?.length) {
+            const authenticated = await fetchForum(memberFallback, controller.signal);
+            if (authenticated.ok || [401, 404, 502].includes(authenticated.status)) {
+              response = authenticated;
+              useFallback = true;
+            }
+          }
+        } else if (useFallback) response = await fetchForum(memberFallback, controller.signal);
         if ((memberSession || useFallback) && !response.ok) {
           const body = await response.json().catch(() => null);
           const reason = Object.hasOwn(accessMessages, body?.error) ? accessMessages[body.error] : ({
@@ -50,7 +63,7 @@ function useForum(url, timeoutMs = 7500, memberSession, memberFallback) {
           return;
         }
         if (!response.ok) throw new Error('Forum unavailable');
-        const data = await response.json();
+        if (!data || useFallback) data = await response.json();
         if (active) setResult({ url, attempt, data, memberOnly: Boolean(memberSession || useFallback) });
       } catch {
         if (active) setResult({ url, attempt, failed: true });
@@ -68,17 +81,18 @@ function useForum(url, timeoutMs = 7500, memberSession, memberFallback) {
   }, [url, attempt, timeoutMs, memberSession, memberFallback]);
 
   useEffect(() => {
-    if (memberSession !== 'verified' || !url?.includes('/read/category?')) return undefined;
+    if (!(memberSession === 'verified' && url?.includes('/read/category?')) && !memberFallback?.includes('/read/category?')) return undefined;
     function verifyOnResume() {
       if (document.visibilityState === 'visible') retry();
     }
     document.addEventListener('visibilitychange', verifyOnResume);
     return () => document.removeEventListener('visibilitychange', verifyOnResume);
-  }, [memberSession, url, retry]);
+  }, [memberSession, memberFallback, url, retry]);
 
   if (memberSession && memberSession !== 'verified') return memberSession === 'loading' ? { loading: true } : { signedOut: true };
   return {
-    ...(!url ? { failed: true } : result.url === url && result.attempt === attempt ? result : { loading: true }),
+    ...(!url ? { failed: true } : result.url === url && result.attempt === attempt
+      && (!result.memberOnly || memberSession === 'verified' || memberFallback) ? result : { loading: true }),
     retry,
   };
 }
@@ -110,10 +124,12 @@ function MaintenanceSection({ calendar, onCalendarChange, onTopic, memberSession
 }
 
 export function ForumFeed({ categoryKey, subcategory, page, onPage, onTopic, onSubcategory, headingLabel, top, onSort,
-  memberSession, calendar, onCalendarChange }) {
+  memberSession, sessionStatus, calendar, onCalendarChange }) {
   const heading = useRef(null);
+  const privateCategory = !memberSession && sessionStatus === 'verified' && categoryKey && categoryKey !== 'notifications'
+    && !subcategory ? memberReadUrl('category', { category: categoryKey, page }) : undefined;
   const result = useForum(memberSession ? memberReadUrl('category', { category: categoryKey, page })
-    : forumFeedUrl(page, categoryKey, subcategory, top), memberSession ? 16000 : 7500, memberSession);
+    : forumFeedUrl(page, categoryKey, subcategory, top), memberSession || privateCategory ? 16000 : 7500, memberSession, privateCategory);
   const topics = result.data?.topics;
   const hasNext = result.data?.has_next === true;
   const configured = result.data?.configured !== false;
@@ -187,26 +203,28 @@ export function ForumFeed({ categoryKey, subcategory, page, onPage, onTopic, onS
 
 export function ForumTopic({ selector, fallbackId, onEnrollmentChanged, member, memberSession, sessionStatus }) {
   const directId = /^[1-9]\d{0,18}$/.test(selector) ? selector : fallbackId;
-  const residentUrl = directId && memberReadUrl('topic', { topic_id: directId, include_comments: 1 });
+  const residentUrl = directId && memberReadUrl('topic', { topic_id: directId });
   const result = useForum(memberSession ? residentUrl : forumTopicUrl(selector, fallbackId), 16000, memberSession,
     !memberSession && sessionStatus === 'verified' ? residentUrl : undefined);
   const topic = result.data?.topic;
   const [replies, setReplies] = useState(null);
-  useEffect(() => setReplies(topic?.replies), [topic]);
+  useEffect(() => setReplies(null), [topic]);
 
   return (
     <article className="surface forum-topic">
       {topic ? (
         <>
           <h2>{topic.title}</h2>
-          <p className="forum-meta">{[topic.author, (replies ?? topic.replies) + ' phản hồi'].filter(Boolean).join(' · ')}</p>
+          {(topic.author || replies !== null) && (
+            <p className="forum-meta">{[topic.author, replies !== null && replies + ' phản hồi'].filter(Boolean).join(' · ')}</p>
+          )}
           {topic.html
             ? <ForumHtml className="forum-html" html={topic.html} />
             : topic.body
               ? <p className="forum-copy">{topic.body}</p>
               : <p>Bài viết này chưa có nội dung văn bản.</p>}
           <ForumDiscussion key={topic.id} topicId={topic.id} topicAuthor={topic.author} topicAuthorUsername={topic.author_username}
-            initialDiscussion={result.data.discussion} onEnrollmentChanged={onEnrollmentChanged} onReplyCount={setReplies}
+            onEnrollmentChanged={onEnrollmentChanged} onReplyCount={setReplies}
             member={member} memberOnly={result.memberOnly} onAccessLost={result.retry} />
         </>
       ) : (

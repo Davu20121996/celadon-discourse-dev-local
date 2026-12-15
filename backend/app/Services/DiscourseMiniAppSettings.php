@@ -13,6 +13,11 @@ final class DiscourseMiniAppSettings
 
     public const MEMBER_CATEGORIES = ['management', 'maintenance'];
 
+    public static function mappedCategoryIds(array $settings): array
+    {
+        return array_map('basename', array_intersect_key($settings['categories'], array_flip(self::categoryKeys())));
+    }
+
     public static function memberCategoryIds(array $settings): array
     {
         return array_map('basename', array_intersect_key($settings['categories'], array_flip(self::MEMBER_CATEGORIES)));
