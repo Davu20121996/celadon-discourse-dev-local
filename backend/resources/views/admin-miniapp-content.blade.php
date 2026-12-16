@@ -55,7 +55,8 @@
                         };
                     @endphp
 
-                    <fieldset class="content-section" @disabled(! $ready)>
+            @include('backend-admin-tabs', ['sectionLabel' => 'Nội dung Mini App', 'sections' => ['home-header' => 'Đầu trang chủ', 'featured-events' => 'Sự kiện nổi bật']])
+                    <fieldset id="home-header" class="content-section" @disabled(! $ready)>
                         <legend>Đầu trang chủ</legend>
                         <div class="settings-grid">
                             <div class="field">
@@ -90,11 +91,13 @@
                         </div>
                     </fieldset>
 
-                    <h2 id="featured-events">Sự kiện nổi bật</h2>
+                    <section id="featured-events">
                     <p>Ảnh và nội dung hiển thị theo thứ tự dưới đây. Để trống link để dùng bài viết mặc định của banner.</p>
                     @foreach (['banner-events' => $content['slides']['banner-events']] + $content['slides'] as $key => $slide)
+                        <details class="admin-fold slide-fold" @if ($errors->has('slides.'.$key.'.*')) data-tab-error open @endif>
+                            <summary>{{ $loop->iteration }} · {{ $slide['title'] }}</summary>
                         <fieldset class="content-section" @disabled(! $ready)>
-                            <legend>Slide {{ $slide['title'] }}</legend>
+                            <legend class="account-search-label">Slide {{ $slide['title'] }}</legend>
                             <div class="settings-grid">
                                 <div class="field">
                                     <label for="{{ $key }}-title">Nhãn</label>
@@ -118,7 +121,9 @@
                                 </div>
                             </div>
                         </fieldset>
+                        </details>
                     @endforeach
+                    </section>
 
                     <div class="sticky-save">
                         <button type="submit" @disabled(! $ready)>Lưu giao diện Mini App</button>

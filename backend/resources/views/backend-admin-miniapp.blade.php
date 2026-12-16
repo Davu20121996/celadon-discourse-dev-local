@@ -73,8 +73,10 @@
             @foreach (['categories' => 'Chuyên mục', 'banners' => 'Banner trang chủ'] as $group => $groupLabel)
                 @php($isCategory = $group === 'categories')
                 @php($fieldGroup = $isCategory ? 'categories' : 'topics')
-                <fieldset class="field-group" @if ($isCategory) id="discourse-category-fields" @endif>
-                    <legend>{{ $groupLabel }}</legend>
+                <details class="admin-fold" @if ($isCategory) id="discourse-category-fields" @endif>
+                    <summary>{{ $groupLabel }} · {{ count($topicCatalog[$group]) }}</summary>
+                    <fieldset class="field-group">
+                    <legend class="account-search-label">{{ $groupLabel }}</legend>
                     <p class="optional">{{ $isCategory
                         ? 'Dán link chuyên mục, ví dụ https://forum.example.com/c/ban-quan-tri/12, để mở toàn bộ chủ đề trong mục đó.'
                         : 'Link hoặc ID mặc định của từng banner. Link trong Sự kiện nổi bật được ưu tiên.' }}</p>
@@ -94,6 +96,7 @@
                         @endforeach
                     </div>
                 </fieldset>
+                </details>
             @endforeach
 
             @foreach ($errors->getBag('discourse_miniapp')->messages() as $field => $messages)

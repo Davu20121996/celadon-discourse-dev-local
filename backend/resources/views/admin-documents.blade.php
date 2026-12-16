@@ -41,7 +41,10 @@
                 <p class="feedback error" role="alert">Địa chỉ {{ config('app.url') }} chỉ phù hợp để thử cục bộ. Trước khi chia sẻ, đặt APP_URL của backend và VITE_API_BASE_URL của Mini App cùng một tên miền HTTPS công khai, rồi tải lại gói Discourse.</p>
             @endif
             <div class="editor-note"><p><strong>Chỉ dùng cho tài liệu công khai.</strong> Sau khi công khai, bất kỳ ai có link đều đọc được, kể cả khi bài viết nằm trong chuyên mục riêng tư.</p></div>
-            <form method="post" enctype="multipart/form-data" action="{{ route('admin.documents.save', absolute: false) }}">
+            @include('backend-admin-tabs', ['sectionLabel' => 'Tài liệu HTML', 'sections' => ['doc-list' => 'Danh sách', 'doc-upload' => 'Tải file HTML', 'doc-link' => 'Thêm liên kết', 'doc-guide' => 'Hướng dẫn']])
+            <form id="doc-upload" method="post" enctype="multipart/form-data" action="{{ route('admin.documents.save', absolute: false) }}">
+                @if ($errors->any() && old('document_panel') === 'doc-upload')<span hidden data-tab-error></span>@endif
+                <input type="hidden" name="document_panel" value="doc-upload">
                 @csrf
                 <fieldset class="content-section">
                     <legend>Thêm tài liệu</legend>
@@ -58,7 +61,9 @@
                     <div class="actions"><button type="submit">Lưu bản nháp</button></div>
                 </fieldset>
             </form>
-            <form method="post" action="{{ route('admin.documents.external', absolute: false) }}">
+            <form id="doc-link" method="post" action="{{ route('admin.documents.external', absolute: false) }}">
+                @if ($errors->any() && old('document_panel') === 'doc-link')<span hidden data-tab-error></span>@endif
+                <input type="hidden" name="document_panel" value="doc-link">
                 @csrf
                 <fieldset class="content-section">
                     <legend>Thêm bằng link HTML có sẵn</legend>
@@ -74,15 +79,16 @@
                     <div class="actions"><button type="submit">Lưu tài liệu theo link</button></div>
                 </fieldset>
             </form>
-            <details class="content-section doc-setup" @if ($documents->isEmpty()) open @endif>
-                <summary>Cách cài đặt và đăng bài</summary>
+            <section id="doc-guide" class="content-section doc-setup">
+                <h2>Cách cài đặt và đăng bài</h2>
                 <ol>
                     <li>Trong cài đặt Discourse, kiểm tra <strong>Allowed iframes</strong> đã cho phép <code>{{ rtrim(config('app.url'), '/') }}/documents/</code>.</li>
                     <li>Xem trước bản nháp và chọn chuyên mục Discourse. Tên mục tương ứng trên Mini App sẽ hiện bên cạnh nếu đã liên kết. Với tài liệu theo link, bài đăng nhúng trực tiếp link bằng iframe.</li>
                     <li>Chọn <strong>Đăng lên Discourse</strong> để tạo chủ đề mới có tài liệu nhúng rộng 100%, cao 1.000 px. Thay file sẽ giữ nguyên bài viết và các bình luận.</li>
                     <li>Với bài cũ chỉ có liên kết, chọn <strong>Sao chép mã nhúng</strong> rồi thay liên kết bằng mã này khi sửa bài trên Discourse. Gói Discourse ở đầu trang vẫn dùng được cho các bài chỉ có liên kết.</li>
                 </ol>
-            </details>
+            </section>
+            <section id="doc-list">
             <h2>Tài liệu đã tải lên</h2>
             @if (isset($destinations['error']))
                 <p class="feedback error" role="alert">{{ $destinations['error'] }}
@@ -101,6 +107,8 @@
                         <span class="doc-state {{ $document->published ? 'doc-live' : '' }}">{{ $document->published ? 'Đã công khai' : ($document->discourse_topic_url ? 'Đã ẩn tài liệu' : 'Bản nháp') }}</span>
                     </div>
                     <p class="optional">{{ $document->isExternal() ? 'HTML từ link ngoài' : ($document->interactive ? 'Tương tác' : 'Bản tĩnh') }} · Cập nhật {{ $document->updated_at->timezone('Asia/Ho_Chi_Minh')->format('H:i · d/m/Y') }}</p>
+                    <details class="admin-fold">
+                        <summary>Quản lý tài liệu</summary>
                     @if ($document->external_url)
                         <p class="optional">Link nguồn: <a href="{{ $document->external_url }}" target="_blank" rel="noopener noreferrer">{{ $document->external_url }}</a></p>
                     @endif
@@ -188,6 +196,7 @@
                         </form>
                         @endif
                     </details>
+                    </details>
                 </article>
             @empty
                 <p class="optional">Chưa có tài liệu. Lưu bản nháp đầu tiên để xem trước tại đây.</p>
@@ -196,6 +205,7 @@
                 @if ($documents->previousPageUrl()) <a class="button secondary" href="{{ $documents->previousPageUrl() }}">Trang trước</a> @endif
                 @if ($documents->nextPageUrl()) <a class="button secondary" href="{{ $documents->nextPageUrl() }}">Trang sau</a> @endif
             </nav>
+            </section>
         </main>
     </div>
 </div>

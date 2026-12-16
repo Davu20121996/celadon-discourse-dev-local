@@ -4,7 +4,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>{{ $admin ? 'Bảng điều khiển · Celadon Admin' : 'Đăng nhập · Celadon Admin' }}</title>
-    <link rel="stylesheet" href="/backend-admin.css">
+    <link rel="stylesheet" href="/backend-admin.css{{ $admin ? '?v='.filemtime(public_path('backend-admin.css')) : '' }}">
 </head>
 <body class="admin-body {{ $admin ? '' : 'login-body' }}">
     @if ($admin)
@@ -42,32 +42,11 @@
                         ];
                     @endphp
 
-                    <section class="hero-card" aria-label="Tổng quan cấu hình">
-                        <div class="hero-copy">
-                            <span class="hero-badge"><span class="status-dot" aria-hidden="true"></span> Trung tâm tích hợp</span>
-                            <h2>Chào quản trị viên, mọi kết nối đang ở một nơi.</h2>
-                            <p>Theo dõi trạng thái dịch vụ, cập nhật khóa truy cập và cấu hình nội dung Mini App trước khi xuất bản.</p>
-                        </div>
-                        <div class="hero-stats">
-                            <div class="stat-tile">
-                                <strong>{{ $connectedCount }}/{{ count($connections) }}</strong>
-                                <span>Dịch vụ đã kết nối</span>
-                            </div>
-                            <div class="stat-tile">
-                                <strong>{{ count($topicCatalog['categories'] ?? []) }}</strong>
-                                <span>Chuyên mục Mini App</span>
-                            </div>
-                            <div class="stat-tile">
-                                <strong>{{ count($topicCatalog['banners'] ?? []) }}</strong>
-                                <span>Banner trang chủ</span>
-                            </div>
-                        </div>
-                    </section>
-
+            @include('backend-admin-tabs', ['sectionLabel' => 'Kết nối dịch vụ', 'sections' => ['connections' => 'Dịch vụ', 'zalo-links' => 'Liên kết Zalo', 'discourse-miniapp' => 'Discourse Mini App', 'glpi-miniapp' => 'GLPI Mini App', 'authentik-provider' => 'Authentik OIDC']])
                     <section class="section-block" id="connections" aria-labelledby="connections-heading">
                         <div class="section-heading">
                             <div>
-                                <h2 id="connections-heading">Kết nối dịch vụ</h2>
+                                <h2 id="connections-heading">Đã cấu hình {{ $connectedCount }}/{{ count($connections) }} dịch vụ</h2>
                                 <p>Nhập URL gốc mà backend có thể truy cập. Nút Kiểm tra sẽ thử thông tin đăng nhập mà chưa lưu.</p>
                             </div>
                         </div>
@@ -101,7 +80,8 @@
                                             {{ $connection['has_token'] ? 'Đã kết nối' : 'Chưa cấu hình' }}
                                         </span>
                                     </div>
-
+                                    <details class="admin-fold" @if ($formErrors->any() || ($feedback['service'] ?? null) === $service) open @endif>
+                                        <summary>Cấu hình {{ $connection['label'] }}</summary>
                                     @if ($connection['configuration_url'])
                                         <a class="service-link" href="{{ $connection['configuration_url'] }}" target="_blank" rel="noopener noreferrer">
                                             {{ $connection['base_url'] === '' ? 'Mở cấu hình demo' : 'Mở cấu hình API' }}
@@ -184,21 +164,13 @@
                                             </button>
                                         </div>
                                     </form>
+                                    </details>
                                 </section>
                             @endforeach
                         </div>
                     </section>
 
-                    <section class="section-block" id="miniapp" aria-labelledby="miniapp-heading">
-                        <div class="section-heading">
-                            <div>
-                                <h2 id="miniapp-heading">Mini App</h2>
-                                <p>Liên kết công khai, nội dung diễn đàn và đăng nhập dành cho Zalo Mini App.</p>
-                            </div>
-                            <a class="button secondary" href="{{ route('admin.miniapp-content.edit', absolute: false) }}">Chỉnh giao diện Mini App</a>
-                        </div>
-
-                        <div class="panel-stack">
+                    <div id="miniapp">
                             @include('backend-admin-zalo-links')
 
                             @php
@@ -209,8 +181,7 @@
                                 };
                             @endphp
                             @include('backend-admin-miniapp')
-                        </div>
-                    </section>
+                    </div>
 
                     <footer class="admin-footer">
                         <span>Celadon Admin Console · Zalo Authen Bridge</span>

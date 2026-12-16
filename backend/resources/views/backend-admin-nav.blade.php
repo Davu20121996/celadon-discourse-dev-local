@@ -23,29 +23,16 @@
         </div>
     </div>
 
-    <nav class="sidebar-nav" aria-label="Điều hướng quản trị">
+    <details class="mobile-admin-menu">
+        <summary aria-controls="admin-navigation admin-user-actions">Menu</summary>
+    </details>
+    <nav id="admin-navigation" class="sidebar-nav" aria-label="Điều hướng quản trị">
         <div class="nav-group">
             <span class="nav-label">Cấu hình</span>
             <a class="nav-link {{ in_array($routeName, ['admin.index', 'admin.discourse-categories'], true) ? 'is-active' : '' }}"
                 href="{{ route('admin.index', absolute: false) }}" @if (in_array($routeName, ['admin.index', 'admin.discourse-categories'], true)) aria-current="page" @endif>
                 {!! $icons['grid'] !!}
-                <span>Tổng quan</span>
-            </a>
-            <a class="nav-link" href="{{ route('admin.index', absolute: false) }}#connections">
-                {!! $icons['plug'] !!}
                 <span>Kết nối dịch vụ</span>
-            </a>
-            <a class="nav-link" href="{{ route('admin.index', absolute: false) }}#zalo-links">
-                {!! $icons['link'] !!}
-                <span>Liên kết Zalo</span>
-            </a>
-            <a class="nav-link" href="{{ route('admin.index', absolute: false) }}#discourse-miniapp">
-                {!! $icons['chat'] !!}
-                <span>Discourse Mini App</span>
-            </a>
-            <a class="nav-link" href="{{ route('admin.index', absolute: false) }}#authentik-provider">
-                {!! $icons['shield'] !!}
-                <span>Provider Authentik</span>
             </a>
         </div>
 
@@ -54,10 +41,7 @@
             <a class="nav-link {{ $routeName === 'admin.miniapp-content.edit' ? 'is-active' : '' }}"
                 href="{{ route('admin.miniapp-content.edit', absolute: false) }}" @if ($routeName === 'admin.miniapp-content.edit') aria-current="page" @endif>
                 {!! $icons['image'] !!}
-                <span>Giao diện Mini App</span>
-            </a>
-            <a class="nav-link" href="{{ route('admin.miniapp-content.edit', absolute: false) }}#featured-events">
-                <span>Sự kiện nổi bật</span>
+                <span>Chỉnh giao diện Mini App</span>
             </a>
             <a class="nav-link {{ request()->routeIs('admin.documents.*') ? 'is-active' : '' }}"
                 href="{{ route('admin.documents.index', absolute: false) }}" @if (request()->routeIs('admin.documents.*')) aria-current="page" @endif>
@@ -72,12 +56,12 @@
             <a class="nav-link {{ $routeName === 'admin.forum-interactions' ? 'is-active' : '' }}"
                 href="{{ route('admin.forum-interactions', absolute: false) }}" @if ($routeName === 'admin.forum-interactions') aria-current="page" @endif>
                 {!! $icons['chat'] !!}
-                <span>Nhật ký tương tác diễn đàn</span>
+                <span>Nhật ký diễn đàn</span>
             </a>
         </div>
     </nav>
 
-    <div class="sidebar-footer">
+    <div id="admin-user-actions" class="sidebar-footer">
         <div class="sidebar-status">
             <span class="status-dot" aria-hidden="true"></span>
             <span>Backend đang hoạt động</span>

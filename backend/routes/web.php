@@ -16,7 +16,16 @@ use App\Http\Middleware\EnsureBackendAdminEnabled;
 use App\Models\ServiceConnection;
 use Illuminate\Support\Facades\Route;
 
-Route::view('/', 'welcome');
+// Trang chủ công khai: "/" chuyển hướng về UI tĩnh Diamond Alnata Plus
+// (thư mục public/diamond-alnata-plus/, do nginx/Laravel phục vụ như static).
+// Bản sao trong backend dùng đường dẫn tuyệt đối (/diamond-alnata-plus/...) cho
+// CSS/JS/ảnh nên trang hiển thị đúng ở cả /diamond-alnata-plus và .../ .
+Route::redirect('/', '/diamond-alnata-plus', 302);
+Route::get('/diamond-alnata-plus', function () {
+    return response(file_get_contents(public_path('diamond-alnata-plus/index.html')), 200, [
+        'Content-Type' => 'text/html; charset=UTF-8',
+    ]);
+})->name('homepage');
 Route::view('/login', 'welcome')->name('login');
 Route::view('/dieu-khoan-su-dung', 'miniapp-terms')->name('miniapp.terms');
 Route::get('/documents/{id}', [HtmlDocumentController::class, 'show'])->whereUuid('id')->name('documents.show');
