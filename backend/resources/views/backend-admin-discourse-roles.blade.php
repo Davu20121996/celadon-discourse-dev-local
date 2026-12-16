@@ -14,8 +14,7 @@
             <header class="topbar">
                 <div class="topbar-heading">
                     <p class="eyebrow"><span class="eyebrow-dot"></span> Quản trị</p>
-                    <h1>Quản trị viên Discourse</h1>
-                    <p class="topbar-subtitle">Cấp quyền, tra cứu tài khoản và quản lý số điện thoại liên hệ của cư dân.</p>
+                    <h1>Quản lý tài khoản Discourse</h1>
                 </div>
                 <div class="topbar-actions">
                     <a class="admin-return" href="{{ route('admin.index', absolute: false) }}">Về trang Admin</a>
@@ -30,11 +29,27 @@
                     <p class="feedback error" role="alert">{{ $error }}</p>
                 @endforeach
 
-                <div class="section-block">
-                    @include('backend-admin-discourse-directory')
-                </div>
+                <nav class="account-tabs" aria-label="Quản lý tài khoản">
+                    @foreach (['accounts' => 'Tài khoản', 'residents' => 'Thêm cư dân', 'roles' => 'Phân quyền Zalo'] as $key => $label)
+                        <a href="{{ route('admin.discourse-admins', ['tab' => $key], absolute: false) }}"
+                           @if ($tab === $key) aria-current="page" @endif>{{ $label }}</a>
+                    @endforeach
+                </nav>
 
-                @if ($callback === null)
+                @if ($tab === 'accounts')
+                    @include('backend-admin-discourse-directory')
+                @elseif ($tab === 'residents')
+                    <section class="card directory-panel">
+                        <div class="directory-panel__heading">
+                            <h2>Thêm cư dân vào nhóm cu-dan</h2>
+                        </div>
+                        @if (isset($directoryAccounts['error']))
+                            <p class="feedback error" role="alert">{{ $directoryAccounts['error'] }}</p>
+                        @else
+                            @include('backend-admin-residents')
+                        @endif
+                    </section>
+                @elseif ($callback === null)
                     <p class="feedback error">Hãy cấu hình địa chỉ và khóa DiscourseConnect trong trang Admin.</p>
                 @else
                     <div class="discourse-role-tools">

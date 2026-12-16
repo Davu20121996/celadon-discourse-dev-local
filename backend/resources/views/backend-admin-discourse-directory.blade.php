@@ -14,11 +14,10 @@
     @if (isset($directoryAccounts['error']))
         <p class="directory-empty feedback error" role="alert">{{ $directoryAccounts['error'] }}</p>
     @else
-        @include('backend-admin-residents')
         <form class="directory-toolbar" action="{{ route('admin.discourse-admins', absolute: false) }}#discourse-users" method="get" role="search">
-            <label for="users-query">Tìm theo tên hoặc tên đăng nhập</label>
+            <label class="account-search-label" for="users-query">Tìm theo tên hoặc tên đăng nhập</label>
             <div class="directory-search">
-                <input id="users-query" name="users_query" type="search" value="{{ $directoryFilters['users_query'] }}" maxlength="80" placeholder="@username">
+                <input id="users-query" name="users_query" type="search" value="{{ $directoryFilters['users_query'] }}" maxlength="80" placeholder="Tìm theo tên hoặc @username">
                 <button type="submit">Tìm</button>
                 @if ($directoryFilters['users_query'] !== '')
                     <a href="{{ route('admin.discourse-admins', absolute: false) }}#discourse-users">Xem tất cả</a>
@@ -26,6 +25,7 @@
             </div>
         </form>
 
+        <div class="account-tools">
         @if ($callback && $directoryUrl && $callback === $directoryUrl.'/session/sso_login')
             <details class="directory-provision" id="discourse-provision" @if ($errors->has('authentik_account')) open @endif>
                 <summary>Tạo tài khoản từ Authentik</summary>
@@ -39,6 +39,12 @@
                 </form>
             </details>
         @endif
+            <details class="account-help">
+                <summary>Ghi chú quyền thao tác</summary>
+                <p>Tài khoản hệ thống chỉ cho phép xem. Tài khoản chưa kích hoạt cần được kích hoạt để tương tác.</p>
+                <p>Thành viên cần quyền <strong>Trả lời</strong> của nhóm trong từng chuyên mục để bình luận.</p>
+            </details>
+        </div>
 
         @if ($directoryAccounts['users'] === [])
             <p class="directory-empty" role="status">Không tìm thấy tài khoản phù hợp.</p>
@@ -50,7 +56,6 @@
                             <th scope="col" role="columnheader">Tài khoản</th>
                             <th scope="col" role="columnheader">Quyền</th>
                             <th scope="col" role="columnheader">Thao tác</th>
-                            <th scope="col" role="columnheader">Ghi chú quyền thao tác</th>
                         </tr>
                     </thead>
                     <tbody role="rowgroup">
@@ -80,19 +85,6 @@
                                                 <a href="{{ $directoryUrl.'/admin/users/'.$account['id'].'/'.rawurlencode($account['username']) }}" target="_blank" rel="noopener noreferrer">{{ $displayName }}</a>
                                             @endif
                                             <span class="directory-username">{{ '@'.$account['username'] }}</span>
-                                            @if ($syncNotice = $directorySyncNotices->get($account['id'])?->profile_notice_sent_at)
-                                                <span class="directory-username">Đã gửi thông báo đồng bộ · {{ $syncNotice->timezone('Asia/Ho_Chi_Minh')->format('d/m/Y H:i') }}</span>
-                                            @endif
-                                            @if (! $account['system'] && $zalo?->provider === 'zalo'
-                                                && $zalo->app_scope === config('bridge.zalo.miniapp_app_scope')
-                                                && $zalo->forum_profile_synced_at && config('bridge.discourse.provision_via_api'))
-                                                <form method="post" action="{{ route('admin.discourse-admins.users.sync-profile', $accountParams, absolute: false) }}">
-                                                    @csrf
-                                                    <input type="hidden" name="forum_key" value="{{ $directoryKey }}">
-                                                    <input type="hidden" name="username" value="{{ $account['username'] }}">
-                                                    <button type="submit" class="secondary">Đồng bộ tên và ảnh</button>
-                                                </form>
-                                            @endif
                                             @if ($zalo?->hasSharedMiniAppPhone() && $zalo->phone_encrypted)
                                                 <span class="directory-username">Số Zalo đã xác minh · {{ $zalo->phone_encrypted }}</span>
                                             @elseif ($zalo)
@@ -117,37 +109,42 @@
                                     @if ($account['system'])
                                         <span>Chỉ xem</span>
                                     @else
-                                        @unless ($account['admin'])
-                                            <form method="post" action="{{ route('admin.discourse-admins.users.grant', $accountParams, absolute: false) }}">
-                                                @csrf
-                                                <input type="hidden" name="forum_key" value="{{ $directoryKey }}">
-                                                <input type="hidden" name="username" value="{{ $account['username'] }}">
-                                                <button type="submit" class="secondary" aria-label="Cấp quyền Admin cho {{ $account['username'] }}">Cấp quyền Admin</button>
-                                            </form>
-                                        @endunless
-                                        <details class="directory-phone">
-                                            <summary>{{ $phone ? 'Sửa số điện thoại' : 'Thêm số điện thoại' }}</summary>
-                                            <form method="post" action="{{ route('admin.discourse-admins.users.phone', $accountParams, absolute: false) }}">
-                                                @csrf
-                                                <input type="hidden" name="forum_key" value="{{ $directoryKey }}">
-                                                <input type="hidden" name="username" value="{{ $account['username'] }}">
-                                                <label for="{{ $phoneId }}">Số điện thoại liên hệ</label>
-                                                <input id="{{ $phoneId }}" type="tel" name="discourse_contact_phone" value="{{ $phone }}" maxlength="32" autocomplete="off">
-                                                <p class="optional">Để trống để xóa số đã lưu.</p>
-                                                <button type="submit">Lưu số điện thoại</button>
-                                            </form>
+                                        <details class="account-actions" name="account-actions">
+                                            <summary aria-label="Quản lý {{ $account['username'] }}">Quản lý</summary>
+                                            @if ($syncNotice = $directorySyncNotices->get($account['id'])?->profile_notice_sent_at)
+                                                <span class="directory-username">Đã gửi thông báo đồng bộ · {{ $syncNotice->timezone('Asia/Ho_Chi_Minh')->format('d/m/Y H:i') }}</span>
+                                            @endif
+                                            @if (! $account['system'] && $zalo?->provider === 'zalo'
+                                                && $zalo->app_scope === config('bridge.zalo.miniapp_app_scope')
+                                                && $zalo->forum_profile_synced_at && config('bridge.discourse.provision_via_api'))
+                                                <form method="post" action="{{ route('admin.discourse-admins.users.sync-profile', $accountParams, absolute: false) }}">
+                                                    @csrf
+                                                    <input type="hidden" name="forum_key" value="{{ $directoryKey }}">
+                                                    <input type="hidden" name="username" value="{{ $account['username'] }}">
+                                                    <button type="submit" class="secondary">Đồng bộ tên và ảnh</button>
+                                                </form>
+                                            @endif
+                                            <details class="directory-phone">
+                                                <summary>{{ $phone ? 'Sửa số điện thoại' : 'Thêm số điện thoại' }}</summary>
+                                                <form method="post" action="{{ route('admin.discourse-admins.users.phone', $accountParams, absolute: false) }}">
+                                                    @csrf
+                                                    <input type="hidden" name="forum_key" value="{{ $directoryKey }}">
+                                                    <input type="hidden" name="username" value="{{ $account['username'] }}">
+                                                    <label for="{{ $phoneId }}">Số điện thoại liên hệ</label>
+                                                    <input id="{{ $phoneId }}" type="tel" name="discourse_contact_phone" value="{{ $phone }}" maxlength="32" autocomplete="off">
+                                                    <p class="optional">Để trống để xóa số đã lưu.</p>
+                                                    <button type="submit">Lưu số điện thoại</button>
+                                                </form>
+                                            </details>
+                                            @unless ($account['admin'])
+                                                <form method="post" action="{{ route('admin.discourse-admins.users.grant', $accountParams, absolute: false) }}">
+                                                    @csrf
+                                                    <input type="hidden" name="forum_key" value="{{ $directoryKey }}">
+                                                    <input type="hidden" name="username" value="{{ $account['username'] }}">
+                                                    <button type="submit" class="secondary" aria-label="Cấp quyền Admin cho {{ $account['username'] }}">Cấp quyền Admin</button>
+                                                </form>
+                                            @endunless
                                         </details>
-                                    @endif
-                                </td>
-                                <td role="cell" class="directory-permissions">
-                                    @if ($account['system'])
-                                        Dành cho tác vụ hệ thống.
-                                    @elseif (! $account['active'])
-                                        Tài khoản cần được kích hoạt để tương tác.
-                                    @elseif ($account['admin'])
-                                        Có quyền quản trị diễn đàn.
-                                    @else
-                                        Bình luận cần quyền <strong>Trả lời</strong> của nhóm trong từng chuyên mục.
                                     @endif
                                 </td>
                             </tr>

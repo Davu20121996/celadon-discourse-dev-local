@@ -1,11 +1,11 @@
 <form class="directory-toolbar" id="resident-form" method="post" action="{{ route('admin.discourse-admins.residents', absolute: false) }}">
     @csrf
     <input type="hidden" name="forum_key" value="{{ $directoryKey }}">
-    <label for="resident-file">Thêm cư dân vào nhóm cu-dan</label>
+    <label for="resident-file">Nhập danh sách Excel</label>
     <p class="optional">Excel .xlsx, tối đa 2 MB và 500 dòng. Dùng một trang tính có cột SĐT hoặc đặt số ở cột A nếu không có tiêu đề. Chấp nhận 0… và +84…</p>
     <input type="file" id="resident-file" accept=".xlsx" data-url="{{ route('admin.discourse-admins.residents.preview', absolute: false) }}">
     <div id="resident-preview" aria-live="polite"></div>
-    <label for="resident-query">Chọn thêm hoặc nhập @username</label>
+    <label for="resident-query">Tìm theo tên hoặc nhập @username</label>
     <select multiple name="residents[]" aria-label="Tài khoản cư dân">
         @foreach ($directoryAccounts['candidates'] as $candidate)
             <option data-username="{{ $candidate['username'] }}" value="{{ $candidate['id'] }}" @selected(in_array($candidate['id'], (array) old('residents', []), true))>{{ $candidate['name'] }}</option>

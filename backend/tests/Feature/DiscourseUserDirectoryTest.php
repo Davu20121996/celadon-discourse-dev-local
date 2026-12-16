@@ -76,7 +76,7 @@ final class DiscourseUserDirectoryTest extends TestCase
             '*/groups/42/members.json' => Http::response(['usernames' => ['minh', 'lan']]),
         ]);
         config(['services.discourse.resident_api_key' => 'resident-key']);
-        $this->get('/admin/discourse-admins')->assertOk()->assertSee('resident-file');
+        $this->get('/admin/discourse-admins?tab=residents')->assertOk()->assertSee('resident-file')->assertDontSee('id="users-query"', false);
         $this->post($path, ['forum_key' => $key, 'residents' => ['12', '15']])->assertSessionHas('status');
         Http::assertSent(fn (Request $request) => $request->method() === 'PUT'
             && $request->hasHeader('Api-Key', 'resident-key')
@@ -327,7 +327,7 @@ final class DiscourseUserDirectoryTest extends TestCase
         Http::assertNothingSent();
         $this->actingAs(BackendAdmin::sole(), 'backend_admin');
         $this->get('/admin/discourse-admins')->assertOk()->assertSee('102 tài khoản')->assertSee('Trang sau')
-            ->assertSee('Ghi chú quyền thao tác')->assertSee('của nhóm trong từng chuyên mục')
+            ->assertDontSee('resident-file')->assertSee('Ghi chú quyền thao tác')->assertSee('của nhóm trong từng chuyên mục')
             ->assertSee('@resident-25')->assertDontSee('@resident-26');
         $this->get('/admin/discourse-admins?users_page=5')->assertOk()
             ->assertSee('Cấp quyền Admin cho another-resident')->assertSee('Trang trước')->assertDontSee('private@example.test')

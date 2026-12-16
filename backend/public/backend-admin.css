@@ -1548,3 +1548,70 @@ button:disabled {
 .resident-tags button { width: auto; background: #e3f2ff; border-radius: 1rem; }
 #resident-options button:is(:hover, :focus), .resident-tags button:hover { background: #cfe9ff; }
 #resident-preview, .resident-tags { max-height: 15rem; overflow: auto; }
+
+/* Discourse account management */
+.account-tabs {
+    display: flex;
+    gap: .3rem;
+    margin-bottom: 1rem;
+    border-bottom: 1px solid var(--line);
+}
+.account-tabs a {
+    padding: .75rem 1rem;
+    border-bottom: 3px solid transparent;
+    color: var(--muted);
+    font-weight: 650;
+    font-size: .9rem;
+    text-decoration: none;
+    text-align: center;
+}
+.account-tabs a:hover, .account-tabs [aria-current] {
+    color: var(--brand-dark);
+    background: var(--brand-softer);
+    border-radius: .65rem .65rem 0 0;
+}
+.account-tabs [aria-current] { border-color: var(--brand-dark); }
+.account-tabs ~ .discourse-role-tools { margin-top: 0; }
+#discourse-users .directory-panel__heading { padding-block: .9rem; }
+#discourse-users .directory-toolbar { padding-block: .7rem; }
+.account-search-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.account-tools {
+    display: flex;
+    gap: .65rem 1.25rem;
+    flex-wrap: wrap;
+    padding: 0 1.4rem .9rem;
+}
+.account-tools .directory-provision { margin: 0; padding: 0; background: none; border: 0; }
+.account-tools details[open] { width: 100%; }
+.account-tools summary, .account-actions > summary {
+    cursor: pointer;
+    color: var(--brand-dark);
+    font-size: .82rem;
+    font-weight: 650;
+}
+.account-help p { margin: .4rem 0; color: var(--muted); font-size: .82rem; }
+.account-actions > summary {
+    width: fit-content;
+    padding: .4rem .75rem;
+    border-radius: .55rem;
+    border: 1px solid var(--line);
+    background: #fff;
+}
+.account-actions[open] > summary, .account-actions > summary:hover { background: var(--brand-softer); }
+.account-actions[open] > * + * { display: block; margin: .65rem 0 0; }
+#discourse-users th:first-child { width: 46%; }
+#discourse-users th:nth-child(2) { width: 22%; }
+#discourse-users th:last-child { width: 32%; }
+#discourse-users td { padding-block: .6rem; }
+#resident-form { border: none; }
+#resident-file { width: 100%; padding: .9rem; border: 1px dashed #94b8ab; background: var(--surface-muted); }
+#resident-form label[for="resident-query"] { margin-top: 1.3rem; }
+#resident-preview:not(:empty) { padding: .7rem; background: var(--surface-muted); font-size: .85rem; }
+@media (max-width: 640px) {
+    .account-tabs { gap: 0; }
+    .account-tabs a { flex: 1; padding: .65rem .2rem; font-size: .8rem; }
+    .account-tools, #discourse-users .directory-toolbar, #resident-form { padding-inline: .9rem; }
+    #discourse-users .directory-controls { padding-top: 0; }
+    .account-actions > summary { margin-left: 3rem; }
+    #resident-form .directory-search button { width: 100%; }
+}

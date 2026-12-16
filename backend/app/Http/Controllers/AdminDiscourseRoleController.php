@@ -70,24 +70,31 @@ final class AdminDiscourseRoleController extends Controller
     {
         $callback = $this->callback();
         $subject = $request->session()->get('discourse_role_subject');
+        $tab = $request->query('tab', $subject || $request->session()->get('role_tab') || $request->has('page') ? 'roles' : 'accounts');
+        if (! in_array($tab, ['accounts', 'residents', 'roles'], true)) {
+            $tab = 'accounts';
+        }
         $filters = $this->directoryFilters($request);
         $forumUrl = $directory->baseUrl();
         $forumKey = $forumUrl === null ? null : hash('sha256', $forumUrl);
-
-        try {
-            $accounts = $directory->page($filters['users_page'], $filters['users_query']);
-            $filters['users_page'] = $accounts['page'];
-        } catch (HttpException $exception) {
-            $accounts = ['error' => $exception->getMessage(), 'users' => []];
+        $accounts = ['users' => []];
+        if ($tab !== 'roles') {
+            try {
+                $accounts = $directory->page($filters['users_page'], $filters['users_query']);
+                $filters['users_page'] = $accounts['page'];
+            } catch (HttpException $exception) {
+                $accounts['error'] = $exception->getMessage();
+            }
         }
         $contacts = DiscourseUserContact::query()->where('forum_key', $forumKey)->with('zaloIdentity')
             ->whereIn('discourse_user_id', array_column($accounts['users'], 'id'))->get()->keyBy('discourse_user_id');
 
         return view('backend-admin-discourse-roles', [
+            'tab' => $tab,
             'callback' => $callback,
             'candidate' => is_string($subject) ? $this->zaloWebUsers()->where('bridge_subject', $subject)->first() : null,
             'roles' => DiscourseAdminRole::query()->where('forum_callback', $callback)->where('enabled', true)
-                ->with('user:id,name,bridge_subject')->latest('updated_at')->simplePaginate(20),
+                ->with('user:id,name,bridge_subject')->latest('updated_at')->simplePaginate(20)->appends(['tab' => 'roles']),
             'directoryAccounts' => $accounts,
             'directoryFilters' => $filters,
             'directoryUrl' => $forumUrl,
@@ -134,6 +141,7 @@ final class AdminDiscourseRoleController extends Controller
 
     public function update(Request $request): RedirectResponse
     {
+        $request->session()->flash('role_tab', true);
         $data = $request->validate([
             'forum_callback' => ['required', 'string', 'max:512'],
             'subject' => ['required', 'uuid'],
