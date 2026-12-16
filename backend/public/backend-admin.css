@@ -1535,3 +1535,16 @@ button:disabled {
     *::before,
     *::after { transition-duration: .01ms !important; }
 }
+
+#resident-form { border-bottom: 1px solid #dde5ec; }
+#resident-form [hidden] { display: none; }
+#resident-form small { display: block; margin-top: .5rem; }
+.resident-tags { display: flex; flex-wrap: wrap; gap: .4rem; margin-block: .5rem; }
+#resident-options { max-height: 14rem; overflow: auto; border: 1px solid #ccd9e4; border-radius: .6rem; padding: .35rem; }
+#resident-options button, .resident-tags button {
+    display: block; width: 100%; text-align: left; padding: .5rem .7rem; min-height: 0;
+    background: transparent; color: #174562; box-shadow: none; border: 0; overflow-wrap: anywhere;
+}
+.resident-tags button { width: auto; background: #e3f2ff; border-radius: 1rem; }
+#resident-options button:is(:hover, :focus), .resident-tags button:hover { background: #cfe9ff; }
+#resident-preview, .resident-tags { max-height: 15rem; overflow: auto; }

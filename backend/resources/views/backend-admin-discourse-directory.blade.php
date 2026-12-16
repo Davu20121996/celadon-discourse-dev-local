@@ -14,6 +14,7 @@
     @if (isset($directoryAccounts['error']))
         <p class="directory-empty feedback error" role="alert">{{ $directoryAccounts['error'] }}</p>
     @else
+        @include('backend-admin-residents')
         <form class="directory-toolbar" action="{{ route('admin.discourse-admins', absolute: false) }}#discourse-users" method="get" role="search">
             <label for="users-query">Tìm theo tên hoặc tên đăng nhập</label>
             <div class="directory-search">

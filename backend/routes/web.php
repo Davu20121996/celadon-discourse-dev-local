@@ -43,6 +43,10 @@ Route::prefix('admin')->name('admin.')->middleware(EnsureBackendAdminEnabled::cl
             ->middleware('throttle:15,1')->name('discourse-categories');
         Route::get('/discourse-admins', [AdminDiscourseRoleController::class, 'index'])->name('discourse-admins');
         Route::get('/forum-interactions', [AdminForumInteractionController::class, 'index'])->name('forum-interactions');
+        Route::post('/discourse-admins/residents/preview', [AdminDiscourseRoleController::class, 'previewResidents'])
+            ->middleware('throttle:10,1')->name('discourse-admins.residents.preview');
+        Route::post('/discourse-admins/residents', [AdminDiscourseRoleController::class, 'addResidents'])
+            ->middleware('throttle:10,1')->name('discourse-admins.residents');
         Route::post('/discourse-admins/find', [AdminDiscourseRoleController::class, 'find'])
             ->middleware('throttle:20,1')->name('discourse-admins.find');
         Route::post('/discourse-admins/provision', [AdminDiscourseRoleController::class, 'provisionDirectoryUser'])

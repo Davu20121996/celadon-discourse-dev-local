@@ -33,7 +33,7 @@ final class DiscourseUserDirectory
             && filled($this->connection['credentials']['api_username'] ?? null) ? $url : null;
     }
 
-    public function page(int $page, string $search): array
+    private function allUsers(): array
     {
         $users = [];
         for ($apiPage = 1; ; $apiPage++) {
@@ -57,6 +57,44 @@ final class DiscourseUserDirectory
             abort_if(count($users) === $previousCount, 502, 'Discourse không trả thêm tài khoản khi chuyển trang. Hãy thử tải lại danh sách.');
         }
 
+        return $users;
+    }
+
+    private function residentCandidates(array $users): array
+    {
+        return array_filter($users, static fn ($user) => $user['active'] && ! $user['system']
+            && ! str_contains($user['username'], ','));
+    }
+
+    public function addResidents(array $ids): void
+    {
+        $users = $this->residentCandidates($this->allUsers());
+        $selected = array_intersect_key($users, array_flip($ids));
+        abort_if(count($selected) !== count($ids), 409, 'Có tài khoản không còn hợp lệ. Hãy tải lại danh sách.');
+
+        $group = $this->send('GET', '/groups/cu-dan.json');
+        abort_if($group->notFound(), 404, 'Không tìm thấy nhóm cu-dan trên Discourse.');
+        $this->ensureOk($group);
+        $id = DiscoursePublicReader::id($group->json('group.id'));
+        abort_unless($id !== null && $group->json('group.name') === 'cu-dan'
+            && $group->json('group.automatic') !== true, 502, 'Không xác nhận được nhóm cu-dan.');
+
+        $response = $this->send('PUT', "/groups/{$id}/members.json", [
+            'json' => ['user_ids' => implode(',', $ids), 'notify_users' => false],
+        ], apiKey: config('services.discourse.provisioning_api_key'));
+        $this->ensureOk($response, 'thêm thành viên nhóm cu-dan');
+        $names = $response->json('usernames');
+        $confirmed = is_array($names)
+            ? ! array_diff(array_column($selected, 'username'), $names)
+            : in_array($response->json('success'), [true, 'OK'], true);
+        abort_if(filled($response->json('errors')) || ! $confirmed, 502,
+            'Discourse chưa xác nhận đủ thành viên. Hãy kiểm tra nhóm cu-dan trước khi thử lại.');
+    }
+
+    public function page(int $page, string $search): array
+    {
+        $users = $this->allUsers();
+        $candidates = $this->residentCandidates($users);
         $search = Str::squish(ltrim(trim($search), '@'));
         if ($search !== '') {
             $foldedSearch = Str::ascii($search, 'vi');
@@ -75,6 +113,7 @@ final class DiscourseUserDirectory
         return [
             'users' => array_slice($users, ($page - 1) * self::DISPLAY_PAGE_SIZE, self::DISPLAY_PAGE_SIZE),
             'total' => $total,
+            'candidates' => $candidates,
             'page' => $page,
             'last_page' => $lastPage,
         ];

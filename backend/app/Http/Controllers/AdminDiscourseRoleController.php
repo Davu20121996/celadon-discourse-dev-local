@@ -14,6 +14,7 @@ use App\Services\DiscourseMiniAppSettings;
 use App\Services\DiscourseUserDirectory;
 use App\Services\DiscourseVisitorProvisioning;
 use App\Services\IdentityLinkResult;
+use App\Services\ResidentImport;
 use Illuminate\Contracts\View\View;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\RedirectResponse;
@@ -30,6 +31,40 @@ final class AdminDiscourseRoleController extends Controller
         private readonly AuthentikWebLogin $authentik,
         private readonly AuthentikUserProvisioning $provisioning,
     ) {}
+
+    public function previewResidents(Request $request, DiscourseUserDirectory $directory, ResidentImport $import): array
+    {
+        $data = $request->validate([
+            'forum_key' => ['required', 'string', 'size:64'],
+            'file' => ['required', 'file', 'extensions:xlsx', 'max:2048'],
+        ]);
+        $url = $directory->baseUrl();
+        abort_unless($url && hash_equals(hash('sha256', $url), $data['forum_key']), 409,
+            'Kết nối diễn đàn đã thay đổi. Hãy tải lại trang.');
+
+        return $import->preview($data['file'], $data['forum_key']);
+    }
+
+    public function addResidents(Request $request, DiscourseUserDirectory $directory): RedirectResponse
+    {
+        $data = $request->validate([
+            'forum_key' => ['required', 'string', 'size:64'],
+            'residents' => ['required', 'array', 'list', 'max:500'],
+            'residents.*' => ['required', 'string', 'regex:/\A[1-9][0-9]{0,18}\z/', 'distinct'],
+        ]);
+        $url = $directory->baseUrl();
+        if (! $url || ! hash_equals(hash('sha256', $url), $data['forum_key'])) {
+            return back()->withErrors(['residents' => 'Kết nối diễn đàn đã thay đổi. Hãy tải lại trang.']);
+        }
+
+        try {
+            $directory->addResidents($data['residents']);
+        } catch (HttpException $error) {
+            return back()->withInput()->withErrors(['residents' => $error->getMessage()]);
+        }
+
+        return back()->with('status', 'Discourse đã xác nhận yêu cầu thêm thành viên vào nhóm cu-dan.');
+    }
 
     public function index(Request $request, DiscourseUserDirectory $directory): View
     {

@@ -41,6 +41,45 @@ final class DiscourseUserDirectoryTest extends TestCase
         Http::preventStrayRequests();
     }
 
+    public function test_resident_excel_preview_and_group_submission(): void
+    {
+        $key = hash('sha256', self::FORUM);
+        foreach ([12 => '+84912345678', 13 => '0987654321', 14 => '84987654321'] as $id => $phone) {
+            DiscourseUserContact::create(['forum_key' => $key, 'discourse_user_id' => $id, 'phone' => $phone]);
+        }
+        $temp = tempnam(sys_get_temp_dir(), 'res');
+        $zip = new \ZipArchive();
+        $zip->open($temp, \ZipArchive::OVERWRITE);
+        $zip->addFromString('xl/sharedStrings.xml', '<sst><si><t>SĐT</t></si></sst>');
+        $zip->addFromString('xl/worksheets/sheet1.xml', '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>
+            <row r="1"><c r="B1" t="s"><v>0</v></c></row>
+            <row r="2"><c r="B2" t="inlineStr"><is><t>0912345678</t></is></c></row>
+            <row r="3"><c r="B3"><v>912345678</v></c></row>
+            <row r="4"><c r="B4" t="inlineStr"><is><t>+84987654321</t></is></c></row>
+            <row r="5"><c r="B5"><v>912345679</v></c></row>
+            </sheetData></worksheet>');
+        $zip->close();
+        $file = \Illuminate\Http\UploadedFile::fake()->createWithContent('phones.xlsx', file_get_contents($temp));
+        unlink($temp);
+        $this->actingAs(BackendAdmin::sole(), 'backend_admin');
+        $path = '/admin/discourse-admins/residents';
+        $this->postJson($path.'/preview', ['file' => $file, 'forum_key' => $key])->assertOk()
+            ->assertJsonPath('0.id', '12')->assertJsonPath('1.id', '12')
+            ->assertJsonPath('2.error', 'Trùng nhiều tài khoản')->assertJsonPath('3.error', 'Không tìm thấy tài khoản');
+        Http::assertNothingSent();
+        Http::fake([
+            '*/admin/users/list/all.json*' => Http::response([
+                ['id' => 12, 'username' => 'minh', 'admin' => false],
+                ['id' => 15, 'username' => 'lan', 'admin' => false],
+            ]),
+            '*/groups/cu-dan.json' => Http::response(['group' => ['id' => 42, 'name' => 'cu-dan']]),
+            '*/groups/42/members.json' => Http::response(['usernames' => ['minh', 'lan']]),
+        ]);
+        $this->get('/admin/discourse-admins')->assertOk()->assertSee('resident-file');
+        $this->post($path, ['forum_key' => $key, 'residents' => ['12', '15']])->assertSessionHas('status');
+        Http::assertSent(fn (Request $request) => $request->method() === 'PUT'
+            && $request->url() === self::FORUM.'/groups/42/members.json' && $request['user_ids'] === '12,15');
+    }
     public static function directoryResponseShapes(): array
     {
         return ['wrapped directory list' => [true], 'plain directory list' => [false]];
