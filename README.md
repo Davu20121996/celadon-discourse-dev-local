@@ -7,7 +7,7 @@
 | Khu vực | Thay đổi gần nhất | Việc cần kiểm tra trước phát hành |
 |---|---|---|
 | Backend · Admin | Chọn cư dân bằng Excel hoặc @username, tách khóa nhóm, chia tab quản trị | **CD-01** xác minh quyền cu-dan. **AD-01** kiểm tra lưu ở từng tab |
-| Backend · Trang công khai | Trang Diamond, điều hướng từ / và cấu hình Nginx | **WEB-01** kiểm tra bản đóng gói có đủ ảnh, CSS, JS và không ảnh hưởng /login |
+| Backend · Trang công khai | Trang Diamond nền sáng, chữ xanh, ảnh WebP theo màn hình | **WEB-01** kiểm tra bản đóng gói có đủ ảnh, CSS, JS và không ảnh hưởng /login |
 | Mini App · Zalo | Thu gọn nút liên hệ, cập nhật hiển thị tài liệu nhúng | **MA-01** thử trên điện thoại. **MA-02** đo dung lượng ảnh |
 | Liên thông | Đăng nhập, liên kết cư dân, tương tác diễn đàn, hỗ trợ GLPI | **QA-01** đối chiếu cùng tài khoản và quyền trước khi đổi API |
 

@@ -80,6 +80,7 @@ Node kiểm tra các hàm xử lý dữ liệu. Đăng nhập Zalo, quyền nhó
 
 | Ngày | Phần · mốc Git | Thay đổi | Xác nhận tiếp theo |
 |---|---|---|---|
+| 16/12/2026 | WEB-01 · local | Viết lại nội dung trang Diamond, nền sáng và ảnh WebP. Chỉ sửa backend/public/diamond-alnata-plus. Giữ bản này khi đóng gói. | Chrome 320–1366 px, ExampleTest đạt. Chờ kiểm tra Docker |
 | 16/12/2026 | Backend · local | Thu gọn admin, thêm tab, menu mobile. Trang chủ Diamond đang được chỉnh riêng | AD-01, WEB-01 |
 | 16/12/2026 | Backend · 3e29546, ed1da77, 7f8ad53 | Import, khóa nhóm riêng, tách quản trị tài khoản thành ba mục | CD-01, CD-02 |
 | 15/12/2026 | Mini App · 813f7be, e72c1ba | Nút liên hệ dạng biểu tượng và xử lý báo cáo nhúng cũ | MA-01 |
