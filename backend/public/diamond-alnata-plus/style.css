@@ -1,14 +1,14 @@
 /* Diamond Alnata Plus */
 :root{
-  --forest:#143f36;
-  --leaf:#23654f;
-  --sage:#edf4ec;
+  --forest:#3d0d4a;
+  --leaf:#591368;
+  --sage:#eee9f4;
   --paper:#fcfbf6;
-  --text:#173f35;
-  --muted:#48655b;
+  --text:#3d0d4a;
+  --muted:#574963;
   --gold:#90682b;
-  --line-soft:#d5e1d9;
-  --shadow:0 16px 40px rgba(25,67,48,.09);
+  --line-soft:#eae1f0;
+  --shadow:0 16px 40px rgba(61,13,74,.09);
   --radius:20px;
   --wrap:1180px;
   --serif:"Times New Roman",Georgia,serif;
@@ -113,10 +113,10 @@ a{color:inherit}
 .amenity-wide{min-height:560px}
 .amenity-card img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;transition:transform .7s ease}
 .amenity-card:hover img{transform:scale(1.06)}
-.amenity-body{position:relative;z-index:1;width:100%;color:white;background:rgba(13,55,45,.89);padding:1.35rem 1.6rem}
+.amenity-body{position:relative;z-index:1;width:100%;color:white;background:rgba(61,13,74,.89);padding:1.35rem 1.6rem}
 .amenity-no{color:#f4d79a;font-weight:800;letter-spacing:.18em;font-size:.75rem;margin:0 0 .3rem}
 .amenity-body h3{margin:0 0 .35rem;font-size:1.25rem}
-.amenity-body p:last-child{color:#f1fbf3;font-size:.93rem;margin:0;max-width:46ch}
+.amenity-body p:last-child{color:#f8f1fb;font-size:.93rem;margin:0;max-width:46ch}
 
 /* Split */
 .split{display:grid;grid-template-columns:1fr 1fr;gap:3.5rem;align-items:center}
@@ -169,7 +169,7 @@ a{color:inherit}
 
 /* Lightbox */
 .lightbox{
-  position:fixed;inset:0;z-index:150;background:rgba(7,31,25,.96);
+  position:fixed;inset:0;z-index:150;background:rgba(38,7,49,.96);
   display:flex;align-items:center;justify-content:center;gap:1rem;padding:2rem;
 }
 .lightbox[hidden]{display:none}
