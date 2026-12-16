@@ -79,9 +79,20 @@ final class DiscourseUserDirectory
         abort_unless($id !== null && $group->json('group.name') === 'cu-dan'
             && $group->json('group.automatic') !== true, 502, 'Không xác nhận được nhóm cu-dan.');
 
+        $residentKey = config('services.discourse.resident_api_key');
+        $provisionKey = config('services.discourse.provisioning_api_key');
         $response = $this->send('PUT', "/groups/{$id}/members.json", [
             'json' => ['user_ids' => implode(',', $ids), 'notify_users' => false],
-        ], apiKey: config('services.discourse.provisioning_api_key'));
+        ], apiKey: $residentKey ?: $provisionKey);
+        if ($response->forbidden() || $response->unauthorized()) {
+            $source = $residentKey ? 'DISCOURSE_RESIDENT_API_KEY'
+                : ($provisionKey ? 'DISCOURSE_PROVISION_API_KEY' : 'Kết nối Discourse');
+            throw new DiscourseApiAccessDenied(
+                "Discourse từ chối thêm vào cu-dan (HTTP {$response->status()}, ID nhóm {$id}). "
+                ."Khóa đang dùng: {$source}. Kiểm tra API Username và quyền groups.manage_groups cho id={$id}. "
+                .'Có thể cấu hình khóa riêng DISCOURSE_RESIDENT_API_KEY trong Dockhand.'
+            );
+        }
         $this->ensureOk($response, 'thêm thành viên nhóm cu-dan');
         $names = $response->json('usernames');
         $confirmed = is_array($names)
@@ -381,9 +392,10 @@ final class DiscourseUserDirectory
             str_starts_with($path, '/u/by-external/') => 'lookup_external_id',
             $path === '/admin/users/list/all.json' => isset($options['query']['email']) ? 'lookup_email' : 'list_users',
             $path === '/groups/visitor.json' => 'lookup_visitor_group',
+            $path === '/groups/cu-dan.json' => 'lookup_resident_group',
+            $method === 'PUT' && str_starts_with($path, '/groups/') => 'assign_group_members',
             $path === '/groups/visitor/members.json' => 'lookup_visitor_members',
             str_starts_with($path, '/groups/') && str_ends_with($path, '/members.json') => 'lookup_resident_members',
-            str_starts_with($path, '/groups/') && $method === 'PUT' => 'assign_visitor_group',
             $path === '/admin/users/sync_sso' => 'sync_sso',
             default => 'manage_user',
         };

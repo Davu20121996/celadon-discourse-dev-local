@@ -75,11 +75,32 @@ final class DiscourseUserDirectoryTest extends TestCase
             '*/groups/cu-dan.json' => Http::response(['group' => ['id' => 42, 'name' => 'cu-dan']]),
             '*/groups/42/members.json' => Http::response(['usernames' => ['minh', 'lan']]),
         ]);
+        config(['services.discourse.resident_api_key' => 'resident-key']);
         $this->get('/admin/discourse-admins')->assertOk()->assertSee('resident-file');
         $this->post($path, ['forum_key' => $key, 'residents' => ['12', '15']])->assertSessionHas('status');
         Http::assertSent(fn (Request $request) => $request->method() === 'PUT'
+            && $request->hasHeader('Api-Key', 'resident-key')
             && $request->url() === self::FORUM.'/groups/42/members.json' && $request['user_ids'] === '12,15');
     }
+
+    public function test_resident_denial_identifies_group_and_key_source_without_exposing_secret(): void
+    {
+        config(['services.discourse.resident_api_key' => '', 'services.discourse.provisioning_api_key' => 'private-test-key']);
+        Http::fake([
+            '*/admin/users/list/all.json*' => Http::response([['id' => 12, 'username' => 'minh', 'admin' => false]]),
+            '*/groups/cu-dan.json' => Http::response(['group' => ['id' => 42, 'name' => 'cu-dan']]),
+            '*/groups/42/members.json' => Http::response([], 403),
+        ]);
+        $this->actingAs(BackendAdmin::sole(), 'backend_admin')->post('/admin/discourse-admins/residents', [
+            'forum_key' => hash('sha256', self::FORUM), 'residents' => ['12'],
+        ])->assertSessionHasErrors('residents');
+        $message = session('errors')->first('residents');
+        $this->assertStringContainsString('DISCOURSE_PROVISION_API_KEY', $message);
+        $this->assertStringContainsString('id=42', $message);
+        $this->assertStringNotContainsString('private-test-key', $message);
+        Http::assertSentCount(3);
+    }
+
     public static function directoryResponseShapes(): array
     {
         return ['wrapped directory list' => [true], 'plain directory list' => [false]];
