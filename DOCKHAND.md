@@ -131,3 +131,25 @@ docker compose --env-file env.docker ps
 ```
 
 Với cấu hình local mặc định, kiểm tra tại `http://127.0.0.1:8443/up`.
+
+## Nút đăng nhập Zalo trên Discourse Web
+
+Dùng liên kết GET tới `/auth/discourse/zalo` trên host Laravel HTTPS. Mở trong cùng tab để giữ cookie phiên. Không gọi bằng fetch và không đưa khóa hoặc thông tin người dùng vào URL. Endpoint trả chuyển hướng HTTP 302. Chỉ gắn vào nút khi DiscourseConnect đang hoạt động trên diễn đàn đích.
+
+| Thành phần | Địa chỉ hoặc điều kiện |
+|---|---|
+| Nút trên Discourse | https://HOST-LARAVEL/auth/discourse/zalo |
+| DiscourseConnect URL | https://HOST-LARAVEL/auth/discourse |
+| Callback Discourse do Laravel sử dụng | https://forum.alnataplus.com/session/sso_login với secret khớp hai bên |
+| Zalo Web | ZALO_APP_ID, ZALO_APP_SECRET và ZALO_REDIRECT_URI trỏ tới https://HOST-LARAVEL/auth/zalo/callback |
+| Authentik | AUTHENTIK_PROVISION_USERS=true, cấu hình máy chủ và token cho phép tìm và tạo người dùng |
+| Xác minh OIDC | Khi DISCOURSE_CONNECT_REQUIRE_AUTHENTIK=true hoặc tài khoản có quyền quản trị qua Laravel, cấu hình AUTHENTIK_WEB_ENABLED và provider web hiện có. Callback là https://HOST-LARAVEL/auth/authentik/callback |
+
+Thay HOST-LARAVEL bằng tên miền backend của đúng môi trường. Không đặt URL của nút làm DiscourseConnect URL vì sẽ tạo vòng lặp. Nếu diễn đàn chỉ dùng OIDC, cần đánh giá cấu hình SSO trước khi gắn nút. Không thay đổi phương thức đăng nhập đang chạy trong bước triển khai API.
+
+1. Laravel chuyển sang /session/sso trên diễn đàn để lấy yêu cầu có chữ ký. Khi diễn đàn quay về, Laravel khởi động Zalo Web OAuth với state và PKCE.
+2. Sau khi xác minh Zalo, backend tìm hoặc tạo tài khoản Authentik đang hoạt động. Bước xác minh Authentik Web vẫn áp dụng theo cấu hình.
+3. Laravel trả lại nonce, external_id ổn định, tên và avatar_url hợp lệ nếu có trong phản hồi DiscourseConnect đã ký. Diễn đàn tạo hoặc dùng lại tài khoản và đặt cookie đăng nhập. Tài khoản cũ phụ thuộc auth_overrides_name và discourse_connect_overrides_avatar. Không tự bật các tùy chọn toàn diễn đàn.
+4. Thử trên staging bằng cửa sổ riêng tư. Đăng nhập hai lần với cùng tài khoản, đối chiếu ID Authentik và Discourse, tên và ảnh. Thử từ chối quyền Zalo và tài khoản Authentik bị khóa. Không lưu URL callback đầy đủ vào nhật ký bàn giao.
+
+Kiểm thử local trong backend bằng `php -d extension=pdo_sqlite vendor/bin/phpunit --filter test_forum_button`. Các dịch vụ ngoài được giả lập.

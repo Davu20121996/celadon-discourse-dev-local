@@ -92,6 +92,8 @@ Route::prefix('auth')->middleware('throttle:zalo-oauth')->group(function (): voi
     Route::get('/zalo/callback', [ZaloAuthController::class, 'callback'])->block(45, 10)->name('auth.zalo.callback');
     Route::get('/authentik/callback', [ZaloAuthController::class, 'authentikCallback'])->block(45, 10)->name('auth.authentik.callback');
     Route::get('/discourse', DiscourseConnectController::class)->block(45, 10)->name('auth.discourse');
+    Route::get('/discourse/zalo', [DiscourseConnectController::class, 'startZaloLogin'])
+        ->block(45, 10)->name('auth.discourse.zalo');
     Route::get('/discourse/miniapp', [DiscourseConnectController::class, 'launch'])->name('auth.discourse.launch');
     Route::post('/discourse/miniapp', [DiscourseConnectController::class, 'redeem'])->block(45, 10)->name('auth.discourse.redeem');
     Route::get('/glpi', GlpiSsoController::class)->block(45, 10)->name('auth.glpi');

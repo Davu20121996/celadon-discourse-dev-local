@@ -21,6 +21,88 @@ class AuthentikOAuthTest extends TestCase
 
     private const CALLBACK = 'https://authentik.example.test/source/oauth/callback/zalo-bridge/';
 
+    public function test_forum_button_provisions_once_and_returns_signed_zalo_profile(): void
+    {
+        $pem = $this->configureSource();
+        $forum = 'https://forum.example.test';
+        $callback = $forum.'/session/sso_login';
+        $secret = str_repeat('f', 40);
+        $avatar = 'https://s120-ava-talk.zadn.vn/test.jpg';
+        $base = 'https://authentik.example.test';
+        config([
+            'bridge.discourse.secret' => $secret,
+            'bridge.discourse.callback' => $callback,
+            'bridge.discourse.use_miniapp_zalo_session' => true,
+            'services.authentik.base_url' => $base,
+            'services.authentik.provision_users' => true,
+            'services.authentik.provision_token' => 'test-provision',
+            'services.authentik.web.enabled' => true,
+            'services.authentik.web.slug' => 'zalo-web',
+            'services.authentik.web.client_id' => 'bridge-web',
+            'services.authentik.web.client_secret' => 'test-client',
+            'services.authentik.web.signing_key' => base64_encode(openssl_pkey_get_details(openssl_pkey_get_private($pem))['key']),
+        ]);
+        $jwt = Configuration::forAsymmetricSigner(new Sha256, InMemory::plainText($pem), InMemory::plainText($pem));
+        $accounts = [];
+        $oidc = [];
+        Http::preventStrayRequests();
+        Http::fake([
+            'https://oauth.zaloapp.com/v4/access_token' => Http::response(['access_token' => 'web-token']),
+            'https://graph.zalo.me/v2.0/me*' => function (Request $request) use ($avatar) {
+                $this->assertSame('id,name,picture', $request['fields']);
+                return Http::response(['id' => 'resident-1', 'name' => 'Minh An', 'picture' => ['data' => ['url' => $avatar]]]);
+            },
+            $base.'/api/v3/core/users/*' => function (Request $request) use (&$accounts) {
+                if ($request->method() === 'GET') {
+                    return Http::response(['results' => $accounts]);
+                }
+                $this->assertSame('POST', $request->method());
+                $accounts[] = $request->data() + ['pk' => 9, 'is_active' => true];
+                return Http::response($accounts[0], 201);
+            },
+            $base.'/application/o/token/' => function () use ($base, $jwt, &$oidc, &$accounts) {
+                $token = $jwt->builder()->issuedBy($base.'/application/o/zalo-web/')->permittedFor('bridge-web')
+                    ->relatedTo('authentik-user')->issuedAt(now()->subSecond()->toDateTimeImmutable())
+                    ->expiresAt(now()->addMinute()->toDateTimeImmutable())->withClaim('nonce', $oidc['nonce'])
+                    ->withClaim('zalo_bridge_sub', $accounts[0]['attributes']['zalo_bridge_sub'])
+                    ->getToken($jwt->signer(), $jwt->signingKey());
+
+                return Http::response(['id_token' => $token->toString()]);
+            },
+        ]);
+
+        foreach ([true, false] as $requireOidc) {
+            config(['bridge.discourse.require_authentik' => $requireOidc]);
+            $this->get('/auth/discourse/zalo?redirect=https://other.example.test')->assertRedirect($forum.'/session/sso');
+            $nonce = Str::random(32);
+            $challenge = DiscourseConnectPayload::sign(['nonce' => $nonce, 'return_sso_url' => $callback], $secret);
+            $url = $this->get('/auth/discourse?'.http_build_query($challenge))->assertRedirect()->headers->get('Location');
+            $this->assertSame('oauth.zaloapp.com', parse_url($url, PHP_URL_HOST));
+            parse_str(parse_url($url, PHP_URL_QUERY), $query);
+            $this->get('/auth/zalo/callback?'.http_build_query(['code' => 'code', 'state' => $query['state']]))
+                ->assertRedirect('/auth/discourse');
+            $this->assertCount(1, $accounts);
+            if ($requireOidc) {
+                $url = $this->get('/auth/discourse')->assertRedirect()->headers->get('Location');
+                $this->assertStringStartsWith($base.'/application/o/authorize/', $url);
+                parse_str(parse_url($url, PHP_URL_QUERY), $oidc);
+                $this->get('/auth/authentik/callback?'.http_build_query(['code' => 'oidc', 'state' => $oidc['state']]))
+                    ->assertRedirect('/auth/discourse');
+            }
+            $url = $this->get('/auth/discourse')->assertRedirect()->headers->get('Location');
+            $this->assertStringStartsWith($callback.'?', $url);
+            parse_str(parse_url($url, PHP_URL_QUERY), $signed);
+            $this->assertSame(hash_hmac('sha256', $signed['sso'], $secret), $signed['sig']);
+            parse_str(base64_decode($signed['sso']), $profile);
+            $this->assertSame($nonce, $profile['nonce']);
+            $this->assertSame(User::sole()->bridge_subject, $profile['external_id']);
+            $this->assertSame('Minh An', $profile['name']);
+            $this->assertSame($avatar, $profile['avatar_url']);
+            $this->assertArrayNotHasKey('admin', $profile);
+            $this->get('/auth/discourse')->assertBadRequest();
+        }
+    }
+
     public function test_direct_discourse_login_uses_the_same_zalo_identity_as_the_miniapp(): void
     {
         $pem = $this->configureSource();
