@@ -84,6 +84,8 @@ class AuthentikOAuthTest extends TestCase
         $params = ['client_id' => 'discourse-zalo', 'redirect_uri' => $callback,
             'response_type' => 'code', 'state' => 'browser-state'];
         $start = '/auth/discourse/zalo?';
+        $this->get('/auth/discourse/zalo')->assertRedirect($forum.'/login')->assertSessionMissing('bridge.forum_oauth');
+        $this->get($start.'client_id=discourse-zalo')->assertBadRequest();
         $this->get($start.http_build_query(['redirect_uri' => 'https://other.example.test/'] + $params))->assertBadRequest();
         foreach ([1, 2, 3] as $round) {
             if ($round === 3) {

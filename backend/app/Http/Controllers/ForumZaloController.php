@@ -46,6 +46,11 @@ final class ForumZaloController extends Controller
 
     public function authorize(Request $request, ZaloOAuthService $oauth): RedirectResponse
     {
+        // Only Discourse can start the browser session and supply OAuth state.
+        if ($request->query() === []) {
+            return redirect()->away($this->forum().'/login')->header('Cache-Control', 'no-store');
+        }
+
         $callback = $this->callback();
         abort_unless($this->authentik->enabled() && $oauth->isConfigured(), 503);
         $state = $request->query('state');
