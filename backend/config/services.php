@@ -62,6 +62,7 @@ return [
         'base_url' => env('FORUM_BASE_URL'),
         'api_key' => env('DISCOURSE_API_KEY'),
         'api_username' => env('DISCOURSE_API_USERNAME'),
+        'zalo_client_secret' => env('DISCOURSE_ZALO_CLIENT_SECRET'),
         'provisioning_api_key' => env('DISCOURSE_PROVISION_API_KEY'),
         'resident_api_key' => env('DISCOURSE_RESIDENT_API_KEY'),
         'interactions_api_key' => env('DISCOURSE_INTERACTIONS_API_KEY'),

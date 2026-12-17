@@ -8,7 +8,6 @@ use App\Services\AuditLogger;
 use App\Services\AuthentikUserProvisioning;
 use App\Services\AuthentikWebLogin;
 use App\Services\ZaloOAuthService;
-use App\Services\ZaloMiniAppService;
 use Illuminate\Contracts\View\View;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -71,20 +70,14 @@ class ZaloAuthController extends Controller
             return redirect('/login')->with('error', $e->getMessage());
         }
 
+        if ($completion->forumLogin !== null) {
+            return app(ForumZaloController::class)->finish($request, $completion->forumLogin,
+                $completion->user, $completion->pictureUrl);
+        }
+
         if ($completion->authentik === null && $completion->returnTo !== '/auth/discourse' && $this->provisioning->enabled()
             && ! $this->provisioning->ensureUser($completion->user)) {
             return redirect('/login')->with('error', 'Chưa đồng bộ được tài khoản với Authentik. Vui lòng thử lại.');
-        }
-
-        if ($completion->forumLogin !== null) {
-            $pending = $request->session()->get('bridge.discourse_request');
-            abort_unless(($pending['web_login'] ?? null) === $completion->forumLogin
-                && $pending['expires_at'] > now()->timestamp, 409, 'Phiên đăng nhập diễn đàn đã thay đổi.');
-            abort_unless($this->provisioning->enabled() && $this->provisioning->ensureUser($completion->user, requireActive: true),
-                503, 'Chưa xác nhận được tài khoản Authentik đang hoạt động.');
-            $pending['verified_subject'] = $completion->user->bridge_subject;
-            $pending['avatar_url'] = ZaloMiniAppService::avatarUrl($completion->pictureUrl);
-            $request->session()->put('bridge.discourse_request', $pending);
         }
 
         Auth::login($completion->user);

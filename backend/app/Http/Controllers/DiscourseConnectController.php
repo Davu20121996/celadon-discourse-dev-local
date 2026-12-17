@@ -9,8 +9,6 @@ use App\Models\ExternalIdentity;
 use App\Models\ServiceConnection;
 use App\Models\User;
 use App\Services\AuthentikWebLogin;
-use App\Services\AuthentikUserProvisioning;
-use App\Services\ZaloOAuthService;
 use App\Services\DiscourseAccountProvisioning;
 use App\Services\DiscourseHttp;
 use App\Services\DiscourseMiniAppSettings;
@@ -168,23 +166,7 @@ final class DiscourseConnectController extends Controller
         ], '', '&', PHP_QUERY_RFC3986));
     }
 
-    public function startZaloLogin(Request $request, AuthentikUserProvisioning $accounts, ZaloOAuthService $oauth, AuthentikWebLogin $authentik): RedirectResponse
-    {
-        $callback = $this->callback();
-        abort_unless($accounts->enabled() && $oauth->isConfigured(), 503, 'Chưa cấu hình Zalo Web và cấp tài khoản Authentik.');
-        abort_if(config('bridge.discourse.require_authentik') && ! ($authentik->enabled() && $authentik->configured()),
-            503, 'Chưa cấu hình xác minh Authentik Web.');
-
-        // Only the forum can issue the signed login challenge and set its browser cookie.
-        $request->session()->forget([self::HANDOFF, 'bridge.discourse_request']);
-        $request->session()->put('bridge.forum_zalo_start', [
-            'callback' => $callback, 'expires_at' => now()->addMinutes(2)->timestamp,
-        ]);
-
-        return redirect()->away(Str::beforeLast($callback, '/session/sso_login').'/session/sso');
-    }
-
-    public function __invoke(Request $request, AuthentikWebLogin $authentik, DiscourseVisitorProvisioning $visitors, ZaloOAuthService $oauth): RedirectResponse
+    public function __invoke(Request $request, AuthentikWebLogin $authentik, DiscourseVisitorProvisioning $visitors): RedirectResponse
     {
         $callback = $this->callback();
         $secret = $this->settings()['secret'];
@@ -208,19 +190,11 @@ final class DiscourseConnectController extends Controller
             abort_unless(($fields['return_sso_url'] ?? $callback) === $callback, 400,
                 'Địa chỉ phản hồi DiscourseConnect không khớp. Hãy kiểm tra URL HTTPS của diễn đàn trong Admin Laravel.');
 
-            $start = $request->session()->pull('bridge.forum_zalo_start');
-            $webLogin = ($start['callback'] ?? null) === $callback && $start['expires_at'] > now()->timestamp
-                && ! $request->session()->has(self::HANDOFF);
             $request->session()->put('bridge.discourse_request', [
-                'web_login' => $webLogin ? Str::random(40) : null,
                 'nonce' => $nonce,
                 'connection_binding' => $connectionBinding,
                 'expires_at' => now()->addMinutes(5)->timestamp,
             ]);
-            if ($webLogin) {
-                return redirect()->away($oauth->begin($request, '/auth/discourse',
-                    forumLogin: $request->session()->get('bridge.discourse_request.web_login')));
-            }
         }
 
         $pending = $request->session()->get('bridge.discourse_request');
@@ -229,17 +203,12 @@ final class DiscourseConnectController extends Controller
             'Phiên DiscourseConnect đã hết hạn. Hãy đăng nhập lại từ Discourse.');
 
         $webUser = $this->sso->currentUser($request);
-        $webLogin = isset($pending['web_login']);
-        if ($webLogin) {
-            abort_unless($webUser && ($pending['verified_subject'] ?? null) === $webUser->bridge_subject
-                && ! $request->session()->has(self::HANDOFF), 409, 'Hãy đăng nhập lại từ diễn đàn.');
-        }
         $handoff = $request->session()->pull(self::HANDOFF);
         $validHandoff = is_array($handoff) && $handoff['expires_at'] > now()->getTimestamp();
         $useZaloSession = config('bridge.discourse.use_miniapp_zalo_session');
 
         // A regular web session must still pass Authentik when that is required.
-        $verifiedMiniApp = ! $webLogin && $useZaloSession && (
+        $verifiedMiniApp = $useZaloSession && (
             ($validHandoff && ($handoff['zalo_session'] ?? false))
             || (! $validHandoff && $webUser !== null && ! config('bridge.discourse.require_authentik'))
         );
@@ -258,12 +227,7 @@ final class DiscourseConnectController extends Controller
             ->where('user_id', $user->id)->value('enabled');
         if (($adminRole === true || (! $verifiedMiniApp && config('bridge.discourse.require_authentik')))
             && $request->session()->get('bridge.authentik_web_verified_user') !== $user->bridge_subject) {
-            if ($webLogin) {
-                // The Zalo callback already required an active provisioned account.
-                abort_unless($authentik->enabled() && $authentik->configured(), 503, 'Chưa cấu hình xác minh Authentik Web.');
-            } else {
-                $this->sso->requireAuthentik($user);
-            }
+            $this->sso->requireAuthentik($user);
 
             return redirect()->away($authentik->begin($request, $user->bridge_subject, returnTo: '/auth/discourse'));
         }
@@ -292,9 +256,6 @@ final class DiscourseConnectController extends Controller
         }
         $user = $this->grantAccess($user);
         $fields = ['nonce' => $pending['nonce']] + DiscourseConnectPayload::profile($user) + $miniAppFields;
-        if ($webLogin && isset($pending['avatar_url'])) {
-            $fields['avatar_url'] = $pending['avatar_url'];
-        }
         if ($adminRole !== null) {
             $fields['admin'] = $adminRole ? 'true' : 'false';
         }

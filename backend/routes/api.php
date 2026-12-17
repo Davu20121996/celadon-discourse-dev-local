@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\DiscourseConnectController;
+use App\Http\Controllers\ForumZaloController;
 use App\Http\Controllers\ForumEmojiController;
 use App\Http\Controllers\GlpiSsoController;
 use App\Http\Controllers\HtmlDocumentController;
@@ -66,4 +67,9 @@ Route::prefix('v1/auth/zalo/miniapp')->group(function (): void {
         Route::post('/register', [MiniAppEnrollmentController::class, 'register']);
         Route::post('/verify-email', [MiniAppEnrollmentController::class, 'verify']);
     });
+});
+
+Route::prefix('v1/discourse/zalo')->middleware('throttle:90,1')->group(function (): void {
+    Route::post('/token', [ForumZaloController::class, 'token']);
+    Route::get('/userinfo', [ForumZaloController::class, 'userinfo']);
 });

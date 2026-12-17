@@ -85,13 +85,34 @@ final class DiscourseAccountProvisioning
         }
     }
 
-    public function ensureMiniAppUser(User $user, DiscourseUserDirectory $directory): array
+    private function alias(User $user): string
     {
         // Discourse requires an address. The reserved domain has no mailbox and the
         // alias stays stable across retries without changing the resident's email.
         $key = (string) config('app.key');
         abort_if($key === '', 503, 'Máy chủ chưa cấu hình khóa ứng dụng.');
-        $alias = 'miniapp-'.substr(hash_hmac('sha256', 'discourse:'.$user->bridge_subject, $key), 0, 48).'@zalo.invalid';
+
+        return 'miniapp-'.substr(hash_hmac('sha256', 'discourse:'.$user->bridge_subject, $key), 0, 48).'@zalo.invalid';
+    }
+
+    public function forumLoginEmail(User $user, string $id): string
+    {
+        $client = $this->client();
+        abort_unless($client, 503);
+        // Only the user's verified address or a server-generated alias may bind this login.
+        foreach (array_filter([$this->alias($user), $this->verifiedEmail($user), $user->bridge_subject.'@zalo.invalid']) as $email) {
+            $match = $this->findEmailAccount($client, $email);
+            abort_if($match === null, 502);
+            if (is_array($match) && (string) $match['id'] === $id) {
+                return $email;
+            }
+        }
+        abort(409, 'Không xác nhận được liên kết tài khoản diễn đàn.');
+    }
+
+    public function ensureMiniAppUser(User $user, DiscourseUserDirectory $directory): array
+    {
+        $alias = $this->alias($user);
         $email = $this->verifiedEmail($user) ?? $alias;
         $client = $this->client();
         abort_if($client === null, 503, 'Chưa cấu hình API quản trị Discourse.');
@@ -146,7 +167,7 @@ final class DiscourseAccountProvisioning
         }
     }
 
-    public function syncMiniAppProfile(string $forum, array $account, User $user, ?string $avatar): string
+    public function syncMiniAppProfile(string $forum, array $account, User $user, ?string $avatar, bool $rename = true): string
     {
         $name = Str::limit($user->name, 100, '');
         $updateName = $name !== '' && $name !== ($account['name'] ?? '');
@@ -156,7 +177,7 @@ final class DiscourseAccountProvisioning
         if ($preferred !== '' && strlen($preferred) < 3) {
             $preferred = $alternative;
         }
-        $updateUsername = $preferred !== '' && ! $account['admin'] && ! $account['moderator']
+        $updateUsername = $rename && $preferred !== '' && ! $account['admin'] && ! $account['moderator']
             && ! in_array(Str::lower($username), [$preferred, $alternative], true);
         $avatar = ZaloMiniAppService::avatarUrl($avatar);
         if (! $updateName && ! $updateUsername && $avatar === null) {

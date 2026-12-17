@@ -10,7 +10,7 @@
 
 | Mã | Ưu tiên · trạng thái | Phụ trách | Việc cần làm và điều kiện hoàn thành |
 |---|---|---|---|
-| SSO-01 | P1 · API đã thử local | Backend + Discourse | Nút Zalo Web dùng GET /auth/discourse/zalo. Trước khi gắn UI, kiểm tra DiscourseConnect, OIDC, tên, avatar và đăng nhập lặp trên staging theo DOCKHAND.md. |
+| SSO-01 | P1 · API đã thử local | Backend + Discourse | Dùng nút OAuth2 Basic của diễn đàn. Kiểm tra cấp tài khoản qua API, tên, ảnh, cookie và đăng nhập lặp trên staging theo DOCKHAND.md. |
 | CD-01 | P0 · Chờ kiểm tra server | Vận hành Discourse + Backend | Xác minh API Username, ID nhóm cu-dan và quyền của DISCOURSE_RESIDENT_API_KEY trên staging. Thêm một tài khoản thử bằng @username và một bằng Excel. Kiểm tra thành viên trực tiếp trong nhóm, không còn 403, nhóm visitor giữ nguyên. |
 | WEB-01 | P0 · Chờ kiểm tra Docker | Backend + Vận hành | Đóng gói đúng backend/public/diamond-alnata-plus, đối chiếu với homepage-diamond-alnata-plus. Mở / qua Nginx, kiểm tra hai dạng URL có và không có dấu / cuối, ảnh và CSS tải được. Kiểm tra /login và /admin/login riêng. |
 | AD-01 | P1 · Đã thử local | Backend + QA | Tách thay đổi admin khỏi WEB-01. Kiểm tra bản build có backend-admin-tabs.js và view tabs. Trên staging thử tab, menu điện thoại, lỗi validation, lưu và tải lại từng biểu mẫu bằng dữ liệu thử. |
@@ -81,7 +81,7 @@ Node kiểm tra các hàm xử lý dữ liệu. Đăng nhập Zalo, quyền nhó
 
 | Ngày | Phần · mốc Git | Thay đổi | Xác nhận tiếp theo |
 |---|---|---|---|
-| 17/12/2026 | SSO-01 · Backend | Điểm vào Zalo Web riêng cho Discourse. Mini App giữ nguyên. | 120 kiểm thử local đạt. Chờ kiểm tra staging và gắn nút. |
+| 17/12/2026 | SSO-01 · Backend | Zalo Web qua OAuth2 Basic. Cấp tài khoản bằng API Authentik và Discourse, giữ nguyên Mini App. | 120 kiểm thử local đạt. Chờ kiểm tra staging và gắn nút. |
 | 16/12/2026 | WEB-01 · local | Viết lại nội dung trang Diamond, nền sáng và ảnh WebP. Chỉ sửa backend/public/diamond-alnata-plus. Giữ bản này khi đóng gói. | Chrome 320–1366 px, ExampleTest đạt. Chờ kiểm tra Docker |
 | 16/12/2026 | Backend · local | Thu gọn admin, thêm tab, menu mobile. Trang chủ Diamond đang được chỉnh riêng | AD-01, WEB-01 |
 | 16/12/2026 | Backend · 3e29546, ed1da77, 7f8ad53 | Import, khóa nhóm riêng, tách quản trị tài khoản thành ba mục | CD-01, CD-02 |

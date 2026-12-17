@@ -134,22 +134,46 @@ Với cấu hình local mặc định, kiểm tra tại `http://127.0.0.1:8443/u
 
 ## Nút đăng nhập Zalo trên Discourse Web
 
-Dùng liên kết GET tới `/auth/discourse/zalo` trên host Laravel HTTPS. Mở trong cùng tab để giữ cookie phiên. Không gọi bằng fetch và không đưa khóa hoặc thông tin người dùng vào URL. Endpoint trả chuyển hướng HTTP 302. Chỉ gắn vào nút khi DiscourseConnect đang hoạt động trên diễn đàn đích.
+Dùng nút OAuth2 Basic của Discourse, đặt nhãn Đăng nhập bằng Zalo. Discourse khởi tạo state và tự cấp cookie sau khi xác minh thông tin. Không gắn liên kết tĩnh tới /session/sso hoặc /auth/discourse/zalo. URL ủy quyền cần các tham số do diễn đàn sinh ra. Không đổi URL DiscourseConnect hay cấu hình OIDC hiện hành của quản trị viên.
 
-| Thành phần | Địa chỉ hoặc điều kiện |
+### Backend
+
+- Đặt DISCOURSE_ZALO_CLIENT_SECRET bằng secret ngẫu nhiên riêng tối thiểu 32 ký tự trong Dockhand và Discourse. Không dùng lại APP_KEY hoặc API key. Dùng cache dùng chung hỗ trợ khóa, ví dụ Redis. Deploy lại backend.
+- Giữ ZALO_APP_ID, ZALO_APP_SECRET và callback ZALO_REDIRECT_URI tại https://HOST-LARAVEL/auth/zalo/callback. Bật AUTHENTIK_PROVISION_USERS và cấu hình API Authentik cho phép tìm, tạo tài khoản. Không yêu cầu giao diện Authentik.
+- Kết nối Discourse phải trỏ đúng origin HTTPS của diễn đàn. Cần quyền tra cứu ID, email, thông tin tài khoản, cấp tài khoản, nhóm visitor nếu có, sửa tên và tải avatar. Dùng cùng cấu hình DISCOURSE_PROVISION_API_KEY và DISCOURSE_INTERACTIONS_API_KEY với Mini App.
+- Quyền truy cập luồng này dựa trên Zalo OAuth và tài khoản Authentik hoạt động. Các chính sách đăng nhập tương tác của Authentik như MFA không chạy ở đây. Tài khoản quản trị, điều hành và liên kết xung đột bị từ chối.
+
+### Discourse OAuth2 Basic
+
+Thay HOST-LARAVEL bằng host backend của môi trường. Kiểm tra trước khi bật nếu OAuth2 Basic đang dùng cho một nhà cung cấp khác hoặc DiscourseConnect đang bắt buộc toàn diễn đàn. Giữ đường đăng nhập quản trị hiện tại.
+
+| Cài đặt | Giá trị |
 |---|---|
-| Nút trên Discourse | https://HOST-LARAVEL/auth/discourse/zalo |
-| DiscourseConnect URL | https://HOST-LARAVEL/auth/discourse |
-| Callback Discourse do Laravel sử dụng | https://forum.alnataplus.com/session/sso_login với secret khớp hai bên |
-| Zalo Web | ZALO_APP_ID, ZALO_APP_SECRET và ZALO_REDIRECT_URI trỏ tới https://HOST-LARAVEL/auth/zalo/callback |
-| Authentik | AUTHENTIK_PROVISION_USERS=true, cấu hình máy chủ và token cho phép tìm và tạo người dùng |
-| Xác minh OIDC | Khi DISCOURSE_CONNECT_REQUIRE_AUTHENTIK=true hoặc tài khoản có quyền quản trị qua Laravel, cấu hình AUTHENTIK_WEB_ENABLED và provider web hiện có. Callback là https://HOST-LARAVEL/auth/authentik/callback |
+| oauth2_enabled | true |
+| oauth2_button_title | bằng Zalo |
+| oauth2_client_id | discourse-zalo |
+| oauth2_client_secret | cùng giá trị DISCOURSE_ZALO_CLIENT_SECRET |
+| oauth2_authorize_url | https://HOST-LARAVEL/auth/discourse/zalo |
+| oauth2_token_url | https://HOST-LARAVEL/api/v1/discourse/zalo/token |
+| oauth2_token_url_method | POST |
+| oauth2_user_json_url | https://HOST-LARAVEL/api/v1/discourse/zalo/userinfo |
+| oauth2_user_json_url_method | GET |
+| oauth2_fetch_user_details, oauth2_send_auth_header | true |
+| oauth2_json_user_id_path | id |
+| oauth2_json_username_path | username |
+| oauth2_json_name_path | name |
+| oauth2_json_email_path | email |
+| oauth2_json_avatar_path | avatar_url |
+| oauth2_email_verified | true chỉ cho provider này sau khi kiểm tra ánh xạ email trên staging |
+| oauth2_overrides_email, oauth2_allow_association_change, oauth2_debug_auth | false |
 
-Thay HOST-LARAVEL bằng tên miền backend của đúng môi trường. Không đặt URL của nút làm DiscourseConnect URL vì sẽ tạo vòng lặp. Nếu diễn đàn chỉ dùng OIDC, cần đánh giá cấu hình SSO trước khi gắn nút. Không thay đổi phương thức đăng nhập đang chạy trong bước triển khai API.
+Callback cố định theo origin Discourse, ví dụ https://forum.alnataplus.com/auth/oauth2_basic/callback. Backend đối chiếu email đã xác minh hoặc bí danh nội bộ @zalo.invalid với đúng ID tài khoản qua API. Bí danh chỉ dùng liên kết danh tính, không phải hộp thư nhận email. Không nhận email do trình duyệt truyền vào. Không đặt token trong query string. Mã dùng một lần trong 90 giây, Bearer token cho userinfo có hiệu lực 120 giây.
 
-1. Laravel chuyển sang /session/sso trên diễn đàn để lấy yêu cầu có chữ ký. Khi diễn đàn quay về, Laravel khởi động Zalo Web OAuth với state và PKCE.
-2. Sau khi xác minh Zalo, backend tìm hoặc tạo tài khoản Authentik đang hoạt động. Bước xác minh Authentik Web vẫn áp dụng theo cấu hình.
-3. Laravel trả lại nonce, external_id ổn định, tên và avatar_url hợp lệ nếu có trong phản hồi DiscourseConnect đã ký. Diễn đàn tạo hoặc dùng lại tài khoản và đặt cookie đăng nhập. Tài khoản cũ phụ thuộc auth_overrides_name và discourse_connect_overrides_avatar. Không tự bật các tùy chọn toàn diễn đàn.
-4. Thử trên staging bằng cửa sổ riêng tư. Đăng nhập hai lần với cùng tài khoản, đối chiếu ID Authentik và Discourse, tên và ảnh. Thử từ chối quyền Zalo và tài khoản Authentik bị khóa. Không lưu URL callback đầy đủ vào nhật ký bàn giao.
+### Nghiệm thu staging
 
-Kiểm thử local trong backend bằng `php -d extension=pdo_sqlite vendor/bin/phpunit --filter test_forum_button`. Các dịch vụ ngoài được giả lập.
+1. Bấm nút OAuth2 của Discourse trong cửa sổ riêng tư. Chỉ thấy Zalo và diễn đàn. Kiểm tra cookie phiên bằng cách tải lại diễn đàn.
+2. Đăng nhập lại cùng Zalo. Kiểm tra ID Authentik, ID Discourse, tên và ảnh. Thử cả tài khoản Mini App đã có. Nếu mất ảnh, kiểm tra quyền uploads và avatar của API Key tương tác.
+3. Kiểm tra từ chối khi tài khoản bị khóa, quyền quản trị hoặc sai liên kết. Không đưa secret, mã OAuth, email thật hoặc token vào log.
+4. Chạy php -d extension=pdo_sqlite vendor/bin/phpunit --filter test_forum_button trong backend. Test dùng HTTP giả lập. Khi cần hoàn tác, tắt riêng nút OAuth2 Zalo và giữ các đường đăng nhập cũ.
+
+Tham khảo [Discourse OAuth2 Basic](https://meta.discourse.org/t/discourse-oauth2-basic/33879).
