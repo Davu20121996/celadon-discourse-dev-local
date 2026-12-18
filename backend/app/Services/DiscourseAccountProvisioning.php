@@ -85,11 +85,11 @@ final class DiscourseAccountProvisioning
         }
     }
 
-    private function alias(User $user): string
+    private function alias(User $user, ?string $key = null): string
     {
         // Discourse requires an address. The reserved domain has no mailbox and the
         // alias stays stable across retries without changing the resident's email.
-        $key = (string) config('app.key');
+        $key ??= (string) config('app.key');
         abort_if($key === '', 503, 'Máy chủ chưa cấu hình khóa ứng dụng.');
 
         return 'miniapp-'.substr(hash_hmac('sha256', 'discourse:'.$user->bridge_subject, $key), 0, 48).'@zalo.invalid';
@@ -100,7 +100,12 @@ final class DiscourseAccountProvisioning
         $client = $this->client();
         abort_unless($client, 503);
         // Only the user's verified address or a server-generated alias may bind this login.
-        foreach (array_filter([$this->alias($user), $this->verifiedEmail($user), $user->bridge_subject.'@zalo.invalid']) as $email) {
+        $emails = [$this->alias($user), $this->verifiedEmail($user), $user->bridge_subject.'@zalo.invalid'];
+        // After key rotation, accept a previous alias only for the same Discourse ID.
+        foreach (config('app.previous_keys', []) as $key) {
+            $emails[] = $this->alias($user, $key);
+        }
+        foreach (array_unique(array_filter($emails)) as $email) {
             $match = $this->findEmailAccount($client, $email);
             abort_if($match === null, 502);
             if (is_array($match) && (string) $match['id'] === $id) {

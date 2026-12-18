@@ -1,0 +1,27 @@
+/* Diamond Alnata Plus - resident login - append to theme 7 */
+html.is-alnata-login-page:not(.show-admin-login) {
+  &, body, #main, #main-outlet-wrapper, #main-outlet, .login-fullpage, .d-header {
+    background: #fff !important;
+  }
+  body::before, .login-fullpage::before, .login-fullpage::after {
+    content: none !important;
+    display: none !important;
+  }
+  .login-fullpage .login-right-side { background: #fff !important; }
+  .login-fullpage #login-buttons button.btn-social.oauth2_basic {
+    align-items: center !important;
+    justify-content: center !important;
+    gap: 10px !important;
+    svg:not(.spinner), .d-icon-user { display: none !important; }
+    &::before {
+      content: "" !important;
+      display: block !important;
+      flex: 0 0 26px !important;
+      width: 26px !important;
+      height: 26px !important;
+      margin: 0 !important;
+      border-radius: 6px !important;
+      background: white url("data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCI+PHJlY3Qgd2lkdGg9IjI0IiBoZWlnaHQ9IjI0IiByeD0iNSIgZmlsbD0id2hpdGUiLz48cGF0aCBmaWxsPSIjMDA2OGZmIiBkPSJNMTIuNDkgMTAuMjcyMnYtLjQ0OTZoMS4zNDY3djYuMzIxOGgtLjc3MDRhLjU3Ni41NzYgMCAwMS0uNTc2My0uNTcyOWwtLjAwMDYuMDAwNWEzLjI3MyAzLjI3MyAwIDAxLTEuOTM3Mi42MzIxYy0xLjgxMzggMC0zLjI4NDQtMS40Njk3LTMuMjg0NC0zLjI4MjMgMC0xLjgxMjUgMS40NzA2LTMuMjgyMiAzLjI4NDQtMy4yODIyYTMuMjczIDMuMjczIDAgMDExLjkzNzIuNjMyMWwuMDAwNi4wMDA1ek02LjkxODggNy43ODk2di4yMDVjMCAuMzgyMy0uMDUxLjY5NDQtLjI5OTUgMS4wNjA1bC0uMDMuMDM0M2MtLjA1NDIuMDYxNS0uMTgxNS4yMDYtLjI0MjEuMjg0M0wyLjAyNCAxNC44aDQuODk0OHYuNzY4MmEuNTc2NC41NzY0IDAgMDEtLjU3NjcuNTc2MUgwdi0uMzYyMmMwLS40NDM2LjExMDItLjY0MTQuMjQ5NS0uODQ3Nkw0Ljg1ODIgOS4yM0guMTkyMlY3Ljc4OTZoNi43MjY2em04LjU1MTMgOC4zNTQ4YS40ODA1LjQ4MDUgMCAwMS0uNDgwMy0uNDc5OHYtNy44NzVoMS40NDE2djguMzU0OEgxNS40N3pNMjAuNjkzNCA5LjZDMjIuNTIgOS42IDI0IDExLjA4MDcgMjQgMTIuOTA0NGMwIDEuODI1Mi0xLjQ4MDEgMy4zMDYtMy4zMDY2IDMuMzA2LTEuODI2NCAwLTMuMzA2Ni0xLjQ4MDgtMy4zMDY2LTMuMzA2IDAtMS44MjM3IDEuNDgwMi0zLjMwNDQgMy4zMDY2LTMuMzA0NHptLTEwLjE0MTIgNS4yNTNjMS4wNjc1IDAgMS45MzI0LS44NjQ1IDEuOTMyNC0xLjkzMTIgMC0xLjA2NS0uODY1LTEuOTI5NS0xLjkzMjQtMS45Mjk1cy0xLjkzMjQuODY0NC0xLjkzMjQgMS45Mjk1YzAgMS4wNjY3Ljg2NSAxLjkzMTIgMS45MzI0IDEuOTMxMnptMTAuMTQxMi0uMDAzM2MxLjA3MzcgMCAxLjk0NS0uODcwNyAxLjk0NS0xLjk0NTMgMC0xLjA3My0uODcxMy0xLjk0MzYtMS45NDUtMS45NDM2LTEuMDc1MyAwLTEuOTQ1Ljg3MDYtMS45NDUgMS45NDM2IDAgMS4wNzQ2Ljg2OTcgMS45NDUzIDEuOTQ1IDEuOTQ1M3oiLz48L3N2Zz4=") center / contain no-repeat !important;
+    }
+  }
+}

@@ -98,6 +98,9 @@ class AuthentikOAuthTest extends TestCase
         foreach ([1, 2, 3, 4] as $round) {
             if ($round === 2) {
                 $users[0]['name'] = 'Previous display name';
+                $oldKey = 'base64:'.base64_encode(random_bytes(32));
+                config(['app.previous_keys' => [$oldKey]]);
+                $users[0]['email'] = 'miniapp-'.substr(hash_hmac('sha256', 'discourse:'.User::sole()->bridge_subject, $oldKey), 0, 48).'@zalo.invalid';
             }
             if ($round === 4) {
                 $accounts[0]['is_active'] = false;
