@@ -12,6 +12,7 @@ use App\Services\DiscourseAccountProvisioning;
 use App\Services\DiscourseUserDirectory;
 use App\Services\ZaloMiniAppService;
 use App\Services\ZaloOAuthService;
+use App\Support\DiscourseConnectPayload;
 use App\Support\Pkce;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
@@ -142,7 +143,14 @@ final class ForumZaloController extends Controller
         }, 3);
         // Profile media is optional. An unavailable CDN must not lock out a verified resident.
         try {
-            $this->accounts->syncMiniAppProfile($forum, $account, $user, null, rename: false);
+            $generated = $account['username'] === DiscourseConnectPayload::username($user->bridge_subject);
+            $username = $this->accounts->syncMiniAppProfile($forum, $account, $user, null, rename: $generated);
+            if ($username !== $account['username']) {
+                ServiceAccountLink::forAccount('discourse', $forum)->where('user_id', $user->id)
+                    ->where('remote_id', $remote)->where('remote_username', $account['username'])
+                    ->update(['remote_username' => $username]);
+                $account['username'] = $username;
+            }
         } catch (HttpExceptionInterface $e) {
             Log::warning('forum.zalo_name_failed', ['status' => $e->getStatusCode()]);
         }

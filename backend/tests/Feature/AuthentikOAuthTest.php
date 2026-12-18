@@ -81,6 +81,14 @@ class AuthentikOAuthTest extends TestCase
                 return Http::response($users[0]);
             },
             $forum.'/groups/visitor.json' => Http::response([], 404),
+            $forum.'/u/*/preferences/username.json' => function (Request $request) use (&$users, &$round) {
+                $this->assertNotSame(2, $round);
+                if ($round === 3 && $request['new_username'] === 'minh_an') {
+                    return Http::response([], 422);
+                }
+                $users[0]['username'] = $request['new_username'];
+                return Http::response(['success' => true]);
+            },
             $forum.'/u/*.json' => function (Request $request) {
                 if ($request->method() === 'PUT' && ($request->data()['name'] ?? null) === 'Minh An') {
                     return Http::response([], 403);
@@ -101,6 +109,7 @@ class AuthentikOAuthTest extends TestCase
         foreach ([1, 2, 3, 4] as $round) {
             if ($round === 2) {
                 $users[0]['name'] = 'Previous display name';
+                $users[0]['username'] = 'custom_resident';
                 $oldKey = 'base64:'.base64_encode(random_bytes(32));
                 config(['app.previous_keys' => [$oldKey]]);
                 $users[0]['email'] = 'miniapp-'.substr(hash_hmac('sha256', 'discourse:'.User::sole()->bridge_subject, $oldKey), 0, 48).'@zalo.invalid';
@@ -133,7 +142,14 @@ class AuthentikOAuthTest extends TestCase
             $this->post($endpoint, ['client_secret' => 'wrong'] + $body)->assertUnauthorized();
             $token = $this->post($endpoint, $body)->assertOk()->json('access_token');
             $this->post($endpoint, $body)->assertBadRequest();
+            $expectedUsername = match ($round) {
+                1 => 'minh_an',
+                2 => 'custom_resident',
+                3 => 'minh_an_'.substr(hash('sha256', User::sole()->bridge_subject), 0, 6),
+            };
+            $this->assertSame($expectedUsername, \App\Models\ServiceAccountLink::forAccount('discourse', $forum)->sole()->remote_username);
             $this->getJson('/api/v1/discourse/zalo/userinfo', ['Authorization' => 'Bearer '.$token])
+                ->assertJsonPath('username', $expectedUsername)
                 ->assertOk()->assertJsonPath('id', User::sole()->bridge_subject)
                 ->assertJsonPath('email', $users[0]['email'])->assertJsonPath('name', 'Minh An')
                 ->assertJsonPath('avatar_url', $round === 2 ? null : $avatar)->assertJsonMissingPath('admin');
