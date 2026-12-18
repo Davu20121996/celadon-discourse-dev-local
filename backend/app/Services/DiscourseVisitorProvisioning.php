@@ -34,6 +34,59 @@ final class DiscourseVisitorProvisioning
         return $account;
     }
 
+    // OAuth logins have a verified service link but may have no DiscourseConnect record.
+    private function webAccount(ExternalIdentity $identity, User $user, string $forum): ?array
+    {
+        $id = ServiceAccountLink::forAccount('discourse', $forum)->where('user_id', $user->id)
+            ->whereNotNull('verified_at')->value('remote_id');
+        if (DiscoursePublicReader::id($id) === null) {
+            return null;
+        }
+        abort_unless($forum === $this->directory->baseUrl(), 503);
+        abort_unless($identity->user_id === $user->id && $identity->provider === 'zalo'
+            && $identity->app_scope === config('bridge.zalo.miniapp_app_scope'), 409);
+        $account = $this->directory->findUser((string) $id);
+        if ($account === null) {
+            return null;
+        }
+        abort_if(! $account['active'] || $account['system'] || $account['admin'] || $account['moderator'], 403);
+        abort_if(filled($account['external_id']) && $account['external_id'] !== $user->bridge_subject, 409);
+        abort_if(DiscourseUserContact::where('forum_key', hash('sha256', $forum))
+            ->where('discourse_user_id', $id)->whereNotNull('zalo_identity_id')
+            ->where('zalo_identity_id', '!=', $identity->id)->exists(), 409);
+
+        return $account;
+    }
+
+    public function recoverWebContact(IdentityLinkResult $result, string $forum): bool
+    {
+        if ($forum === '' || $forum !== $this->directory->baseUrl()) {
+            return false;
+        }
+        $account = $this->webAccount($result->identity, $result->user, $forum);
+        if ($account === null) {
+            return false;
+        }
+
+        // Keep the network call outside the transaction. Recheck ownership under lock.
+        return DB::transaction(function () use ($result, $forum, $account): bool {
+            $identity = ExternalIdentity::where('user_id', $result->user->id)
+                ->lockForUpdate()->find($result->identity->id);
+            $link = ServiceAccountLink::forAccount('discourse', $forum)->where('user_id', $result->user->id)
+                ->whereNotNull('verified_at')->lockForUpdate()->first();
+            if (! $identity || $link?->remote_id !== $account['id']) {
+                return false;
+            }
+            $existing = DiscourseUserContact::where('forum_key', hash('sha256', $forum))
+                ->where('zalo_identity_id', $identity->id)->latest('id')->value('discourse_user_id');
+            if ($existing !== null) {
+                return $existing === $account['id'];
+            }
+
+            return $this->linkContact($forum, $account['id'], $identity)->zalo_identity_id === $identity->id;
+        }, 3);
+    }
+
     public function accountFor(ExternalIdentity $identity, User $user, string $forum): ?array
     {
         $forumKey = hash('sha256', $forum);
@@ -49,6 +102,12 @@ final class DiscourseVisitorProvisioning
             }
         }
 
+        if ($id === null && config('bridge.discourse.provision_via_api')) {
+            $linked = $this->webAccount($identity, $user, $forum);
+            if ($linked !== null) {
+                return $linked;
+            }
+        }
         $account = $this->directory->findByExternalId($user->bridge_subject);
         $accountId = DiscoursePublicReader::id($account['id'] ?? null);
         if ($accountId === null) {

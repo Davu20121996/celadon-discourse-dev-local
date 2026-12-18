@@ -63,6 +63,13 @@ class MiniAppAuthController extends Controller
                 ->where('forum_key', hash('sha256', $forum))
                 ->where('zalo_identity_id', $result->identity->id)
                 ->exists();
+            if ($apiMode && ! $hasForumProfile) {
+                try {
+                    $hasForumProfile = $visitors->recoverWebContact($result, $forum);
+                } catch (HttpExceptionInterface $e) {
+                    $this->audit->log('miniapp.web_link_unavailable', $result->user, ['status' => $e->getStatusCode()]);
+                }
+            }
             if (! $apiMode && ! $hasForumProfile && $state['forum_profile_available'] && $result->identity->forum_profile_synced_at !== null
                 && $result->user->forum_access_granted_at !== null) {
                 try {
@@ -94,7 +101,9 @@ class MiniAppAuthController extends Controller
             $hasZaloProfile = $result->identity->forum_profile_synced_at !== null || $result->identity->avatar_url !== null;
             $sharedPhone = $result->identity->hasSharedMiniAppPhone();
             $profile = [
-                'display_name' => $hasZaloProfile ? $result->user->name : null,
+                'display_name' => $hasZaloProfile ? $result->user->name : ($hasForumProfile
+                    ? ServiceAccountLink::forAccount('discourse', $forum)->where('user_id', $result->user->id)->value('remote_username')
+                    : null),
                 'avatar' => $result->identity->avatar_url,
                 'phone_verified' => $sharedPhone,
                 'phone_shared' => $sharedPhone,

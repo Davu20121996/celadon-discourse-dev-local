@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\DiscourseAdminRole;
+use App\Models\DiscourseUserContact;
 use App\Models\ServiceAccountLink;
 use App\Models\ServiceConnection;
 use App\Models\User;
@@ -17,6 +18,7 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Crypt;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 
@@ -108,6 +110,7 @@ final class ForumZaloController extends Controller
         $stage = 'account_lookup';
         $links = ServiceAccountLink::forAccount('discourse', $forum);
         $id = (clone $links)->where('user_id', $user->id)->value('remote_id');
+        $previousId = $id;
         // A deleted Discourse account leaves a stale local mapping. Only a
         // confirmed 404 may restart provisioning. API errors must propagate.
         $account = $id ? $this->directory->findUser((string) $id) : null;
@@ -127,7 +130,16 @@ final class ForumZaloController extends Controller
             $this->directory->assignVisitor($remote, $account['username']);
         }
         $stage = 'account_link';
-        ServiceAccountLink::remember($user, 'discourse', $forum, $remote, $account['username']);
+        DB::transaction(function () use ($user, $forum, $remote, $account, $previousId): void {
+            ServiceAccountLink::remember($user, 'discourse', $forum, $remote, $account['username']);
+            // Only retire this user's old contact after a confirmed deletion and successful replacement.
+            if ($previousId !== null && $previousId !== $remote) {
+                DiscourseUserContact::where('forum_key', hash('sha256', $forum))
+                    ->where('discourse_user_id', $previousId)
+                    ->whereIn('zalo_identity_id', $user->externalIdentities()->where('provider', 'zalo')->select('id'))
+                    ->update(['zalo_identity_id' => null]);
+            }
+        }, 3);
         // Profile media is optional. An unavailable CDN must not lock out a verified resident.
         try {
             $this->accounts->syncMiniAppProfile($forum, $account, $user, null, rename: false);

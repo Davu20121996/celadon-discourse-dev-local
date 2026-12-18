@@ -47,6 +47,9 @@ class AuthentikOAuthTest extends TestCase
         Http::fake([
             'https://oauth.zaloapp.com/v4/access_token' => Http::response(['access_token' => 'web-token']),
             'https://graph.zalo.me/v2.0/me*' => function (Request $request) use ($avatar, &$round) {
+                if ($request['fields'] === 'id') {
+                    return Http::response(['id' => 'resident-1']);
+                }
                 if ($round === 2) {
                     $avatar = 'https://s120-ava-talk.zadn.vn/missing.jpg';
                 }
@@ -134,6 +137,38 @@ class AuthentikOAuthTest extends TestCase
                 ->assertOk()->assertJsonPath('id', User::sole()->bridge_subject)
                 ->assertJsonPath('email', $users[0]['email'])->assertJsonPath('name', 'Minh An')
                 ->assertJsonPath('avatar_url', $round === 2 ? null : $avatar)->assertJsonMissingPath('admin');
+            if ($round === 1) {
+                config(['bridge.discourse.provision_via_api' => true,
+                    'services.zalo.miniapp_app_id' => 'zalo-test', 'services.zalo.miniapp_app_secret' => 'test-secret']);
+                $open = fn () => $this->postJson('/api/v1/auth/zalo/miniapp/session', [
+                    'access_token' => 'miniapp-test-token', 'include_forum_profile' => true,
+                    'request_sync_notice' => true, 'reconcile_authentik' => true,
+                ])->assertOk()->assertJsonPath('verified', true);
+                $users[0]['moderator'] = true;
+                $open()->assertJsonPath('forum_profile', null);
+                $this->assertDatabaseCount('discourse_user_contacts', 0);
+                $users[0]['moderator'] = false;
+                $users[0]['single_sign_on_record'] = ['external_id' => 'different-owner'];
+                $open()->assertJsonPath('forum_profile', null);
+                $this->assertDatabaseCount('discourse_user_contacts', 0);
+                unset($users[0]['single_sign_on_record']);
+                $reads = fn () => Http::recorded(fn (Request $r) => $r->url() === $forum.'/admin/users/42.json')->count();
+                $before = $reads();
+                foreach ([1, 2, 3] as $visit) {
+                    $open()->assertJsonPath('forum_profile.display_name', $users[0]['username'])
+                        ->assertJsonPath('forum_profile.phone_shared', false)->assertJsonPath('forum_profile.avatar', null);
+                }
+                $this->assertSame($before + 1, $reads());
+                $identity = User::sole()->externalIdentities()->where('app_scope', config('bridge.zalo.miniapp_app_scope'))->sole();
+                $this->assertNull($identity->forum_profile_synced_at);
+                $this->assertDatabaseCount('discourse_user_contacts', 1);
+                $this->assertDatabaseHas('discourse_user_contacts', ['zalo_identity_id' => $identity->id, 'discourse_user_id' => '42']);
+                $this->assertDatabaseCount('forum_account_requests', 0);
+            } elseif ($round === 3) {
+                $open()->assertJsonPath('forum_profile.display_name', $users[0]['username']);
+                $this->assertDatabaseHas('discourse_user_contacts', ['discourse_user_id' => '42', 'zalo_identity_id' => null]);
+                $this->assertDatabaseHas('discourse_user_contacts', ['discourse_user_id' => '43', 'zalo_identity_id' => $identity->id]);
+            }
             $this->travel(121)->seconds();
             $this->getJson('/api/v1/discourse/zalo/userinfo', ['Authorization' => 'Bearer '.$token])->assertUnauthorized();
         }
