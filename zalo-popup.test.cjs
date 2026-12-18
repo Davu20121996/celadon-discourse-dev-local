@@ -1,0 +1,20 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const src = require("fs").readFileSync(__dirname+"/discourse-zalo-popup/javascripts/discourse/api-initializers/zalo-popup.js","utf8");
+const init = new Function("LoginMethod","window","document","sessionStorage","BroadcastChannel","matchMedia","location","api","setTimeout",src.slice(src.indexOf("(api) =>"),src.lastIndexOf(");")).replace(/^/,"(")+")(api)");
+for(const mode of ["blocked","cancel","success","mobile","other","failed"]) test(mode,async()=>{
+  let click, stopped=false, sent=false, reload=false, fallback=false, channel;
+  const child={sessionStorage:new Map(),document:{body:{appendChild(){}}},close(){this.closed=true}};
+  child.sessionStorage.setItem=Map.prototype.set;
+  const button={textContent:mode==="other"?"Google":"Zalo",getAttribute(){return ""},click(){fallback=true}};
+  const win={crypto,BroadcastChannel,open:()=>mode==="blocked"?null:child};
+  init({async buildPostForm(url){assert.equal(url,"/auth/oauth2_basic");if(mode==="failed")throw Error();return {submit(){sent=true}}}},win,{addEventListener(k,f){click=f}},{getItem(){}},class{constructor(){channel=this}close(){}postMessage(){}},()=>({matches:mode!=="mobile"}),{pathname:"/t/post/1",reload(){reload=true}},{onPageChange(f){f()},getCurrentUser(){}},()=>0);
+  click({target:{closest:()=>button},isTrusted:true,preventDefault(){stopped=true},stopImmediatePropagation(){}});
+  if(mode==="cancel")child.close();
+  await new Promise(setImmediate);
+  assert.equal(stopped,["cancel","success","failed"].includes(mode));
+  assert.equal(sent,mode==="success");
+  assert.equal(fallback,mode==="failed");
+  if(sent)channel.onmessage({data:"signed-in"});
+  assert.equal(reload,sent);
+});

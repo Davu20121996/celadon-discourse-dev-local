@@ -65,16 +65,24 @@ class AuthentikOAuthTest extends TestCase
             $forum.'/admin/users/list/all.json*' => function () use (&$users) {
                 return Http::response($users);
             },
-            $forum.'/users.json' => function (Request $request) use (&$users) {
-                $users[] = ['id' => 42, 'username' => $request['username'], 'email' => $request['email'],
+            $forum.'/users.json' => function (Request $request) use (&$users, &$round) {
+                $users[] = ['id' => ($round === 3 ? 43 : 42), 'username' => $request['username'], 'email' => $request['email'],
                     'name' => $request['name'], 'admin' => false, 'moderator' => false, 'active' => true];
 
-                return Http::response(['user_id' => 42, 'success' => true]);
+                return Http::response(['user_id' => $users[0]['id'], 'success' => true]);
             },
             $forum.'/admin/users/42.json' => function () use (&$users) {
+                return empty($users) ? Http::response([], 404) : Http::response($users[0]);
+            },
+            $forum.'/admin/users/43.json' => function () use (&$users) {
                 return Http::response($users[0]);
             },
             $forum.'/groups/visitor.json' => Http::response([], 404),
+            $forum.'/u/*.json' => function (Request $request) {
+                if ($request->method() === 'PUT' && ($request->data()['name'] ?? null) === 'Minh An') {
+                    return Http::response([], 403);
+                }
+            },
             'https://s120-ava-talk.zadn.vn/missing.jpg' => Http::response('', 404),
             $avatar => fn () => Http::response(base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=')),
             $forum.'/uploads.json' => Http::response(['id' => 77]),
@@ -87,9 +95,15 @@ class AuthentikOAuthTest extends TestCase
         $this->get('/auth/discourse/zalo')->assertRedirect($forum.'/login')->assertSessionMissing('bridge.forum_oauth');
         $this->get($start.'client_id=discourse-zalo')->assertBadRequest();
         $this->get($start.http_build_query(['redirect_uri' => 'https://other.example.test/'] + $params))->assertBadRequest();
-        foreach ([1, 2, 3] as $round) {
-            if ($round === 3) {
+        foreach ([1, 2, 3, 4] as $round) {
+            if ($round === 2) {
+                $users[0]['name'] = 'Previous display name';
+            }
+            if ($round === 4) {
                 $accounts[0]['is_active'] = false;
+            }
+            if ($round === 3) {
+                $users = []; // Account 42 was deleted on Discourse.
             }
             $url = $this->get($start.http_build_query($params))->assertRedirect()->headers->get('Location');
             $this->assertSame('oauth.zaloapp.com', parse_url($url, PHP_URL_HOST));
@@ -101,11 +115,12 @@ class AuthentikOAuthTest extends TestCase
             $this->assertSame('browser-state', $out['state']);
             $this->assertCount(1, $accounts);
             $this->assertCount(1, $users);
-            if ($round === 3) {
+            if ($round === 4) {
                 $this->assertSame('access_denied', $out['error']);
                 $this->assertArrayNotHasKey('code', $out);
                 break;
             }
+            $this->assertSame($round === 3 ? '43' : '42', \App\Models\ServiceAccountLink::forAccount('discourse', $forum)->sole()->remote_id);
             $body = ['client_id' => 'discourse-zalo', 'client_secret' => $secret, 'grant_type' => 'authorization_code',
                 'code' => $out['code'], 'redirect_uri' => $callback];
             $endpoint = '/api/v1/discourse/zalo/token';

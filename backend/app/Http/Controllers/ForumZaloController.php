@@ -76,11 +76,12 @@ final class ForumZaloController extends Controller
         abort_unless(($pending['id'] ?? null) === $id && $pending['expires'] > now()->timestamp
             && $pending['callback'] === $this->callback(), 409, 'Phiên đã hết hạn. Hãy đăng nhập lại từ diễn đàn.');
 
+        $stage = 'authentik';
         try {
             abort_unless($this->authentik->enabled() && $this->authentik->ensureUser($user, requireActive: true), 503);
-            $profile = $this->provision($user, ZaloMiniAppService::avatarUrl($picture));
+            $profile = $this->provision($user, ZaloMiniAppService::avatarUrl($picture), $stage);
         } catch (HttpExceptionInterface $e) {
-            Log::warning('forum.zalo_provision_failed', ['status' => $e->getStatusCode()]);
+            Log::warning('forum.zalo_provision_failed', ['status' => $e->getStatusCode(), 'stage' => $stage]);
 
             return $this->redirectBack(['error' => 'access_denied', 'state' => $pending['state']]);
         }
@@ -97,29 +98,42 @@ final class ForumZaloController extends Controller
             ->withHeaders(['Cache-Control' => 'no-store', 'Referrer-Policy' => 'no-referrer']);
     }
 
-    private function provision(User $user, ?string $avatar): array
+    private function provision(User $user, ?string $avatar, string &$stage): array
     {
+        $stage = 'admin_guard';
         $forum = $this->forum();
         abort_if(DiscourseAdminRole::where('forum_callback', $forum.'/session/sso_login')
             ->where('user_id', $user->id)->where('enabled', true)->exists(), 403);
 
+        $stage = 'account_lookup';
         $links = ServiceAccountLink::forAccount('discourse', $forum);
         $id = (clone $links)->where('user_id', $user->id)->value('remote_id');
-        if (! $id) {
+        // A deleted Discourse account leaves a stale local mapping. Only a
+        // confirmed 404 may restart provisioning. API errors must propagate.
+        $account = $id ? $this->directory->findUser((string) $id) : null;
+        if ($account === null) {
             $id = $this->directory->findByExternalId($user->bridge_subject)['id'] ?? null;
+            $account = $id ? $this->directory->user((string) $id) : $this->accounts->ensureMiniAppUser($user, $this->directory);
         }
-        $account = $id ? $this->directory->user((string) $id) : $this->accounts->ensureMiniAppUser($user, $this->directory);
+        $stage = 'account_guard';
         abort_if(! $account['active'] || $account['system'] || $account['admin'] || $account['moderator']
             || (filled($account['external_id']) && $account['external_id'] !== $user->bridge_subject), 403);
         $remote = (string) $account['id'];
         abort_if($links->where('remote_id', $remote)->where('user_id', '!=', $user->id)->exists(), 409);
+        $stage = 'email_match';
         $email = $this->accounts->forumLoginEmail($user, $remote);
         if (! $id) {
+            $stage = 'visitor_group';
             $this->directory->assignVisitor($remote, $account['username']);
         }
+        $stage = 'account_link';
         ServiceAccountLink::remember($user, 'discourse', $forum, $remote, $account['username']);
         // Profile media is optional. An unavailable CDN must not lock out a verified resident.
-        $this->accounts->syncMiniAppProfile($forum, $account, $user, null, rename: false);
+        try {
+            $this->accounts->syncMiniAppProfile($forum, $account, $user, null, rename: false);
+        } catch (HttpExceptionInterface $e) {
+            Log::warning('forum.zalo_name_failed', ['status' => $e->getStatusCode()]);
+        }
         if ($avatar !== null) {
             $key = 'forum-zalo:avatar:'.Pkce::hash($forum.'|'.$remote.'|'.$avatar);
             if (! Cache::has($key)) {
