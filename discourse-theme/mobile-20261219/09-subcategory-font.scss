@@ -1,0 +1,18 @@
+/* Tang co chu tag + hien thi dang tab lien tuc wrap tren mobile */
+@media (width < 48rem) {
+  .category-boxes .subcategories .badge-category__wrapper,
+  .topic-list .badge-category__wrapper,
+  .subcategories .badge-category__wrapper,
+  .subcategories .badge-category__name {
+    font-size: var(--font-0) !important;
+  }
+  .category-boxes .subcategories .subcategory,
+  .category-boxes .subcategories .badge-category__wrapper {
+    white-space: normal !important;
+    overflow: visible !important;
+    text-overflow: clip !important;
+    flex: 0 0 auto !important;
+    width: auto !important;
+    max-width: 100% !important;
+  }
+}

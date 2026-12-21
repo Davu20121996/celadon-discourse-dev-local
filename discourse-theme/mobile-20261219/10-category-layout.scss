@@ -1,0 +1,25 @@
+@media (width < 48rem) {
+  .category-list-item > table.topic-list {
+    display: block;
+    width: 100%;
+  }
+  .category-list-item .topic-list > tbody > tr,
+  .category-list-item .topic-list > tbody > tr > td {
+    display: block;
+    min-width: 0;
+    max-width: 100%;
+    box-sizing: border-box;
+  }
+  .category-list-item .subcategories {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem 0.5rem;
+  }
+  .category-list-item .subcategories .badge-category__wrapper,
+  .category-list-item .subcategories .badge-category__name {
+    min-width: 0;
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
