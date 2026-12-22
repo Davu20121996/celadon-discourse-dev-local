@@ -37,6 +37,7 @@ final class Checkout
         abort_unless($m,404);
         $history = self::record($r,$a,'household',$m,$m->name,[],$reason);
         Crm::table('household_members')->where('id',$id)->update(['status'=>'revoked','updated_at'=>now()]);
+        Crm::table('invitations')->where('apartment_id',$apartment)->where('household_member_id',$id)->whereNull('accepted_by')->whereNull('revoked_at')->update(['revoked_at'=>now(),'updated_at'=>now()]);
         Crm::audit($r,'household.checked_out','household_member',$id,['history_id'=>$history]);
         return $history;
     }

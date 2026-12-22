@@ -250,6 +250,56 @@ final class MiniCrmTest extends TestCase
         $this->assertDatabaseHas('minicrm_memberships',['id'=>$ownerId,'relationship'=>'self']);
     }
 
+    public function test_manager_adds_and_links_household_member_at_full_capacity(): void
+    {
+        $this->admin();
+        $a = $this->apartment('LINK-HOUSE', 2, false);
+        $b = $this->apartment('OTHER-HOUSE', 2, false);
+        $owner = User::factory()->create(); $guest = User::factory()->create(); $outsider = User::factory()->create();
+        $this->member($a, $owner, 'owner'); $this->member($b, $outsider, 'owner');
+        $this->patchJson(self::ADMIN."/apartments/$a/activation", ['is_active'=>true])->assertOk();
+        $this->patchJson(self::ADMIN."/apartments/$b/activation", ['is_active'=>true])->assertOk();
+        $path = self::API."/apartments/$a";
+        $this->asResident($guest);
+        $this->postJson("$path/household-members", ['name'=>'Child','relationship'=>'child'])->assertForbidden();
+        $this->asResident($owner);
+        $this->postJson("$path/household-members", ['name'=>'Child','relationship'=>'owner'])->assertUnprocessable();
+        $child = $this->postJson("$path/household-members", ['name'=>'Child','relationship'=>'child'])->assertCreated()->json('data.id');
+        $first = $this->postJson("$path/invitations", ['household_member_id'=>$child])->assertCreated()->json('data.token');
+        foreach (range(1,5) as $i) $this->postJson("$path/household-members", ['name'=>'Relative '.$i,'relationship'=>'parent'])->assertCreated();
+        $this->postJson("$path/household-members", ['name'=>'Overflow','relationship'=>'child'])->assertConflict();
+        $this->postJson("$path/invitations", [])->assertConflict();
+        $second = $this->postJson("$path/invitations", ['household_member_id'=>$child])->assertCreated()->json('data.token');
+        $this->getJson("$path/invitations")->assertOk()->assertJsonPath('data.0.household_name','Child')->assertJsonMissingPath('data.0.token_hash');
+        $this->postJson(self::API.'/invitations/accept', ['token'=>$second])->assertConflict();
+        $this->asResident($outsider);
+        $this->postJson(self::API."/apartments/$b/invitations", ['household_member_id'=>$child])->assertNotFound();
+        $this->postJson("$path/invitations", ['household_member_id'=>$child])->assertForbidden();
+        $this->asResident($guest);
+        $this->postJson(self::API.'/invitations/accept', ['token'=>$first])->assertConflict();
+        $membership = $this->postJson(self::API.'/invitations/accept', ['token'=>$second])->assertCreated()->assertJsonPath('data.role','resident')->assertJsonPath('data.relationship','child')->json('data.id');
+        $this->getJson($path)->assertOk()->assertJsonPath('data.member_count',7)->assertJsonCount(2,'data.members')->assertJsonCount(5,'data.household_members');
+        $this->assertDatabaseHas('minicrm_household_members',['id'=>$child,'status'=>'linked','linked_membership_id'=>$membership]);
+        $this->assertDatabaseHas('minicrm_audit_logs',['action'=>'household.linked','entity_id'=>$child]);
+        $this->postJson(self::API.'/invitations/accept', ['token'=>$second])->assertConflict();
+        $this->asResident($owner);
+        $this->postJson("$path/invitations", ['household_member_id'=>$child])->assertNotFound();
+        $relative = Crm::householdMembers($a)->first()->id;
+        $expired = $this->postJson("$path/invitations", ['household_member_id'=>$relative])->assertCreated()->json('data');
+        Crm::table('invitations')->where('id', $expired['id'])->update(['expires_at'=>now()->subMinute()]);
+        $this->asResident($outsider);
+        $this->postJson(self::API.'/invitations/accept', ['token'=>$expired['token']])->assertConflict();
+        $this->asResident($owner);
+        $cancelled = $this->postJson("$path/invitations", ['household_member_id'=>$relative])->assertCreated()->json('data.token');
+        $this->deleteJson("$path/household-members/$relative")->assertOk();
+        $this->assertDatabaseHas('minicrm_checkout_history',['source_kind'=>'household','source_id'=>$relative]);
+        $this->asResident($outsider);
+        $this->postJson(self::API.'/invitations/accept', ['token'=>$cancelled])->assertConflict();
+        $this->patchJson(self::ADMIN."/apartments/$a/activation", ['is_active'=>false])->assertOk();
+        $this->asResident($owner);
+        $this->postJson("$path/household-members", ['name'=>'Inactive','relationship'=>'child'])->assertForbidden();
+    }
+
     public function test_ballot_types_anonymous_submission_and_publication(): void
     {
         $this->admin();

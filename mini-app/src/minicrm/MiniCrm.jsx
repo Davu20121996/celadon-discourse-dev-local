@@ -131,7 +131,7 @@ function InvitationPanel({ apartment, full }) {
       setCopied(false);
     }
   }
-  return <Panel title="Lời mời thành viên" action={<Button secondary disabled={action.busy || full} onClick={() => action.run(`apartments/${apartment}/invitations`,'POST',{}, data => {setToken(data.token);setCopied(false);setPage(1);resource.reload();})}>Tạo lời mời</Button>}>
+  return <Panel title="Lời mời thành viên" action={<Button secondary disabled={action.busy || full} onClick={() => action.run(`apartments/${apartment}/invitations`,'POST',{}, data => {setToken(data.token);setCopied(false);setPage(1);resource.reload();})}>Thêm người có Zalo</Button>}>
     {full && <p className="mc-muted">Căn hộ đã đủ số thành viên.</p>}
     <Feedback error={action.error}/>
     {token && <div className="mc-card">
@@ -143,12 +143,57 @@ function InvitationPanel({ apartment, full }) {
     <State resource={resource}>{(items,payload) => <>
       {!items.length && <p className="mc-muted">Chưa có lời mời.</p>}
       {items.map(i => <div className="mc-row" key={i.id}>
-        <div><strong>{inviteLabels[i.status] ?? i.status}</strong><small>{i.inviter_name} · Hạn {fmtDateTime(i.expires_at)}</small>{i.recipient_name && <small>Người nhận: {i.recipient_name}</small>}</div>
+        <div><strong>{inviteLabels[i.status] ?? i.status}</strong><small>{i.inviter_name} · Hạn {fmtDateTime(i.expires_at)}</small>{i.household_name && <small>Liên kết hồ sơ: {i.household_name}</small>}{i.recipient_name && <small>Người nhận: {i.recipient_name}</small>}</div>
         {i.status === 'pending' && <ConfirmAction label="Hủy" message="Hủy mã mời này?" busy={action.busy} onConfirm={() => action.run(`apartments/${apartment}/invitations/${i.id}`,'DELETE',undefined,resource.reload)}/>}
       </div>)}
       <PageNav payload={payload} page={page} setPage={setPage}/>
     </>}</State>
   </Panel>;
+}
+function HouseholdMembers({ apartment, members, canManage, full, onChanged, onInvitationCreated }) {
+  const [showForm,setShowForm] = useState(false);
+  const [link,setLink] = useState(null);
+  const [copied,setCopied] = useState(false);
+  const tokenInput = useRef(null);
+  const action = useCrmAction();
+  useEffect(() => {
+    const hide = () => { if (document.visibilityState === 'hidden') {setLink(null);setCopied(false);} };
+    document.addEventListener('visibilitychange',hide);
+    return () => document.removeEventListener('visibilitychange',hide);
+  },[]);
+  async function copy() {
+    try { await navigator.clipboard.writeText(link.token); setCopied(true); }
+    catch { tokenInput.current?.select(); setCopied(false); }
+  }
+  return <>
+    {canManage && <div className="mc-actions"><Button secondary disabled={action.busy || (full && !showForm)} onClick={() => setShowForm(v => !v)}>{showForm ? 'Đóng biểu mẫu' : 'Thêm người chưa có Zalo'}</Button></div>}
+    {canManage && showForm && <form className="mc-form mc-card" onSubmit={e => {
+      e.preventDefault();
+      const fields = Object.fromEntries(new FormData(e.currentTarget));
+      action.run(`apartments/${apartment}/household-members`,'POST',{name:fields.name.trim(),relationship:fields.relationship}, () => {setShowForm(false);onChanged();});
+    }}>
+      <h3>Thêm thành viên chưa có Zalo</h3>
+      <label>Họ và tên<input name="name" required maxLength={200} placeholder="Nhập họ và tên"/></label>
+      <label>Quan hệ với chủ hộ<select name="relationship" required defaultValue=""><option value="" disabled>Chọn quan hệ</option>{Object.entries(RELATIONSHIP_LABELS).filter(([value]) => value !== 'self').map(([value,label]) => <option key={value} value={value}>{label}</option>)}</select></label>
+      <Button type="submit" disabled={action.busy || full}>Lưu thành viên</Button>
+    </form>}
+    <Feedback error={action.error}/>
+    {members.map(m => <div key={m.id} className="mc-card">
+      <div className="mc-row">
+        <div><strong>{m.name}</strong><small><span className="mc-tag mc-tag--resident">{RELATIONSHIP_LABELS[m.relationship]}</span> <span className="mc-tag mc-tag--visitor">Chưa có Zalo</span></small></div>
+        {canManage && <div className="mc-actions">
+          <Button secondary disabled={action.busy} onClick={() => {setLink(null);action.run(`apartments/${apartment}/invitations`,'POST',{household_member_id:m.id},data=>{setLink({id:m.id,token:data.token});setCopied(false);onInvitationCreated();});}}>Liên kết Zalo</Button>
+          <ConfirmAction label="Trả căn" message="Gỡ hồ sơ này khỏi căn hộ, lưu lịch sử và hủy mã liên kết chưa dùng?" busy={action.busy} onConfirm={() => action.run(`apartments/${apartment}/household-members/${m.id}`,'DELETE',undefined,onChanged)}/>
+        </div>}
+      </div>
+      {canManage && link?.id === m.id && <div className="mc-card">
+        <strong>Mã liên kết của {m.name} (24 giờ)</strong>
+        <p className="mc-muted">Sao chép, gửi riêng cho đúng người. Người nhận đăng nhập Zalo và nhập mã tại mục Nhận lời mời vào căn hộ. Không phát sinh thêm suất cư trú.</p>
+        <input ref={tokenInput} className="mc-token" readOnly value={link.token} aria-label="Mã liên kết Zalo"/>
+        <div className="mc-actions"><Button secondary onClick={copy}>{copied ? 'Đã sao chép' : 'Sao chép'}</Button><Button secondary onClick={() => setLink(null)}>Đóng mã</Button></div>
+      </div>}
+    </div>)}
+  </>;
 }
 function RequestCard({ apartment, membership, members, onDone }) {
   const [type,setType] = useState('resident');
@@ -193,6 +238,7 @@ function Apartment({ id, navigate }) {
   const resource = useCrmResource(`apartments/${id}`);
   const action = useCrmAction();
   const [requestCard,setRequestCard] = useState(false);
+  const [invitationVersion,setInvitationVersion] = useState(0);
   const [notice,setNotice] = useState('');
   return <State resource={resource}>{a => <>
     <Panel title={<ApartmentCode code={a.code}/>} action={<Button secondary onClick={resource.reload}>Làm mới</Button>}>
@@ -207,10 +253,10 @@ function Apartment({ id, navigate }) {
         <div><strong>{m.name}</strong>{m.id === a.membership.id && <span className="mc-tag mc-tag--self">Bạn</span>}<small><Role value={m.role}/>{m.role === 'owner' && <span className="mc-tag mc-tag--self">{Number(m.is_residing ?? 1) ? 'Đang ở' : 'Không ở tại căn'}</span>}{m.relationship && <span className="mc-tag mc-tag--self">{RELATIONSHIP_LABELS[m.relationship]}</span>}</small></div>
         {a.can_manage_members && m.role === 'resident' && <ConfirmAction busy={action.busy} label="Trả căn" message="Lưu lịch sử rời căn và xóa thẻ, mã mời, yêu cầu xác minh tại căn này? Phiếu đã gửi và tài khoản Zalo vẫn được giữ." onConfirm={() => action.run(`apartments/${id}/members/${m.id}`,'DELETE',undefined,resource.reload)}/>}
       </div>)}
-      {(a.household_members ?? []).map(m => <div className="mc-row" key={`household-${m.id}`}><div><strong>{m.name}</strong><small><span className="mc-tag mc-tag--resident">{RELATIONSHIP_LABELS[m.relationship]}</span> <span className="mc-tag mc-tag--visitor">Chưa có Zalo</span></small></div></div>)}
+      <HouseholdMembers apartment={id} members={a.household_members ?? []} canManage={a.can_manage_members} full={a.member_count >= a.capacity} onChanged={resource.reload} onInvitationCreated={() => setInvitationVersion(v => v + 1)}/>
       {!a.can_manage_members && <p className="mc-muted">Bạn có thể xem danh sách thành viên. Người quản lý căn hộ mới có quyền thêm hoặc gỡ thành viên.</p>}
     </Panel>
-    {a.can_manage_members && <InvitationPanel apartment={id} full={a.member_count >= a.capacity}/>}
+    {a.can_manage_members && <InvitationPanel key={invitationVersion} apartment={id} full={a.member_count >= a.capacity}/>}
     <Panel title={a.can_manage_members ? 'Thẻ của căn hộ' : 'Thẻ của tôi tại căn hộ'} action={<Button secondary onClick={() => setRequestCard(v => !v)}>{requestCard ? 'Đóng' : 'Yêu cầu cấp thẻ'}</Button>}>
       {requestCard && <RequestCard apartment={id} membership={a.membership} members={a.can_manage_members ? a.members : a.members.filter(m => m.id === a.membership.id)} onDone={() => {setRequestCard(false);setNotice('Đã gửi yêu cầu cấp thẻ đến BQL.');resource.reload();}}/>}
       {notice && <p role="status">{notice}</p>}
