@@ -142,6 +142,63 @@ final class MiniCrmTest extends TestCase
 
     private const API = '/api/v1/minicrm';
 
+    public function test_checkout_preserves_history_and_ballots_only_removes_scoped_records(): void
+    {
+        $this->admin();
+        $u = User::factory()->create(['name'=>'Checkout Resident']);
+        $a = $this->apartment('CHECK-OUT'); $b = $this->apartment('KEEP-APT');
+        $ma = $this->member($a,$u,'owner'); $mb = $this->member($b,$u,'owner');
+        $this->patchJson(self::ADMIN."/apartments/$a/members/$ma",['role'=>'owner','relationship'=>'self','valid_until'=>null])->assertOk();
+        $card = $this->postJson(self::ADMIN."/apartments/$a/cards",['membership_id'=>$ma,'type'=>'car','plate'=>'51A-12345','brand'=>'Toyota','model'=>'Vios','color'=>'White','parking_position'=>'P01'])->assertCreated()->json('data.id');
+        $this->patchJson(self::ADMIN."/cards/$card",['status'=>'active','code'=>'OUT-CARD'])->assertOk();
+        $keep = $this->postJson(self::ADMIN."/apartments/$b/cards",['membership_id'=>$mb,'type'=>'resident'])->assertCreated()->json('data.id');
+        $v = $this->postJson(self::ADMIN.'/voting-sessions',['title'=>'Account vote','type'=>'agreement'])->assertCreated()->json('data');
+        $av = $this->postJson(self::ADMIN.'/voting-sessions',['title'=>'Apartment vote','type'=>'agreement','vote_unit'=>'apartment'])->assertCreated()->json('data');
+        $this->asResident($u);
+        $this->postJson(self::API."/apartments/$a/invitations")->assertCreated();
+        $this->postJson(self::API."/apartments/$b/invitations")->assertCreated();
+        $this->postJson(self::API.'/verifications',['apartment_code'=>'CHECK-OUT','role'=>'owner'])->assertCreated();
+        $this->postJson(self::API.'/verifications',['apartment_code'=>'KEEP-APT','role'=>'owner'])->assertCreated();
+        $this->postJson(self::API."/voting-sessions/{$v['id']}/ballots",['option_id'=>$v['options'][0]['id']])->assertCreated();
+        $this->postJson(self::API."/voting-sessions/{$av['id']}/ballots",['option_id'=>$av['options'][0]['id'],'apartment_id'=>$a])->assertCreated();
+        $this->deleteJson(self::ADMIN."/apartments/$a/members/$ma",['reason'=>'Moved out'])->assertOk();
+        $this->deleteJson(self::ADMIN."/apartments/$a/members/$ma")->assertConflict();
+        $this->assertDatabaseMissing('minicrm_cards',['id'=>$card]); $this->assertDatabaseHas('minicrm_cards',['id'=>$keep]);
+        $this->assertDatabaseMissing('minicrm_invitations',['apartment_id'=>$a,'inviter_id'=>$u->id]); $this->assertDatabaseHas('minicrm_invitations',['apartment_id'=>$b,'inviter_id'=>$u->id]);
+        $this->assertDatabaseMissing('minicrm_verifications',['apartment_id'=>$a,'user_id'=>$u->id]); $this->assertDatabaseHas('minicrm_verifications',['apartment_id'=>$b,'user_id'=>$u->id]);
+        $this->assertSame(2,Crm::table('voting_ballots')->count()); $this->assertSame(2,Crm::table('voting_participations')->count());
+        $this->getJson(self::API."/apartments/$a")->assertForbidden(); $this->getJson(self::API."/apartments/$b")->assertOk();
+        $this->getJson(self::ADMIN."/apartments/$a")->assertOk()->assertJsonCount(0,'data.members')->assertJsonPath('data.member_count',0);
+        $this->getJson(self::ADMIN."/apartments/$a/checkout-history?search=51A-12345")->assertOk()->assertJsonPath('total',1)->assertJsonPath('data.0.member_name','Checkout Resident')->assertJsonPath('data.0.reason','Moved out')->assertJsonPath('data.0.cards.0.model','Vios')->assertJsonPath('data.0.cards.0.parking_position','P01');
+        $this->getJson(self::ADMIN."/apartments/$b/checkout-history")->assertOk()->assertJsonPath('total',0);
+        $this->getJson(self::ADMIN."/users/{$u->id}/checkout-history")->assertOk()->assertJsonPath('data.0.apartment_code','CHECK-OUT');
+        // A return starts a new stay, not a modification of the archived snapshot.
+        $this->member($a,$u,'owner');
+        $this->getJson(self::ADMIN."/apartments/$a")->assertOk()->assertJsonCount(0,'data.cards')->assertJsonCount(1,'data.members');
+        $this->getJson(self::ADMIN."/apartments/$a/checkout-history")->assertOk()->assertJsonPath('total',1)->assertJsonPath('data.0.cards.0.code','OUT-CARD');
+        $this->postJson(self::API."/voting-sessions/{$av['id']}/ballots",['option_id'=>$av['options'][1]['id'],'apartment_id'=>$a])->assertConflict();
+    }
+
+    public function test_checkout_migration_archives_legacy_revoked_records(): void
+    {
+        $this->admin();
+        $u = User::factory()->create(['name'=>'Legacy Resident']);
+        $a = $this->apartment('LEGACY-OUT');
+        $m = $this->member($a,$u,'resident');
+        $card = $this->postJson(self::ADMIN."/apartments/$a/cards",['membership_id'=>$m,'type'=>'motorcycle','plate'=>'59A-12345'])->assertCreated()->json('data.id');
+        $child = $this->postJson(self::ADMIN."/apartments/$a/household-members",['name'=>'Legacy child','relationship'=>'child'])->assertCreated()->json('data.id');
+        $migration = require app_path('MiniCrm/Migrations/2026_12_22_000006_add_checkout_history.php');
+        $migration->down();
+        Crm::table('memberships')->where('id',$m)->update(['status'=>'revoked','updated_at'=>now()->subDay()]);
+        Crm::table('cards')->where('id',$card)->update(['status'=>'revoked']);
+        Crm::table('household_members')->where('id',$child)->update(['status'=>'revoked']);
+        $migration->up();
+        $this->getJson(self::ADMIN."/apartments/$a/checkout-history?search=59A-12345")->assertOk()->assertJsonPath('total',1)->assertJsonPath('data.0.legacy',true)->assertJsonPath('data.0.cards.0.plate','59A-12345');
+        $this->getJson(self::ADMIN."/apartments/$a/checkout-history")->assertOk()->assertJsonPath('total',2);
+        $this->getJson(self::ADMIN."/apartments/$a")->assertOk()->assertJsonCount(0,'data.members')->assertJsonCount(0,'data.household_members')->assertJsonCount(0,'data.cards');
+        $this->assertDatabaseHas('minicrm_cards',['id'=>$card]);
+    }
+
     public function test_zalo_visitor_can_vote_by_account_but_not_apartment(): void
     {
         $this->admin();
@@ -289,7 +346,8 @@ final class MiniCrmTest extends TestCase
         $card = $this->postJson(self::ADMIN."/apartments/$a/cards", ['membership_id' => $m, 'type' => 'car', 'plate' => '51A-12345'])->assertCreated()->json('data.id');
         $this->patchJson(self::ADMIN."/cards/$card", ['status' => 'active', 'code' => 'CAR-1'])->assertOk();
         $this->deleteJson(self::ADMIN."/apartments/$a/members/$m")->assertOk();
-        $this->assertDatabaseHas('minicrm_cards', ['id' => $card, 'status' => 'revoked']);
+        $this->assertDatabaseMissing('minicrm_cards', ['id' => $card]);
+        $this->getJson(self::ADMIN."/apartments/$a/checkout-history")->assertOk()->assertJsonPath('data.0.cards.0.plate','51A-12345')->assertJsonPath('data.0.cards.0.code','CAR-1');
     }
 
     public function test_resident_permissions_and_single_use_invite(): void

@@ -1,0 +1,54 @@
+<?php
+
+namespace App\MiniCrm\Services;
+
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+
+final class Checkout
+{
+    /** Called within a transaction. Apartment lock serializes member, vehicle and invitation writes. */
+    public static function membership(Request $r, int $apartment, int $membership, bool $residentOnly, ?string $reason): int
+    {
+        $a = Crm::apartment($apartment,true);
+        $query = Crm::table('memberships')->where('apartment_id',$apartment)->where('id',$membership);
+        $m = (clone $query)->first();
+        abort_unless($m,404);
+        abort_if($residentOnly && $m->role !== 'resident',403);
+        abort_if($m->status === 'revoked',409,'already_checked_out');
+        $cards = Crm::table('cards')->where('membership_id',$membership)->get();
+        $history = self::record($r,$a,'membership',$m,DB::table('users')->where('id',$m->user_id)->value('name'),$cards,$reason);
+
+        // Retain only a revoked membership tombstone for compatibility/legacy voting FK.
+        $query->update(['status'=>'revoked','updated_at'=>now()]);
+        Crm::table('cards')->where('membership_id',$membership)->delete();
+        Crm::table('invitations')->where('apartment_id',$apartment)->where(fn ($q) => $q->where('inviter_id',$m->user_id)->orWhere('accepted_by',$m->user_id))->delete();
+        Crm::table('verifications')->where('apartment_id',$apartment)->where('user_id',$m->user_id)->delete();
+        // Do not touch voting participation, ballots, or old voting eligibility records.
+        Crm::audit($r,'membership.checked_out','membership',$membership,['history_id'=>$history,'cards_removed'=>$cards->count()]);
+        return $history;
+    }
+
+    public static function household(Request $r, int $apartment, int $id, ?string $reason): int
+    {
+        $a = Crm::apartment($apartment,true);
+        $m = Crm::householdMembers($apartment)->where('id',$id)->first();
+        abort_unless($m,404);
+        $history = self::record($r,$a,'household',$m,$m->name,[],$reason);
+        Crm::table('household_members')->where('id',$id)->update(['status'=>'revoked','updated_at'=>now()]);
+        Crm::audit($r,'household.checked_out','household_member',$id,['history_id'=>$history]);
+        return $history;
+    }
+
+    private static function record(Request $r, object $a, string $kind, object $m, string $name, $cards, ?string $reason): int
+    {
+        return Crm::table('checkout_history')->insertGetId(['apartment_id'=>$a->id,'apartment_code'=>$a->code,'source_kind'=>$kind,'source_id'=>$m->id,'user_id'=>$m->user_id ?? null,'member_name'=>mb_substr($name,0,200),'role'=>$m->role ?? null,'relationship'=>$m->relationship ?? null,'starts_at'=>$m->starts_at ?? $m->created_at,'valid_until'=>$m->valid_until ?? null,'checked_out_at'=>now(),'actor'=>$r->attributes->get('crm_actor'),'reason'=>$reason,'cards'=>json_encode($cards,JSON_THROW_ON_ERROR)]);
+    }
+
+    public static function view(object $row): object
+    {
+        $row->cards = json_decode($row->cards,true,512,JSON_THROW_ON_ERROR);
+        $row->legacy = (bool) $row->legacy;
+        return $row;
+    }
+}

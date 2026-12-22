@@ -341,9 +341,9 @@ async function acceptInvitation(token) {
 
 async function removeMember(apartmentId, membershipId, name) {
   const ok = await confirmDialog({
-    title: 'Gỡ thành viên khỏi căn hộ?',
-    message: `${name || 'Thành viên'} sẽ bị thu hồi liên kết trong căn này; thẻ trong căn cũng bị thu hồi. Tài khoản Zalo của họ không bị xóa.`,
-    confirmLabel: 'Gỡ thành viên', danger: true,
+    title: 'Trả căn hộ cho thành viên?',
+    message: `${name || 'Thành viên'} sẽ rời căn này. Lịch sử cư trú và thẻ/xe được lưu cho BQL; thẻ, mã mời và yêu cầu xác minh tại căn này bị xóa. Tài khoản Zalo và phiếu đã gửi được giữ.`,
+    confirmLabel: 'Trả căn', danger: true,
   });
   if (!ok) return;
   try {

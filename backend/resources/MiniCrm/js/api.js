@@ -49,6 +49,7 @@ const CODE_MESSAGES = {
   voting_has_ballots: 'Đợt đã có phiếu, không thể xóa.',
   voting_not_closed: 'Cần đóng đợt trước khi công bố.',
   voting_option_invalid: 'Phương án không hợp lệ.',
+  already_checked_out: 'Thành viên đã trả căn hộ.',
   membership_revoked: 'Liên kết đã thu hồi, không thể sửa. Hãy tạo liên kết mới theo hồ sơ xác minh.',
 };
 
@@ -114,7 +115,7 @@ export function adminClient() {
     post: (path, body, signal) => request(base, { method: 'POST', path, body: body ?? {}, signal }),
     put: (path, body, signal) => request(base, { method: 'PUT', path, body: body ?? {}, signal }),
     patch: (path, body, signal) => request(base, { method: 'PATCH', path, body: body ?? {}, signal }),
-    delete: (path, signal) => request(base, { method: 'DELETE', path, signal }),
+    delete: (path, signal, body) => request(base, { method: 'DELETE', path, signal, body }),
   };
 }
 

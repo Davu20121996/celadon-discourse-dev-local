@@ -171,6 +171,11 @@ final class Crm
         abort_if($count >= self::limit($a), 409, 'apartment_capacity_reached');
         $values = ['role' => $role, 'status' => 'active', 'valid_until' => $until, 'starts_at' => $starts ?? ($old && $old->status === 'active' && (! $old->valid_until || now()->lt($old->valid_until)) ? ($old->starts_at ?? $old->created_at) : now()), 'updated_at' => now()];
         if ($old) {
+            if ($old->status === 'revoked') {
+                // Legacy revoked cards were archived by checkout migration; do not revive them on re-entry.
+                self::table('cards')->where('membership_id',$old->id)->delete();
+                $values['relationship'] = null;
+            }
             if ($old->status !== 'active' || ($old->valid_until && now()->gte($old->valid_until))) {
                 self::table('cards')->where('membership_id', $old->id)->whereIn('status', ['pending', 'active', 'locked', 'lost'])->update(['status' => 'revoked', 'updated_at' => now()]);
                 self::table('voting_eligibilities')->where('membership_id', $old->id)->delete();
@@ -186,20 +191,6 @@ final class Crm
         }
 
         return self::table('memberships')->insertGetId($values + ['apartment_id' => $apt, 'user_id' => $user, 'created_at' => now()]);
-    }
-
-    public static function revoke(int $apt, int $member, bool $residentOnly): void
-    {
-        self::apartment($apt, true);
-        $q = self::table('memberships')->where('apartment_id', $apt)->where('id', $member);
-        $m = (clone $q)->first();
-        abort_unless($m, 404);
-        abort_if($residentOnly && $m->role !== 'resident', 403);
-        $q->update(['status' => 'revoked', 'updated_at' => now()]);
-        self::table('invitations')->where('apartment_id', $apt)->where('inviter_id', $m->user_id)
-            ->whereNull('accepted_by')->whereNull('revoked_at')->update(['revoked_at' => now(), 'updated_at' => now()]);
-        self::table('cards')->where('membership_id', $member)->whereIn('status', ['active', 'pending', 'locked', 'lost'])->update(['status' => 'revoked', 'updated_at' => now()]);
-        self::table('voting_eligibilities')->where('membership_id', $member)->delete();
     }
 
     public static function allow(Request $r, string ...$roles): void

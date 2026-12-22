@@ -10,11 +10,13 @@ Route::prefix('api/v1/minicrm/admin')->middleware([AuthenticateCrm::class.':staf
     Route::get('dashboard', [A::class, 'dashboard']);
     Route::get('users', [A::class, 'users']);
     Route::get('users/{user}', [A::class, 'user'])->whereNumber('user');
+    Route::get('users/{user}/checkout-history', [A::class, 'userHistory'])->whereNumber('user');
     Route::put('users/{user}/staff', [A::class, 'staff'])->whereNumber('user');
     Route::get('apartments', [A::class, 'apartments']);
     Route::get('apartments/options', [A::class, 'apartmentOptions']);
     Route::post('apartments', [A::class, 'saveApartment']);
     Route::get('apartments/{apartment}', [A::class, 'apartment'])->whereNumber('apartment');
+    Route::get('apartments/{apartment}/checkout-history', [A::class, 'apartmentHistory'])->whereNumber('apartment');
     Route::put('apartments/{apartment}', [A::class, 'saveApartment'])->whereNumber('apartment');
     Route::patch('apartments/{apartment}/activation', [A::class, 'setApartmentActivation'])->whereNumber('apartment');
     Route::post('apartments/{apartment}/members', [A::class, 'assign'])->whereNumber('apartment');

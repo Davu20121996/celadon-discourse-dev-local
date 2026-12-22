@@ -555,7 +555,8 @@ async function renderUserDetail(userId) {
               <tbody>${u.cards.map((c) => `<tr><td><code>${esc(c.code ?? 'Chưa cấp mã')}</code></td><td>${esc(CARD_TYPE_LABELS[c.type] ?? c.type)}</td><td>${vehicleText(c)}</td><td>${cardStatusHtml(c)}</td><td>${fmtDate(c.valid_until)}</td></tr>`).join('')}</tbody>
             </table></div>` : '<p class="muted">Người dùng chưa có thẻ nào.</p>')
           : '<p class="muted">BQT chỉ xem được danh mục người dùng/căn hộ — danh sách thẻ không hiển thị theo phân quyền máy chủ.</p>'}
-      </div>`;
+      </div>${isBql() ? '<section class="panel" data-checkout-history></section>' : ''}`;
+    if (isBql()) initCheckoutHistory(contentEl.querySelector('[data-checkout-history]'),`/users/${userId}/checkout-history`);
   } catch (error) {
     if (!handleAuthError(error)) showError(contentEl, error, () => renderUserDetail(userId));
   }
@@ -682,13 +683,13 @@ async function renderApartmentDetail(apartmentId) {
               <td><div class="row-actions">
                 <a class="btn btn--secondary btn--sm" href="#/users/${m.user_id}">Hồ sơ</a>
                   ${isBql() && m.status === 'active' ? `<button type="button" class="btn btn--secondary btn--sm" data-action="member-edit" data-apt="${a.id}" data-membership="${m.id}">Sửa</button>` : ''}
-                ${isBql() && m.status === 'active' ? `<button type="button" class="btn btn--danger-ghost btn--sm" data-action="member-remove" data-apt="${a.id}" data-membership="${m.id}" data-name="${esc(m.name ?? '')}">Gỡ liên kết</button>` : ''}
+                ${isBql() && m.status === 'active' ? `<button type="button" class="btn btn--danger-ghost btn--sm" data-action="member-remove" data-apt="${a.id}" data-membership="${m.id}" data-name="${esc(m.name ?? '')}">Trả căn</button>` : ''}
               </div></td>
             </tr>`).join('')}</tbody>
         </table></div>` : '<p class="muted">Căn hộ chưa có thành viên.</p>'}
         <p class="small muted">Mỗi người dùng có một vai trò hiệu lực tại căn này; cùng lúc có thể thuộc nhiều căn với vai trò khác nhau.</p>
         <h3>Thành viên chưa có Zalo</h3>
-        ${a.household_members?.length ? `<div class="table-wrap"><table class="data-table"><thead><tr><th>Họ tên</th><th>Quan hệ với chủ hộ</th><th>Trạng thái</th><th></th></tr></thead><tbody>${a.household_members.map(m=>`<tr><td><strong>${esc(m.name)}</strong></td><td>${esc(RELATIONSHIP_LABELS[m.relationship])}</td><td>${m.status === 'active' ? 'Đã xác nhận' : 'Đã gỡ'}</td><td><div class="row-actions">${isBql() && m.status==='active' ? `<button type="button" class="btn btn--secondary btn--sm" data-action="household-edit" data-apt="${a.id}" data-id="${m.id}">Sửa</button><button type="button" class="btn btn--danger-ghost btn--sm" data-action="household-remove" data-apt="${a.id}" data-id="${m.id}">Gỡ</button>` : ''}</div></td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">Chưa có hồ sơ chưa có Zalo.</p>'}
+        ${a.household_members?.length ? `<div class="table-wrap"><table class="data-table"><thead><tr><th>Họ tên</th><th>Quan hệ với chủ hộ</th><th>Trạng thái</th><th></th></tr></thead><tbody>${a.household_members.map(m=>`<tr><td><strong>${esc(m.name)}</strong></td><td>${esc(RELATIONSHIP_LABELS[m.relationship])}</td><td>${m.status === 'active' ? 'Đã xác nhận' : 'Đã gỡ'}</td><td><div class="row-actions">${isBql() && m.status==='active' ? `<button type="button" class="btn btn--secondary btn--sm" data-action="household-edit" data-apt="${a.id}" data-id="${m.id}">Sửa</button><button type="button" class="btn btn--danger-ghost btn--sm" data-action="household-remove" data-apt="${a.id}" data-id="${m.id}">Trả căn</button>` : ''}</div></td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">Chưa có hồ sơ chưa có Zalo.</p>'}
         <p class="small muted">Hồ sơ không có tài khoản vẫn tính vào sức chứa nhưng không có quyền đăng nhập hay bỏ phiếu.</p>
       </div>
 
@@ -711,7 +712,8 @@ async function renderApartmentDetail(apartmentId) {
                 </tr>`).join('')}</tbody>
             </table></div>` : '<p class="muted">Căn hộ chưa có thẻ nào.</p>')
           : '<p class="muted">Danh sách thẻ chỉ hiển thị cho BQL/Super Admin theo phân quyền máy chủ.</p>'}
-      </div>`;
+      </div>${isBql() ? '<section class="panel" data-checkout-history></section>' : ''}`;
+    if (isBql()) initCheckoutHistory(host.querySelector('[data-checkout-history]'),`/apartments/${apartmentId}/checkout-history`);
 
   } catch (error) {
     if (!handleAuthError(error)) showError(contentEl, error, () => renderApartmentDetail(apartmentId));
@@ -750,19 +752,29 @@ async function addMember(apartmentId) {
 }
 
 async function removeMember(apartmentId, membershipId, name) {
-  const ok = await confirmDialog({
-    title: 'Thu hồi liên kết căn hộ?',
-    message: `Gỡ ${name || 'thành viên'} khỏi căn hộ này. Tài khoản người dùng không bị xóa; thẻ và tư cách biểu quyết trong căn này sẽ bị thu hồi theo.`,
-    confirmLabel: 'Gỡ liên kết', danger: true,
-  });
-  if (!ok) return;
-  try {
-    await api.delete(`/apartments/${apartmentId}/members/${membershipId}`);
-    toast('Đã thu hồi liên kết thành viên.');
-    renderApartmentDetail(apartmentId);
-  } catch (error) {
-    if (!handleAuthError(error)) toast(error.message, 'error');
-  }
+  await confirmCheckout(apartmentId, `members/${membershipId}`, name);
+}
+
+async function confirmCheckout(apartmentId, path, name) {
+  const result = await formDialog({title:`Trả căn${name ? ` — ${name}` : ''}`,submitLabel:'Xác nhận trả căn',fields:[{name:'reason',label:'Lý do trả căn (không bắt buộc)',type:'textarea'}],
+    renderExtra: host=>{const note=document.createElement('p');note.className='notice notice--info';note.textContent='Hệ thống sẽ lưu lịch sử cư trú và thẻ/xe, sau đó xóa thẻ, mã mời và yêu cầu xác minh thuộc thành viên tại căn này. Giữ tài khoản, phiếu đã gửi và các căn hộ khác.';host.prepend(note);},
+    onSubmit: v=>api.delete(`/apartments/${apartmentId}/${path}`,undefined,{reason:v.reason.trim() || null})});
+  if(result){toast('Đã trả căn và lưu lịch sử.');await renderApartmentDetail(apartmentId);}
+}
+
+function initCheckoutHistory(host,path) {
+  if(!host) return;
+  host.innerHTML = `<div class="panel__head"><h2>Lịch sử trả căn</h2><button type="button" class="btn btn--secondary btn--sm" data-history-toggle>Xem lịch sử</button></div><div data-history-body hidden><div class="row-actions"><label>Tìm theo tên, căn hộ, biển số xe <input type="search" data-history-search placeholder="Nhập từ khóa"></label><button type="button" class="btn btn--sm" data-history-filter>Lọc</button></div><div class="table-wrap" data-history-table></div><div class="pager" data-history-pager></div></div>`;
+  const body=host.querySelector('[data-history-body]'), toggle=host.querySelector('[data-history-toggle]'), table=host.querySelector('[data-history-table]'), pager=host.querySelector('[data-history-pager]'), search=host.querySelector('[data-history-search]');
+  let version=0;
+  async function load(page=1){const request=++version;showLoading(table);pager.innerHTML='';try{
+    const meta=pageOf(await api.get(path,{page,per_page:20,search:search.value.trim()}));if(request!==version || !host.isConnected)return;
+    if(!meta.items.length){showEmpty(table,'Chưa có lịch sử trả căn phù hợp.');return;}
+    table.innerHTML=`<table class="data-table"><thead><tr><th>Người rời căn</th><th>Căn hộ</th><th>Thời gian ở</th><th>Thẻ và phương tiện lúc trả</th><th>Người thực hiện / Lý do</th></tr></thead><tbody>${meta.items.map(h=>`<tr><td><strong>${esc(h.member_name)}</strong><div class="small muted">${esc(ROLE_LABELS[h.role] ?? 'Chưa có Zalo')} · ${esc(RELATIONSHIP_LABELS[h.relationship] ?? 'Chưa xác nhận')}</div></td><td><a href="#/apartments/${h.apartment_id}">${esc(h.apartment_code)}</a></td><td>${fmtDateTime(h.starts_at)}<div>Đến: ${fmtDateTime(h.checked_out_at)}</div>${h.legacy?'<small class="muted">Dữ liệu cũ: ngày cập nhật gần nhất</small>':''}</td><td>${h.cards?.length?h.cards.map(c=>`<div><strong>${esc(CARD_TYPE_LABELS[c.type]??c.type)}</strong> · ${esc(c.code??'Chưa cấp')}<div class="small">${vehicleText(c)}${c.parking_position?' · '+esc(c.parking_position):''}</div><div class="small muted">${esc(CARD_STATUS_LABELS[c.status]??c.status)} · Cấp ${fmtDateTime(c.issued_at)}</div></div>`).join('<hr>'):'Không có thẻ'}</td><td>${esc(h.actor)}${h.reason?`<div class="small">${esc(h.reason)}</div>`:''}</td></tr>`).join('')}</tbody></table>`;
+    renderPagination(pager,meta,load);
+  }catch(error){if(request===version && host.isConnected && !handleAuthError(error))showError(table,error,()=>load(page));}}
+  toggle.onclick=()=>{body.hidden=!body.hidden;toggle.textContent=body.hidden?'Xem lịch sử':'Ẩn lịch sử';if(!body.hidden)load();};
+  host.querySelector('[data-history-filter]').onclick=()=>load();search.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();load();}});
 }
 
 async function editMembership(apartmentId, membershipId, userId) {
@@ -1439,7 +1451,7 @@ contentEl.addEventListener('click', async (event) => {
     } else if (action === 'household-add' || action === 'household-edit') {
       await editHousehold(Number(target.dataset.apt),target.dataset.id ? Number(target.dataset.id) : null);
     } else if (action === 'household-remove') {
-      if(await confirmDialog({title:'Gỡ thành viên chưa có Zalo?',message:'Hồ sơ được lưu lịch sử và không còn tính vào sức chứa.',confirmLabel:'Gỡ',danger:true})) {await api.delete(`/apartments/${Number(target.dataset.apt)}/household-members/${Number(target.dataset.id)}`);await renderApartmentDetail(Number(target.dataset.apt));}
+      await confirmCheckout(Number(target.dataset.apt),`household-members/${Number(target.dataset.id)}`,'Thành viên chưa có Zalo');
     } else if (action === 'card-create') {
       await createCard(Number(target.dataset.apt));
     } else if (action === 'card-action') {

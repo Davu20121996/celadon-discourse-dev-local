@@ -204,7 +204,7 @@ function Apartment({ id, navigate }) {
       <Feedback error={action.error}/>
       {a.members.map(m => <div className="mc-row" key={m.id}>
         <div><strong>{m.name}</strong>{m.id === a.membership.id && <span className="mc-tag mc-tag--self">Bạn</span>}<small><Role value={m.role}/>{m.relationship && <span className="mc-tag mc-tag--self">{RELATIONSHIP_LABELS[m.relationship]}</span>}</small></div>
-        {a.can_manage_members && m.role === 'resident' && <ConfirmAction busy={action.busy} label="Gỡ" message="Gỡ thành viên và thu hồi thẻ tại căn này?" onConfirm={() => action.run(`apartments/${id}/members/${m.id}`,'DELETE',undefined,resource.reload)}/>}
+        {a.can_manage_members && m.role === 'resident' && <ConfirmAction busy={action.busy} label="Trả căn" message="Lưu lịch sử rời căn và xóa thẻ, mã mời, yêu cầu xác minh tại căn này? Phiếu đã gửi và tài khoản Zalo vẫn được giữ." onConfirm={() => action.run(`apartments/${id}/members/${m.id}`,'DELETE',undefined,resource.reload)}/>}
       </div>)}
       {(a.household_members ?? []).map(m => <div className="mc-row" key={`household-${m.id}`}><div><strong>{m.name}</strong><small><span className="mc-tag mc-tag--resident">{RELATIONSHIP_LABELS[m.relationship]}</span> <span className="mc-tag mc-tag--visitor">Chưa có Zalo</span></small></div></div>)}
       {!a.can_manage_members && <p className="mc-muted">Bạn có thể xem danh sách thành viên. Người quản lý căn hộ mới có quyền thêm hoặc gỡ thành viên.</p>}

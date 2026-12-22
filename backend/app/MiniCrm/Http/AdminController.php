@@ -4,6 +4,7 @@ namespace App\MiniCrm\Http;
 
 use App\MiniCrm\Services\AdminUserDirectory;
 use App\MiniCrm\Services\Crm;
+use App\MiniCrm\Services\Checkout;
 use App\MiniCrm\Services\Voting;
 use App\Models\User;
 use Illuminate\Http\Request;
@@ -99,7 +100,7 @@ final class AdminController
     {
         Crm::allow($r, 'bql', 'bqt');
         $u = User::findOrFail($user);
-        $links = Crm::table('memberships')->where('user_id', $user)->get();
+        $links = Crm::table('memberships')->where('user_id', $user)->where('status','!=','revoked')->get();
         $active = Crm::active(Crm::table('memberships'))->where('user_id', $user)->get();
         $apts = Crm::table('apartments')->whereIn('id', $links->pluck('apartment_id'))->get()->keyBy('id');
         $systemActive = Crm::systemActive();
@@ -137,12 +138,12 @@ final class AdminController
     {
         Crm::allow($r, 'bql', 'bqt');
         $a = Crm::apartment($apartment);
-        $members = Crm::table('memberships')->where('apartment_id', $apartment)->get();
+        $members = Crm::table('memberships')->where('apartment_id', $apartment)->where('status','!=','revoked')->get();
         $names = User::whereIn('id', $members->pluck('user_id'))->pluck('name', 'id');
         $active = Crm::active(Crm::table('memberships'))->where('apartment_id', $apartment)->pluck('id');
         $operational = Crm::systemActive() && (bool) $a->is_active;
 
-        $household = Crm::table('household_members')->where('apartment_id',$apartment)->orderBy('id')->get();
+        $household = Crm::householdMembers($apartment)->orderBy('id')->get();
         return $this->ok((array) $a + ['capacity' => Crm::limit($a), 'member_count' => $active->count() + $household->where('status','active')->count(), 'household_members' => $household,
             'members' => $members->map(fn ($m) => (array) $m + ['name' => $names[$m->user_id], 'record_active' => $active->contains($m->id), 'effective' => $operational && $active->contains($m->id)]),
             'cards' => array_intersect(['super_admin', 'bql'], $r->attributes->get('crm_roles')) ? Crm::cardRows()->whereIn('membership_id', $members->pluck('id'))->get()->map([Crm::class, 'cardView']) : []]);
@@ -189,12 +190,31 @@ final class AdminController
     public function revoke(Request $r, int $apartment, int $membership)
     {
         Crm::allow($r, 'bql');
-        DB::transaction(function () use ($r, $apartment, $membership) {
-            Crm::revoke($apartment, $membership, false);
-            Crm::audit($r, 'membership.revoked', 'membership', $membership);
-        }, 3);
+        $d = $r->validate(['reason'=>'nullable|string|max:1000']);
+        $history = DB::transaction(fn () => Checkout::membership($r,$apartment,$membership,false,$d['reason'] ?? null),3);
+        return $this->ok(['id' => $membership, 'status' => 'revoked','history_id'=>$history]);
+    }
 
-        return $this->ok(['id' => $membership, 'status' => 'revoked']);
+    public function apartmentHistory(Request $r, int $apartment)
+    {
+        Crm::allow($r,'bql');
+        Crm::apartment($apartment);
+        return $this->checkoutHistory($r, Crm::table('checkout_history')->where('apartment_id',$apartment));
+    }
+
+    public function userHistory(Request $r, int $user)
+    {
+        Crm::allow($r,'bql');
+        return $this->checkoutHistory($r, Crm::table('checkout_history')->where('user_id',$user));
+    }
+
+    private function checkoutHistory(Request $r, $q)
+    {
+        if ($term = $r->query('search')) {
+            $term = '%'.substr((string) $term,0,100).'%';
+            $q->where(fn ($q) => $q->where('member_name','like',$term)->orWhere('apartment_code','like',$term)->orWhere('cards','like',$term));
+        }
+        return $this->page($r,$q->orderByDesc('checked_out_at')->orderByDesc('id'))->through([Checkout::class,'view']);
     }
 
     public function updateMembership(Request $r, int $apartment, int $membership)
@@ -240,12 +260,9 @@ final class AdminController
     public function revokeHouseholdMember(Request $r, int $apartment, int $household)
     {
         Crm::allow($r,'bql');
-        DB::transaction(function () use ($r,$apartment,$household) {
-            Crm::apartment($apartment,true);
-            abort_unless(Crm::householdMembers($apartment)->where('id',$household)->update(['status'=>'revoked','updated_at'=>now()]),404);
-            Crm::audit($r,'household.revoked','household_member',$household);
-        },3);
-        return $this->ok(['id'=>$household,'status'=>'revoked']);
+        $d = $r->validate(['reason'=>'nullable|string|max:1000']);
+        $history = DB::transaction(fn () => Checkout::household($r,$apartment,$household,$d['reason'] ?? null),3);
+        return $this->ok(['id'=>$household,'status'=>'revoked','history_id'=>$history]);
     }
 
     public function staff(Request $r, int $user)
@@ -345,7 +362,7 @@ final class AdminController
     public function cards(Request $r)
     {
         Crm::allow($r, 'bql');
-        $q = Crm::cardRows()->orderByDesc('minicrm_cards.id');
+        $q = Crm::cardRows()->where('membership.status','!=','revoked')->orderByDesc('minicrm_cards.id');
         if ($a = $r->query('apartment_id')) {
             $q->whereIn('membership_id', Crm::table('memberships')->where('apartment_id', $a)->select('id'));
         }
@@ -377,6 +394,7 @@ final class AdminController
             $m = Crm::table('memberships')->find($c->membership_id);
             Crm::apartment($m->apartment_id, true);
             $c = Crm::table('cards')->where('id', $card)->lockForUpdate()->first();
+            abort_unless($c,404);
             abort_if(in_array($c->status, ['revoked', 'rejected'], true), 409);
             if ($d['status'] === 'active') {
                 Crm::member($m->apartment_id, $m->user_id, operational: false);

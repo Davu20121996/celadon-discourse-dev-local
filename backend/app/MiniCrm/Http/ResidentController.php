@@ -3,6 +3,7 @@
 namespace App\MiniCrm\Http;
 
 use App\MiniCrm\Services\Crm;
+use App\MiniCrm\Services\Checkout;
 use App\MiniCrm\Services\Voting;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
@@ -136,14 +137,14 @@ final class ResidentController
 
     public function remove(Request $r, int $apartment, int $membership)
     {
-        DB::transaction(function () use ($r, $apartment, $membership) {
+        $d = $r->validate(['reason'=>'nullable|string|max:1000']);
+        $history = DB::transaction(function () use ($r, $apartment, $membership,$d) {
             Crm::apartment($apartment, true);
             Crm::member($apartment, $this->uid($r), true);
-            Crm::revoke($apartment, $membership, true);
-            Crm::audit($r, 'membership.revoked', 'membership', $membership);
+            return Checkout::membership($r,$apartment,$membership,true,$d['reason'] ?? null);
         }, 3);
 
-        return $this->ok(['id' => $membership, 'status' => 'revoked']);
+        return $this->ok(['id' => $membership, 'status' => 'revoked','history_id'=>$history]);
     }
 
     public function verify(Request $r)
@@ -172,7 +173,7 @@ final class ResidentController
 
     public function cards(Request $r)
     {
-        return Crm::cardRows()->where('apartment.is_active', true)->where('membership.user_id', $this->uid($r))->orderByDesc('minicrm_cards.id')->paginate(25)->through([Crm::class, 'cardView']);
+        return Crm::cardRows()->where('apartment.is_active', true)->where('membership.status','!=','revoked')->where('membership.user_id', $this->uid($r))->orderByDesc('minicrm_cards.id')->paginate(25)->through([Crm::class, 'cardView']);
     }
 
     public function requestCard(Request $r, int $apartment, bool $staff = false)
