@@ -196,7 +196,12 @@ final class MiniCrmUiTest extends TestCase
             ->assertSee('name="csrf-token"', false)
             ->assertSee('/minicrm/ui-assets/admin.css', false)
             ->assertSee('/minicrm/ui-assets/admin.js', false)
-            ->assertSee('data-crm-content', false);
+            ->assertSee('data-crm-content', false)
+            ->assertSee('data-crm-guide hidden', false)
+            ->assertSee('data-crm-guide-dialog', false)
+            ->assertSee('aria-labelledby="crm-guide-title"', false)
+            ->assertSee('Hướng dẫn sử dụng Mini CRM')
+            ->assertSee('data-guide-content', false);
     }
 
     public function test_resident_shell_is_served(): void

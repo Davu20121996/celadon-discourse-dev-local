@@ -20,6 +20,8 @@ const contentEl = document.querySelector('[data-crm-content]');
 const titleEl = document.querySelector('[data-crm-title]');
 const navEl = document.querySelector('[data-crm-nav]');
 const actorEl = document.querySelector('[data-crm-actor]');
+const guideButton = document.querySelector('[data-crm-guide]');
+const guideDialog = document.querySelector('[data-crm-guide-dialog]');
 
 let me = null; // {actor, roles[]}
 const canSuper = () => Boolean(me?.roles?.includes('super_admin'));
@@ -93,6 +95,8 @@ function renderGate(error) {
   const is403 = error?.status === 403;
   setTitle('Đăng nhập Mini CRM');
   setNavActive(null);
+  guideButton.hidden = true;
+  if (guideDialog.open) guideDialog.close();
   contentEl.innerHTML = `
     <div class="panel login-gate" role="alert">
       <h2>${is401 ? 'Chưa đăng nhập' : is403 ? 'Chưa có quyền truy cập Mini CRM' : 'Không kết nối được Mini CRM'}</h2>
@@ -132,12 +136,12 @@ const NAV_ITEMS = [
 function buildNav() {
   navEl.innerHTML = '';
   const groups = [
-    ['Quản lý', ['dashboard', 'users', 'apartments']],
+    ['Quản lý', ['dashboard', 'apartments', 'users']],
     ['Nghiệp vụ', ['verifications', 'cards', 'groups', 'voting']],
     ['Hệ thống', ['audit']],
   ];
   for (const [label, routes] of groups) {
-    const visible = NAV_ITEMS.filter((i) => routes.includes(i.route) && i.visible());
+    const visible = routes.map((route) => NAV_ITEMS.find((item) => item.route === route)).filter((item) => item?.visible());
     if (!visible.length) continue;
     const labelEl = document.createElement('span');
     labelEl.className = 'crm-nav__label';
@@ -154,6 +158,74 @@ function buildNav() {
   const roles = (me?.roles ?? []).map((r) => STAFF_LABELS[r] ?? r).join(' · ');
   if (actorEl) actorEl.innerHTML = `<div>Actor: <code>${esc(me?.actor ?? '')}</code></div><div>Vai trò: ${esc(roles)}</div>`;
 }
+
+/* ---------------- Operations guide ---------------- */
+
+const GUIDE_STEPS = [
+  { route: 'users', title: 'Phân công nhân viên', actor: 'Super Admin', phase: 'Thiết lập ban đầu',
+    description: 'Người dùng → Chi tiết → Vai trò nhân viên. Cấp BQL hoặc BQT cho tài khoản đã đăng ký nếu cần phân công người vận hành.',
+    next: 'Bỏ qua bước này nếu đội ngũ đã được cấp quyền.', manage: canSuper, optional: true },
+  { route: 'apartments', title: 'Tạo danh mục căn hộ', actor: 'BQL', phase: 'Dữ liệu nền',
+    description: 'Căn hộ → Tạo căn hộ. Nhập mã căn, tòa, tầng và số phòng ngủ. Kiểm tra sức chứa: 2PN tối đa 7 người, 3PN tối đa 10 người.',
+    next: 'Cần có căn hộ trước khi liên kết cư dân.', manage: isBql },
+  { route: 'users', title: 'Kiểm tra người dùng', actor: 'BQL / BQT', phase: 'Dữ liệu nền',
+    description: 'Người dùng → Tìm tên → Chi tiết. Kiểm tra tài khoản đã đăng ký, tag vai trò, căn hộ liên kết và danh tính. Một người có thể liên kết nhiều căn.',
+    next: 'Nếu chưa có tài khoản, người dùng cần đăng ký trước; CRM không tạo tài khoản giả.', manage: () => isBql() || isBqt() },
+  { route: 'verifications', title: 'Xác minh và liên kết thành viên', actor: 'BQL', phase: 'Nghiệp vụ cư dân',
+    description: 'Xác minh → kiểm tra hồ sơ → Duyệt/Từ chối yêu cầu. Hoặc Căn hộ → Chi tiết → Thêm thành viên với hồ sơ đã xác minh. Duyệt sẽ tạo hoặc cập nhật vai trò tại căn.',
+    next: 'Chủ hộ, đồng sở hữu và khách thuê đại diện còn hiệu lực có thể mời/gỡ cư dân; khách thuê phải có thời hạn.', manage: isBql },
+  { route: 'cards', title: 'Quản lý thẻ và phương tiện', actor: 'BQL', phase: 'Nghiệp vụ cư dân',
+    description: 'Căn hộ → Chi tiết → Yêu cầu cấp thẻ, hoặc Thẻ & phương tiện → xử lý yêu cầu chờ cấp. Nhập mã thẻ khi cấp, biển số cho thẻ xe máy/ô tô; theo dõi khóa, mất, thu hồi.',
+    next: 'Chỉ xử lý cho thành viên có liên kết hiệu lực; thẻ là hồ sơ quản lý, chưa kết nối thiết bị ra vào.', manage: isBql, optional: true },
+  { route: 'groups', title: 'Phân nhóm cộng đồng', actor: 'BQT', phase: 'Nghiệp vụ cộng đồng',
+    description: 'Nhóm → Tạo nhóm → Thành viên. Thêm hoặc gỡ người dùng theo nhu cầu quản lý. Một tài khoản có thể thuộc nhiều nhóm.',
+    next: 'Nhóm CRM không cấp quyền staff và chưa đồng bộ sang nhóm Discourse/Authentik.', manage: isBqt, optional: true },
+  { route: 'voting', title: 'Lập đợt biểu quyết', actor: 'BQT', phase: 'Nghiệp vụ cộng đồng',
+    description: 'Biểu quyết → Lập đợt biểu quyết → Tư cách biểu quyết. Chọn các liên kết đủ điều kiện theo hồ sơ, trước thời điểm mở đợt.',
+    next: 'Không tự động cấp tư cách từ tag. Hiện chỉ lập đợt và xác nhận tư cách, chưa có bỏ phiếu hay kết quả.', manage: isBqt, optional: true },
+  { route: 'audit', title: 'Đối soát nhật ký', actor: 'Super Admin', phase: 'Kiểm soát',
+    description: 'Nhật ký hoạt động → xem ai thao tác, thời gian, đối tượng và ngữ cảnh. Dùng khi cần đối soát việc cấp quyền, liên kết, thẻ và biểu quyết.',
+    next: 'Kiểm tra định kỳ hoặc khi có thay đổi cần truy vết.', manage: canSuper, optional: true },
+];
+
+function openGuide() {
+  if (!me || guideDialog.open) return;
+  const current = currentRoute().name;
+  const navRoute = current === 'audit-logs' ? 'audit' : current;
+  const roles = (me.roles ?? []).map((r) => STAFF_LABELS[r] ?? r).join(' · ');
+  guideDialog.querySelector('[data-guide-content]').innerHTML = `
+    <div class="notice notice--info guide-intro">
+      <strong>Vai trò hiện tại: ${esc(roles)}</strong>
+      <p>Bắt đầu từ Tổng quan để theo dõi số căn hộ, người dùng và yêu cầu đang chờ. Thực hiện các bước dưới đây theo nhu cầu; bước của bộ phận khác chỉ dùng để phối hợp.</p>
+    </div>
+    <ol class="guide-steps">${GUIDE_STEPS.map((step) => {
+      const item = NAV_ITEMS.find((i) => i.route === step.route);
+      const active = navRoute === step.route;
+      const manage = step.manage();
+      const visible = item?.visible();
+      return `<li class="guide-step${active ? ' is-current' : ''}">
+        <div class="guide-step-copy">
+          <div class="guide-step-meta"><span>${esc(step.phase)}</span><span class="badge badge--neutral">${esc(step.actor)}</span>${step.optional ? '<span> Khi cần</span>' : ''}</div>
+          <h3>${esc(step.title)}${active ? ' <span class="guide-current">Đang xem</span>' : ''}</h3>
+          <p>${esc(step.description)}</p>
+          <p class="small muted">${esc(step.next)}</p>
+        </div>
+        <div class="guide-step-action">
+          ${visible ? `<a class="btn btn--secondary btn--sm" href="${esc(item.href)}" data-guide-link>${manage ? 'Mở chức năng' : 'Xem danh mục'}</a>` : '<span class="small muted">Bộ phận phụ trách</span>'}
+          ${!manage && visible ? '<span class="small muted">Chỉ xem</span>' : ''}
+        </div>
+      </li>`;
+    }).join('')}</ol>`;
+  guideDialog.showModal();
+  guideDialog.scrollTop = 0;
+  guideDialog.querySelector('[data-guide-close]').focus();
+  try { sessionStorage.setItem('minicrm-guide-seen-v1', '1'); } catch { /* guide remains available */ }
+}
+
+guideButton.addEventListener('click', openGuide);
+guideDialog.addEventListener('click', (event) => {
+  if (event.target.closest('[data-guide-close], [data-guide-link]') || event.target === guideDialog) guideDialog.close();
+});
 
 function setNavActive(route) {
   navEl.querySelectorAll('a').forEach((a) => {
@@ -321,8 +393,10 @@ async function renderUsers() {
           </select></div>
         <div class="field"><label for="uf-apartment">Căn hộ</label><select id="uf-apartment"></select></div>
         <div class="field"><label for="uf-group">Nhóm</label><select id="uf-group"></select></div>
-        <button type="submit" class="btn">Lọc</button>
-        <button type="button" class="btn btn--secondary" data-action="users-reset">Xóa lọc</button>
+        <div class="toolbar-actions">
+          <button type="submit" class="btn">Lọc</button>
+          <button type="button" class="btn btn--secondary" data-action="users-reset">Xóa lọc</button>
+        </div>
       </form>
       <div class="table-wrap" data-users-table></div>
       <div class="pager" data-users-pager></div>
@@ -448,7 +522,7 @@ async function renderApartments() {
   setNavActive('apartments');
   contentEl.innerHTML = `
     <div class="panel">
-      <div class="panel__head">
+      <div class="panel__head panel__head--filters">
         <form class="toolbar" data-form="apartments-filter">
           <div class="field"><label for="af-search">Tìm theo mã căn</label>
             <input id="af-search" type="search" value="${esc(aptsState.search)}" placeholder="VD: A6-1501"></div>
@@ -1345,6 +1419,11 @@ window.addEventListener('hashchange', route);
     return;
   }
   buildNav();
+  guideButton.hidden = false;
+  const onDashboard = currentRoute().name === 'dashboard';
   if (!window.location.hash) window.location.hash = '#/dashboard';
   route();
+  if (onDashboard) {
+    try { if (!sessionStorage.getItem('minicrm-guide-seen-v1')) openGuide(); } catch { /* manual opening always works */ }
+  }
 })();

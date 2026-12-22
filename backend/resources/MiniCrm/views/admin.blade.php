@@ -30,12 +30,29 @@
                     <p class="eyebrow">Mini CRM</p>
                     <h1 data-crm-title>Mini CRM</h1>
                 </div>
+                <button type="button" class="btn btn--secondary crm-help-button" data-crm-guide hidden aria-haspopup="dialog">
+                    <span class="crm-help-icon" aria-hidden="true">?</span> Hướng dẫn &amp; quy trình
+                </button>
             </header>
             <main class="crm-content" data-crm-content>
                 <div class="state-block" aria-busy="true"><span class="spinner" aria-hidden="true"></span>Đang tải Mini CRM…</div>
             </main>
         </div>
     </div>
+    <dialog class="crm-dialog crm-guide" data-crm-guide-dialog aria-labelledby="crm-guide-title">
+        <div class="guide-header">
+            <div>
+                <h2 id="crm-guide-title">Hướng dẫn sử dụng Mini CRM</h2>
+                <p class="muted small">Ai thực hiện · Làm gì · Ở màn hình nào</p>
+            </div>
+            <button type="button" class="btn btn--secondary btn--sm guide-close" data-guide-close aria-label="Đóng hướng dẫn">×</button>
+        </div>
+        <div class="guide-content" data-guide-content></div>
+        <footer class="guide-footer">
+            <span class="small muted">Đây là thứ tự đề xuất, không phải tiến độ đã hoàn thành.</span>
+            <button type="button" class="btn" data-guide-close>Đã hiểu</button>
+        </footer>
+    </dialog>
     <div class="toast-host" data-toast-host></div>
     <script type="module" src="/minicrm/ui-assets/admin.js?v={{ filemtime(resource_path('MiniCrm/js/admin.js')) }}"></script>
 </body>
