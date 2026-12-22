@@ -46,7 +46,7 @@ final class MiniCrmTest extends TestCase
         $u = User::factory()->create();
         $other = User::factory()->create();
         $m = $this->member($a, $u, 'resident');
-        $this->member($b, $u, 'co_owner');
+        $this->member($b, $u, 'owner');
         $this->member($b, $other, 'tenant_representative', now()->addHour()->toISOString());
         $session = $this->postJson(self::ADMIN.'/voting-sessions', ['title' => 'Auto'])->assertCreated()->assertJsonPath('data.closes_at', null)->json('data.id');
         $this->getJson(self::ADMIN.'/voting-sessions')->assertJsonPath('data.0.eligible_user_count', 2);
@@ -161,6 +161,8 @@ final class MiniCrmTest extends TestCase
         $this->postJson(self::API.'/verifications',['apartment_code'=>'KEEP-APT','role'=>'owner'])->assertCreated();
         $this->postJson(self::API."/voting-sessions/{$v['id']}/ballots",['option_id'=>$v['options'][0]['id']])->assertCreated();
         $this->postJson(self::API."/voting-sessions/{$av['id']}/ballots",['option_id'=>$av['options'][0]['id'],'apartment_id'=>$a])->assertCreated();
+        $this->deleteJson(self::ADMIN."/apartments/$a/members/$ma",['reason'=>'Moved out'])->assertConflict();
+        $this->patchJson(self::ADMIN."/apartments/$a/activation", ['is_active'=>false])->assertOk();
         $this->deleteJson(self::ADMIN."/apartments/$a/members/$ma",['reason'=>'Moved out'])->assertOk();
         $this->deleteJson(self::ADMIN."/apartments/$a/members/$ma")->assertConflict();
         $this->assertDatabaseMissing('minicrm_cards',['id'=>$card]); $this->assertDatabaseHas('minicrm_cards',['id'=>$keep]);
@@ -174,6 +176,7 @@ final class MiniCrmTest extends TestCase
         $this->getJson(self::ADMIN."/users/{$u->id}/checkout-history")->assertOk()->assertJsonPath('data.0.apartment_code','CHECK-OUT');
         // A return starts a new stay, not a modification of the archived snapshot.
         $this->member($a,$u,'owner');
+        $this->patchJson(self::ADMIN."/apartments/$a/activation", ['is_active'=>true])->assertOk();
         $this->getJson(self::ADMIN."/apartments/$a")->assertOk()->assertJsonCount(0,'data.cards')->assertJsonCount(1,'data.members');
         $this->getJson(self::ADMIN."/apartments/$a/checkout-history")->assertOk()->assertJsonPath('total',1)->assertJsonPath('data.0.cards.0.code','OUT-CARD');
         $this->postJson(self::API."/voting-sessions/{$av['id']}/ballots",['option_id'=>$av['options'][1]['id'],'apartment_id'=>$a])->assertConflict();
@@ -290,6 +293,52 @@ final class MiniCrmTest extends TestCase
         $this->postJson(self::API."/voting-sessions/$id/ballots", $vote)->assertForbidden();
     }
 
+    public function test_owner_residency_migration_preserves_records_and_disables_invalid_apartments(): void
+    {
+        $this->admin();
+        $a = $this->apartment('LEGACY-NO-OWNER');
+        $b = $this->apartment('LEGACY-OWNER');
+        $member = $this->member($a, User::factory()->create());
+        $owner = $this->member($b, User::factory()->create(), 'owner');
+        $migration = require app_path('MiniCrm/Migrations/2026_12_22_000007_add_owner_residency.php');
+        $migration->down();
+        $migration->up();
+        $this->assertDatabaseHas('minicrm_apartments',['id'=>$a,'is_active'=>false]);
+        $this->assertDatabaseHas('minicrm_apartments',['id'=>$b,'is_active'=>true]);
+        $this->assertDatabaseHas('minicrm_memberships',['id'=>$member,'is_residing'=>true,'status'=>'active']);
+        $this->assertDatabaseHas('minicrm_memberships',['id'=>$owner,'is_residing'=>true,'role'=>'owner']);
+        $this->assertDatabaseHas('minicrm_audit_logs',['actor'=>'migration','entity_id'=>$a,'action'=>'apartment.activation']);
+    }
+
+    public function test_primary_owner_activation_residency_capacity_and_vote(): void
+    {
+        $this->admin();
+        $a = $this->apartment('OWNER-RESIDENCY', 2, false);
+        $owner = User::factory()->create();
+        $other = User::factory()->create();
+        $path = self::ADMIN."/apartments/$a";
+        $this->patchJson("$path/activation", ['is_active'=>true])->assertConflict();
+        $m = $this->postJson("$path/members", ['user_id'=>$owner->id,'role'=>'owner','is_residing'=>false])->assertOk()->json('data.id');
+        $this->postJson("$path/members", ['user_id'=>$other->id,'role'=>'owner'])->assertConflict();
+        $this->patchJson("$path/activation", ['is_active'=>true])->assertOk();
+        $this->getJson("$path")->assertOk()->assertJsonPath('data.member_count',0)->assertJsonPath('data.owner_count',1);
+        $this->asResident($owner);
+        $this->getJson(self::API.'/me')->assertOk()->assertJsonPath('data.apartments.0.member_count',0)->assertJsonPath('data.apartments.0.can_manage_members',true);
+        $this->postJson(self::API."/apartments/$a/invitations")->assertCreated();
+        $vote = $this->postJson(self::ADMIN.'/voting-sessions',['title'=>'Owner vote','type'=>'agreement','vote_unit'=>'apartment'])->assertCreated()->json('data');
+        $this->postJson(self::API."/voting-sessions/{$vote['id']}/ballots", ['option_id'=>$vote['options'][0]['id'],'apartment_id'=>$a])->assertCreated();
+        foreach (range(1,7) as $i) $this->postJson("$path/household-members", ['name'=>'Member '.$i,'relationship'=>'child'])->assertCreated();
+        $this->getJson(self::API."/apartments/$a")->assertOk()->assertJsonPath('data.member_count',7)->assertJsonCount(1,'data.members')->assertJsonCount(7,'data.household_members');
+        $this->patchJson("$path/members/$m", ['role'=>'owner','valid_until'=>null,'is_residing'=>true])->assertConflict();
+        $this->patchJson("$path/members/$m", ['role'=>'resident','valid_until'=>null])->assertConflict();
+        $this->deleteJson("$path/members/$m")->assertConflict();
+        $this->assertDatabaseHas('minicrm_memberships',['id'=>$m,'is_residing'=>false,'role'=>'owner']);
+        $this->patchJson("$path/activation", ['is_active'=>false])->assertOk();
+        $this->deleteJson("$path/members/$m")->assertOk();
+        $this->patchJson("$path/activation", ['is_active'=>true])->assertConflict();
+        $this->assertDatabaseCount('minicrm_voting_ballots',1);
+    }
+
     private function admin(bool $activate = true): void
     {
         config(['auth.backend_admin.enabled' => true, 'bridge.mock_mode' => false]);
@@ -301,7 +350,8 @@ final class MiniCrmTest extends TestCase
     private function apartment(string $code, int $bedrooms = 2, bool $activate = true): int
     {
         $id = $this->postJson(self::ADMIN.'/apartments', ['code' => $code, 'building' => 'A6', 'floor' => '15', 'bedrooms' => $bedrooms, 'is_active' => true])->assertCreated()->assertJsonPath('data.is_active', false)->json('data.id');
-        if ($activate) $this->patchJson(self::ADMIN."/apartments/$id/activation", ['is_active' => true])->assertOk();
+        // Legacy fixtures used by unrelated tests; the real activation endpoint is tested separately.
+        if ($activate) Crm::table('apartments')->where('id', $id)->update(['is_active'=>true]);
         return $id;
     }
 
@@ -328,6 +378,7 @@ final class MiniCrmTest extends TestCase
         $ma = $this->member($a, $u, 'owner');
         $this->member($b, $u);
         $this->getJson(self::ADMIN.'/users/'.$u->id)->assertOk()->assertJsonCount(2, 'data.apartments');
+        $this->patchJson(self::ADMIN."/apartments/$a/activation", ['is_active'=>false])->assertOk();
         $this->deleteJson(self::ADMIN."/apartments/$a/members/$ma")->assertOk();
         $this->getJson(self::ADMIN.'/users/'.$u->id)->assertOk()->assertJsonPath('data.tags', ['resident']);
     }
@@ -345,6 +396,7 @@ final class MiniCrmTest extends TestCase
         $this->postJson(self::ADMIN."/apartments/$a/members", ['user_id' => $extra->id, 'role' => 'resident'])->assertConflict();
         $card = $this->postJson(self::ADMIN."/apartments/$a/cards", ['membership_id' => $m, 'type' => 'car', 'plate' => '51A-12345'])->assertCreated()->json('data.id');
         $this->patchJson(self::ADMIN."/cards/$card", ['status' => 'active', 'code' => 'CAR-1'])->assertOk();
+        $this->patchJson(self::ADMIN."/apartments/$a/activation", ['is_active'=>false])->assertOk();
         $this->deleteJson(self::ADMIN."/apartments/$a/members/$m")->assertOk();
         $this->assertDatabaseMissing('minicrm_cards', ['id' => $card]);
         $this->getJson(self::ADMIN."/apartments/$a/checkout-history")->assertOk()->assertJsonPath('data.0.cards.0.plate','51A-12345')->assertJsonPath('data.0.cards.0.code','CAR-1');

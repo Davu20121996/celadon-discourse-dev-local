@@ -203,7 +203,7 @@ const GUIDE_STEPS = [
     next: 'Danh sách chỉ hiện người dùng đã liên kết với tài khoản Active trên Discourse. Người chưa xuất hiện cần hoàn tất đăng ký và đồng bộ diễn đàn.', manage: () => isBql() || isBqt() },
   { route: 'verifications', title: 'Xác minh và liên kết thành viên', actor: 'BQL', phase: 'Nghiệp vụ cư dân',
     description: 'Xác minh → kiểm tra hồ sơ → Duyệt/Từ chối yêu cầu. Hoặc Căn hộ → Chi tiết → Thêm thành viên với hồ sơ đã xác minh. Duyệt sẽ tạo hoặc cập nhật vai trò tại căn.',
-    next: 'Chủ hộ, đồng sở hữu và khách thuê đại diện còn hiệu lực có thể mời/gỡ cư dân; khách thuê phải có thời hạn.', manage: isBql },
+    next: 'Căn Active phải có đúng một chủ hộ chính không thời hạn. Tích nếu chủ hộ đang ở; bỏ tích nếu không cư trú. Sau đó Super Admin kích hoạt căn. Khách thuê đại diện phải có thời hạn.', manage: isBql },
   { route: 'cards', title: 'Quản lý thẻ và phương tiện', actor: 'BQL', phase: 'Nghiệp vụ cư dân',
     description: 'Căn hộ → Chi tiết → Yêu cầu cấp thẻ, hoặc Thẻ & phương tiện → xử lý yêu cầu chờ cấp. Nhập mã thẻ khi cấp, biển số cho thẻ xe máy/ô tô; theo dõi khóa, mất, thu hồi.',
     next: 'Chỉ xử lý cho thành viên có liên kết hiệu lực; thẻ là hồ sơ quản lý, chưa kết nối thiết bị ra vào.', manage: isBql, optional: true },
@@ -521,7 +521,7 @@ async function renderUserDetail(userId) {
           <tbody>${u.apartments.map(({ membership: m, apartment: a, effective, record_active }) => `
             <tr>
               <td>${a ? `<a href="#/apartments/${a.id}"><strong>${esc(a.code)}</strong></a> <span class="muted">${esc(a.building)} · Tầng ${esc(a.floor)}</span>` : `#${esc(m.apartment_id)}`}</td>
-              <td>${roleBadge(m.role)}</td>
+              <td>${roleBadge(m.role)}${m.role === 'owner' ? `<div class="small muted">${Number(m.is_residing ?? 1) ? 'Đang ở tại căn hộ' : 'Không ở tại căn hộ'}</div>` : ''}</td>
               <td>${memberStatusHtml({ ...m, effective, record_active })}</td>
               <td>${fmtDateTime(m.starts_at)}</td>
               <td>${fmtDate(m.valid_until)}</td>
@@ -661,8 +661,9 @@ async function renderApartmentDetail(apartmentId) {
         </div>
         <dl class="kv">
           <dt>Trạng thái căn</dt><dd>${activationBadge(Boolean(a.is_active))} ${canSuper() ? `<button type="button" class="btn btn--secondary btn--sm" data-action="apt-activation" data-id="${a.id}" data-active="${a.is_active ? '1' : '0'}">${a.is_active ? 'Chuyển Inactive' : 'Kích hoạt căn hộ'}</button>` : ''}<p class="small muted">${me.system_active && a.is_active ? 'Căn hộ đang được phép vận hành.' : 'Chỉ quản lý hồ sơ demo, chưa cấp quyền cư dân.'}</p></dd>
-          <dt>Sức chứa</dt><dd>${capacityHtml(a)} <span class="muted">(chỉ tính liên kết đang hiệu lực)</span></dd>
-          <dt>Thành viên</dt><dd>${esc(a.member_count ?? 0)} người đang hiệu lực</dd>
+          <dt>Chủ hộ chính</dt><dd>${a.owner_ready ? esc(a.members.find(m=>m.role==='owner' && m.record_active)?.name ?? 'Đã có chủ hộ') : '<span class="badge badge--pending">Cần đúng một chủ hộ chính có hiệu lực, không thời hạn</span>'}</dd>
+          <dt>Sức chứa</dt><dd>${capacityHtml(a)} <span class="muted">(số người đang ở; không tính chủ hộ không cư trú)</span></dd>
+          <dt>Thành viên</dt><dd>${esc((a.members?.filter(m=>m.record_active).length ?? 0) + (a.household_members?.length ?? 0))} người có liên kết hiệu lực</dd>
         </dl>
       </div>
 
@@ -676,7 +677,7 @@ async function renderApartmentDetail(apartmentId) {
           <tbody>${a.members.map((m) => `
             <tr>
               <td><a href="#/users/${m.user_id}"><strong>${esc(m.name ?? `User #${m.user_id}`)}</strong></a> <span class="muted">#${m.user_id}</span></td>
-              <td>${roleBadge(m.role)}<div class="small muted">Quan hệ: ${esc(RELATIONSHIP_LABELS[m.relationship] ?? 'Chưa xác nhận')}</div></td>
+              <td>${roleBadge(m.role)}${m.role === 'owner' ? `<div class="small muted">${Number(m.is_residing ?? 1) ? 'Đang ở tại căn hộ' : 'Không ở tại căn hộ'}</div>` : ''}<div class="small muted">Quan hệ: ${esc(RELATIONSHIP_LABELS[m.relationship] ?? 'Chưa xác nhận')}</div></td>
               <td>${memberStatusHtml(m)}</td>
               <td>${fmtDateTime(m.starts_at)}</td>
               <td>${m.valid_until ? fmtDate(m.valid_until) : '<span class="muted">Không hạn</span>'}</td>
@@ -722,14 +723,16 @@ async function renderApartmentDetail(apartmentId) {
 
 async function addMember(apartmentId) {
   let picker;
+  const apartment = dataOf(await api.get(`/apartments/${apartmentId}`));
   const values = await formDialog({
     title: 'Thêm thành viên vào căn hộ',
     submitLabel: 'Thêm liên kết',
     fields: [
-      { name: 'role', label: 'Vai trò tại căn', type: 'select', required: true, value: 'resident',
+      { name: 'role', label: 'Vai trò tại căn', type: 'select', required: true, value: apartment.owner_count === 0 ? 'owner' : 'resident',
         options: Object.entries(ROLE_LABELS).filter(([k]) => k !== 'visitor')
           .map(([value, label]) => ({ value, label })) },
       { name:'relationship', label:'Quan hệ với chủ hộ (BQL xác nhận)', type:'select', required:true, options:[{value:'',label:'Chọn quan hệ'},...Object.entries(RELATIONSHIP_LABELS).map(([value,label])=>({value,label}))] },
+      { name: 'is_residing', label: 'Tình trạng cư trú của chủ hộ', type: 'checkboxes', value: ['yes'], options: [{value:'yes',label:'Chủ hộ đang ở tại căn hộ'}], hint: 'Bỏ tích nếu chủ hộ không ở. Vẫn giữ quyền quản lý và biểu quyết, không tính vào sức chứa.', showIf: v => v.role === 'owner' },
       { name: 'starts_at', label: 'Ngày bắt đầu liên kết (giờ Việt Nam)', type: 'datetime-local', value: toLocalInput(new Date()), required: true },
       { name: 'valid_until', label: 'Hạn liên kết (giờ Việt Nam)', type: 'datetime-local',
         hint: 'Bắt buộc với Khách thuê đại diện; các vai trò khác để trống nếu không giới hạn thời gian.',
@@ -742,6 +745,7 @@ async function addMember(apartmentId) {
       await api.post(`/apartments/${apartmentId}/members`, clean({
         user_id: user.id,
         role: v.role,
+        is_residing: v.role === 'owner' ? v.is_residing.includes('yes') : undefined,
         relationship: v.relationship,
         starts_at: fromLocalInput(v.starts_at),
         valid_until: v.role === 'tenant_representative' && v.valid_until ? fromLocalInput(v.valid_until) : null,
@@ -786,12 +790,13 @@ async function editMembership(apartmentId, membershipId, userId) {
     fields: [
       { name: 'role', label: 'Vai trò tại căn', type: 'select', required: true, value: member.role, options: Object.entries(ROLE_LABELS).filter(([k]) => k !== 'visitor').map(([value,label]) => ({value,label})) },
       { name:'relationship', label:'Quan hệ với chủ hộ (BQL xác nhận)', type:'select', required:true, value:member.relationship ?? '', options:[{value:'',label:'Chọn quan hệ'},...Object.entries(RELATIONSHIP_LABELS).map(([value,label])=>({value,label}))] },
+      { name: 'is_residing', label: 'Tình trạng cư trú của chủ hộ', type: 'checkboxes', value: Number(member.is_residing ?? 1) ? ['yes'] : [], options: [{value:'yes',label:'Chủ hộ đang ở tại căn hộ'}], hint: 'Bỏ tích nếu chủ hộ không ở. Vẫn giữ quyền quản lý và biểu quyết, không tính vào sức chứa.', showIf: v => v.role === 'owner' },
       { name: 'starts_at', label: 'Ngày bắt đầu (giờ Việt Nam)', type: 'datetime-local', value: toLocalInput(member.starts_at ?? member.created_at), required: true },
-      { name: 'valid_until', label: 'Hạn liên kết (giờ Việt Nam)', type: 'datetime-local', value: toLocalInput(member.valid_until), hint: 'Bắt buộc với khách thuê đại diện; các vai trò khác có thể để trống. Chỉ sửa theo hồ sơ đã xác minh.' },
+      { name: 'valid_until', label: 'Hạn liên kết (giờ Việt Nam)', type: 'datetime-local', value: toLocalInput(member.valid_until), hint: 'Bắt buộc với khách thuê đại diện; chủ hộ chính không có hạn.', showIf: v => v.role !== 'owner' },
     ],
-    onSubmit: async v => api.patch(`/apartments/${apartmentId}/members/${membershipId}`, {role: v.role, relationship:v.relationship,
+    onSubmit: async v => api.patch(`/apartments/${apartmentId}/members/${membershipId}`, {role: v.role, relationship:v.relationship, ...(v.role === 'owner' ? {is_residing:v.is_residing.includes('yes')} : {}),
       starts_at: v.starts_at === toLocalInput(member.starts_at ?? member.created_at) ? null : fromLocalInput(v.starts_at),
-      valid_until: v.valid_until === toLocalInput(member.valid_until) ? (parseApiDate(member.valid_until)?.toISOString() ?? null) : fromLocalInput(v.valid_until)}),
+      valid_until: v.role === 'owner' ? null : v.valid_until === toLocalInput(member.valid_until) ? (parseApiDate(member.valid_until)?.toISOString() ?? null) : fromLocalInput(v.valid_until)}),
   });
   if (values) { toast('Đã cập nhật liên kết.'); userId ? renderUserDetail(userId) : renderApartmentDetail(apartmentId); }
 }
@@ -1138,7 +1143,7 @@ async function loadVerifications() {
               ${v.decision_note ? `<div class="small muted">${esc(v.decision_note)}</div>` : ''}</td>
             <td>${esc(v.note ?? '—')}</td>
             <td>${v.status === 'pending' ? `<div class="row-actions">
-              <button type="button" class="btn btn--sm" data-action="ver-decide" data-id="${v.id}" data-decision="approved">Duyệt</button>
+              <button type="button" class="btn btn--sm" data-action="ver-decide" data-id="${v.id}" data-decision="approved" data-role="${esc(v.role)}">Duyệt</button>
               <button type="button" class="btn btn--danger-ghost btn--sm" data-action="ver-decide" data-id="${v.id}" data-decision="rejected">Từ chối</button>
             </div>` : ''}</td>
           </tr>`).join('')}</tbody>
@@ -1150,17 +1155,18 @@ async function loadVerifications() {
   }
 }
 
-async function decideVerification(id, decision) {
+async function decideVerification(id, decision, role) {
   const values = await formDialog({
     title: decision === 'approved' ? 'Duyệt yêu cầu xác minh' : 'Từ chối yêu cầu xác minh',
     submitLabel: decision === 'approved' ? 'Duyệt và liên kết' : 'Từ chối',
     fields: [
       ...(decision === 'approved' ? [{name:'relationship',label:'Quan hệ với chủ hộ',type:'select',required:true,options:[{value:'',label:'Chọn quan hệ'},...Object.entries(RELATIONSHIP_LABELS).map(([value,label])=>({value,label}))]}] : []),
+      ...(decision === 'approved' && role === 'owner' ? [{ name: 'is_residing', label: 'Tình trạng cư trú của chủ hộ', type: 'checkboxes', value: ['yes'], options: [{value:'yes',label:'Chủ hộ đang ở tại căn hộ'}], hint: 'Bỏ tích nếu chủ hộ không ở. Vẫn giữ quyền quản lý và biểu quyết, không tính vào sức chứa.' }] : []),
       { name: 'decision_note', label: 'Ghi chú quyết định', type: 'textarea', required: true,
         hint: 'VD: Đã đối chiếu hồ sơ sở hữu/thuê tại văn phòng BQL.' },
     ],
     onSubmit: async (v) => {
-      await api.patch(`/verifications/${id}`, { status: decision, decision_note: v.decision_note.trim(), ...(decision==='approved' ? {relationship:v.relationship} : {}) });
+      await api.patch(`/verifications/${id}`, { status: decision, decision_note: v.decision_note.trim(), ...(decision==='approved' ? {relationship:v.relationship, ...(role === 'owner' ? {is_residing:v.is_residing.includes('yes')} : {})} : {}) });
     },
   });
   if (values) { toast(decision === 'approved' ? 'Đã duyệt — người dùng đã được liên kết vào căn hộ.' : 'Đã từ chối yêu cầu.'); loadVerifications(); }
@@ -1475,7 +1481,7 @@ contentEl.addEventListener('click', async (event) => {
     } else if (action === 'group-members') {
       openGroupMembers(Number(target.dataset.id), target.dataset.name);
     } else if (action === 'ver-decide') {
-      await decideVerification(Number(target.dataset.id), target.dataset.decision);
+      await decideVerification(Number(target.dataset.id), target.dataset.decision, target.dataset.role);
     } else if (action === 'voting-create') {
       await createVotingSession();
     } else if (action === 'voting-open') {

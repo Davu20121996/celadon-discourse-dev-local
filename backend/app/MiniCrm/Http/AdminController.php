@@ -49,6 +49,7 @@ final class AdminController
         $d = $r->validate(['is_active' => 'required|boolean']);
         DB::transaction(function () use ($r, $apartment, $d) {
             Crm::apartment($apartment, true);
+            if ($d['is_active']) Crm::requirePrimaryOwner($apartment);
             Crm::table('apartments')->where('id', $apartment)->update(['is_active' => (bool) $d['is_active'], 'updated_at' => now()]);
             Crm::audit($r, 'apartment.activation', 'apartment', $apartment, ['is_active' => (bool) $d['is_active']]);
         });
@@ -122,7 +123,7 @@ final class AdminController
             $q->where('code', 'like', '%'.substr((string) $s, 0, 100).'%');
         }
         $p = $this->page($r, $q);
-        $counts = Crm::active(Crm::table('memberships'))->whereIn('apartment_id', $p->pluck('id'))->selectRaw('apartment_id, count(*) as total')->groupBy('apartment_id')->pluck('total', 'apartment_id');
+        $counts = Crm::residing(Crm::active(Crm::table('memberships')))->whereIn('apartment_id', $p->pluck('id'))->selectRaw('apartment_id, count(*) as total')->groupBy('apartment_id')->pluck('total', 'apartment_id');
         $localCounts = Crm::table('household_members')->where('status','active')->whereIn('apartment_id', $p->pluck('id'))->selectRaw('apartment_id, count(*) as total')->groupBy('apartment_id')->pluck('total','apartment_id');
 
         return $p->through(fn ($a) => array_replace((array) $a, ['is_active' => (bool) $a->is_active, 'capacity' => Crm::limit($a), 'member_count' => (int) ($counts[$a->id] ?? 0) + (int) ($localCounts[$a->id] ?? 0)]));
@@ -144,7 +145,7 @@ final class AdminController
         $operational = Crm::systemActive() && (bool) $a->is_active;
 
         $household = Crm::householdMembers($apartment)->orderBy('id')->get();
-        return $this->ok((array) $a + ['capacity' => Crm::limit($a), 'member_count' => $active->count() + $household->where('status','active')->count(), 'household_members' => $household,
+        return $this->ok((array) $a + ['capacity' => Crm::limit($a), 'member_count' => Crm::occupancy($apartment), 'owner_count' => Crm::owners($apartment)->count(), 'owner_ready' => Crm::ownerReady(Crm::owners($apartment)->get()), 'household_members' => $household,
             'members' => $members->map(fn ($m) => (array) $m + ['name' => $names[$m->user_id], 'record_active' => $active->contains($m->id), 'effective' => $operational && $active->contains($m->id)]),
             'cards' => array_intersect(['super_admin', 'bql'], $r->attributes->get('crm_roles')) ? Crm::cardRows()->whereIn('membership_id', $members->pluck('id'))->get()->map([Crm::class, 'cardView']) : []]);
     }
@@ -173,11 +174,11 @@ final class AdminController
     public function assign(Request $r, int $apartment)
     {
         Crm::allow($r, 'bql');
-        $d = $r->validate(['user_id' => 'required|integer|exists:users,id', 'role' => 'required|in:'.implode(',', Crm::ROLES), 'relationship' => 'nullable|in:'.implode(',', Crm::RELATIONSHIPS), 'starts_at' => 'nullable|date|before_or_equal:now', 'valid_until' => 'nullable|required_if:role,tenant_representative|date|after:now']);
+        $d = $r->validate(['user_id' => 'required|integer|exists:users,id', 'role' => 'required|in:'.implode(',', Crm::ROLES), 'is_residing' => 'sometimes|boolean', 'relationship' => 'nullable|in:'.implode(',', Crm::RELATIONSHIPS), 'starts_at' => 'nullable|date|before_or_equal:now', 'valid_until' => 'nullable|required_if:role,tenant_representative|date|after:now']);
         $id = DB::transaction(function () use ($r, $d, $apartment) {
-            $id = Crm::assign($apartment, $d['user_id'], $d['role'], isset($d['valid_until']) ? Carbon::parse($d['valid_until'])->utc()->toDateTimeString() : null, isset($d['starts_at']) ? Carbon::parse($d['starts_at'])->utc()->toDateTimeString() : null);
+            $id = Crm::assign($apartment, $d['user_id'], $d['role'], isset($d['valid_until']) ? Carbon::parse($d['valid_until'])->utc()->toDateTimeString() : null, isset($d['starts_at']) ? Carbon::parse($d['starts_at'])->utc()->toDateTimeString() : null, isset($d['is_residing']) ? (bool) $d['is_residing'] : null);
             if (array_key_exists('relationship',$d)) Crm::table('memberships')->where('id',$id)->update(['relationship'=>$d['relationship']]);
-            Crm::audit($r, 'membership.assigned', 'membership', $id, ['role' => $d['role']]);
+            Crm::audit($r, 'membership.assigned', 'membership', $id, ['role' => $d['role'], 'is_residing' => (bool) Crm::table('memberships')->where('id', $id)->value('is_residing')]);
 
             return $id;
         }, 3);
@@ -220,15 +221,15 @@ final class AdminController
     public function updateMembership(Request $r, int $apartment, int $membership)
     {
         Crm::allow($r, 'bql');
-        $d = $r->validate(['role' => 'required|in:'.implode(',', Crm::ROLES), 'relationship' => 'nullable|in:'.implode(',', Crm::RELATIONSHIPS), 'starts_at' => 'nullable|date|before_or_equal:now', 'valid_until' => 'present|nullable|required_if:role,tenant_representative|date|after:now']);
+        $d = $r->validate(['role' => 'required|in:'.implode(',', Crm::ROLES), 'is_residing' => 'sometimes|boolean', 'relationship' => 'nullable|in:'.implode(',', Crm::RELATIONSHIPS), 'starts_at' => 'nullable|date|before_or_equal:now', 'valid_until' => 'present|nullable|required_if:role,tenant_representative|date|after:now']);
         $id = DB::transaction(function () use ($r, $d, $apartment, $membership) {
             Crm::apartment($apartment, true);
             $old = Crm::table('memberships')->where('apartment_id', $apartment)->where('id', $membership)->first();
             abort_unless($old, 404);
             abort_unless($old->status === 'active', 409, 'membership_revoked');
-            $id = Crm::assign($apartment, $old->user_id, $d['role'], isset($d['valid_until']) ? Carbon::parse($d['valid_until'])->utc()->toDateTimeString() : null, isset($d['starts_at']) ? Carbon::parse($d['starts_at'])->utc()->toDateTimeString() : ($old->starts_at ?? $old->created_at));
+            $id = Crm::assign($apartment, $old->user_id, $d['role'], isset($d['valid_until']) ? Carbon::parse($d['valid_until'])->utc()->toDateTimeString() : null, isset($d['starts_at']) ? Carbon::parse($d['starts_at'])->utc()->toDateTimeString() : ($old->starts_at ?? $old->created_at), isset($d['is_residing']) ? (bool) $d['is_residing'] : null);
             if (array_key_exists('relationship',$d)) Crm::table('memberships')->where('id',$id)->update(['relationship'=>$d['relationship']]);
-            Crm::audit($r, 'membership.updated', 'membership', $id, ['role' => $d['role']]);
+            Crm::audit($r, 'membership.updated', 'membership', $id, ['role' => $d['role'], 'is_residing' => (bool) Crm::table('memberships')->where('id', $id)->value('is_residing')]);
             return $id;
         }, 3);
         $row = Crm::table('memberships')->find($id);
@@ -342,14 +343,14 @@ final class AdminController
     public function decideVerification(Request $r, int $verification)
     {
         Crm::allow($r, 'bql');
-        $d = $r->validate(['status' => 'required|in:approved,rejected', 'decision_note' => 'required|string|max:1000','relationship'=>'nullable|in:'.implode(',',Crm::RELATIONSHIPS)]);
+        $d = $r->validate(['status' => 'required|in:approved,rejected', 'decision_note' => 'required|string|max:1000','is_residing'=>'sometimes|boolean','relationship'=>'nullable|in:'.implode(',',Crm::RELATIONSHIPS)]);
         DB::transaction(function () use ($r, $d, $verification) {
             $v = Crm::table('verifications')->where('id', $verification)->lockForUpdate()->first();
             abort_unless($v, 404);
             abort_unless($v->status === 'pending', 409);
             if ($d['status'] === 'approved') {
                 abort_if($v->valid_until && now()->gte($v->valid_until), 409, 'verification_expired');
-                $id = Crm::assign($v->apartment_id, $v->user_id, $v->role, $v->valid_until);
+                $id = Crm::assign($v->apartment_id, $v->user_id, $v->role, $v->valid_until, null, isset($d['is_residing']) ? (bool) $d['is_residing'] : null);
                 if (array_key_exists('relationship',$d)) Crm::table('memberships')->where('id',$id)->update(['relationship'=>$d['relationship']]);
             }
             Crm::table('verifications')->where('id', $verification)->update(['status'=>$d['status'],'decision_note'=>$d['decision_note'],'updated_at' => now()]);

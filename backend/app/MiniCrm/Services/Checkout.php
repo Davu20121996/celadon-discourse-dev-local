@@ -16,6 +16,7 @@ final class Checkout
         abort_unless($m,404);
         abort_if($residentOnly && $m->role !== 'resident',403);
         abort_if($m->status === 'revoked',409,'already_checked_out');
+        abort_if($a->is_active && $m->role === 'owner',409,'apartment_owner_required');
         $cards = Crm::table('cards')->where('membership_id',$membership)->get();
         $history = self::record($r,$a,'membership',$m,DB::table('users')->where('id',$m->user_id)->value('name'),$cards,$reason);
 

@@ -42,7 +42,6 @@ final class MiniCrmUiTest extends TestCase
         ])->assertCreated()->json('data.id');
 
         $this->patchJson(self::ADMIN.'/settings/activation', ['is_active' => true])->assertOk();
-        $this->patchJson(self::ADMIN."/apartments/$aptId/activation", ['is_active' => true])->assertOk();
         $owner = User::factory()->create(['name' => 'Nguyen Van A']);
         $forum = 'https://forum.example.test';
         config(['services.discourse.base_url' => $forum, 'services.discourse.api_key' => 'test-key', 'services.discourse.api_username' => 'system']);
@@ -53,6 +52,7 @@ final class MiniCrmUiTest extends TestCase
         $membershipId = $this->postJson(self::ADMIN."/apartments/$aptId/members", [
             'user_id' => $owner->id, 'role' => 'owner',
         ])->assertOk()->json('data.id');
+        $this->patchJson(self::ADMIN."/apartments/$aptId/activation", ['is_active' => true])->assertOk();
 
         // Dashboard counters.
         $this->getJson(self::ADMIN.'/dashboard')
@@ -202,10 +202,10 @@ final class MiniCrmUiTest extends TestCase
         $this->actingAs($admin, 'backend_admin');
         $apt = $this->postJson(self::ADMIN.'/apartments', ['code' => 'A-101', 'building' => 'A', 'floor' => '1', 'bedrooms' => 2])->assertCreated()->json('data.id');
         $this->patchJson(self::ADMIN.'/settings/activation', ['is_active' => true])->assertOk();
-        $this->patchJson(self::ADMIN."/apartments/$apt/activation", ['is_active' => true])->assertOk();
         $owner = User::factory()->create(['name' => 'Owner']);
         $guest = User::factory()->create(['name' => 'Guest']);
         $this->postJson(self::ADMIN."/apartments/$apt/members", ['user_id' => $owner->id, 'role' => 'owner'])->assertOk();
+        $this->patchJson(self::ADMIN."/apartments/$apt/activation", ['is_active' => true])->assertOk();
         $this->mock(ZaloMiniAppService::class, function ($mock) use ($owner, $guest) {
             $mock->shouldReceive('authenticate')->with('owner-zalo-token', null, true)->andReturn(new IdentityLinkResult($owner, new ExternalIdentity, false));
             $mock->shouldReceive('authenticate')->with('guest-zalo-token', null, true)->andReturn(new IdentityLinkResult($guest, new ExternalIdentity, false));
@@ -234,11 +234,12 @@ final class MiniCrmUiTest extends TestCase
         $this->actingAs($admin, 'backend_admin');
         $apt = $this->postJson(self::ADMIN.'/apartments', ['code' => 'A-101', 'building' => 'A', 'floor' => '1', 'bedrooms' => 2])->assertCreated()->json('data.id');
         $this->patchJson(self::ADMIN.'/settings/activation', ['is_active' => true])->assertOk();
-        $this->patchJson(self::ADMIN."/apartments/$apt/activation", ['is_active' => true])->assertOk();
         $owner = User::factory()->create(['name' => 'Owner']);
         $this->mock(ZaloMiniAppService::class, function ($mock) use ($owner) {
             $mock->shouldReceive('authenticate')->with('owner-zalo-token', null, true)->andReturn(new IdentityLinkResult($owner, new ExternalIdentity, false));
         });
+        $this->postJson(self::ADMIN."/apartments/$apt/members", ['user_id'=>$owner->id,'role'=>'owner'])->assertOk();
+        $this->patchJson(self::ADMIN."/apartments/$apt/activation", ['is_active'=>true])->assertOk();
         $this->withToken('owner-zalo-token');
         $verification = $this->postJson(self::API.'/verifications', ['apartment_code' => 'A-101', 'role' => 'owner'])->assertCreated()->json('data.id');
         $this->getJson(self::API.'/verifications')->assertOk()->assertJsonPath('data.0.apartment_code', 'A-101');

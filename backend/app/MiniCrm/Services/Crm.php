@@ -135,9 +135,30 @@ final class Crm
         return self::table('household_members')->where('apartment_id', $apt)->where('status', 'active');
     }
 
+    public static function owners(int $apt): Builder
+    {
+        return self::table('memberships')->where('apartment_id', $apt)->where('role', 'owner')->where('status', 'active');
+    }
+
+    public static function requirePrimaryOwner(int $apt): void
+    {
+        $owners = self::owners($apt)->get();
+        abort_unless(self::ownerReady($owners), 409, 'apartment_owner_required');
+    }
+
+    public static function ownerReady($owners): bool
+    {
+        return $owners->count() === 1 && $owners->first()->valid_until === null && (! $owners->first()->starts_at || now()->gte($owners->first()->starts_at));
+    }
+
+    public static function residing(Builder $q): Builder
+    {
+        return $q->where(fn ($q) => $q->where('role', '!=', 'owner')->orWhere('is_residing', true));
+    }
+
     public static function occupancy(int $apt, ?int $exceptUser = null): int
     {
-        return self::active(self::table('memberships'))->where('apartment_id', $apt)
+        return self::residing(self::active(self::table('memberships')))->where('apartment_id', $apt)
             ->when($exceptUser !== null, fn ($q) => $q->where('user_id', '!=', $exceptUser))->count()
             + self::householdMembers($apt)->count();
     }
@@ -161,15 +182,21 @@ final class Crm
         return $m;
     }
 
-    public static function assign(int $apt, int $user, string $role, ?string $until = null, ?string $starts = null): int
+    public static function assign(int $apt, int $user, string $role, ?string $until = null, ?string $starts = null, ?bool $isResiding = null): int
     {
         // Caller must be inside a transaction. All membership writes serialize on apartment.
         $a = self::apartment($apt, true);
         $q = self::table('memberships')->where('apartment_id', $apt)->where('user_id', $user);
         $old = (clone $q)->first();
+        $residing = $role !== 'owner' || ($isResiding ?? ($old && $old->role === 'owner' && $old->status === 'active' ? (bool) $old->is_residing : true));
+        if ($role === 'owner') {
+            abort_if($until !== null, 422, 'owner_no_expiry');
+            abort_if(self::owners($apt)->where('user_id', '!=', $user)->exists(), 409, 'apartment_owner_exists');
+        }
+        abort_if($a->is_active && $old && $old->role === 'owner' && $old->status === 'active' && $role !== 'owner', 409, 'apartment_owner_required');
         $count = self::occupancy($apt, $user);
-        abort_if($count >= self::limit($a), 409, 'apartment_capacity_reached');
-        $values = ['role' => $role, 'status' => 'active', 'valid_until' => $until, 'starts_at' => $starts ?? ($old && $old->status === 'active' && (! $old->valid_until || now()->lt($old->valid_until)) ? ($old->starts_at ?? $old->created_at) : now()), 'updated_at' => now()];
+        abort_if($residing && $count >= self::limit($a), 409, 'apartment_capacity_reached');
+        $values = ['is_residing' => $residing, 'role' => $role, 'status' => 'active', 'valid_until' => $until, 'starts_at' => $starts ?? ($old && $old->status === 'active' && (! $old->valid_until || now()->lt($old->valid_until)) ? ($old->starts_at ?? $old->created_at) : now()), 'updated_at' => now()];
         if ($old) {
             if ($old->status === 'revoked') {
                 // Legacy revoked cards were archived by checkout migration; do not revive them on re-entry.

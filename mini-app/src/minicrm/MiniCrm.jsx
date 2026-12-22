@@ -41,8 +41,8 @@ function PageNav({ payload, page, setPage }) {
   </div>;
 }
 function Capacity({ count = 0, capacity = 0 }) {
-  return <div className="mc-capacity"><span>{count}/{capacity} thành viên</span>
-    <progress value={Math.min(count, capacity)} max={capacity || 1} aria-label="Số thành viên căn hộ"/>
+  return <div className="mc-capacity"><span>{count}/{capacity} người đang ở</span>
+    <progress value={Math.min(count, capacity)} max={capacity || 1} aria-label="Số người đang ở tại căn hộ"/>
   </div>;
 }
 function ConfirmAction({ label, message, onConfirm, busy }) {
@@ -200,10 +200,10 @@ function Apartment({ id, navigate }) {
       <p className="mc-muted">Bắt đầu liên kết: {fmtDateTime(a.membership.starts_at)}</p>
       {a.membership.valid_until && <p className="mc-muted">Hạn liên kết: {fmtDate(a.membership.valid_until)}</p>}
     </Panel>
-    <Panel title={`Thành viên trong căn hộ (${a.member_count})`}>
+    <Panel title={`Thành viên trong căn hộ (${(a.members?.length ?? 0) + (a.household_members?.length ?? 0)})`}>
       <Feedback error={action.error}/>
       {a.members.map(m => <div className="mc-row" key={m.id}>
-        <div><strong>{m.name}</strong>{m.id === a.membership.id && <span className="mc-tag mc-tag--self">Bạn</span>}<small><Role value={m.role}/>{m.relationship && <span className="mc-tag mc-tag--self">{RELATIONSHIP_LABELS[m.relationship]}</span>}</small></div>
+        <div><strong>{m.name}</strong>{m.id === a.membership.id && <span className="mc-tag mc-tag--self">Bạn</span>}<small><Role value={m.role}/>{m.role === 'owner' && <span className="mc-tag mc-tag--self">{Number(m.is_residing ?? 1) ? 'Đang ở' : 'Không ở tại căn'}</span>}{m.relationship && <span className="mc-tag mc-tag--self">{RELATIONSHIP_LABELS[m.relationship]}</span>}</small></div>
         {a.can_manage_members && m.role === 'resident' && <ConfirmAction busy={action.busy} label="Trả căn" message="Lưu lịch sử rời căn và xóa thẻ, mã mời, yêu cầu xác minh tại căn này? Phiếu đã gửi và tài khoản Zalo vẫn được giữ." onConfirm={() => action.run(`apartments/${id}/members/${m.id}`,'DELETE',undefined,resource.reload)}/>}
       </div>)}
       {(a.household_members ?? []).map(m => <div className="mc-row" key={`household-${m.id}`}><div><strong>{m.name}</strong><small><span className="mc-tag mc-tag--resident">{RELATIONSHIP_LABELS[m.relationship]}</span> <span className="mc-tag mc-tag--visitor">Chưa có Zalo</span></small></div></div>)}

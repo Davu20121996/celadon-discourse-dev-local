@@ -100,7 +100,7 @@ function capacityHtml(apartment, count) {
   const capacity = capacityOf(apartment);
   const pct = capacity ? Math.min(100, Math.round(((count ?? 0) / capacity) * 100)) : 0;
   return `<div>
-    <div class="small muted" style="margin-bottom:.25rem">${esc(count ?? 0)}/${capacity} thành viên</div>
+    <div class="small muted" style="margin-bottom:.25rem">${esc(count ?? 0)}/${capacity} người đang ở</div>
     <div class="capacity-bar"><div class="capacity-bar__fill${(count ?? 0) >= capacity ? ' is-full' : ''}" style="width:${pct}%"></div></div>
   </div>`;
 }
@@ -228,11 +228,11 @@ async function renderApartment(apartmentId) {
       </section>
 
       <section class="surface" aria-labelledby="members-heading">
-        <h2 id="members-heading">Thành viên trong căn hộ (${esc(a.member_count)})</h2>
+        <h2 id="members-heading">Thành viên trong căn hộ (${(a.members?.length ?? 0) + (a.household_members?.length ?? 0)})</h2>
         ${a.members?.length ? a.members.map((m) => `
           <div class="member-row">
             <div><strong>${esc(m.name ?? `Người dùng #${m.user_id}`)}</strong>
-              <div>${roleBadge(m.role)}${m.user_id === a.membership.user_id ? ' <span class="small muted">(bạn)</span>' : ''}${m.relationship ? ` · ${esc(RELATIONSHIP_LABELS[m.relationship])}` : ''}</div></div>
+              <div>${roleBadge(m.role)}${m.role === 'owner' ? ` · ${Number(m.is_residing ?? 1) ? 'Đang ở' : 'Không ở tại căn'}` : ''}${m.user_id === a.membership.user_id ? ' <span class="small muted">(bạn)</span>' : ''}${m.relationship ? ` · ${esc(RELATIONSHIP_LABELS[m.relationship])}` : ''}</div></div>
             ${canManage && m.role === 'resident'
               ? `<button type="button" class="btn btn--danger-ghost btn--sm" data-action="member-remove" data-apt="${a.id}" data-membership="${m.id}" data-name="${esc(m.name ?? '')}">Gỡ</button>` : ''}
           </div>`).join('')

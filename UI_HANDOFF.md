@@ -119,3 +119,10 @@ Card list/detail (các danh sách thẻ lồng trong User/Apartment và GET /car
 - GET /voting-sessions/{session}/eligibilities trả user_id, user_name, apartment_id, apartment_code, role cùng membership_id; phân trang.
 - Admin UI: /admin/minicrm; resident shell: /minicrm. Host SDK thực tế vẫn cần token provider trước khi nạp resident.js.
 - Admin GET /apartments/options và GET /groups/options trả danh sách compact {data: [{id,code}]} hoặc {data: [{id,slug,name}]}; chỉ Staff có quyền xem. UI dùng cho dropdown, không lấy nhiều trang dữ liệu chi tiết.
+
+### Chủ hộ chính và tình trạng cư trú
+
+- Migration `2026_12_22_000007_add_owner_residency.php`: thêm boolean `minicrm_memberships.is_residing`, mặc định true cho dữ liệu cũ. Căn Active phải có đúng một `owner` hiệu lực, không thời hạn; căn Inactive có thể chưa có chủ hộ. Căn Active cũ không đạt điều kiện được chuyển Inactive, ghi audit, không xóa thành viên, thẻ hoặc phiếu. Không tự gán chủ hộ.
+- BQL/Super Admin: POST `/apartments/{id}/members`, PATCH `/apartments/{id}/members/{membership}`, PATCH `/verifications/{id}` (duyệt owner) nhận thêm `is_residing` boolean. Chỉ áp dụng cho owner; role khác luôn tính vào sức chứa nếu hiệu lực. Bỏ qua field khi cập nhật owner đang hiệu lực sẽ giữ giá trị cũ. Owner mới mặc định true.
+- Admin GET chi tiết căn trả `owner_count`, `owner_ready`; `member_count` là sức chứa đang sử dụng (liên kết cư trú hiệu lực + hồ sơ không Zalo), không phải số mục trong danh sách. Danh sách vẫn trả chủ hộ không ở và trường `is_residing`. Cư dân xem danh sách và tình trạng cư trú tại căn đã liên kết.
+- Chủ hộ không ở vẫn quản lý thành viên và bỏ phiếu như trước; không tính suất 7/10. Tích lại khi căn đã đầy bị từ chối. Không gỡ hoặc đổi vai trò chủ hộ của căn Active; Super Admin chuyển Inactive, BQL sửa/chuyển chủ hộ, sau đó Super Admin kích hoạt lại. Lỗi: `apartment_owner_required` (409), `apartment_owner_exists` (409), `owner_no_expiry` (422).
