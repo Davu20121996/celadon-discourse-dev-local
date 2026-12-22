@@ -569,6 +569,16 @@ async function loadVoting(page) {
 /* ---------------- routing & events ---------------- */
 
 async function route() {
+  try {
+    const profile = await refreshMe();
+    if (profile.system_active !== true) {
+      setTitle('Mini CRM');
+      setTabActive(null);
+      contentEl.innerHTML = '<section class="surface"><h2>Mini CRM đang tạm ngưng</h2><p>Ban Quản lý đang thiết lập dữ liệu. Chức năng cư dân chưa được kích hoạt.</p><button type="button" class="btn" data-reload-activation>Kiểm tra lại</button></section>';
+      contentEl.querySelector('[data-reload-activation]').addEventListener('click', route);
+      return;
+    }
+  } catch (error) { showError(contentEl, error, route); return; }
   const { name, id } = currentRoute();
   const back = document.querySelector('[data-back]');
   if (back) back.hidden = name !== 'apartment';

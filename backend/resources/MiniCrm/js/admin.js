@@ -7,7 +7,7 @@ import { adminClient, ApiError, dataOf, pageOf } from './api.js';
 import {
   CARD_STATUS_BADGE, CARD_STATUS_LABELS, CARD_TYPE_LABELS, ROLE_LABELS,
   STAFF_LABELS, VERIFICATION_STATUS_LABELS, capacityOf, debounce, esc,
-  fmtDate, fmtDateTime, fromLocalInput, isPast, membershipEffective,
+  fmtDate, fmtDateTime, fromLocalInput, toLocalInput, isPast, membershipEffective,
   roleBadge, tagsHtml,
 } from './format.js';
 import {
@@ -22,6 +22,7 @@ const navEl = document.querySelector('[data-crm-nav]');
 const actorEl = document.querySelector('[data-crm-actor]');
 const guideButton = document.querySelector('[data-crm-guide]');
 const guideDialog = document.querySelector('[data-crm-guide-dialog]');
+const activationEl = document.querySelector('[data-crm-activation]');
 
 let me = null; // {actor, roles[]}
 const canSuper = () => Boolean(me?.roles?.includes('super_admin'));
@@ -88,6 +89,31 @@ function clean(values) {
 
 function setTitle(text) { titleEl.textContent = text; document.title = `${text} · Mini CRM`; }
 
+function activationBadge(active) {
+  return `<span class="badge badge--${active ? 'active' : 'inactive'}">${active ? 'Active' : 'Inactive'}</span>`;
+}
+
+function renderActivation() {
+  const active = Boolean(me?.system_active);
+  activationEl.hidden = false;
+  activationEl.innerHTML = `<div><strong>Mini CRM: ${activationBadge(active)}</strong><p class="small muted">${active ? 'Cư dân chỉ có quyền tại căn hộ Active; chưa đồng bộ quyền sang Discourse.' : 'Chế độ demo: dữ liệu quản trị vẫn hoạt động, cư dân không có quyền thực tế.'}</p></div>${canSuper() ? `<button type="button" class="btn ${active ? 'btn--danger-ghost' : ''}" data-system-toggle>${active ? 'Chuyển Inactive' : 'Kích hoạt hệ thống'}</button>` : ''}`;
+}
+
+activationEl.addEventListener('click', async (event) => {
+  const button = event.target.closest('[data-system-toggle]');
+  if (!button || !canSuper()) return;
+  const active = !me.system_active;
+  if (!await confirmDialog({title: active ? 'Kích hoạt Mini CRM?' : 'Chuyển Mini CRM sang Inactive?', message: active ? 'Các liên kết và thẻ đã lưu sẽ có hiệu lực trong Mini CRM tại những căn hộ đã được bật Active. Kiểm tra dữ liệu demo trước khi tiếp tục.' : 'Tạm ngừng toàn bộ quyền cư dân. Dữ liệu quản trị không bị xóa.', confirmLabel: active ? 'Kích hoạt hệ thống' : 'Chuyển Inactive', danger: !active})) return;
+  button.disabled = true;
+  try {
+    const result = dataOf(await api.patch('/settings/activation', {is_active: active}));
+    me.system_active = result.system_active;
+    renderActivation();
+    toast('Đã cập nhật trạng thái hệ thống.');
+    route();
+  } catch (error) { toast(error.message, 'error'); button.disabled = false; }
+});
+
 /* ---------------- auth gate ---------------- */
 
 function renderGate(error) {
@@ -96,6 +122,7 @@ function renderGate(error) {
   setTitle('Đăng nhập Mini CRM');
   setNavActive(null);
   guideButton.hidden = true;
+  activationEl.hidden = true;
   if (guideDialog.open) guideDialog.close();
   contentEl.innerHTML = `
     <div class="panel login-gate" role="alert">
@@ -162,6 +189,9 @@ function buildNav() {
 /* ---------------- Operations guide ---------------- */
 
 const GUIDE_STEPS = [
+  { route: 'dashboard', title: 'Kiểm tra chế độ Inactive', actor: 'Super Admin', phase: 'An toàn demo',
+    description: 'Giữ hệ thống Inactive trong lúc nhập dữ liệu. Căn hộ mới cũng mặc định Inactive.',
+    next: 'Chỉ kích hoạt khi dữ liệu đã được kiểm tra và sẵn sàng cho cư dân.', manage: canSuper },
   { route: 'users', title: 'Phân công nhân viên', actor: 'Super Admin', phase: 'Thiết lập ban đầu',
     description: 'Người dùng → Chi tiết → Vai trò nhân viên. Cấp BQL hoặc BQT cho tài khoản đã đăng ký nếu cần phân công người vận hành.',
     next: 'Bỏ qua bước này nếu đội ngũ đã được cấp quyền.', manage: canSuper, optional: true },
@@ -251,6 +281,7 @@ contentEl.addEventListener('error', (event) => {
 function memberStatusHtml(member) {
   if (member.status === 'revoked') return '<span class="badge badge--revoked">Đã thu hồi</span>';
   const effective = member.effective ?? membershipEffective(member);
+  if (!effective && (member.record_active ?? membershipEffective(member))) return '<span class="badge badge--inactive">Inactive · Demo</span>';
   if (!effective) return '<span class="badge badge--expired">Hết hạn</span>';
   return '<span class="badge badge--active">Đang hiệu lực</span>';
 }
@@ -353,13 +384,16 @@ async function renderDashboard() {
   showLoading(contentEl);
   try {
     const d = dataOf(await api.get('/dashboard'));
+    me.system_active = d.system_active;
+    renderActivation();
     const link = (href, label) => `<a href="${href}">${label}</a>`;
     contentEl.innerHTML = `
       <div class="stat-grid">
         ${[
           ['Người dùng Active', d.users, '#/users', 'Xem danh sách'],
           ['Căn hộ', d.apartments, '#/apartments', 'Xem danh sách'],
-          ['Liên kết đang hiệu lực', d.active_memberships, '', ''],
+          ['Liên kết đã ghi nhận', d.active_memberships, '', ''],
+          ['Liên kết có quyền thực tế', d.effective_memberships, '', ''],
           ['Xác minh chờ duyệt', d.pending_verifications, isBql() ? '#/verifications' : '', isBql() ? 'Xét duyệt ngay' : ''],
           ['Thẻ chờ cấp', d.pending_cards, isBql() ? '#/cards' : '', isBql() ? 'Xem thẻ chờ cấp' : ''],
         ].map(([label, value, href, linkLabel]) => `
@@ -483,12 +517,13 @@ async function renderUserDetail(userId) {
         <h3>Căn hộ liên kết</h3>
         ${u.apartments?.length ? `
         <div class="table-wrap"><table class="data-table">
-          <thead><tr><th>Căn hộ</th><th>Vai trò tại căn</th><th>Hiệu lực</th><th>Hạn liên kết</th><th></th></tr></thead>
-          <tbody>${u.apartments.map(({ membership: m, apartment: a, effective }) => `
+          <thead><tr><th>Căn hộ</th><th>Vai trò tại căn</th><th>Hiệu lực</th><th>Bắt đầu</th><th>Hạn liên kết</th><th></th></tr></thead>
+          <tbody>${u.apartments.map(({ membership: m, apartment: a, effective, record_active }) => `
             <tr>
               <td>${a ? `<a href="#/apartments/${a.id}"><strong>${esc(a.code)}</strong></a> <span class="muted">${esc(a.building)} · Tầng ${esc(a.floor)}</span>` : `#${esc(m.apartment_id)}`}</td>
               <td>${roleBadge(m.role)}</td>
-              <td>${memberStatusHtml({ ...m, effective })}</td>
+              <td>${memberStatusHtml({ ...m, effective, record_active })}</td>
+              <td>${fmtDateTime(m.starts_at)}</td>
               <td>${fmtDate(m.valid_until)}</td>
               <td><a class="btn btn--secondary btn--sm" href="#/apartments/${m.apartment_id}">Căn hộ</a></td>
             </tr>`).join('')}</tbody>
@@ -559,12 +594,13 @@ async function loadApartments() {
     if (!meta.items.length) { showEmpty(table, 'Chưa có căn hộ nào.'); pager.innerHTML = ''; return; }
     table.innerHTML = `
       <table class="data-table">
-        <thead><tr><th>Mã căn</th><th>Tòa</th><th>Tầng</th><th>Phòng ngủ</th><th>Sức chứa</th><th></th></tr></thead>
+        <thead><tr><th>Mã căn</th><th>Tòa</th><th>Tầng</th><th>Phòng ngủ</th><th>Sức chứa</th><th>Trạng thái căn</th><th></th></tr></thead>
         <tbody>${meta.items.map((a) => `
           <tr>
             <td><a href="#/apartments/${a.id}"><strong>${esc(a.code)}</strong></a></td>
             <td>${esc(a.building)}</td><td>${esc(a.floor)}</td><td>${esc(a.bedrooms)}</td>
             <td>${capacityHtml(a)}</td>
+            <td>${activationBadge(Boolean(a.is_active))}${a.is_active && !me.system_active ? '<div class="small muted">Hệ thống đang Inactive</div>' : ''}</td>
             <td><div class="row-actions">
               <a class="btn btn--secondary btn--sm" href="#/apartments/${a.id}">Chi tiết</a>
               ${isBql() ? `<button type="button" class="btn btn--secondary btn--sm" data-action="apt-edit" data-id="${a.id}">Sửa</button>` : ''}
@@ -623,6 +659,7 @@ async function renderApartmentDetail(apartmentId) {
           </div>
         </div>
         <dl class="kv">
+          <dt>Trạng thái căn</dt><dd>${activationBadge(Boolean(a.is_active))} ${canSuper() ? `<button type="button" class="btn btn--secondary btn--sm" data-action="apt-activation" data-id="${a.id}" data-active="${a.is_active ? '1' : '0'}">${a.is_active ? 'Chuyển Inactive' : 'Kích hoạt căn hộ'}</button>` : ''}<p class="small muted">${me.system_active && a.is_active ? 'Căn hộ đang được phép vận hành.' : 'Chỉ quản lý hồ sơ demo, chưa cấp quyền cư dân.'}</p></dd>
           <dt>Sức chứa</dt><dd>${capacityHtml(a)} <span class="muted">(chỉ tính liên kết đang hiệu lực)</span></dd>
           <dt>Thành viên</dt><dd>${esc(a.members?.length ?? 0)} liên kết</dd>
         </dl>
@@ -634,12 +671,13 @@ async function renderApartmentDetail(apartmentId) {
           ${isBql() ? `<button type="button" class="btn btn--sm" data-action="member-add" data-apt="${a.id}">Thêm thành viên</button>` : ''}
         </div>
         ${a.members?.length ? `<div class="table-wrap"><table class="data-table">
-          <thead><tr><th>Người dùng</th><th>Vai trò</th><th>Trạng thái</th><th>Hạn liên kết</th><th></th></tr></thead>
+          <thead><tr><th>Người dùng</th><th>Vai trò</th><th>Trạng thái</th><th>Bắt đầu</th><th>Hạn liên kết</th><th></th></tr></thead>
           <tbody>${a.members.map((m) => `
             <tr>
               <td><a href="#/users/${m.user_id}"><strong>${esc(m.name ?? `User #${m.user_id}`)}</strong></a> <span class="muted">#${m.user_id}</span></td>
               <td>${roleBadge(m.role)}</td>
               <td>${memberStatusHtml(m)}</td>
+              <td>${fmtDateTime(m.starts_at)}</td>
               <td>${m.valid_until ? fmtDate(m.valid_until) : '<span class="muted">Không hạn</span>'}</td>
               <td><div class="row-actions">
                 <a class="btn btn--secondary btn--sm" href="#/users/${m.user_id}">Hồ sơ</a>
@@ -685,7 +723,8 @@ async function addMember(apartmentId) {
       { name: 'role', label: 'Vai trò tại căn', type: 'select', required: true, value: 'resident',
         options: Object.entries(ROLE_LABELS).filter(([k]) => k !== 'visitor')
           .map(([value, label]) => ({ value, label })) },
-      { name: 'valid_until', label: 'Hạn liên kết', type: 'datetime-local',
+      { name: 'starts_at', label: 'Ngày bắt đầu liên kết (giờ Việt Nam)', type: 'datetime-local', value: toLocalInput(new Date()), required: true },
+      { name: 'valid_until', label: 'Hạn liên kết (giờ Việt Nam)', type: 'datetime-local',
         hint: 'Bắt buộc với Khách thuê đại diện; các vai trò khác để trống nếu không giới hạn thời gian.',
         showIf: (v) => v.role === 'tenant_representative' },
     ],
@@ -696,7 +735,8 @@ async function addMember(apartmentId) {
       await api.post(`/apartments/${apartmentId}/members`, clean({
         user_id: user.id,
         role: v.role,
-        valid_until: v.valid_until ? fromLocalInput(v.valid_until) : null,
+        starts_at: fromLocalInput(v.starts_at),
+        valid_until: v.role === 'tenant_representative' && v.valid_until ? fromLocalInput(v.valid_until) : null,
       }));
     },
   });
@@ -779,12 +819,14 @@ async function cardAction(kind, cardId, rerender) {
           { name: 'code', label: 'Mã thẻ', type: 'text', required: !card.code, value: card.code ?? '',
             disabled: Boolean(card.code && card.issued_at),
             hint: card.code && card.issued_at ? 'Mã thẻ đã cấp không thể thay đổi.' : 'Mã duy nhất, bắt buộc khi cấp lần đầu.' },
-          { name: 'valid_until', label: 'Hạn thẻ (không bắt buộc)', type: 'datetime-local' },
+          { name: 'issued_at', label: 'Ngày cấp thẻ (giờ Việt Nam)', type: 'datetime-local', value: toLocalInput(card.issued_at ?? new Date()), disabled: Boolean(card.issued_at), required: true },
+          { name: 'valid_until', label: 'Hạn thẻ (không bắt buộc)', type: 'datetime-local', value: toLocalInput(card.valid_until) },
         ],
         onSubmit: async (v) => {
           await api.patch(`/cards/${cardId}`, clean({
             status: 'active',
             code: v.code || null,
+            issued_at: card.issued_at ? null : fromLocalInput(v.issued_at),
             valid_until: v.valid_until ? fromLocalInput(v.valid_until) : null,
           }));
         },
@@ -851,7 +893,7 @@ async function loadCards() {
     if (!meta.items.length) { showEmpty(table, 'Không có thẻ nào khớp bộ lọc.'); pager.innerHTML = ''; return; }
     table.innerHTML = `
       <table class="data-table">
-        <thead><tr><th>Mã thẻ</th><th>Loại thẻ</th><th>Phương tiện</th><th>Căn hộ</th><th>Người dùng</th><th>Trạng thái</th><th>Hạn thẻ</th><th></th></tr></thead>
+        <thead><tr><th>Mã thẻ</th><th>Loại thẻ</th><th>Phương tiện</th><th>Căn hộ</th><th>Người dùng</th><th>Trạng thái</th><th>Ngày cấp</th><th>Hạn thẻ</th><th></th></tr></thead>
         <tbody>${meta.items.map((c) => `
           <tr>
             <td><code>${esc(c.code ?? 'Chưa cấp mã')}</code></td>
@@ -860,6 +902,7 @@ async function loadCards() {
             <td>${c.apartment_id ? `<a href="#/apartments/${c.apartment_id}">${esc(c.apartment_code ?? `#${c.apartment_id}`)}</a>` : '—'}</td>
             <td><a href="#/users/${c.user_id}">${esc(c.user_name ?? `#${c.user_id}`)}</a></td>
             <td>${cardStatusHtml(c)}${c.effective_status === 'expired' ? '<div class="small muted">Hết hiệu lực theo thời hạn</div>' : ''}</td>
+            <td>${fmtDateTime(c.issued_at)}</td>
             <td>${fmtDate(c.valid_until)}</td>
             <td><div class="row-actions">${cardActionsHtml(c)}</div></td>
           </tr>`).join('')}</tbody>
@@ -1378,6 +1421,13 @@ contentEl.addEventListener('click', async (event) => {
     } else if (action === 'apt-edit') {
       const apt = dataOf(await api.get(`/apartments/${target.dataset.id}`));
       await apartmentForm(apt);
+    } else if (action === 'apt-activation' && canSuper()) {
+      const active = target.dataset.active !== '1';
+      if (await confirmDialog({title: active ? 'Kích hoạt căn hộ?' : 'Chuyển căn hộ sang Inactive?', message: active ? 'Căn hộ chỉ có quyền thực tế khi toàn hệ thống cũng Active. Kiểm tra dữ liệu demo trước khi kích hoạt.' : 'Tạm ngừng quyền cư dân tại căn này, giữ nguyên hồ sơ.', confirmLabel: active ? 'Kích hoạt' : 'Chuyển Inactive', danger: !active})) {
+        await api.patch(`/apartments/${target.dataset.id}/activation`, {is_active: active});
+        toast('Đã cập nhật trạng thái căn hộ.');
+        renderApartmentDetail(Number(target.dataset.id));
+      }
     } else if (action === 'member-add') {
       await addMember(Number(target.dataset.apt));
     } else if (action === 'member-remove') {
@@ -1432,6 +1482,7 @@ window.addEventListener('hashchange', route);
     return;
   }
   buildNav();
+  renderActivation();
   guideButton.hidden = false;
   const onDashboard = currentRoute().name === 'dashboard';
   if (!window.location.hash) window.location.hash = '#/dashboard';

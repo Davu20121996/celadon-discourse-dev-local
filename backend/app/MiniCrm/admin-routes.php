@@ -6,6 +6,7 @@ use Illuminate\Support\Facades\Route;
 
 Route::prefix('api/v1/minicrm/admin')->middleware([AuthenticateCrm::class.':staff', 'throttle:120,1'])->group(function () {
     Route::get('me', [A::class, 'me']);
+    Route::patch('settings/activation', [A::class, 'setActivation']);
     Route::get('dashboard', [A::class, 'dashboard']);
     Route::get('users', [A::class, 'users']);
     Route::get('users/{user}', [A::class, 'user'])->whereNumber('user');
@@ -15,6 +16,7 @@ Route::prefix('api/v1/minicrm/admin')->middleware([AuthenticateCrm::class.':staf
     Route::post('apartments', [A::class, 'saveApartment']);
     Route::get('apartments/{apartment}', [A::class, 'apartment'])->whereNumber('apartment');
     Route::put('apartments/{apartment}', [A::class, 'saveApartment'])->whereNumber('apartment');
+    Route::patch('apartments/{apartment}/activation', [A::class, 'setApartmentActivation'])->whereNumber('apartment');
     Route::post('apartments/{apartment}/members', [A::class, 'assign'])->whereNumber('apartment');
     Route::delete('apartments/{apartment}/members/{membership}', [A::class, 'revoke'])->whereNumber(['apartment', 'membership']);
     Route::get('groups', [A::class, 'groups']);

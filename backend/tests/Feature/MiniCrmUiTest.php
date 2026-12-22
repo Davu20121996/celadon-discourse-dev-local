@@ -41,6 +41,8 @@ final class MiniCrmUiTest extends TestCase
             'code' => 'A6-1501', 'building' => 'A6', 'floor' => '15', 'bedrooms' => 2,
         ])->assertCreated()->json('data.id');
 
+        $this->patchJson(self::ADMIN.'/settings/activation', ['is_active' => true])->assertOk();
+        $this->patchJson(self::ADMIN."/apartments/$aptId/activation", ['is_active' => true])->assertOk();
         $owner = User::factory()->create(['name' => 'Nguyen Van A']);
         $forum = 'https://forum.example.test';
         config(['services.discourse.base_url' => $forum, 'services.discourse.api_key' => 'test-key', 'services.discourse.api_username' => 'system']);
@@ -199,6 +201,8 @@ final class MiniCrmUiTest extends TestCase
         $admin = BackendAdmin::forceCreate(['id' => 1, 'email' => 'ui@example.test', 'password' => 'test-password']);
         $this->actingAs($admin, 'backend_admin');
         $apt = $this->postJson(self::ADMIN.'/apartments', ['code' => 'A-101', 'building' => 'A', 'floor' => '1', 'bedrooms' => 2])->assertCreated()->json('data.id');
+        $this->patchJson(self::ADMIN.'/settings/activation', ['is_active' => true])->assertOk();
+        $this->patchJson(self::ADMIN."/apartments/$apt/activation", ['is_active' => true])->assertOk();
         $owner = User::factory()->create(['name' => 'Owner']);
         $guest = User::factory()->create(['name' => 'Guest']);
         $this->postJson(self::ADMIN."/apartments/$apt/members", ['user_id' => $owner->id, 'role' => 'owner'])->assertOk();
@@ -229,6 +233,8 @@ final class MiniCrmUiTest extends TestCase
         $admin = BackendAdmin::forceCreate(['id' => 1, 'email' => 'ui@example.test', 'password' => 'test-password']);
         $this->actingAs($admin, 'backend_admin');
         $apt = $this->postJson(self::ADMIN.'/apartments', ['code' => 'A-101', 'building' => 'A', 'floor' => '1', 'bedrooms' => 2])->assertCreated()->json('data.id');
+        $this->patchJson(self::ADMIN.'/settings/activation', ['is_active' => true])->assertOk();
+        $this->patchJson(self::ADMIN."/apartments/$apt/activation", ['is_active' => true])->assertOk();
         $owner = User::factory()->create(['name' => 'Owner']);
         $this->mock(ZaloMiniAppService::class, function ($mock) use ($owner) {
             $mock->shouldReceive('authenticate')->with('owner-zalo-token', null, true)->andReturn(new IdentityLinkResult($owner, new ExternalIdentity, false));

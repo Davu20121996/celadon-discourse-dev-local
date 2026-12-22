@@ -1,6 +1,23 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createCrmClient, parseCrmRoute, apartmentRoute, crmEntry } from '../src/minicrm/client.mjs';
+import { toLocalInput, fromLocalInput, fmtDate } from '../../backend/resources/MiniCrm/js/format.js';
+
+test('CRM date inputs and labels use Vietnam time, regardless of browser timezone', () => {
+  assert.equal(toLocalInput('2026-12-21 18:15:00'), '2026-12-22T01:15');
+  assert.equal(fromLocalInput('2026-12-22T01:15'), '2026-12-21T18:15:00.000Z');
+  assert.equal(fmtDate('2026-12-21 18:15:00'), '22/12/2026');
+  assert.equal(fromLocalInput(''), null);
+});
+
+test('activation rejection is presented as a business permission error', async () => {
+  let message = 'minicrm_inactive';
+  const request = createCrmClient({ urlFor: p => 'https://backend.test/' + p, getToken: async () => 'token',
+    fetchImpl: async () => new Response(JSON.stringify({ message }), { status: 403 }) });
+  await assert.rejects(request('cards'), e => e.status === 403 && /Mini CRM/.test(e.message));
+  message = 'apartment_inactive';
+  await assert.rejects(request('apartments/1'), e => e.status === 403 && /Inactive/.test(e.message));
+});
 
 test('Mini CRM route is internal to the Zalo Mini App', () => {
   assert.deepEqual(parseCrmRoute('minicrm'), { section: 'apartments' });

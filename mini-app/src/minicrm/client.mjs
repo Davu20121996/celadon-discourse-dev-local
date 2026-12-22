@@ -7,6 +7,8 @@ const errors = {
   429: 'Bạn thao tác quá nhanh. Vui lòng thử lại sau.',
 };
 const codes = {
+  minicrm_inactive: 'Mini CRM đang tạm ngưng. Vui lòng liên hệ Ban Quản lý.',
+  apartment_inactive: 'Căn hộ đang Inactive, chưa có quyền sử dụng chức năng quản lý.',
   apartment_capacity_reached: 'Căn hộ đã đủ số thành viên tối đa.',
   already_member: 'Bạn đã là thành viên của căn hộ này.',
   invitation_unavailable: 'Lời mời đã hết hạn, đã hủy hoặc đã được sử dụng.',

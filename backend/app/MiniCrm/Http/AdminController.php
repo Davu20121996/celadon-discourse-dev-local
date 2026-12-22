@@ -26,14 +26,38 @@ final class AdminController
 
     public function me(Request $r)
     {
-        return $this->ok(['actor' => $r->attributes->get('crm_actor'), 'roles' => $r->attributes->get('crm_roles')]);
+        return $this->ok(['actor' => $r->attributes->get('crm_actor'), 'roles' => $r->attributes->get('crm_roles'), 'system_active' => Crm::systemActive()]);
+    }
+
+    public function setActivation(Request $r)
+    {
+        Crm::allow($r);
+        $d = $r->validate(['is_active' => 'required|boolean']);
+        DB::transaction(function () use ($r, $d) {
+            Crm::table('settings')->where('id', 1)->lockForUpdate()->first();
+            Crm::table('settings')->where('id', 1)->update(['is_active' => (bool) $d['is_active'], 'updated_at' => now()]);
+            Crm::audit($r, 'system.activation', 'settings', 1, ['is_active' => (bool) $d['is_active']]);
+        });
+        return $this->ok(['system_active' => Crm::systemActive()]);
+    }
+
+    public function setApartmentActivation(Request $r, int $apartment)
+    {
+        Crm::allow($r);
+        $d = $r->validate(['is_active' => 'required|boolean']);
+        DB::transaction(function () use ($r, $apartment, $d) {
+            Crm::apartment($apartment, true);
+            Crm::table('apartments')->where('id', $apartment)->update(['is_active' => (bool) $d['is_active'], 'updated_at' => now()]);
+            Crm::audit($r, 'apartment.activation', 'apartment', $apartment, ['is_active' => (bool) $d['is_active']]);
+        });
+        return $this->ok(Crm::apartment($apartment));
     }
 
     public function dashboard(Request $r)
     {
         Crm::allow($r, 'bql', 'bqt');
 
-        return $this->ok(['users' => $this->directory->activeUsers()->count(), 'apartments' => Crm::table('apartments')->count(), 'active_memberships' => Crm::active(Crm::table('memberships'))->count(), 'pending_verifications' => Crm::table('verifications')->where('status', 'pending')->count(), 'pending_cards' => Crm::table('cards')->where('status', 'pending')->count()]);
+        return $this->ok(['system_active' => Crm::systemActive(), 'users' => $this->directory->activeUsers()->count(), 'apartments' => Crm::table('apartments')->count(), 'active_memberships' => Crm::active(Crm::table('memberships'))->count(), 'effective_memberships' => Crm::operationalMemberships()->count(), 'pending_verifications' => Crm::table('verifications')->where('status', 'pending')->count(), 'pending_cards' => Crm::table('cards')->where('status', 'pending')->count()]);
     }
 
     public function users(Request $r)
@@ -77,9 +101,10 @@ final class AdminController
         $links = Crm::table('memberships')->where('user_id', $user)->get();
         $active = Crm::active(Crm::table('memberships'))->where('user_id', $user)->get();
         $apts = Crm::table('apartments')->whereIn('id', $links->pluck('apartment_id'))->get()->keyBy('id');
+        $systemActive = Crm::systemActive();
 
         return $this->ok(['id' => $u->id, 'name' => $u->name, 'avatar_url' => $this->directory->avatars([$u->id])[$u->id] ?? null, 'tags' => $active->pluck('role')->unique()->values()->all() ?: ['visitor'],
-            'apartments' => $links->map(fn ($m) => ['membership' => $m, 'apartment' => $apts->get($m->apartment_id), 'effective' => $active->contains('id', $m->id)]),
+            'apartments' => $links->map(fn ($m) => ['membership' => $m, 'apartment' => $apts->get($m->apartment_id), 'record_active' => $active->contains('id', $m->id), 'effective' => $systemActive && (bool) $apts->get($m->apartment_id)?->is_active && $active->contains('id', $m->id)]),
             'groups' => Crm::table('groups')->whereIn('id', Crm::table('group_users')->where('user_id', $user)->select('group_id'))->get(),
             'staff_roles' => Crm::table('staff')->where('user_id', $user)->pluck('role'),
             'identities' => $u->externalIdentities()->select('provider', 'app_scope', 'phone_verified_at')->get(),
@@ -97,7 +122,7 @@ final class AdminController
         $p = $this->page($r, $q);
         $counts = Crm::active(Crm::table('memberships'))->whereIn('apartment_id', $p->pluck('id'))->selectRaw('apartment_id, count(*) as total')->groupBy('apartment_id')->pluck('total', 'apartment_id');
 
-        return $p->through(fn ($a) => (array) $a + ['capacity' => Crm::limit($a), 'member_count' => (int) ($counts[$a->id] ?? 0)]);
+        return $p->through(fn ($a) => array_replace((array) $a, ['is_active' => (bool) $a->is_active, 'capacity' => Crm::limit($a), 'member_count' => (int) ($counts[$a->id] ?? 0)]));
     }
 
     public function apartmentOptions(Request $r)
@@ -113,9 +138,10 @@ final class AdminController
         $members = Crm::table('memberships')->where('apartment_id', $apartment)->get();
         $names = User::whereIn('id', $members->pluck('user_id'))->pluck('name', 'id');
         $active = Crm::active(Crm::table('memberships'))->where('apartment_id', $apartment)->pluck('id');
+        $operational = Crm::systemActive() && (bool) $a->is_active;
 
         return $this->ok((array) $a + ['capacity' => Crm::limit($a), 'member_count' => $active->count(),
-            'members' => $members->map(fn ($m) => (array) $m + ['name' => $names[$m->user_id], 'effective' => $active->contains($m->id)]),
+            'members' => $members->map(fn ($m) => (array) $m + ['name' => $names[$m->user_id], 'record_active' => $active->contains($m->id), 'effective' => $operational && $active->contains($m->id)]),
             'cards' => array_intersect(['super_admin', 'bql'], $r->attributes->get('crm_roles')) ? Crm::cardRows()->whereIn('membership_id', $members->pluck('id'))->get()->map([Crm::class, 'cardView']) : []]);
     }
 
@@ -143,15 +169,17 @@ final class AdminController
     public function assign(Request $r, int $apartment)
     {
         Crm::allow($r, 'bql');
-        $d = $r->validate(['user_id' => 'required|integer|exists:users,id', 'role' => 'required|in:'.implode(',', Crm::ROLES), 'valid_until' => 'nullable|required_if:role,tenant_representative|date|after:now']);
+        $d = $r->validate(['user_id' => 'required|integer|exists:users,id', 'role' => 'required|in:'.implode(',', Crm::ROLES), 'starts_at' => 'nullable|date|before_or_equal:now', 'valid_until' => 'nullable|required_if:role,tenant_representative|date|after:now']);
         $id = DB::transaction(function () use ($r, $d, $apartment) {
-            $id = Crm::assign($apartment, $d['user_id'], $d['role'], isset($d['valid_until']) ? Carbon::parse($d['valid_until'])->utc()->toDateTimeString() : null);
+            $id = Crm::assign($apartment, $d['user_id'], $d['role'], isset($d['valid_until']) ? Carbon::parse($d['valid_until'])->utc()->toDateTimeString() : null, isset($d['starts_at']) ? Carbon::parse($d['starts_at'])->utc()->toDateTimeString() : null);
             Crm::audit($r, 'membership.assigned', 'membership', $id, ['role' => $d['role']]);
 
             return $id;
         }, 3);
 
-        return $this->ok(Crm::table('memberships')->find($id));
+        $membership = Crm::table('memberships')->find($id);
+        $membership->effective = Crm::operationalMemberships()->where('id', $id)->exists();
+        return $this->ok($membership);
     }
 
     public function revoke(Request $r, int $apartment, int $membership)
@@ -269,7 +297,7 @@ final class AdminController
             $q->where('minicrm_cards.type', $t);
         }
         if ($s = $r->query('status')) {
-            abort_unless(in_array($s, ['pending', 'active', 'locked', 'lost', 'revoked', 'rejected', 'expired'], true), 422);
+            abort_unless(in_array($s, ['pending', 'active', 'inactive', 'locked', 'lost', 'revoked', 'rejected', 'expired'], true), 422);
             Crm::filterCardStatus($q, $s);
         }
 
@@ -286,7 +314,7 @@ final class AdminController
     public function updateCard(Request $r, int $card)
     {
         Crm::allow($r, 'bql');
-        $d = $r->validate(['status' => 'required|in:active,locked,lost,revoked,rejected', 'code' => ['nullable', 'string', 'max:128', Rule::unique('minicrm_cards')->ignore($card)], 'valid_until' => 'nullable|date|after:now']);
+        $d = $r->validate(['status' => 'required|in:active,locked,lost,revoked,rejected', 'code' => ['nullable', 'string', 'max:128', Rule::unique('minicrm_cards')->ignore($card)], 'issued_at' => 'nullable|date|before_or_equal:now', 'valid_until' => 'nullable|date|after:now']);
         DB::transaction(function () use ($r, $d, $card) {
             $c = Crm::table('cards')->find($card);
             abort_unless($c, 404);
@@ -295,11 +323,13 @@ final class AdminController
             $c = Crm::table('cards')->where('id', $card)->lockForUpdate()->first();
             abort_if(in_array($c->status, ['revoked', 'rejected'], true), 409);
             if ($d['status'] === 'active') {
-                Crm::member($m->apartment_id, $m->user_id);
+                Crm::member($m->apartment_id, $m->user_id, operational: false);
                 abort_unless(($d['code'] ?? $c->code), 422, 'card_code_required');
                 abort_if($c->status === 'lost', 409, 'replace_lost_card');
                 abort_if(! array_key_exists('valid_until', $d) && $c->valid_until && now()->gte($c->valid_until), 409, 'card_expired');
-                $d['issued_at'] = $c->issued_at ?? now();
+                $d['issued_at'] = $c->issued_at ?? (isset($d['issued_at']) ? Carbon::parse($d['issued_at'])->utc()->toDateTimeString() : now());
+            } else {
+                unset($d['issued_at']);
             }
             if (isset($d['valid_until'])) {
                 $d['valid_until'] = Carbon::parse($d['valid_until'])->utc()->toDateTimeString();
@@ -311,7 +341,7 @@ final class AdminController
             Crm::audit($r, 'card.'.$d['status'], 'card', $card);
         }, 3);
 
-        return $this->ok(Crm::table('cards')->find($card));
+        return $this->ok(Crm::cardView(Crm::cardRows()->where('minicrm_cards.id', $card)->first()));
     }
 
     public function voting(Request $r)
@@ -355,7 +385,7 @@ final class AdminController
             if (! $d['eligible']) {
                 $q->delete();
             } else {
-                $active = Crm::member($m->apartment_id, $m->user_id, true);
+                $active = Crm::member($m->apartment_id, $m->user_id, true, operational: false);
                 abort_if($active->valid_until && $active->valid_until <= $v->closes_at, 409, 'membership_expires_before_close');
                 Crm::table('voting_eligibilities')->insertOrIgnore(['session_id' => $session, 'membership_id' => $m->id, 'created_at' => now(), 'updated_at' => now()]);
             }

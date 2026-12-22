@@ -20,13 +20,36 @@ final class Crm
         return DB::table('minicrm_'.$name);
     }
 
+    public static function systemActive(bool $lock = false): bool
+    {
+        $query = self::table('settings')->where('id', 1);
+        return (bool) ($lock ? $query->sharedLock() : $query)->value('is_active');
+    }
+
+    public static function requireOperationalApartment(int $id): object
+    {
+        $a = self::table('apartments')->where('id', $id)->sharedLock()->first();
+        abort_unless($a, 404);
+        abort_unless(self::systemActive(true), 403, 'minicrm_inactive');
+        abort_unless($a->is_active, 403, 'apartment_inactive');
+        return $a;
+    }
+
+    /** Real resident permissions; admin uses active() for demo records. */
+    public static function operationalMemberships(): Builder
+    {
+        $q = self::active(self::table('memberships'))->whereIn('apartment_id', self::table('apartments')->where('is_active', true)->select('id'));
+        return self::systemActive() ? $q : $q->whereRaw('1 = 0');
+    }
+
     public static function cardRows(): Builder
     {
         return self::table('cards')->join('minicrm_memberships as membership', 'membership.id', '=', 'minicrm_cards.membership_id')
             ->join('minicrm_apartments as apartment', 'apartment.id', '=', 'membership.apartment_id')
             ->join('users as card_user', 'card_user.id', '=', 'membership.user_id')
+            ->join('minicrm_settings as settings', 'settings.id', '=', DB::raw('1'))
             ->select('minicrm_cards.*', 'membership.user_id', 'membership.apartment_id', 'apartment.code as apartment_code',
-                'membership.status as membership_status', 'membership.valid_until as membership_valid_until', 'card_user.name as user_name');
+                'membership.status as membership_status', 'membership.starts_at as membership_starts_at', 'membership.valid_until as membership_valid_until', 'card_user.name as user_name', 'apartment.is_active as apartment_active', 'settings.is_active as system_active');
     }
 
     public static function verificationRows(): Builder
@@ -54,28 +77,38 @@ final class Crm
             || ($card->valid_until && now()->gte($card->valid_until)))) {
             $card->effective_status = 'expired';
         }
+        if ($card->effective_status === 'active' && (! $card->system_active || ! $card->apartment_active || ($card->membership_starts_at && now()->lt($card->membership_starts_at)))) {
+            $card->effective_status = 'inactive';
+        }
+        $card->effective_active = $card->effective_status === 'active';
 
         return $card;
     }
 
     public static function filterCardStatus(Builder $query, string $status): Builder
     {
-        if (! in_array($status, ['active', 'expired'], true)) {
+        if (! in_array($status, ['active', 'expired', 'inactive'], true)) {
             return $query->where('minicrm_cards.status', $status);
         }
         $query->where('minicrm_cards.status', 'active');
 
+        if ($status === 'inactive') {
+            return $query->where('membership.status', 'active')->where(fn ($q) => $q->whereNull('membership.valid_until')->orWhere('membership.valid_until', '>', now()))
+                ->where(fn ($q) => $q->whereNull('minicrm_cards.valid_until')->orWhere('minicrm_cards.valid_until', '>', now()))
+                ->where(fn ($q) => $q->where('settings.is_active', false)->orWhere('apartment.is_active', false)->orWhere('membership.starts_at', '>', now()));
+        }
         return $status === 'expired'
             ? $query->where(fn ($q) => $q->where('membership.status', '!=', 'active')
                 ->orWhere('membership.valid_until', '<=', now())->orWhere('minicrm_cards.valid_until', '<=', now()))
-            : $query->where('membership.status', 'active')
+            : $query->where('membership.status', 'active')->where('settings.is_active', true)->where('apartment.is_active', true)
+                ->where(fn ($q) => $q->whereNull('membership.starts_at')->orWhere('membership.starts_at', '<=', now()))
                 ->where(fn ($q) => $q->whereNull('membership.valid_until')->orWhere('membership.valid_until', '>', now()))
                 ->where(fn ($q) => $q->whereNull('minicrm_cards.valid_until')->orWhere('minicrm_cards.valid_until', '>', now()));
     }
 
     public static function active(Builder $q): Builder
     {
-        return $q->where('status', 'active')->where(fn ($q) => $q->whereNull('valid_until')->orWhere('valid_until', '>', now()));
+        return $q->where('status', 'active')->where(fn ($q) => $q->whereNull('starts_at')->orWhere('starts_at', '<=', now()))->where(fn ($q) => $q->whereNull('valid_until')->orWhere('valid_until', '>', now()));
     }
 
     public static function limit(object $apt): int
@@ -88,19 +121,21 @@ final class Crm
         $q = self::table('apartments')->where('id', $id);
         $apt = ($lock ? $q->lockForUpdate() : $q)->first();
         abort_unless($apt, 404);
+        $apt->is_active = (bool) $apt->is_active;
 
         return $apt;
     }
 
-    public static function member(int $apt, int $user, bool $manager = false): object
+    public static function member(int $apt, int $user, bool $manager = false, bool $operational = true): object
     {
+        if ($operational) self::requireOperationalApartment($apt);
         $m = self::active(self::table('memberships'))->where('apartment_id', $apt)->where('user_id', $user)->first();
         abort_unless($m && (! $manager || in_array($m->role, self::MANAGERS, true)), 403);
 
         return $m;
     }
 
-    public static function assign(int $apt, int $user, string $role, ?string $until = null): int
+    public static function assign(int $apt, int $user, string $role, ?string $until = null, ?string $starts = null): int
     {
         // Caller must be inside a transaction. All membership writes serialize on apartment.
         $a = self::apartment($apt, true);
@@ -108,7 +143,7 @@ final class Crm
         $old = (clone $q)->first();
         $count = self::active(self::table('memberships'))->where('apartment_id', $apt)->where('user_id', '!=', $user)->count();
         abort_if($count >= self::limit($a), 409, 'apartment_capacity_reached');
-        $values = ['role' => $role, 'status' => 'active', 'valid_until' => $until, 'updated_at' => now()];
+        $values = ['role' => $role, 'status' => 'active', 'valid_until' => $until, 'starts_at' => $starts ?? ($old && $old->status === 'active' && (! $old->valid_until || now()->lt($old->valid_until)) ? ($old->starts_at ?? $old->created_at) : now()), 'updated_at' => now()];
         if ($old) {
             if ($old->status !== 'active' || ($old->valid_until && now()->gte($old->valid_until))) {
                 self::table('cards')->where('membership_id', $old->id)->whereIn('status', ['pending', 'active', 'locked', 'lost'])->update(['status' => 'revoked', 'updated_at' => now()]);

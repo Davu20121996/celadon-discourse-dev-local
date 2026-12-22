@@ -23,11 +23,13 @@ final class ResidentController
     public function me(Request $r)
     {
         $u = $r->attributes->get('crm_user');
-        $members = Crm::active(Crm::table('memberships'))->where('user_id', $u->id)->get();
+        $systemActive = Crm::systemActive();
+        if (! $systemActive) return $this->ok(['id' => $u->id, 'name' => $u->name, 'system_active' => false, 'tags' => ['visitor'], 'apartments' => [], 'groups' => []]);
+        $members = Crm::operationalMemberships()->where('user_id', $u->id)->get();
         $apts = Crm::table('apartments')->whereIn('id', $members->pluck('apartment_id'))->get()->keyBy('id');
         $counts = Crm::active(Crm::table('memberships'))->whereIn('apartment_id', $apts->keys())->selectRaw('apartment_id, count(*) as total')->groupBy('apartment_id')->pluck('total', 'apartment_id');
 
-        return $this->ok(['id' => $u->id, 'name' => $u->name, 'tags' => $members->pluck('role')->unique()->values()->all() ?: ['visitor'],
+        return $this->ok(['id' => $u->id, 'name' => $u->name, 'system_active' => true, 'tags' => $members->pluck('role')->unique()->values()->all() ?: ['visitor'],
             'apartments' => $members->map(fn ($m) => ['membership' => $m, 'apartment' => $apts->get($m->apartment_id), 'capacity' => Crm::limit($apts->get($m->apartment_id)), 'member_count' => (int) $counts[$m->apartment_id], 'can_manage_members' => in_array($m->role, Crm::MANAGERS, true)]),
             'groups' => Crm::table('groups')->whereIn('id', Crm::table('group_users')->where('user_id', $u->id)->select('group_id'))->get()]);
     }
@@ -148,6 +150,7 @@ final class ResidentController
         abort_unless($apt, 404);
         $id = DB::transaction(function () use ($r, $d, $uid, $apt) {
             Crm::apartment($apt->id, true);
+            Crm::requireOperationalApartment($apt->id);
             abort_if(Crm::table('verifications')->where('apartment_id', $apt->id)->where('user_id', $uid)->where('status', 'pending')->exists(), 409, 'verification_pending');
             $id = Crm::table('verifications')->insertGetId(['apartment_id' => $apt->id, 'user_id' => $uid, 'role' => $d['role'], 'valid_until' => isset($d['valid_until']) ? Carbon::parse($d['valid_until'])->utc()->toDateTimeString() : null, 'note' => $d['note'] ?? null, 'created_at' => now(), 'updated_at' => now()]);
             Crm::audit($r, 'verification.requested', 'verification', $id);
@@ -160,12 +163,12 @@ final class ResidentController
 
     public function verifications(Request $r)
     {
-        return Crm::verificationRows()->where('minicrm_verifications.user_id', $this->uid($r))->orderByDesc('minicrm_verifications.id')->paginate(25);
+        return Crm::verificationRows()->where('apartment.is_active', true)->where('minicrm_verifications.user_id', $this->uid($r))->orderByDesc('minicrm_verifications.id')->paginate(25);
     }
 
     public function cards(Request $r)
     {
-        return Crm::cardRows()->where('membership.user_id', $this->uid($r))->orderByDesc('minicrm_cards.id')->paginate(25)->through([Crm::class, 'cardView']);
+        return Crm::cardRows()->where('apartment.is_active', true)->where('membership.user_id', $this->uid($r))->orderByDesc('minicrm_cards.id')->paginate(25)->through([Crm::class, 'cardView']);
     }
 
     public function requestCard(Request $r, int $apartment, bool $staff = false)
@@ -173,6 +176,7 @@ final class ResidentController
         $d = $r->validate(['membership_id' => 'required|integer', 'type' => 'required|in:'.implode(',', Crm::CARD_TYPES), 'plate' => 'nullable|required_unless:type,resident|string|max:32', 'brand' => 'nullable|string|max:100', 'model' => 'nullable|string|max:100', 'color' => 'nullable|string|max:64', 'parking_position' => 'nullable|string|max:64']);
         $id = DB::transaction(function () use ($r, $apartment, $d, $staff) {
             Crm::apartment($apartment, true);
+            if (! $staff) Crm::requireOperationalApartment($apartment);
             $m = Crm::active(Crm::table('memberships'))->where('apartment_id', $apartment)->where('id', $d['membership_id'])->first();
             abort_unless($m, 404);
             if (! $staff) {
@@ -200,6 +204,7 @@ final class ResidentController
             abort_unless($c, 404);
             $m = Crm::table('memberships')->find($c->membership_id);
             Crm::apartment($m->apartment_id, true);
+            Crm::member($m->apartment_id, $this->uid($r));
             abort_unless($m->user_id === $this->uid($r), 403);
             abort_unless(Crm::table('cards')->where('id', $card)->whereIn('status', ['active', 'locked'])->update(['status' => 'lost', 'updated_at' => now()]), 409);
             Crm::audit($r, 'card.lost', 'card', $card);
@@ -210,7 +215,7 @@ final class ResidentController
 
     public function voting(Request $r)
     {
-        $ids = Crm::active(Crm::table('memberships'))->where('user_id', $this->uid($r))->whereIn('role', Crm::MANAGERS)->select('id');
+        $ids = Crm::operationalMemberships()->where('user_id', $this->uid($r))->whereIn('role', Crm::MANAGERS)->select('id');
 
         return Crm::table('voting_sessions')->whereIn('id', Crm::table('voting_eligibilities')->whereIn('membership_id', $ids)->select('session_id'))->orderByDesc('id')->paginate(25);
     }

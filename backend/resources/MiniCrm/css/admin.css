@@ -46,6 +46,11 @@ code { font: .84em ui-monospace, Consolas, monospace; background: var(--surface-
 .crm-topbar h1 { margin-bottom: 0; }
 .eyebrow { font-size: .78rem; font-weight: 700; letter-spacing: .07em; text-transform: uppercase; color: var(--brand); }
 .crm-content { display: flex; flex-direction: column; gap: 1.2rem; }
+.crm-activation { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .8rem; margin-bottom: 1.2rem; }
+.crm-activation[hidden] { display: none; }
+.crm-activation p { margin: .3rem 0 0; }
+.crm-activation .row-actions { flex-shrink: 0; }
+.badge--inactive { background: var(--warning-soft); color: var(--warning); }
 @media (max-width: 880px) {
   .crm-shell { grid-template-columns: 1fr; }
   .crm-sidebar { position: static; height: auto; }

@@ -5,6 +5,7 @@ namespace App\MiniCrm\Http;
 use App\Auth\Zalo\ZaloUpstreamException;
 use App\Services\MiniAppSso;
 use App\Services\ZaloMiniAppService;
+use App\MiniCrm\Services\Crm;
 use Closure;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -39,6 +40,14 @@ final class AuthenticateCrm
             $request->attributes->set('crm_user', $user);
             $request->attributes->set('crm_actor', 'user:'.$user->id);
             $request->attributes->set('crm_roles', []);
+            // Serialize resident operations with the global switch, without holding
+            // a database lock during Zalo token verification.
+            return DB::transaction(function () use ($request, $next) {
+                $active = Crm::systemActive(true);
+                $request->attributes->set('crm_system_active', $active);
+                abort_unless($active || $request->is('api/v1/minicrm/me'), 403, 'minicrm_inactive');
+                return $next($request)->header('Cache-Control', 'private, no-store');
+            });
         }
 
         return $next($request)->header('Cache-Control', 'private, no-store');

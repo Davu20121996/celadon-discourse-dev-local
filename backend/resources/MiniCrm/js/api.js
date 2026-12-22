@@ -30,6 +30,8 @@ const ERROR_MESSAGES = {
 
 // Server abort() codes with user-facing Vietnamese text (see Crm service).
 const CODE_MESSAGES = {
+  minicrm_inactive: 'Mini CRM đang Inactive. Vui lòng liên hệ Ban Quản lý.',
+  apartment_inactive: 'Căn hộ đang Inactive, chưa có quyền quản lý.',
   apartment_capacity_reached: 'Căn hộ đã đủ số thành viên tối đa (2 phòng ngủ: 7 người, 3 phòng ngủ: 10 người).',
   verification_pending: 'Bạn đã có một yêu cầu xác minh đang chờ xử lý cho căn hộ này.',
   verification_expired: 'Yêu cầu xác minh đã hết hạn, không thể duyệt.',

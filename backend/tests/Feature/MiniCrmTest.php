@@ -42,16 +42,19 @@ final class MiniCrmTest extends TestCase
 
     private const API = '/api/v1/minicrm';
 
-    private function admin(): void
+    private function admin(bool $activate = true): void
     {
         config(['auth.backend_admin.enabled' => true, 'bridge.mock_mode' => false]);
         $admin = BackendAdmin::forceCreate(['id' => 1, 'email' => 'crm@example.test', 'password' => 'test-password']);
         $this->actingAs($admin, 'backend_admin');
+        if ($activate) $this->patchJson(self::ADMIN.'/settings/activation', ['is_active' => true])->assertOk();
     }
 
-    private function apartment(string $code, int $bedrooms = 2): int
+    private function apartment(string $code, int $bedrooms = 2, bool $activate = true): int
     {
-        return $this->postJson(self::ADMIN.'/apartments', ['code' => $code, 'building' => 'A6', 'floor' => '15', 'bedrooms' => $bedrooms])->assertCreated()->json('data.id');
+        $id = $this->postJson(self::ADMIN.'/apartments', ['code' => $code, 'building' => 'A6', 'floor' => '15', 'bedrooms' => $bedrooms, 'is_active' => true])->assertCreated()->assertJsonPath('data.is_active', false)->json('data.id');
+        if ($activate) $this->patchJson(self::ADMIN."/apartments/$id/activation", ['is_active' => true])->assertOk();
+        return $id;
     }
 
     private function member(int $apt, User $user, string $role = 'resident', ?string $until = null): int
@@ -128,5 +131,82 @@ final class MiniCrmTest extends TestCase
         $this->asResident($u);
         $this->getJson(self::API.'/me')->assertOk()->assertJsonPath('data.tags',['visitor']);
         $this->postJson(self::API."/apartments/$a/invitations")->assertForbidden();
+    }
+
+    public function test_activation_gates_keep_demo_data_without_granting_resident_permissions(): void
+    {
+        $this->freezeSecond();
+        $this->admin(false);
+        $this->getJson(self::ADMIN.'/me')->assertOk()->assertJsonPath('data.system_active', false);
+        $a = $this->apartment('A6-1501', 2, false);
+        $b = $this->apartment('A6-1502', 3, false);
+        $owner = User::factory()->create();
+        $m = $this->member($a, $owner, 'owner');
+        $this->member($b, $owner, 'owner');
+        $this->assertSame(now()->toDateTimeString(), Crm::table('memberships')->find($m)->starts_at);
+        $this->assertNull(Crm::table('memberships')->find($m)->valid_until);
+        $this->getJson(self::ADMIN."/apartments/$a")->assertOk()->assertJsonPath('data.members.0.record_active', true)->assertJsonPath('data.members.0.effective', false);
+        $card = $this->postJson(self::ADMIN."/apartments/$a/cards", ['membership_id' => $m, 'type' => 'resident'])->assertCreated()->json('data.id');
+        $this->patchJson(self::ADMIN."/cards/$card", ['status' => 'active', 'code' => 'DEMO-1'])->assertOk()->assertJsonPath('data.effective_status', 'inactive');
+        $this->assertSame(now()->toDateTimeString(), Crm::table('cards')->find($card)->issued_at);
+        $this->getJson(self::ADMIN.'/cards?status=inactive')->assertOk()->assertJsonPath('total', 1);
+        $this->getJson(self::ADMIN.'/cards?status=active')->assertOk()->assertJsonPath('total', 0);
+        $this->asResident($owner);
+        $this->getJson(self::API.'/me')->assertOk()->assertJsonPath('data.system_active', false)->assertJsonPath('data.tags', ['visitor'])->assertJsonCount(0, 'data.apartments');
+        $this->getJson(self::API."/apartments/$a")->assertForbidden();
+        $this->getJson(self::API.'/cards')->assertForbidden();
+        $this->postJson(self::API."/apartments/$a/invitations")->assertForbidden();
+        $this->postJson(self::API."/cards/$card/report-lost")->assertForbidden();
+        $this->getJson(self::API.'/voting-sessions')->assertForbidden();
+        $this->patchJson(self::ADMIN.'/settings/activation', ['is_active' => true])->assertOk();
+        $this->getJson(self::API.'/me')->assertOk()->assertJsonPath('data.system_active', true)->assertJsonCount(0, 'data.apartments');
+        $this->postJson(self::API.'/verifications', ['apartment_code' => 'A6-1501', 'role' => 'owner'])->assertForbidden();
+        $this->postJson(self::API."/apartments/$a/cards", ['membership_id' => $m, 'type' => 'resident'])->assertForbidden();
+        $this->patchJson(self::ADMIN."/apartments/$a/activation", ['is_active' => true])->assertOk();
+        $this->getJson(self::API.'/me')->assertOk()->assertJsonCount(1, 'data.apartments')->assertJsonPath('data.apartments.0.apartment.id', $a);
+        $this->getJson(self::API."/apartments/$a")->assertOk();
+        $this->getJson(self::API."/apartments/$b")->assertForbidden();
+        $this->getJson(self::API.'/cards')->assertOk()->assertJsonPath('data.0.effective_status', 'active');
+        $invite = $this->postJson(self::API."/apartments/$a/invitations")->assertCreated()->json('data.token');
+        $this->patchJson(self::ADMIN."/apartments/$a/activation", ['is_active' => false])->assertOk();
+        $this->postJson(self::API.'/invitations/accept', ['token' => $invite])->assertForbidden();
+        $this->getJson(self::API.'/cards')->assertOk()->assertJsonCount(0, 'data');
+        $this->patchJson(self::ADMIN.'/settings/activation', ['is_active' => false])->assertOk();
+        $this->assertDatabaseHas('minicrm_memberships', ['id' => $m, 'status' => 'active']);
+        $this->assertDatabaseHas('minicrm_cards', ['id' => $card, 'status' => 'active']);
+        $this->assertDatabaseHas('minicrm_audit_logs', ['action' => 'apartment.activation', 'entity_id' => $a]);
+    }
+
+    public function test_only_super_admin_can_change_activation(): void
+    {
+        $this->admin(false);
+        $a = $this->apartment('A6-1501', 2, false);
+        $staff = User::factory()->create();
+        $staff->forceFill(['bridge_subject' => (string) \Illuminate\Support\Str::uuid()])->save();
+        ExternalIdentity::forceCreate(['user_id' => $staff->id, 'provider' => 'zalo', 'app_scope' => 'miniapp', 'external_subject' => 'crm-staff']);
+        $this->putJson(self::ADMIN.'/users/'.$staff->id.'/staff', ['roles' => ['bql', 'bqt']])->assertOk();
+        config(['auth.backend_admin.enabled' => false]);
+        $this->actingAs($staff, 'web')->withSession(['bridge.live_zalo_user' => $staff->bridge_subject]);
+        $this->getJson(self::ADMIN.'/me')->assertOk()->assertJsonPath('data.system_active', false);
+        $this->patchJson(self::ADMIN.'/settings/activation', ['is_active' => true])->assertForbidden();
+        $this->patchJson(self::ADMIN."/apartments/$a/activation", ['is_active' => true])->assertForbidden();
+        $this->apartment('A6-1502', 2, false);
+    }
+
+    public function test_activation_migration_preserves_legacy_rows(): void
+    {
+        $migration = require app_path('MiniCrm/Migrations/2026_12_22_000002_add_minicrm_activation.php');
+        $migration->down();
+        $user = User::factory()->create();
+        $old = now()->subMonth()->toDateTimeString();
+        $a = Crm::table('apartments')->insertGetId(['code' => 'OLD-1', 'building' => 'A', 'floor' => '1', 'bedrooms' => 2]);
+        $m = Crm::table('memberships')->insertGetId(['apartment_id' => $a, 'user_id' => $user->id, 'role' => 'owner', 'created_at' => $old]);
+        $c = Crm::table('cards')->insertGetId(['membership_id' => $m, 'type' => 'resident', 'code' => 'OLD-CARD', 'status' => 'active', 'issued_at' => $old]);
+        $migration->up();
+        $this->assertFalse(Crm::systemActive());
+        $this->assertFalse(Crm::apartment($a)->is_active);
+        $this->assertDatabaseHas('minicrm_memberships', ['id' => $m, 'status' => 'active', 'starts_at' => $old]);
+        $this->assertDatabaseHas('minicrm_cards', ['id' => $c, 'status' => 'active', 'issued_at' => $old]);
+        $this->assertSame(0, Crm::operationalMemberships()->count());
     }
 }

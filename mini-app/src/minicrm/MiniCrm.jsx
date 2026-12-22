@@ -23,6 +23,9 @@ function Panel({ title, children, action }) {
   return <section className="surface mc-panel">{title && <div className="mc-heading"><h2>{title}</h2>{action}</div>}{children}</section>;
 }
 function Feedback({ error }) { return error ? <p className="mc-error" role="alert">{error}</p> : null; }
+function InactiveNotice({ reload }) {
+  return <Panel title="Mini CRM đang tạm ngưng"><p className="mc-muted">Ban Quản lý đang thiết lập dữ liệu. Chức năng quản lý căn hộ, thẻ và biểu quyết chưa được kích hoạt.</p><Button secondary onClick={reload}>Kiểm tra lại</Button></Panel>;
+}
 function State({ resource, children }) {
   if (resource.loading) return <Panel><p role="status">Đang tải thông tin…</p></Panel>;
   if (resource.error) return <Panel><Feedback error={resource.error}/><Button secondary onClick={resource.reload}>Thử lại</Button></Panel>;
@@ -60,6 +63,7 @@ export function MiniCrmProfileEntry({ session, navigate }) {
       <Panel title="Căn hộ"><Feedback error={resource.error}/><Button secondary onClick={resource.reload}>Làm mới</Button></Panel> :
       resource.payload && (() => {
         const profile = resource.payload.data;
+        if (profile.system_active !== true) return <InactiveNotice reload={resource.reload}/>;
         const entry = crmEntry(profile);
         return <Panel title={entry.label} action={<Button secondary onClick={resource.reload}>Làm mới</Button>}>
           <Tags values={profile.tags}/>
@@ -87,9 +91,8 @@ function AcceptInvitation({ reload }) {
     </form>
   </Panel>;
 }
-function Apartments({ navigate }) {
-  const resource = useCrmResource('me');
-  return <State resource={resource}>{profile => <>
+function Apartments({ navigate, resource }) {
+  return <State resource={resource}>{profile => profile.system_active !== true ? <InactiveNotice reload={resource.reload}/> : <>
     <Panel title="Căn hộ của tôi" action={<Button secondary onClick={resource.reload}>Làm mới</Button>}>
       <Tags values={profile.tags}/>
       {!profile.apartments?.length && <p className="mc-muted">Chưa có căn hộ liên kết. Bạn có thể gửi yêu cầu xác minh hoặc nhận lời mời.</p>}
@@ -99,6 +102,7 @@ function Apartments({ navigate }) {
           <div className="mc-heading"><strong>{apartment.code}</strong><Role value={membership.role}/></div>
           <p className="mc-muted">Tòa {apartment.building} · Tầng {apartment.floor} · {apartment.bedrooms}PN</p>
           <Capacity count={entry.member_count} capacity={entry.capacity}/>
+          <p className="mc-muted">Bắt đầu liên kết: {fmtDateTime(membership.starts_at)}</p>
           {membership.valid_until && <p className="mc-muted">Hạn liên kết: {fmtDate(membership.valid_until)}</p>}
           <Button onClick={() => navigate(apartmentRoute(apartment.id))}>{entry.can_manage_members ? 'Quản lý căn hộ' : 'Xem căn hộ'}</Button>
         </div>;
@@ -181,7 +185,7 @@ function CardList({ cards, ownMembership, onChanged }) {
       <p className="mc-muted">{c.apartment_code}{c.user_name ? ' · '+c.user_name : ''}</p>
       <dl className="mc-kv"><dt>Mã thẻ</dt><dd>{c.code ?? 'Chưa cấp'}</dd>{c.plate && <><dt>Biển số</dt><dd>{c.plate}</dd></>}
         {(c.brand || c.model || c.color) && <><dt>Xe</dt><dd>{[c.brand,c.model,c.color].filter(Boolean).join(' · ')}</dd></>}
-        {c.parking_position && <><dt>Vị trí đỗ</dt><dd>{c.parking_position}</dd></>}<dt>Hạn thẻ</dt><dd>{c.valid_until ? fmtDate(c.valid_until) : 'Không ghi hạn'}</dd></dl>
+        {c.parking_position && <><dt>Vị trí đỗ</dt><dd>{c.parking_position}</dd></>}<dt>Ngày cấp</dt><dd>{fmtDateTime(c.issued_at)}</dd><dt>Hạn thẻ</dt><dd>{c.valid_until ? fmtDate(c.valid_until) : 'Không ghi hạn'}</dd></dl>
       {(ownMembership == null || String(c.membership_id) === String(ownMembership)) && ['active','locked'].includes(c.status) && <ConfirmAction label="Báo mất" message="Thẻ sẽ được đánh dấu báo mất, không thể kích hoạt lại." busy={action.busy} onConfirm={() => action.run(`cards/${c.id}/report-lost`,'POST',{},onChanged)}/>}
     </div>)}
   </>;
@@ -195,6 +199,7 @@ function Apartment({ id, navigate }) {
     <Panel title={a.code} action={<Button secondary onClick={resource.reload}>Làm mới</Button>}>
       <Tags values={[a.membership.role]}/><p className="mc-muted">Tòa {a.building} · Tầng {a.floor} · {a.bedrooms}PN</p>
       <Capacity capacity={a.capacity} count={a.member_count}/>
+      <p className="mc-muted">Bắt đầu liên kết: {fmtDateTime(a.membership.starts_at)}</p>
       {a.membership.valid_until && <p className="mc-muted">Hạn liên kết: {fmtDate(a.membership.valid_until)}</p>}
     </Panel>
     <Panel title="Thành viên căn hộ">
@@ -268,6 +273,7 @@ function Voting() {
 
 export function MiniCrmPage({ route, navigate, session }) {
   const [visible,setVisible] = useState(document.visibilityState !== 'hidden');
+  const status = useCrmResource('me', visible && crmAvailable(session));
   useEffect(() => {
     const change = () => setVisible(document.visibilityState !== 'hidden');
     document.addEventListener('visibilitychange',change);
@@ -276,14 +282,14 @@ export function MiniCrmPage({ route, navigate, session }) {
   if (!visible) return null;
   if (!crmAvailable(session)) return <div className="mc"><Panel><p>{session.status === 'loading' ? 'Đang xác minh tài khoản Zalo…' : 'Hãy mở ứng dụng trong Zalo để sử dụng Mini CRM.'}</p></Panel></div>;
   const selected = route.section === 'apartment' ? 'apartments' : route.section;
-  return <div className="mc">
+  return <div className="mc"><State resource={status}>{profile => profile.system_active !== true ? <InactiveNotice reload={status.reload}/> : <>
     <nav className="mc-tabs" aria-label="Quản lý căn hộ">
       {[['apartments','Căn hộ','minicrm'],['cards','Thẻ','minicrm/cards'],['verifications','Xác minh','minicrm/verifications'],['voting','Biểu quyết','minicrm/voting']].map(([key,label,path]) => <button key={key} type="button" aria-pressed={selected === key} onClick={() => navigate(path)}>{label}</button>)}
     </nav>
-    {route.section === 'apartments' && <Apartments navigate={navigate}/>}
+    {route.section === 'apartments' && <Apartments navigate={navigate} resource={status}/>}
     {route.section === 'apartment' && <Apartment key={route.id} id={route.id} navigate={navigate}/>}
     {route.section === 'cards' && <PersonalCards navigate={navigate}/>}
     {route.section === 'verifications' && <Verifications/>}
     {route.section === 'voting' && <Voting/>}
-  </div>;
+  </>}</State></div>;
 }

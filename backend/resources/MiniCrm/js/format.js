@@ -35,6 +35,7 @@ export const CARD_TYPE_LABELS = {
 export const CARD_STATUS_LABELS = {
   pending: 'Chờ cấp',
   active: 'Đang hiệu lực',
+  inactive: 'Inactive · Chưa có hiệu lực',
   locked: 'Đã khóa',
   lost: 'Đã báo mất',
   revoked: 'Đã thu hồi',
@@ -45,6 +46,7 @@ export const CARD_STATUS_LABELS = {
 export const CARD_STATUS_BADGE = {
   pending: 'badge badge--pending',
   active: 'badge badge--active',
+  inactive: 'badge badge--inactive',
   locked: 'badge badge--locked',
   lost: 'badge badge--lost',
   revoked: 'badge badge--revoked',
@@ -111,18 +113,18 @@ export function isPast(value) {
   return Boolean(date && date.getTime() <= Date.now());
 }
 
-/** Default value for <input type="datetime-local"> from an API datetime (local browser time). */
+/** Default value for datetime-local in Vietnam, independent of browser timezone. */
 export function toLocalInput(value) {
   const date = parseApiDate(value);
   if (!date) return '';
-  const pad = (n) => String(n).padStart(2, '0');
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+  const parts = Object.fromEntries(new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Ho_Chi_Minh', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(date).map(p => [p.type, p.value]));
+  return `${parts.year}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}`;
 }
 
 /** Convert a datetime-local value to ISO-8601 with timezone (UTC) for the API. */
 export function fromLocalInput(value) {
   if (!value) return null;
-  const date = new Date(value);
+  const date = new Date(`${value}+07:00`);
   return Number.isNaN(date.getTime()) ? null : date.toISOString();
 }
 
@@ -138,6 +140,7 @@ export function debounce(fn, wait = 350) {
 export function membershipEffective(membership) {
   if (!membership) return false;
   if (membership.status !== 'active') return false;
+  if (membership.starts_at && !isPast(membership.starts_at)) return false;
   return !membership.valid_until || !isPast(membership.valid_until);
 }
 

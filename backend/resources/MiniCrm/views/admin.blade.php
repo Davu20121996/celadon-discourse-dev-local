@@ -34,6 +34,7 @@
                     <span class="crm-help-icon" aria-hidden="true">?</span> Hướng dẫn &amp; quy trình
                 </button>
             </header>
+            <section class="crm-activation panel" data-crm-activation hidden aria-label="Trạng thái vận hành Mini CRM"></section>
             <main class="crm-content" data-crm-content>
                 <div class="state-block" aria-busy="true"><span class="spinner" aria-hidden="true"></span>Đang tải Mini CRM…</div>
             </main>
