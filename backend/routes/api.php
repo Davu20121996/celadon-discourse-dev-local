@@ -73,3 +73,5 @@ Route::prefix('v1/discourse/zalo')->middleware('throttle:90,1')->group(function 
     Route::post('/token', [ForumZaloController::class, 'token']);
     Route::get('/userinfo', [ForumZaloController::class, 'userinfo']);
 });
+
+require app_path('MiniCrm/api-routes.php');

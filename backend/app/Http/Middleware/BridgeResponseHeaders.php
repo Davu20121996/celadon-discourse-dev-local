@@ -15,7 +15,7 @@ final class BridgeResponseHeaders
 
     public static function apply(Request $request, Response $response): Response
     {
-        if ($request->is('auth/*', 'oauth/*', 'api/v1/auth/*', 'login', 'logout', 'me', 'admin', 'admin/*')) {
+        if ($request->is('auth/*', 'oauth/*', 'api/v1/auth/*', 'api/v1/minicrm/*', 'login', 'logout', 'me', 'admin', 'admin/*')) {
             $response->headers->set('Cache-Control', 'no-store');
             if (! $response->headers->has('Referrer-Policy')) {
                 $response->headers->set('Referrer-Policy', 'no-referrer');

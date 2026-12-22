@@ -1,0 +1,370 @@
+<?php
+
+namespace App\MiniCrm\Http;
+
+use App\MiniCrm\Services\Crm;
+use App\Models\User;
+use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\Rule;
+
+final class AdminController
+{
+    private function page(Request $r, $q)
+    {
+        return $q->paginate(min(100, max(1, (int) $r->query('per_page', 25))));
+    }
+
+    private function ok($data, int $status = 200)
+    {
+        return response()->json(['data' => $data], $status);
+    }
+
+    public function me(Request $r)
+    {
+        return $this->ok(['actor' => $r->attributes->get('crm_actor'), 'roles' => $r->attributes->get('crm_roles')]);
+    }
+
+    public function dashboard(Request $r)
+    {
+        Crm::allow($r, 'bql', 'bqt');
+
+        return $this->ok(['users' => User::count(), 'apartments' => Crm::table('apartments')->count(), 'active_memberships' => Crm::active(Crm::table('memberships'))->count(), 'pending_verifications' => Crm::table('verifications')->where('status', 'pending')->count(), 'pending_cards' => Crm::table('cards')->where('status', 'pending')->count()]);
+    }
+
+    public function users(Request $r)
+    {
+        Crm::allow($r, 'bql', 'bqt');
+        $q = User::query()->select('id', 'name', 'email_verified_at')->orderBy('id');
+        if ($s = $r->query('search')) {
+            $q->where('name', 'like', '%'.substr((string) $s, 0, 100).'%');
+        }
+        if ($role = $r->query('role')) {
+            $active = Crm::active(Crm::table('memberships'))->select('user_id');
+            if ($role === 'visitor') {
+                $q->whereNotIn('id', $active);
+            } else {
+                abort_unless(in_array($role, Crm::ROLES, true), 422);
+                $q->whereIn('id', $active->where('role', $role));
+            }
+        }
+        if ($a = $r->query('apartment_id')) {
+            $q->whereIn('id', Crm::active(Crm::table('memberships'))->where('apartment_id', $a)->select('user_id'));
+        }
+        if ($g = $r->query('group_id')) {
+            $q->whereIn('id', Crm::table('group_users')->where('group_id', $g)->select('user_id'));
+        }
+        $page = $this->page($r, $q);
+        $members = Crm::active(Crm::table('memberships'))->whereIn('user_id', $page->pluck('id'))->get()->groupBy('user_id');
+        $page->through(function ($u) use ($members) {
+            $links = $members->get($u->id, collect());
+
+            return ['id' => $u->id, 'name' => $u->name, 'tags' => $links->pluck('role')->unique()->values()->all() ?: ['visitor'], 'apartment_count' => $links->count()];
+        });
+
+        return $page;
+    }
+
+    public function user(Request $r, int $user)
+    {
+        Crm::allow($r, 'bql', 'bqt');
+        $u = User::findOrFail($user);
+        $links = Crm::table('memberships')->where('user_id', $user)->get();
+        $active = Crm::active(Crm::table('memberships'))->where('user_id', $user)->get();
+        $apts = Crm::table('apartments')->whereIn('id', $links->pluck('apartment_id'))->get()->keyBy('id');
+
+        return $this->ok(['id' => $u->id, 'name' => $u->name, 'tags' => $active->pluck('role')->unique()->values()->all() ?: ['visitor'],
+            'apartments' => $links->map(fn ($m) => ['membership' => $m, 'apartment' => $apts->get($m->apartment_id), 'effective' => $active->contains('id', $m->id)]),
+            'groups' => Crm::table('groups')->whereIn('id', Crm::table('group_users')->where('user_id', $user)->select('group_id'))->get(),
+            'staff_roles' => Crm::table('staff')->where('user_id', $user)->pluck('role'),
+            'identities' => $u->externalIdentities()->select('provider', 'app_scope', 'phone_verified_at')->get(),
+            'service_accounts' => $u->serviceAccountLinks()->select('service', 'remote_username', 'verified_at')->get(),
+            'cards' => array_intersect(['super_admin', 'bql'], $r->attributes->get('crm_roles')) ? Crm::cardRows()->whereIn('membership_id', $links->pluck('id'))->get()->map([Crm::class, 'cardView']) : []]);
+    }
+
+    public function apartments(Request $r)
+    {
+        Crm::allow($r, 'bql', 'bqt');
+        $q = Crm::table('apartments')->orderBy('code');
+        if ($s = $r->query('search')) {
+            $q->where('code', 'like', '%'.substr((string) $s, 0, 100).'%');
+        }
+        $p = $this->page($r, $q);
+        $counts = Crm::active(Crm::table('memberships'))->whereIn('apartment_id', $p->pluck('id'))->selectRaw('apartment_id, count(*) as total')->groupBy('apartment_id')->pluck('total', 'apartment_id');
+
+        return $p->through(fn ($a) => (array) $a + ['capacity' => Crm::limit($a), 'member_count' => (int) ($counts[$a->id] ?? 0)]);
+    }
+
+    public function apartmentOptions(Request $r)
+    {
+        Crm::allow($r, 'bql', 'bqt');
+        return $this->ok(Crm::table('apartments')->orderBy('code')->get(['id', 'code']));
+    }
+
+    public function apartment(Request $r, int $apartment)
+    {
+        Crm::allow($r, 'bql', 'bqt');
+        $a = Crm::apartment($apartment);
+        $members = Crm::table('memberships')->where('apartment_id', $apartment)->get();
+        $names = User::whereIn('id', $members->pluck('user_id'))->pluck('name', 'id');
+        $active = Crm::active(Crm::table('memberships'))->where('apartment_id', $apartment)->pluck('id');
+
+        return $this->ok((array) $a + ['capacity' => Crm::limit($a), 'member_count' => $active->count(),
+            'members' => $members->map(fn ($m) => (array) $m + ['name' => $names[$m->user_id], 'effective' => $active->contains($m->id)]),
+            'cards' => array_intersect(['super_admin', 'bql'], $r->attributes->get('crm_roles')) ? Crm::cardRows()->whereIn('membership_id', $members->pluck('id'))->get()->map([Crm::class, 'cardView']) : []]);
+    }
+
+    public function saveApartment(Request $r, ?int $apartment = null)
+    {
+        Crm::allow($r, 'bql');
+        $d = $r->validate(['code' => ['required', 'string', 'max:64', Rule::unique('minicrm_apartments')->ignore($apartment)], 'building' => 'required|string|max:64', 'floor' => 'required|string|max:32', 'bedrooms' => 'required|integer|in:2,3']);
+        $id = DB::transaction(function () use ($r, $d, $apartment) {
+            if ($apartment) {
+                Crm::apartment($apartment, true);
+                abort_if(Crm::active(Crm::table('memberships'))->where('apartment_id', $apartment)->count() > ($d['bedrooms'] == 2 ? 7 : 10), 409, 'apartment_capacity_reached');
+                Crm::table('apartments')->where('id', $apartment)->update($d + ['updated_at' => now()]);
+                $id = $apartment;
+            } else {
+                $id = Crm::table('apartments')->insertGetId($d + ['created_at' => now(), 'updated_at' => now()]);
+            }
+            Crm::audit($r, 'apartment.saved', 'apartment', $id);
+
+            return $id;
+        });
+
+        return $this->ok(Crm::apartment($id), $apartment ? 200 : 201);
+    }
+
+    public function assign(Request $r, int $apartment)
+    {
+        Crm::allow($r, 'bql');
+        $d = $r->validate(['user_id' => 'required|integer|exists:users,id', 'role' => 'required|in:'.implode(',', Crm::ROLES), 'valid_until' => 'nullable|required_if:role,tenant_representative|date|after:now']);
+        $id = DB::transaction(function () use ($r, $d, $apartment) {
+            $id = Crm::assign($apartment, $d['user_id'], $d['role'], isset($d['valid_until']) ? Carbon::parse($d['valid_until'])->utc()->toDateTimeString() : null);
+            Crm::audit($r, 'membership.assigned', 'membership', $id, ['role' => $d['role']]);
+
+            return $id;
+        }, 3);
+
+        return $this->ok(Crm::table('memberships')->find($id));
+    }
+
+    public function revoke(Request $r, int $apartment, int $membership)
+    {
+        Crm::allow($r, 'bql');
+        DB::transaction(function () use ($r, $apartment, $membership) {
+            Crm::revoke($apartment, $membership, false);
+            Crm::audit($r, 'membership.revoked', 'membership', $membership);
+        }, 3);
+
+        return $this->ok(['id' => $membership, 'status' => 'revoked']);
+    }
+
+    public function staff(Request $r, int $user)
+    {
+        Crm::allow($r);
+        User::findOrFail($user);
+        $d = $r->validate(['roles' => 'present|array', 'roles.*' => 'distinct|in:bql,bqt']);
+        DB::transaction(function () use ($r, $user, $d) {
+            Crm::table('staff')->where('user_id', $user)->delete();
+            foreach ($d['roles'] as $role) {
+                Crm::table('staff')->insert(['user_id' => $user, 'role' => $role, 'created_at' => now(), 'updated_at' => now()]);
+            }
+            Crm::audit($r, 'staff.updated', 'user', $user, ['roles' => $d['roles']]);
+        });
+
+        return $this->ok($d);
+    }
+
+    public function groups(Request $r)
+    {
+        Crm::allow($r, 'bql', 'bqt');
+
+        return $this->page($r, Crm::table('groups')->orderBy('id'));
+    }
+
+    public function groupOptions(Request $r)
+    {
+        Crm::allow($r, 'bql', 'bqt');
+        return $this->ok(Crm::table('groups')->orderBy('name')->get(['id', 'slug', 'name']));
+    }
+
+    public function saveGroup(Request $r, ?int $group = null)
+    {
+        Crm::allow($r, 'bqt');
+        $d = $r->validate(['name' => 'required|string|max:128', 'slug' => ['required', 'alpha_dash', 'max:64', Rule::unique('minicrm_groups')->ignore($group)]]);
+        $id = DB::transaction(function () use ($r, $d, $group) {
+            if ($group) {
+                abort_unless(Crm::table('groups')->find($group), 404);
+                Crm::table('groups')->where('id', $group)->update($d + ['updated_at' => now()]);
+                $id = $group;
+            } else {
+                $id = Crm::table('groups')->insertGetId($d + ['created_at' => now(), 'updated_at' => now()]);
+            }
+            Crm::audit($r, 'group.saved', 'group', $id);
+
+            return $id;
+        });
+
+        return $this->ok(Crm::table('groups')->find($id), $group ? 200 : 201);
+    }
+
+    public function groupUser(Request $r, int $group, int $user)
+    {
+        Crm::allow($r, 'bqt');
+        User::findOrFail($user);
+        abort_unless(Crm::table('groups')->find($group), 404);
+        DB::transaction(function () use ($r, $group, $user) {
+            $q = Crm::table('group_users')->where('group_id', $group)->where('user_id', $user);
+            if ($r->isMethod('DELETE')) {
+                $q->delete();
+            } else {
+                Crm::table('group_users')->insertOrIgnore(['group_id' => $group, 'user_id' => $user]);
+            }
+            Crm::audit($r, 'group.user.'.$r->method(), 'group', $group, ['user_id' => $user]);
+        });
+
+        return $this->ok(['group_id' => $group, 'user_id' => $user, 'assigned' => ! $r->isMethod('DELETE')]);
+    }
+
+    public function verifications(Request $r)
+    {
+        Crm::allow($r, 'bql');
+
+        return $this->page($r, Crm::verificationRows()->orderByDesc('minicrm_verifications.id'));
+    }
+
+    public function decideVerification(Request $r, int $verification)
+    {
+        Crm::allow($r, 'bql');
+        $d = $r->validate(['status' => 'required|in:approved,rejected', 'decision_note' => 'required|string|max:1000']);
+        DB::transaction(function () use ($r, $d, $verification) {
+            $v = Crm::table('verifications')->where('id', $verification)->lockForUpdate()->first();
+            abort_unless($v, 404);
+            abort_unless($v->status === 'pending', 409);
+            if ($d['status'] === 'approved') {
+                abort_if($v->valid_until && now()->gte($v->valid_until), 409, 'verification_expired');
+                Crm::assign($v->apartment_id, $v->user_id, $v->role, $v->valid_until);
+            }
+            Crm::table('verifications')->where('id', $verification)->update($d + ['updated_at' => now()]);
+            Crm::audit($r, 'verification.'.$d['status'], 'verification', $verification);
+        }, 3);
+
+        return $this->ok(Crm::table('verifications')->find($verification));
+    }
+
+    public function cards(Request $r)
+    {
+        Crm::allow($r, 'bql');
+        $q = Crm::cardRows()->orderByDesc('minicrm_cards.id');
+        if ($a = $r->query('apartment_id')) {
+            $q->whereIn('membership_id', Crm::table('memberships')->where('apartment_id', $a)->select('id'));
+        }
+        if ($t = $r->query('type')) {
+            $q->where('minicrm_cards.type', $t);
+        }
+        if ($s = $r->query('status')) {
+            abort_unless(in_array($s, ['pending', 'active', 'locked', 'lost', 'revoked', 'rejected', 'expired'], true), 422);
+            Crm::filterCardStatus($q, $s);
+        }
+
+        return $this->page($r, $q)->through([Crm::class, 'cardView']);
+    }
+
+    public function createCard(Request $r, int $apartment)
+    {
+        Crm::allow($r, 'bql');
+
+        return app(ResidentController::class)->requestCard($r, $apartment, true);
+    }
+
+    public function updateCard(Request $r, int $card)
+    {
+        Crm::allow($r, 'bql');
+        $d = $r->validate(['status' => 'required|in:active,locked,lost,revoked,rejected', 'code' => ['nullable', 'string', 'max:128', Rule::unique('minicrm_cards')->ignore($card)], 'valid_until' => 'nullable|date|after:now']);
+        DB::transaction(function () use ($r, $d, $card) {
+            $c = Crm::table('cards')->find($card);
+            abort_unless($c, 404);
+            $m = Crm::table('memberships')->find($c->membership_id);
+            Crm::apartment($m->apartment_id, true);
+            $c = Crm::table('cards')->where('id', $card)->lockForUpdate()->first();
+            abort_if(in_array($c->status, ['revoked', 'rejected'], true), 409);
+            if ($d['status'] === 'active') {
+                Crm::member($m->apartment_id, $m->user_id);
+                abort_unless(($d['code'] ?? $c->code), 422, 'card_code_required');
+                abort_if($c->status === 'lost', 409, 'replace_lost_card');
+                abort_if(! array_key_exists('valid_until', $d) && $c->valid_until && now()->gte($c->valid_until), 409, 'card_expired');
+                $d['issued_at'] = $c->issued_at ?? now();
+            }
+            if (isset($d['valid_until'])) {
+                $d['valid_until'] = Carbon::parse($d['valid_until'])->utc()->toDateTimeString();
+            }
+            if ($c->issued_at && array_key_exists('code', $d)) {
+                abort_unless($d['code'] === $c->code, 409, 'card_code_immutable');
+            }
+            Crm::table('cards')->where('id', $card)->update($d + ['updated_at' => now()]);
+            Crm::audit($r, 'card.'.$d['status'], 'card', $card);
+        }, 3);
+
+        return $this->ok(Crm::table('cards')->find($card));
+    }
+
+    public function voting(Request $r)
+    {
+        Crm::allow($r, 'bqt');
+
+        return $this->page($r, Crm::table('voting_sessions')->orderByDesc('id'));
+    }
+
+    public function createVoting(Request $r)
+    {
+        Crm::allow($r, 'bqt');
+        $d = $r->validate(['title' => 'required|string|max:200', 'description' => 'nullable|string|max:5000', 'opens_at' => 'required|date', 'closes_at' => 'required|date|after:opens_at']);
+        foreach (['opens_at', 'closes_at'] as $key) {
+            $d[$key] = Carbon::parse($d[$key])->utc()->toDateTimeString();
+        }
+        $id = DB::transaction(function () use ($r, $d) {
+            $id = Crm::table('voting_sessions')->insertGetId($d + ['created_at' => now(), 'updated_at' => now()]);
+            Crm::audit($r, 'voting.created', 'session', $id);
+
+            return $id;
+        });
+
+        return $this->ok(Crm::table('voting_sessions')->find($id), 201);
+    }
+
+    public function eligible(Request $r, int $session)
+    {
+        Crm::allow($r, 'bqt');
+        abort_unless(Crm::table('voting_sessions')->find($session), 404);
+        if ($r->isMethod('GET')) {
+            return $this->page($r, Crm::eligibilityRows()->where('session_id', $session)->orderBy('membership_id'));
+        }
+        $d = $r->validate(['membership_id' => 'required|integer|exists:minicrm_memberships,id', 'eligible' => 'required|boolean']);
+        DB::transaction(function () use ($r, $session, $d) {
+            $v = Crm::table('voting_sessions')->where('id', $session)->lockForUpdate()->first();
+            abort_if(now()->gte($v->opens_at), 409, 'voting_already_open');
+            $m = Crm::table('memberships')->find($d['membership_id']);
+            Crm::apartment($m->apartment_id, true);
+            $q = Crm::table('voting_eligibilities')->where('session_id', $session)->where('membership_id', $m->id);
+            if (! $d['eligible']) {
+                $q->delete();
+            } else {
+                $active = Crm::member($m->apartment_id, $m->user_id, true);
+                abort_if($active->valid_until && $active->valid_until <= $v->closes_at, 409, 'membership_expires_before_close');
+                Crm::table('voting_eligibilities')->insertOrIgnore(['session_id' => $session, 'membership_id' => $m->id, 'created_at' => now(), 'updated_at' => now()]);
+            }
+            Crm::audit($r, 'voting.eligibility', 'session', $session, $d);
+        }, 3);
+
+        return $this->ok($d);
+    }
+
+    public function audit(Request $r)
+    {
+        Crm::allow($r);
+
+        return $this->page($r, Crm::table('audit_logs')->orderByDesc('id'));
+    }
+}

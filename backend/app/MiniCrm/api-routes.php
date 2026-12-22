@@ -1,0 +1,21 @@
+<?php
+
+use App\MiniCrm\Http\AuthenticateCrm;
+use App\MiniCrm\Http\ResidentController as R;
+use Illuminate\Support\Facades\Route;
+
+Route::prefix('v1/minicrm')->middleware([AuthenticateCrm::class.':resident', 'throttle:miniapp'])->group(function () {
+    Route::get('me', [R::class, 'me']);
+    Route::get('apartments/{apartment}', [R::class, 'apartment'])->whereNumber('apartment');
+    Route::get('apartments/{apartment}/invitations', [R::class, 'invitations'])->whereNumber('apartment');
+    Route::post('apartments/{apartment}/invitations', [R::class, 'invite'])->whereNumber('apartment');
+    Route::delete('apartments/{apartment}/invitations/{invitation}', [R::class, 'cancelInvite'])->whereNumber(['apartment', 'invitation']);
+    Route::post('invitations/accept', [R::class, 'accept']);
+    Route::delete('apartments/{apartment}/members/{membership}', [R::class, 'remove'])->whereNumber(['apartment', 'membership']);
+    Route::get('verifications', [R::class, 'verifications']);
+    Route::post('verifications', [R::class, 'verify']);
+    Route::get('cards', [R::class, 'cards']);
+    Route::post('apartments/{apartment}/cards', [R::class, 'requestCard'])->whereNumber('apartment');
+    Route::post('cards/{card}/report-lost', [R::class, 'reportLost'])->whereNumber('card');
+    Route::get('voting-sessions', [R::class, 'voting']);
+});

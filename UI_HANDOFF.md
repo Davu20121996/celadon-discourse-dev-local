@@ -1,0 +1,121 @@
+# MINI CRM — API contract & task bàn giao UI (v1)
+
+**Backend module:** `backend/app/MiniCrm/`. Không viết lại API trong UI, không tạo DB mới, không gọi Discourse/Authentik trực tiếp từ client. UI agent làm riêng giao diện Admin và Zalo Mini App, không sửa migration hoặc quyền nếu chưa thống nhất contract này.
+
+## 1. Task UI: Ai – Làm gì – Ở đâu
+
+| Ai | Làm gì | Màn hình/UI |
+|---|---|---|
+| Super Admin | Toàn bộ nghiệp vụ; cấp vai trò BQL/BQT; audit | CRM Dashboard / User / Staff / Audit |
+| BQL (`bql`) | Căn hộ, liên kết vai trò, xét duyệt xác minh, cấp/khóa/thu hồi thẻ | CRM Căn hộ / User / Xác minh / Identity |
+| BQT (`bqt`) | Xem User và căn hộ; quản lý nhóm; lập đợt và xác nhận đủ điều kiện | CRM User / Group / Biểu quyết |
+| Chủ hộ (`owner`), Đồng sở hữu (`co_owner`), Khách thuê đại diện (`tenant_representative`) | Xem các căn hộ riêng; mời/gỡ resident; xem thẻ và yêu cầu cấp | Mini App Hồ sơ → Căn hộ của tôi → Member / Identity |
+| Cư dân (`resident`) | Xem liên kết và thẻ cá nhân, yêu cầu thẻ, báo mất | Mini App Căn hộ của tôi / Thẻ của tôi |
+| Visitor đã đăng nhập | Xem hồ sơ, nhận lời mời, yêu cầu xác minh | Mini App Hồ sơ / Xác minh |
+| Anonymous | Chỉ nội dung công khai hiện có; không có CRM API riêng và không sinh User | Mini App/Forum công khai |
+
+## 2. Kết nối
+
+- Base URL: cùng backend Laravel hiện tại (không hardcode domain staging/production).
+- Admin: `/api/v1/minicrm/admin`. Dùng **session cookie hiện có**, không dùng Zalo Bearer cho admin. Super Admin đăng nhập tại `/admin/login`; BQL/BQT dùng web Zalo login hiện có và phải được Super Admin cấp staff role. UI chạy same-origin, fetch `credentials: 'same-origin'`, `Accept: application/json`; các request thay đổi dữ liệu phải gửi `X-CSRF-TOKEN` lấy từ meta csrf-token Laravel render hoặc `X-XSRF-TOKEN` từ cookie XSRF-TOKEN đã decode. Không disable CSRF. Không tạo login mới.
+- Mini App: `/api/v1/minicrm`, `Authorization: Bearer <Zalo SDK access token>`, `Accept: application/json`; dùng token thực tế đã lấy qua SDK hiện hành. Server xác minh token qua Zalo identityOnly, không tự xin tên/avatar/số điện thoại. Không lưu token vào URL hay console. Mỗi call xác minh token, nên tránh gọi API lặp, dùng data của /me để dựng danh sách.
+- JSON body: `Content-Type: application/json`. Tất cả ID số là ID nội bộ Laravel, không phải bridge_subject hoặc Discourse id. Datetime gửi ISO-8601 có timezone (vd 2027-01-01T00:00:00+07:00); DB lưu UTC. Hiển thị theo Asia/Ho_Chi_Minh.
+- Thành công detail/action: { "data": ... }; danh sách paginate: Laravel paginator top-level {data:[], current_page, last_page, per_page, total,...}. Admin list nhận page/per_page (1–100), resident list mặc định 25. Không assume một lần trả hết dữ liệu.
+- Lỗi: JSON Laravel {message, errors?}. 401 đăng nhập/token hết hạn; 403 không có quyền; 404 không tìm thấy; 409 xung đột trạng thái/vượt giới hạn; 419 CSRF hết hạn; 422 validation; 429 throttle. Không tự retry thao tác ghi. Hiển thị message, field errors; không dùng role/tag frontend thay kiểm tra server.
+
+## 3. Admin endpoints (prefix /api/v1/minicrm/admin)
+
+| Method + path | Body hoặc query | Màn hình |
+|---|---|---|
+| GET /me | — | roles: super_admin/bql/bqt; điều kiện hiện menu |
+| GET /dashboard | — | users, apartments, active_memberships, pending_verifications, pending_cards |
+| GET /users | search (tên), role, apartment_id, group_id, page, per_page | Danh sách user, tags, apartment_count |
+| GET /users/{user} | — | Chi tiết: tags, apartments[{membership,apartment,effective}], groups, staff_roles, identities, service_accounts, cards |
+| PUT /users/{user}/staff | {roles:["bql","bqt"]} hoặc [] | Super Admin cấp/thu hồi vai trò |
+| GET /apartments | search (mã căn), page, per_page | Danh sách căn hộ + capacity, member_count |
+| POST /apartments | {code,building,floor,bedrooms:2 hoặc 3} | Tạo căn |
+| GET /apartments/{apartment} | — | Chi tiết căn + members, cards, capacity, member_count |
+| PUT /apartments/{apartment} | đầy đủ code,building,floor,bedrooms | Sửa căn (không giảm capacity dưới số member hiệu lực) |
+| POST /apartments/{apartment}/members | {user_id,role,valid_until?} | BQL xác nhận/gán liên kết đã kiểm tra hồ sơ; tenant bắt buộc hạn tương lai |
+| DELETE /apartments/{apartment}/members/{membership} | — | Thu hồi liên kết, không xóa User |
+| GET /groups | page,per_page | Danh sách group |
+| POST /groups | {name,slug} | Tạo group |
+| PUT /groups/{group} | {name,slug} | Sửa group |
+| PUT /groups/{group}/users/{user} | — | Thêm group; danh sách thành viên lấy GET /users?group_id=... |
+| DELETE /groups/{group}/users/{user} | — | Gỡ group |
+| GET /verifications | page,per_page | Danh sách yêu cầu xác minh |
+| PATCH /verifications/{verification} | {status:"approved" hoặc "rejected",decision_note} | BQL duyệt/hủy; approve tạo/cập nhật member |
+| GET /cards | apartment_id,type,status,page,per_page | Danh sách Identity, gồm yêu cầu pending |
+| POST /apartments/{apartment}/cards | {membership_id,type,plate?,brand?,model?,color?,parking_position?} | BQL tạo yêu cầu/cấp thủ công (pending) |
+| PATCH /cards/{card} | {status,code?,valid_until?} | BQL cấp active với code duy nhất; locked/lost/revoked/rejected |
+| GET /voting-sessions | page,per_page | Đợt biểu quyết |
+| POST /voting-sessions | {title,description?,opens_at,closes_at} | BQT lập đợt |
+| GET /voting-sessions/{session}/eligibilities | page,per_page | Người đủ điều kiện theo membership_id |
+| PUT /voting-sessions/{session}/eligibilities | {membership_id,eligible:true/false} | BQT duyệt trước khi mở đợt |
+| GET /audit-logs | page,per_page | Super Admin xem log |
+
+Admin role quyền chi tiết: BQL ghi căn hộ/thành viên/xác minh/thẻ; BQT ghi group/eligibility; cả hai xem directory User/căn hộ; super_admin có mọi quyền. Group không tự cấp quyền staff.
+
+## 4. Mini App endpoints (prefix /api/v1/minicrm)
+
+| Method + path | Body | Màn hình |
+|---|---|---|
+| GET /me | — | Hồ sơ: id,name,tags,groups,apartments[{membership,apartment,capacity,member_count,can_manage_members}] |
+| GET /apartments/{apartment} | — | Chi tiết chọn căn, membership, members, cards; manager thấy toàn căn, resident chỉ bản thân |
+| GET /apartments/{apartment}/invitations | page | Danh sách lời mời của căn hộ (manager), không có token hay token_hash |
+| POST /apartments/{apartment}/invitations | — | Manager tạo mã mời, trả {id,token,expires_in:86400}; UI share QR/Zalo theo SDK, token chỉ trả một lần |
+| DELETE /apartments/{apartment}/invitations/{invitation} | — | Manager hủy lời mời chưa dùng |
+| POST /invitations/accept | {token} | Người được mời đăng nhập rồi xác nhận |
+| DELETE /apartments/{apartment}/members/{membership} | — | Manager chỉ gỡ role resident |
+| GET /verifications | — | Lịch sử yêu cầu của bản thân |
+| POST /verifications | {apartment_code,role,valid_until?,note?} | Yêu cầu xác minh owner/co_owner/tenant_representative |
+| GET /cards | — | Thẻ cá nhân tất cả căn, kể cả lịch sử |
+| POST /apartments/{apartment}/cards | {membership_id,type,plate?,brand?,model?,color?,parking_position?} | Yêu cầu cấp thẻ trong căn |
+| POST /cards/{card}/report-lost | — | Báo mất thẻ cá nhân active/locked |
+| GET /voting-sessions | — | Đợt được BQT xác nhận đủ điều kiện, chỉ xem |
+
+Không dùng membership_id thay apartment_id hoặc user_id. Dữ liệu user có thể xuất hiện trong nhiều căn. Khi chuyển căn, fetch lại chi tiết và action theo đúng ID. Không để manager của căn A thấy dữ liệu cá nhân ở căn B.
+
+## 5. Data contract / UI tags
+
+- User tags: owner (Chủ hộ, tím), co_owner (Đồng sở hữu, xanh dương), tenant_representative (Khách thuê đại diện, cam), resident (Cư dân, xanh lá), visitor (Khách vãng lai, xám). Tags tự sinh từ liên kết hiệu lực, một user có nhiều tags khác căn.
+- Membership: id, apartment_id, user_id, role, status (active/revoked), valid_until nullable, created_at, updated_at. Mỗi cặp user/căn có một role hiệu lực. Nếu hạn <= thời điểm hiện tại thì không hiệu lực dù status lưu active. Admin detail có effective; không show nút quản lý nếu hết hạn.
+- Apartment: id,code,building,floor,bedrooms; capacity = 7/10; member_count chỉ tính active chưa hết hạn, 1 người một lần.
+- Card: id,membership_id,type,code (nullable khi pending),plate,brand,model,color,parking_position,status,issued_at,valid_until,created_at,updated_at.
+- type resident=thẻ cư dân; motorcycle=thẻ xe máy; car=thẻ ô tô. Biển số bắt buộc cho hai loại xe. Trạng thái pending/active/locked/lost/revoked/rejected. Hạn thẻ hoặc hạn member đã qua: hiển thị hết hiệu lực, không coi là đang sử dụng. Lưu ý đây là hồ sơ quản lý, chưa kết nối thiết bị.
+- Verification: pending/approved/rejected; note chỉ ghi thông tin kiểm tra, không upload giấy tờ nhạy cảm qua API này.
+- Khi gỡ user khỏi căn, chỉ cập nhật membership và thẻ/eligibility của căn đó. Refresh danh sách và tags.
+- Không hardcode giới hạn thẻ: chưa duyệt chính sách số thẻ. Không tự cấp quyền biểu quyết từ tag.
+- Group custom không đồng nghĩa với role. User có thể thuộc nhiều group.
+
+## 6. UI acceptance checklist
+
+- [ ] CRM: Dashboard, danh sách User có filter/pagination/tag, chi tiết User → bấm căn hộ → Member → hồ sơ User (chỉ admin).
+- [ ] CRM: danh sách/chi tiết căn hộ, thêm/sửa căn, gán/gỡ thành viên, số 7/10, xác minh.
+- [ ] CRM: ba tab thẻ, cấp/khóa/báo mất/thu hồi, phương tiện gắn thẻ; không bật nút điều khiển thiết bị thật.
+- [ ] CRM: group và staff roles, eligibility, audit theo quyền.
+- [ ] Mini App: Hồ sơ → Căn hộ của tôi → từng căn hộ có vai trò khác nhau, quản lý member/identity, lời mời, xác minh, thẻ cá nhân.
+- [ ] Loading/error/empty/403/409/422/419; xác nhận thao tác thu hồi, không dùng dữ liệu giả khi API lỗi.
+- [ ] Không đụng luồng đăng nhập, đồng bộ avatar/số điện thoại, forum hoặc giao diện hiện tại ngoài phần tích hợp menu và màn hình CRM.
+
+## 7. Backend setup & phạm vi
+
+Migrations cũ đã được đọc: dùng users, external_identities, service_account_links, backend_admins; không sửa migration cũ. Module có migration riêng đã đăng ký bằng provider, chạy bình thường `php artisan migrate` trong backend sau khi backup và thử staging; không migrate:fresh trên DB thật. `php artisan route:list --path=minicrm` kiểm tra route. API sử dụng DB connection mặc định. Không tạo user giả khi chưa có danh tính thật; User đã đăng ký Zalo có thể được BQL tìm và liên kết.
+
+**Chưa làm / cần quyết định thêm (không xây UI giả hoạt động):**
+- Đồng bộ Group Discourse/Authentik: nhóm CRM hiện là dữ liệu riêng cùng DB; cần chốt mapping nhóm, nguồn quyền đang cấp thủ công và chính sách thu hồi, API key có quyền phù hợp; không tự gỡ quyền forum hiện hữu.
+- Chưa có upload hồ sơ sở hữu/hợp đồng, nhập hàng loạt căn hộ, lưu trữ phương tiện độc lập; bản này có metadata xác minh, thông tin phương tiện theo thẻ.
+- Chỉ lập đợt và xác nhận eligibility, chưa có bỏ phiếu/kết quả/quy tắc số phiếu mỗi căn.
+- Chưa tích hợp phần cứng, hạn mức thẻ, thẻ dùng chung nhiều căn hộ; trạng thái CRM không phải trạng thái khóa vật lý.
+- Một role hiệu lực mỗi User/căn hộ; nhiều role ở nhiều căn. Nếu cần đồng thời nhiều role trong một căn, cần mở rộng contract.
+- Hết hạn được kiểm tra khi truy vấn/quyền; chưa có scheduled worker để ghi trạng thái hết hạn/phát đồng bộ ngoài hệ thống.
+
+Card list/detail (các danh sách thẻ lồng trong User/Apartment và GET /cards): bổ sung apartment_id, apartment_code, user_id, membership_status, membership_valid_until, effective_status (expired khi thẻ active nhưng đã hết hiệu lực). BQT chỉ xem directory, không đọc danh sách thẻ trong chi tiết User/căn hộ.
+
+## API/UI update (22/12/2026)
+- GET /apartments/{apartment}/invitations: manager only, Laravel paginator 25; id, apartment_id, inviter_id, inviter_name, accepted_by, recipient_name, expires_at, revoked_at, created_at, updated_at, status (pending/accepted/expired/revoked). Không cung cấp token hoặc token_hash; hủy bằng DELETE hiện có.
+- GET /cards (admin/resident) và cards trong chi tiết User/Căn hộ trả user_name. Admin filter status=active/expired theo hiệu lực thực tế.
+- GET /verifications (admin/resident) trả user_name và apartment_code.
+- GET /voting-sessions/{session}/eligibilities trả user_id, user_name, apartment_id, apartment_code, role cùng membership_id; phân trang.
+- Admin UI: /admin/minicrm; resident shell: /minicrm. Host SDK thực tế vẫn cần token provider trước khi nạp resident.js.
+- Admin GET /apartments/options và GET /groups/options trả danh sách compact {data: [{id,code}]} hoặc {data: [{id,slug,name}]}; chỉ Staff có quyền xem. UI dùng cho dropdown, không lấy nhiều trang dữ liệu chi tiết.

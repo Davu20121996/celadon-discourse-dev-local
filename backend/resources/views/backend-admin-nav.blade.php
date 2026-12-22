@@ -11,6 +11,7 @@
         'image' => '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2.5"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></svg>',
         'users' => '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>',
         'logout' => '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5M21 12H9"/></svg>',
+        'building' => '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M9 21v-4h6v4M8 7h2m4 0h2M8 11h2m4 0h2"/></svg>',
     ];
 @endphp
 
@@ -57,6 +58,11 @@
                 href="{{ route('admin.forum-interactions', absolute: false) }}" @if ($routeName === 'admin.forum-interactions') aria-current="page" @endif>
                 {!! $icons['chat'] !!}
                 <span>Nhật ký diễn đàn</span>
+            </a>
+            <a class="nav-link {{ $routeName === 'admin.minicrm' ? 'is-active' : '' }}"
+                href="{{ route('admin.minicrm', absolute: false) }}" @if ($routeName === 'admin.minicrm') aria-current="page" @endif>
+                {!! $icons['building'] !!}
+                <span>Mini CRM</span>
             </a>
         </div>
     </nav>

@@ -1,0 +1,168 @@
+<?php
+
+namespace App\MiniCrm\Services;
+
+use Illuminate\Database\Query\Builder;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
+
+final class Crm
+{
+    public const ROLES = ['owner', 'co_owner', 'tenant_representative', 'resident'];
+
+    public const MANAGERS = ['owner', 'co_owner', 'tenant_representative'];
+
+    public const CARD_TYPES = ['resident', 'motorcycle', 'car'];
+
+    public static function table(string $name): Builder
+    {
+        return DB::table('minicrm_'.$name);
+    }
+
+    public static function cardRows(): Builder
+    {
+        return self::table('cards')->join('minicrm_memberships as membership', 'membership.id', '=', 'minicrm_cards.membership_id')
+            ->join('minicrm_apartments as apartment', 'apartment.id', '=', 'membership.apartment_id')
+            ->join('users as card_user', 'card_user.id', '=', 'membership.user_id')
+            ->select('minicrm_cards.*', 'membership.user_id', 'membership.apartment_id', 'apartment.code as apartment_code',
+                'membership.status as membership_status', 'membership.valid_until as membership_valid_until', 'card_user.name as user_name');
+    }
+
+    public static function verificationRows(): Builder
+    {
+        return self::table('verifications')
+            ->join('minicrm_apartments as apartment', 'apartment.id', '=', 'minicrm_verifications.apartment_id')
+            ->join('users as applicant', 'applicant.id', '=', 'minicrm_verifications.user_id')
+            ->select('minicrm_verifications.*', 'apartment.code as apartment_code', 'applicant.name as user_name');
+    }
+
+    public static function eligibilityRows(): Builder
+    {
+        return self::table('voting_eligibilities')
+            ->join('minicrm_memberships as member', 'member.id', '=', 'minicrm_voting_eligibilities.membership_id')
+            ->join('users as eligible_user', 'eligible_user.id', '=', 'member.user_id')
+            ->join('minicrm_apartments as apartment', 'apartment.id', '=', 'member.apartment_id')
+            ->select('minicrm_voting_eligibilities.*', 'member.user_id', 'member.apartment_id', 'member.role', 'eligible_user.name as user_name', 'apartment.code as apartment_code');
+    }
+
+    public static function cardView(object $card): object
+    {
+        $card->effective_status = $card->status;
+        if ($card->status === 'active' && ($card->membership_status !== 'active'
+            || ($card->membership_valid_until && now()->gte($card->membership_valid_until))
+            || ($card->valid_until && now()->gte($card->valid_until)))) {
+            $card->effective_status = 'expired';
+        }
+
+        return $card;
+    }
+
+    public static function filterCardStatus(Builder $query, string $status): Builder
+    {
+        if (! in_array($status, ['active', 'expired'], true)) {
+            return $query->where('minicrm_cards.status', $status);
+        }
+        $query->where('minicrm_cards.status', 'active');
+
+        return $status === 'expired'
+            ? $query->where(fn ($q) => $q->where('membership.status', '!=', 'active')
+                ->orWhere('membership.valid_until', '<=', now())->orWhere('minicrm_cards.valid_until', '<=', now()))
+            : $query->where('membership.status', 'active')
+                ->where(fn ($q) => $q->whereNull('membership.valid_until')->orWhere('membership.valid_until', '>', now()))
+                ->where(fn ($q) => $q->whereNull('minicrm_cards.valid_until')->orWhere('minicrm_cards.valid_until', '>', now()));
+    }
+
+    public static function active(Builder $q): Builder
+    {
+        return $q->where('status', 'active')->where(fn ($q) => $q->whereNull('valid_until')->orWhere('valid_until', '>', now()));
+    }
+
+    public static function limit(object $apt): int
+    {
+        return (int) $apt->bedrooms === 2 ? 7 : 10;
+    }
+
+    public static function apartment(int $id, bool $lock = false): object
+    {
+        $q = self::table('apartments')->where('id', $id);
+        $apt = ($lock ? $q->lockForUpdate() : $q)->first();
+        abort_unless($apt, 404);
+
+        return $apt;
+    }
+
+    public static function member(int $apt, int $user, bool $manager = false): object
+    {
+        $m = self::active(self::table('memberships'))->where('apartment_id', $apt)->where('user_id', $user)->first();
+        abort_unless($m && (! $manager || in_array($m->role, self::MANAGERS, true)), 403);
+
+        return $m;
+    }
+
+    public static function assign(int $apt, int $user, string $role, ?string $until = null): int
+    {
+        // Caller must be inside a transaction. All membership writes serialize on apartment.
+        $a = self::apartment($apt, true);
+        $q = self::table('memberships')->where('apartment_id', $apt)->where('user_id', $user);
+        $old = (clone $q)->first();
+        $count = self::active(self::table('memberships'))->where('apartment_id', $apt)->where('user_id', '!=', $user)->count();
+        abort_if($count >= self::limit($a), 409, 'apartment_capacity_reached');
+        $values = ['role' => $role, 'status' => 'active', 'valid_until' => $until, 'updated_at' => now()];
+        if ($old) {
+            if ($old->status !== 'active' || ($old->valid_until && now()->gte($old->valid_until))) {
+                self::table('cards')->where('membership_id', $old->id)->whereIn('status', ['pending', 'active', 'locked', 'lost'])->update(['status' => 'revoked', 'updated_at' => now()]);
+                self::table('voting_eligibilities')->where('membership_id', $old->id)->delete();
+            }
+            if ($old->role !== $role || $old->valid_until !== $until) {
+                self::table('voting_eligibilities')->where('membership_id', $old->id)->delete();
+                self::table('invitations')->where('apartment_id', $apt)->where('inviter_id', $user)
+                    ->whereNull('accepted_by')->whereNull('revoked_at')->update(['revoked_at' => now(), 'updated_at' => now()]);
+            }
+            $q->update($values);
+
+            return $old->id;
+        }
+
+        return self::table('memberships')->insertGetId($values + ['apartment_id' => $apt, 'user_id' => $user, 'created_at' => now()]);
+    }
+
+    public static function revoke(int $apt, int $member, bool $residentOnly): void
+    {
+        self::apartment($apt, true);
+        $q = self::table('memberships')->where('apartment_id', $apt)->where('id', $member);
+        $m = (clone $q)->first();
+        abort_unless($m, 404);
+        abort_if($residentOnly && $m->role !== 'resident', 403);
+        $q->update(['status' => 'revoked', 'updated_at' => now()]);
+        self::table('invitations')->where('apartment_id', $apt)->where('inviter_id', $m->user_id)
+            ->whereNull('accepted_by')->whereNull('revoked_at')->update(['revoked_at' => now(), 'updated_at' => now()]);
+        self::table('cards')->where('membership_id', $member)->whereIn('status', ['active', 'pending', 'locked', 'lost'])->update(['status' => 'revoked', 'updated_at' => now()]);
+        self::table('voting_eligibilities')->where('membership_id', $member)->delete();
+    }
+
+    public static function allow(Request $r, string ...$roles): void
+    {
+        abort_unless(array_intersect(['super_admin', ...$roles], $r->attributes->get('crm_roles', [])), 403);
+    }
+
+    public static function audit(Request $r, string $action, string $entity, int $id, array $context = []): void
+    {
+        self::table('audit_logs')->insert(['actor' => $r->attributes->get('crm_actor'), 'action' => $action, 'entity' => $entity, 'entity_id' => $id, 'context' => json_encode($context, JSON_THROW_ON_ERROR), 'created_at' => now()]);
+    }
+
+    // Prevent existing identity reconciliation from moving login away from CRM data.
+    public static function protectsUser(int $id): bool
+    {
+        if (! Schema::hasTable('minicrm_memberships')) {
+            return false;
+        }
+        foreach (['memberships', 'staff', 'group_users', 'verifications'] as $table) {
+            if (self::table($table)->where('user_id', $id)->exists()) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+}

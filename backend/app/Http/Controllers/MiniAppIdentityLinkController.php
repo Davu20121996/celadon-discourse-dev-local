@@ -74,7 +74,8 @@ final class MiniAppIdentityLinkController extends Controller
     private function assertLinkable(User $user): void
     {
         abort_if($user->email_verified_at !== null || $user->forum_access_granted_at !== null
-            || $user->externalIdentities()->where('app_scope', $this->webScope())->exists(),
+            || $user->externalIdentities()->where('app_scope', $this->webScope())->exists()
+            || \App\MiniCrm\Services\Crm::protectsUser($user->id),
             409, 'Danh tính Mini App này đã được đăng ký hoặc liên kết.');
     }
 

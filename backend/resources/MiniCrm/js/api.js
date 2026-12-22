@@ -1,0 +1,141 @@
+// Mini CRM UI — API clients (UI_HANDOFF.md §2).
+//
+// Admin:  same-origin session cookie + CSRF header (meta csrf-token, fallback
+//         X-XSRF-TOKEN cookie). No Zalo Bearer for admin.
+// Resident: Authorization: Bearer <Zalo SDK access token> supplied by the host
+//         via getToken(). The token is kept in memory only — never in the URL,
+//         localStorage or console.
+
+export class ApiError extends Error {
+  constructor(status, message, errors = null) {
+    super(message);
+    this.status = status;
+    this.errors = errors; // Laravel validation errors: {field: [messages]}
+  }
+
+  fieldErrors() {
+    return this.errors && typeof this.errors === 'object' ? this.errors : {};
+  }
+}
+
+const ERROR_MESSAGES = {
+  401: 'Phiên đăng nhập đã hết hạn hoặc chưa đăng nhập. Vui lòng đăng nhập lại.',
+  403: 'Bạn không có quyền thực hiện thao tác này.',
+  404: 'Không tìm thấy dữ liệu.',
+  409: 'Thao tác xung đột với trạng thái hiện tại hoặc đã vượt giới hạn.',
+  419: 'Phiên làm việc (CSRF) đã hết hạn. Vui lòng tải lại trang rồi thử lại.',
+  422: 'Dữ liệu nhập chưa hợp lệ.',
+  429: 'Bạn thao tác quá nhanh. Vui lòng chờ một lát rồi thử lại.',
+};
+
+// Server abort() codes with user-facing Vietnamese text (see Crm service).
+const CODE_MESSAGES = {
+  apartment_capacity_reached: 'Căn hộ đã đủ số thành viên tối đa (2 phòng ngủ: 7 người, 3 phòng ngủ: 10 người).',
+  verification_pending: 'Bạn đã có một yêu cầu xác minh đang chờ xử lý cho căn hộ này.',
+  verification_expired: 'Yêu cầu xác minh đã hết hạn, không thể duyệt.',
+  invitation_unavailable: 'Lời mời đã hết hạn, đã bị hủy hoặc đã được sử dụng.',
+  already_member: 'Bạn đã là thành viên của căn hộ này.',
+  card_code_required: 'Cấp thẻ ở trạng thái kích hoạt cần mã thẻ.',
+  card_code_immutable: 'Mã thẻ đã cấp không thể thay đổi.',
+  card_expired: 'Thẻ đã hết hạn. Hãy gia hạn (valid_until) khi kích hoạt lại.',
+  replace_lost_card: 'Thẻ đã báo mất không thể kích hoạt lại — hãy cấp thẻ mới.',
+  voting_already_open: 'Đợt biểu quyết đã mở, không thể thay đổi danh sách đủ điều kiện.',
+  membership_expires_before_close: 'Liên kết thành viên hết hạn trước khi đợt biểu quyết đóng.',
+};
+
+function csrfHeaders() {
+  const meta = document.querySelector('meta[name="csrf-token"]');
+  if (meta?.content) return { 'X-CSRF-TOKEN': meta.content };
+  const cookie = document.cookie.split(';').map((s) => s.trim()).find((s) => s.startsWith('XSRF-TOKEN='));
+  if (cookie) {
+    try { return { 'X-XSRF-TOKEN': decodeURIComponent(cookie.slice('XSRF-TOKEN='.length)) }; } catch { return {}; }
+  }
+  return {};
+}
+
+async function request(base, { method = 'GET', path, query, body, token, signal } = {}) {
+  const url = new URL(`${base.replace(/\/$/, '')}/${path.replace(/^\//, '')}`, window.location.origin);
+  if (query) {
+    for (const [key, value] of Object.entries(query)) {
+      if (value !== undefined && value !== null && value !== '') url.searchParams.set(key, String(value));
+    }
+  }
+
+  const headers = { Accept: 'application/json' };
+  const isWrite = !['GET', 'HEAD'].includes(method.toUpperCase());
+  if (token) headers.Authorization = `Bearer ${token}`;
+  if (isWrite && !token) {
+    Object.assign(headers, csrfHeaders());
+  }
+  if (body !== undefined) headers['Content-Type'] = 'application/json';
+
+  let response;
+  try {
+    response = await fetch(url, {
+      method,
+      headers,
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+      credentials: token ? 'omit' : 'same-origin',
+      cache: 'no-store',
+      redirect: 'error',
+      signal,
+    });
+  } catch (error) {
+    if (error?.name === 'AbortError') throw error;
+    throw new ApiError(0, 'Không kết nối được tới máy chủ. Vui lòng kiểm tra mạng rồi thử lại.');
+  }
+
+  const payload = await response.json().catch(() => null);
+  if (!response.ok) {
+    const serverMessage = typeof payload?.message === 'string' ? payload.message : '';
+    const message = CODE_MESSAGES[serverMessage] ?? (ERROR_MESSAGES[response.status]
+      ? (response.status === 422 && serverMessage ? serverMessage : ERROR_MESSAGES[response.status])
+      : serverMessage || 'Đã xảy ra lỗi. Vui lòng thử lại.');
+    throw new ApiError(response.status, message, payload?.errors ?? null);
+  }
+  if (payload === null) throw new ApiError(502, 'API không trả về JSON hợp lệ.');
+  return payload;
+}
+
+/** Admin client: base /api/v1/minicrm/admin, session cookie + CSRF. */
+export function adminClient() {
+  const base = '/api/v1/minicrm/admin';
+  return {
+    get: (path, query, signal) => request(base, { path, query, signal }),
+    post: (path, body, signal) => request(base, { method: 'POST', path, body: body ?? {}, signal }),
+    put: (path, body, signal) => request(base, { method: 'PUT', path, body: body ?? {}, signal }),
+    patch: (path, body, signal) => request(base, { method: 'PATCH', path, body: body ?? {}, signal }),
+    delete: (path, signal) => request(base, { method: 'DELETE', path, signal }),
+  };
+}
+
+/** Resident client: base /api/v1/minicrm, Bearer token from the host (Zalo SDK). */
+export function residentClient(getToken) {
+  const base = '/api/v1/minicrm';
+  const call = async (method, path, body, query, signal) => {
+    const token = await getToken();
+    if (!token) throw new ApiError(401, ERROR_MESSAGES[401]);
+    return request(base, { method, path, body, query, token, signal });
+  };
+  return {
+    get: (path, query, signal) => call('GET', path, undefined, query, signal),
+    post: (path, body, signal) => call('POST', path, body ?? {}, undefined, signal),
+    delete: (path, signal) => call('DELETE', path, undefined, undefined, signal),
+  };
+}
+
+/** Unwrap a detail/action response: {data: ...}. */
+export function dataOf(payload) {
+  return payload?.data ?? payload;
+}
+
+/** Unwrap a Laravel paginator payload. */
+export function pageOf(payload) {
+  return {
+    items: Array.isArray(payload?.data) ? payload.data : [],
+    currentPage: payload?.current_page ?? 1,
+    lastPage: payload?.last_page ?? 1,
+    perPage: payload?.per_page ?? 25,
+    total: payload?.total ?? (payload?.data?.length ?? 0),
+  };
+}

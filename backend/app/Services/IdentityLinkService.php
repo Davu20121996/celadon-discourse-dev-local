@@ -124,7 +124,8 @@ class IdentityLinkService
             || $user->serviceAccountLinks()->exists()
             || $user->externalIdentities()->whereNotIn('id', $identityIds)->exists()
             || DB::table('miniapp_enrollments')->where('user_id', $user->id)->exists()
-            || DiscourseAdminRole::query()->where('user_id', $user->id)->exists());
+            || DiscourseAdminRole::query()->where('user_id', $user->id)->exists()
+            || \App\MiniCrm\Services\Crm::protectsUser($user->id));
 
         if ($protected->count() > 1) {
             $this->audit->log('identity.link_conflict', $current->user, [], $appScope);

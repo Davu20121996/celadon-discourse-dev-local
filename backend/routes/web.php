@@ -108,3 +108,6 @@ Route::middleware('auth:web')->group(function (): void {
         ->middleware('throttle:miniapp-enrollment')->block(45, 10)->name('miniapp.link');
     Route::post('/logout', [ZaloAuthController::class, 'logout'])->block(45, 10)->name('logout');
 });
+
+require app_path('MiniCrm/admin-routes.php');
+require app_path('MiniCrm/ui-routes.php');
