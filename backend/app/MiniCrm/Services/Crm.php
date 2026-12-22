@@ -42,6 +42,19 @@ final class Crm
         return self::systemActive() ? $q : $q->whereRaw('1 = 0');
     }
 
+    public static function openVotingSessions(): Builder
+    {
+        return self::table('voting_sessions')->where('opens_at', '<=', now())
+            ->where(fn ($q) => $q->whereNull('closes_at')->orWhere('closes_at', '>', now()));
+    }
+
+    /** One eligible user regardless of how many active apartments are linked. */
+    public static function votingUsers(): Builder
+    {
+        return self::operationalMemberships()->whereIn('role', self::ROLES)
+            ->select('user_id')->selectRaw('count(*) as apartment_count')->groupBy('user_id');
+    }
+
     public static function cardRows(): Builder
     {
         return self::table('cards')->join('minicrm_memberships as membership', 'membership.id', '=', 'minicrm_cards.membership_id')

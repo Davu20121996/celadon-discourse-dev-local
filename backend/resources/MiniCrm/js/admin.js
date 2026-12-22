@@ -8,7 +8,7 @@ import {
   CARD_STATUS_BADGE, CARD_STATUS_LABELS, CARD_TYPE_LABELS, ROLE_LABELS,
   STAFF_LABELS, VERIFICATION_STATUS_LABELS, capacityOf, debounce, esc,
   fmtDate, fmtDateTime, fromLocalInput, toLocalInput, isPast, membershipEffective,
-  roleBadge, tagsHtml, votingMembershipReason,
+  roleBadge, tagsHtml, parseApiDate,
 } from './format.js';
 import {
   confirmDialog, formDialog, openDialog, renderPagination, showEmpty,
@@ -211,8 +211,8 @@ const GUIDE_STEPS = [
     description: 'Nhóm → Tạo nhóm → Thành viên. Thêm hoặc gỡ người dùng theo nhu cầu quản lý. Một tài khoản có thể thuộc nhiều nhóm.',
     next: 'Nhóm CRM không cấp quyền staff và chưa đồng bộ sang nhóm Discourse/Authentik.', manage: isBqt, optional: true },
   { route: 'voting', title: 'Lập đợt biểu quyết', actor: 'BQT', phase: 'Nghiệp vụ cộng đồng',
-    description: 'Biểu quyết → Lập đợt biểu quyết → Tư cách biểu quyết. Chọn các liên kết đủ điều kiện theo hồ sơ, trước thời điểm mở đợt.',
-    next: 'Không tự động cấp tư cách từ tag. Hiện chỉ lập đợt và xác nhận tư cách, chưa có bỏ phiếu hay kết quả.', manage: isBqt, optional: true },
+    description: 'Biểu quyết → Lập đợt biểu quyết. Tạo là mở ngay; cư dân có căn hộ Active và liên kết hiệu lực tự động đủ điều kiện. BQT đóng khi kết thúc.',
+    next: 'Mỗi tài khoản chỉ tính một lần. Hiện chỉ quản lý đợt và danh sách đủ điều kiện, chưa có bỏ phiếu hay kết quả.', manage: isBqt, optional: true },
   { route: 'audit', title: 'Đối soát nhật ký', actor: 'Super Admin', phase: 'Kiểm soát',
     description: 'Nhật ký hoạt động → xem ai thao tác, thời gian, đối tượng và ngữ cảnh. Dùng khi cần đối soát việc cấp quyền, liên kết, thẻ và biểu quyết.',
     next: 'Kiểm tra định kỳ hoặc khi có thay đổi cần truy vết.', manage: canSuper, optional: true },
@@ -525,7 +525,7 @@ async function renderUserDetail(userId) {
               <td>${memberStatusHtml({ ...m, effective, record_active })}</td>
               <td>${fmtDateTime(m.starts_at)}</td>
               <td>${fmtDate(m.valid_until)}</td>
-              <td><a class="btn btn--secondary btn--sm" href="#/apartments/${m.apartment_id}">Căn hộ</a></td>
+              <td><div class="row-actions"><a class="btn btn--secondary btn--sm" href="#/apartments/${m.apartment_id}">Căn hộ</a>${isBql() && m.status === 'active' ? `<button type="button" class="btn btn--secondary btn--sm" data-action="member-edit" data-apt="${m.apartment_id}" data-membership="${m.id}" data-user="${u.id}">Sửa liên kết</button>` : ''}</div></td>
             </tr>`).join('')}</tbody>
         </table></div>` : '<p class="muted">Người dùng chưa liên kết căn hộ nào (khách vãng lai).</p>'}
         <p class="small muted" style="margin-top:.8rem">Nhóm: ${u.groups?.length ? u.groups.map((g) => `<span class="badge badge--neutral">${esc(g.name)}</span>`).join(' ') : '—'}</p>
@@ -681,6 +681,7 @@ async function renderApartmentDetail(apartmentId) {
               <td>${m.valid_until ? fmtDate(m.valid_until) : '<span class="muted">Không hạn</span>'}</td>
               <td><div class="row-actions">
                 <a class="btn btn--secondary btn--sm" href="#/users/${m.user_id}">Hồ sơ</a>
+                  ${isBql() && m.status === 'active' ? `<button type="button" class="btn btn--secondary btn--sm" data-action="member-edit" data-apt="${a.id}" data-membership="${m.id}">Sửa</button>` : ''}
                 ${isBql() && m.status === 'active' ? `<button type="button" class="btn btn--danger-ghost btn--sm" data-action="member-remove" data-apt="${a.id}" data-membership="${m.id}" data-name="${esc(m.name ?? '')}">Gỡ liên kết</button>` : ''}
               </div></td>
             </tr>`).join('')}</tbody>
@@ -757,6 +758,24 @@ async function removeMember(apartmentId, membershipId, name) {
   } catch (error) {
     if (!handleAuthError(error)) toast(error.message, 'error');
   }
+}
+
+async function editMembership(apartmentId, membershipId, userId) {
+  const detail = dataOf(await api.get(`/apartments/${apartmentId}`));
+  const member = detail.members?.find(m => Number(m.id) === membershipId);
+  if (!member) throw new ApiError(404, 'Không tìm thấy liên kết.');
+  const values = await formDialog({
+    title: `Sửa liên kết ${member.name ?? ''} · ${detail.code}`, submitLabel: 'Lưu thay đổi',
+    fields: [
+      { name: 'role', label: 'Vai trò tại căn', type: 'select', required: true, value: member.role, options: Object.entries(ROLE_LABELS).filter(([k]) => k !== 'visitor').map(([value,label]) => ({value,label})) },
+      { name: 'starts_at', label: 'Ngày bắt đầu (giờ Việt Nam)', type: 'datetime-local', value: toLocalInput(member.starts_at ?? member.created_at), required: true },
+      { name: 'valid_until', label: 'Hạn liên kết (giờ Việt Nam)', type: 'datetime-local', value: toLocalInput(member.valid_until), hint: 'Bắt buộc với khách thuê đại diện; các vai trò khác có thể để trống. Chỉ sửa theo hồ sơ đã xác minh.' },
+    ],
+    onSubmit: async v => api.patch(`/apartments/${apartmentId}/members/${membershipId}`, {role: v.role,
+      starts_at: v.starts_at === toLocalInput(member.starts_at ?? member.created_at) ? null : fromLocalInput(v.starts_at),
+      valid_until: v.valid_until === toLocalInput(member.valid_until) ? (parseApiDate(member.valid_until)?.toISOString() ?? null) : fromLocalInput(v.valid_until)}),
+  });
+  if (values) { toast('Đã cập nhật liên kết.'); userId ? renderUserDetail(userId) : renderApartmentDetail(apartmentId); }
 }
 
 /* ---------------- Cards ---------------- */
@@ -1132,7 +1151,7 @@ async function renderVoting() {
         <h2>Đợt biểu quyết</h2>
         ${isBqt() ? '<button type="button" class="btn" data-action="voting-create">Lập đợt biểu quyết</button>' : ''}
       </div>
-      <p class="small muted">Chức năng hiện chỉ gồm lập đợt và xác nhận danh sách đủ điều kiện trước khi mở đợt. Bỏ phiếu/tổng hợp kết quả chưa triển khai.</p>
+      <p class="small muted">Tạo đợt là mở ngay; tư cách tự động theo căn hộ và liên kết còn hiệu lực. BQT đóng khi kết thúc. Bỏ phiếu/tổng hợp kết quả chưa triển khai.</p>
       <div data-voting-detail></div>
       <div class="table-wrap" data-voting-table></div>
       <div class="pager" data-voting-pager></div>
@@ -1152,17 +1171,19 @@ async function loadVotingSessions(openSessionId = null) {
     else {
       table.innerHTML = `
         <table class="data-table">
-          <thead><tr><th>Đợt biểu quyết</th><th>Mở</th><th>Đóng</th><th>Trạng thái</th><th></th></tr></thead>
+          <thead><tr><th>Đợt biểu quyết</th><th>Mở</th><th>Đóng</th><th>Trạng thái</th><th>Người đủ điều kiện</th><th></th></tr></thead>
           <tbody>${meta.items.map((s) => {
             const now = Date.now();
-            const opens = new Date(String(s.opens_at).replace(' ', 'T') + (/Z$|[+-]\d{2}:?\d{2}$/.test(s.opens_at) ? '' : 'Z')).getTime();
-            const closes = new Date(String(s.closes_at).replace(' ', 'T') + (/Z$|[+-]\d{2}:?\d{2}$/.test(s.closes_at) ? '' : 'Z')).getTime();
-            const status = now < opens ? ['Chưa mở', 'badge--pending'] : now <= closes ? ['Đang mở', 'badge--active'] : ['Đã đóng', 'badge--expired'];
+            const opens = parseApiDate(s.opens_at)?.getTime() ?? 0;
+            const closes = parseApiDate(s.closes_at)?.getTime();
+            const open = now >= opens && (closes == null || now < closes);
+            const status = now < opens ? ['Chưa mở', 'badge--pending'] : open ? ['Đang mở', 'badge--active'] : ['Đã đóng', 'badge--expired'];
             return `<tr>
               <td><strong>${esc(s.title)}</strong>${s.description ? `<div class="small muted">${esc(s.description)}</div>` : ''}</td>
-              <td>${fmtDateTime(s.opens_at)}</td><td>${fmtDateTime(s.closes_at)}</td>
-              <td><span class="badge ${status[1]}">${status[0]}</span></td>
-              <td><div class="row-actions"><button type="button" class="btn btn--secondary btn--sm" data-action="voting-open" data-id="${s.id}">Tư cách biểu quyết</button>
+              <td>${fmtDateTime(s.opens_at)}</td><td>${s.closes_at ? fmtDateTime(s.closes_at) : "BQT chủ động đóng"}</td>
+              <td><span class="badge ${status[1]}">${status[0]}</span></td><td>${esc(s.eligible_user_count ?? 0)}</td>
+              <td><div class="row-actions"><button type="button" class="btn btn--secondary btn--sm" data-action="voting-open" data-id="${s.id}">Danh sách tự động</button>
+              ${isBqt() && open ? `<button type="button" class="btn btn--secondary btn--sm" data-action="voting-close" data-id="${s.id}" data-name="${esc(s.title)}">Đóng</button>` : ''}
               ${isBqt() ? `<button type="button" class="btn btn--danger-ghost btn--sm" data-action="voting-delete" data-id="${s.id}" data-name="${esc(s.title)}">Xóa</button>` : ''}</div></td>
             </tr>`;
           }).join('')}</tbody>
@@ -1181,130 +1202,40 @@ async function loadVotingSessions(openSessionId = null) {
 async function renderVotingDetail(host, sessionOrId, page = 1) {
   const sessionId = typeof sessionOrId === 'object' ? sessionOrId.id : sessionOrId;
   const session = typeof sessionOrId === 'object' ? sessionOrId : null;
-  const canEdit = isBqt() && Boolean(session?.closes_at) && !isPast(session?.opens_at);
-  showLoading(host, 'Đang tải danh sách đủ điều kiện…');
+  showLoading(host, 'Đang tải danh sách tự động…');
   try {
     const meta = pageOf(await api.get(`/voting-sessions/${sessionId}/eligibilities`, { page, per_page: 25 }));
     host.innerHTML = `
-      <div class="notice notice--info" style="margin:1rem 0">
-        <strong>${esc(session?.title ?? `Đợt #${sessionId}`)}</strong> — danh sách đủ điều kiện theo liên kết thành viên (membership).
-        ${isPast(session?.opens_at) ? 'Đợt đã mở: không thể thay đổi danh sách (máy chủ sẽ từ chối).' : 'Chỉ sửa được trước khi đợt mở.'}
-        ${canEdit ? `<div style="margin-top:.5rem"><button type="button" class="btn btn--sm" data-action="elig-add" data-session="${sessionId}" data-closes-at="${esc(session.closes_at)}">Thêm người đủ điều kiện</button></div>` : ''}
-      </div>
+      <div class="notice notice--info" style="margin:1rem 0"><strong>${esc(session?.title ?? `Đợt #${sessionId}`)}</strong> — ${esc(meta.total)} người đủ điều kiện hiện tại. Tự động tính mỗi tài khoản một lần theo căn hộ Active và liên kết còn hiệu lực.</div>
       ${meta.items.length ? `<div class="table-wrap"><table class="data-table">
-        <thead><tr><th>Liên kết thành viên</th><th>Người dùng · Căn hộ</th><th>Ngày xác nhận</th><th></th></tr></thead>
-        <tbody>${meta.items.map((e) => `
-          <tr><td><code>#${esc(e.membership_id)}</code></td>
-          <td>${esc(e.user_name ?? `#${e.user_id}`)} · <a href="#/apartments/${e.apartment_id}">${esc(e.apartment_code ?? `#${e.apartment_id}`)}</a> · ${roleBadge(e.role)}</td>
-          <td>${fmtDateTime(e.created_at)}</td>
-          <td>${canEdit ? `<button type="button" class="btn btn--danger-ghost btn--sm" data-action="elig-remove" data-session="${sessionId}" data-membership="${e.membership_id}">Gỡ tư cách</button>` : ''}</td></tr>`).join('')}
-        </tbody></table></div>` : `<div class="notice notice--info"><strong>Chưa có ai được xác nhận đủ điều kiện.</strong><p>${canEdit ? 'Bấm Thêm người đủ điều kiện để cấp tư cách. Sau khi cấp, đợt sẽ hiện trong Mini App của người được cấp (nếu hệ thống và căn hộ Active), kể cả trước giờ mở.' : 'Đợt này không có người đủ điều kiện nên sẽ không xuất hiện trong Mini App. Nếu đã mở, hãy lập đợt mới với giờ mở trong tương lai rồi cấp tư cách trước khi mở.'}</p></div>`}`;
+        <thead><tr><th>Người dùng</th><th>Số căn hộ hiệu lực</th></tr></thead>
+        <tbody>${meta.items.map(e => `<tr><td><a href="#/users/${e.user_id}">${esc(e.user_name ?? `#${e.user_id}`)}</a></td><td>${esc(e.apartment_count)}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">Không có người đủ điều kiện hiện tại, hoặc đợt không còn mở.</p>'}`;
     const pager = document.createElement('div');
-    pager.className = 'pager';
-    host.append(pager);
-    renderPagination(pager, meta, (nextPage) => renderVotingDetail(host, sessionOrId, nextPage));
+    pager.className = 'pager'; host.append(pager);
+    renderPagination(pager, meta, nextPage => renderVotingDetail(host, sessionOrId, nextPage));
   } catch (error) {
     if (!handleAuthError(error)) showError(host, error, () => renderVotingDetail(host, sessionOrId, page));
   }
 }
 
 async function createVotingSession() {
-  let createdId = null;
-  const opens = new Date(Date.now() + 15 * 60 * 1000);
-  const closes = new Date(opens.getTime() + 24 * 60 * 60 * 1000);
+  let createdId;
   const values = await formDialog({
-    title: 'Lập đợt biểu quyết',
-    submitLabel: 'Tạo đợt',
+    title: 'Lập đợt biểu quyết', submitLabel: 'Tạo và mở ngay',
     fields: [
       { name: 'title', label: 'Tiêu đề đợt', type: 'text', required: true },
-      { name: 'description', label: 'Mô tả (không bắt buộc)', type: 'textarea' },
-      { name: 'opens_at', label: 'Mở biểu quyết lúc (giờ Việt Nam)', type: 'datetime-local', required: true, value: toLocalInput(opens), hint: 'Mặc định sau 15 phút. Chọn giờ tương lai để kịp xác nhận tư cách; không thể thay đổi danh sách khi đợt đã mở.' },
-      { name: 'closes_at', label: 'Đóng biểu quyết lúc (giờ Việt Nam)', type: 'datetime-local', required: true, value: toLocalInput(closes) },
+      { name: 'description', label: 'Mô tả (không bắt buộc)', type: 'textarea', hint: 'Cư dân đủ điều kiện sẽ tự động thấy đợt. BQT chủ động đóng khi kết thúc.' },
     ],
-    onSubmit: async (v) => {
-      const result = dataOf(await api.post('/voting-sessions', clean({
-        title: v.title.trim(),
-        description: v.description || null,
-        opens_at: fromLocalInput(v.opens_at),
-        closes_at: fromLocalInput(v.closes_at),
-      })));
-      createdId = result.id;
-    },
+    onSubmit: async v => { createdId = dataOf(await api.post('/voting-sessions', {title: v.title.trim(), description: v.description || null})).id; },
   });
-  if (values) { toast('Đã lập đợt. Hãy thêm người đủ điều kiện trước giờ mở.'); votingState.page = 1; loadVotingSessions(createdId); }
+  if (values) { toast('Đã mở đợt biểu quyết.'); votingState.page = 1; loadVotingSessions(createdId); }
 }
 
-async function addEligibility(sessionId, closesAt) {
-  let selectedMembership = null;
-  const values = await formDialog({
-    title: 'Xác nhận đủ điều kiện biểu quyết',
-    submitLabel: 'Xác nhận đủ điều kiện',
-    fields: [],
-    renderExtra: (host) => {
-      const wrapper = document.createElement('div');
-      wrapper.innerHTML = `
-        <div class="field"><label>Căn hộ</label><select data-elig-apt></select></div>
-        <div class="field"><label>Thành viên (chỉ vai trò quản lý căn: chủ hộ, đồng sở hữu, khách thuê đại diện)</label>
-          <select data-elig-member disabled><option value="">Chọn căn hộ trước</option></select>
-          <small class="field-hint">Giờ đóng đợt: <strong>${fmtDateTime(closesAt)}</strong> (giờ Việt Nam). Liên kết phải còn hiệu lực qua thời điểm này. Nếu hợp đồng đã được gia hạn, BQL cập nhật đúng thời hạn tại căn hộ trước khi xác nhận.</small>
-          <div data-elig-blocked class="small muted" aria-live="polite"></div>
-          <small class="field-error" data-error-for="membership_id" hidden></small></div>`;
-      host.append(wrapper);
-      const aptSelect = wrapper.querySelector('[data-elig-apt]');
-      const memberSelect = wrapper.querySelector('[data-elig-member]');
-      const blocked = wrapper.querySelector('[data-elig-blocked]');
-      apartmentOptions().then((apts) => {
-        aptSelect.innerHTML = '<option value="">Chọn căn hộ…</option>' + apts.map((a) => `<option value="${a.id}">${esc(a.code)}</option>`).join('');
-      }).catch(() => {});
-      aptSelect.addEventListener('change', async () => {
-        selectedMembership = null;
-        blocked.textContent = '';
-        memberSelect.disabled = true;
-        memberSelect.innerHTML = '<option value="">Đang tải thành viên…</option>';
-        const requestedApartment = aptSelect.value;
-        if (!requestedApartment) return;
-        try {
-          const detail = dataOf(await api.get(`/apartments/${requestedApartment}`));
-          if (aptSelect.value !== requestedApartment) return;
-          const managers = ['owner', 'co_owner', 'tenant_representative'];
-          const candidates = (detail.members ?? []).filter(m => managers.includes(m.role)).map(m => ({ m, reason: votingMembershipReason(m, closesAt) }));
-          memberSelect.innerHTML = candidates.length
-            ? '<option value="">Chọn thành viên…</option>' + candidates.map(({m, reason}) => `<option value="${m.id}" ${reason ? 'disabled' : ''}>${esc(m.name ?? `User #${m.user_id}`)} · ${esc(ROLE_LABELS[m.role] ?? m.role)} · ${m.valid_until ? `Hạn: ${esc(fmtDateTime(m.valid_until))}` : 'Không giới hạn thời hạn'}${reason ? ` · ${esc(reason)}` : ''}</option>`).join('')
-            : '<option value="">Căn này không có thành viên quản lý</option>';
-          memberSelect.disabled = !candidates.some(c => !c.reason);
-          const excluded = candidates.filter(c => c.reason);
-          blocked.innerHTML = excluded.length ? `<strong>Chưa đủ điều kiện:</strong><ul>${excluded.map(({m, reason}) => `<li>${esc(m.name ?? `User #${m.user_id}`)} — ${esc(reason)}${m.valid_until ? ` (${esc(fmtDateTime(m.valid_until))})` : ''}</li>`).join('')}</ul>` : '';
-        } catch (error) {
-          memberSelect.innerHTML = '<option value="">Không tải được thành viên</option>';
-          if (!handleAuthError(error)) toast(error.message, 'error');
-        }
-      });
-      memberSelect.addEventListener('change', () => { selectedMembership = memberSelect.value ? Number(memberSelect.value) : null; });
-    },
-    onSubmit: async () => {
-      if (!selectedMembership) {
-        throw new ApiError(422, 'Hãy chọn căn hộ và thành viên.', { membership_id: ['Hãy chọn căn hộ và thành viên đủ điều kiện.'] });
-      }
-      await api.put(`/voting-sessions/${sessionId}/eligibilities`, { membership_id: selectedMembership, eligible: true });
-    },
-  });
-  if (values) { toast('Đã xác nhận đủ điều kiện.'); loadVotingSessions(sessionId); }
-}
-
-async function removeEligibility(sessionId, membershipId) {
-  const ok = await confirmDialog({
-    title: 'Gỡ tư cách biểu quyết?',
-    message: 'Người dùng này sẽ không còn trong danh sách đủ điều kiện của đợt.',
-    confirmLabel: 'Gỡ tư cách', danger: true,
-  });
-  if (!ok) return;
-  try {
-    await api.put(`/voting-sessions/${sessionId}/eligibilities`, { membership_id: membershipId, eligible: false });
-    toast('Đã gỡ tư cách biểu quyết.');
-    loadVotingSessions(sessionId);
-  } catch (error) {
-    if (!handleAuthError(error)) toast(error.message, 'error');
-  }
+async function closeVotingSession(id, name) {
+  if (!isBqt() || !await confirmDialog({title: 'Đóng đợt biểu quyết?', message: `Đợt “${name}” sẽ ngừng hiển thị trong danh sách đang mở của cư dân. Dữ liệu đợt được giữ lại.`, confirmLabel: 'Đóng đợt'})) return;
+  await api.patch(`/voting-sessions/${id}/close`, {});
+  toast('Đã đóng đợt biểu quyết.');
+  await loadVotingSessions();
 }
 
 async function deleteVotingSession(sessionId, name, button) {
@@ -1461,6 +1392,8 @@ contentEl.addEventListener('click', async (event) => {
       }
     } else if (action === 'member-add') {
       await addMember(Number(target.dataset.apt));
+    } else if (action === 'member-edit') {
+      await editMembership(Number(target.dataset.apt), Number(target.dataset.membership), Number(target.dataset.user));
     } else if (action === 'member-remove') {
       await removeMember(Number(target.dataset.apt), Number(target.dataset.membership), target.dataset.name);
     } else if (action === 'card-create') {
@@ -1493,10 +1426,8 @@ contentEl.addEventListener('click', async (event) => {
       loadVotingSessions(Number(target.dataset.id));
     } else if (action === 'voting-delete') {
       await deleteVotingSession(Number(target.dataset.id), target.dataset.name, target);
-    } else if (action === 'elig-add') {
-      await addEligibility(Number(target.dataset.session), target.dataset.closesAt);
-    } else if (action === 'elig-remove') {
-      await removeEligibility(Number(target.dataset.session), Number(target.dataset.membership));
+    } else if (action === 'voting-close') {
+      await closeVotingSession(Number(target.dataset.id), target.dataset.name);
     }
   } catch (error) {
     if (!handleAuthError(error)) toast(error.message, 'error');

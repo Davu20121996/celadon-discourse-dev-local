@@ -27,8 +27,7 @@ final class MiniCrmTest extends TestCase
         $g = $this->postJson(self::ADMIN.'/groups', ['slug' => 'tower-a6', 'name' => 'Tower A6'])->assertCreated()->json('data.id');
         $this->putJson(self::ADMIN."/groups/$g/users/".$u->id)->assertOk();
         $this->getJson(self::API.'/me')->assertOk()->assertJsonPath('data.tags', ['owner'])->assertJsonCount(1, 'data.groups');
-        $session = $this->postJson(self::ADMIN.'/voting-sessions', ['title' => 'Meeting', 'opens_at' => now()->addDay()->toISOString(), 'closes_at' => now()->addDays(2)->toISOString()])->assertCreated()->json('data.id');
-        $this->putJson(self::ADMIN."/voting-sessions/$session/eligibilities", ['membership_id' => $m, 'eligible' => true])->assertOk();
+        $session = $this->postJson(self::ADMIN.'/voting-sessions', ['title' => 'Meeting'])->assertCreated()->json('data.id');
         $this->getJson(self::API.'/voting-sessions')->assertOk()->assertJsonPath('data.0.id', $session);
         $card = $this->postJson(self::API."/apartments/$a/cards", ['membership_id' => $m, 'type' => 'resident'])->assertCreated()->json('data.id');
         $this->patchJson(self::ADMIN."/cards/$card", ['status' => 'active', 'code' => 'CD-001'])->assertOk();
@@ -38,73 +37,56 @@ final class MiniCrmTest extends TestCase
         $this->getJson(self::API.'/cards')->assertOk()->assertJsonPath('data.0.effective_status', 'expired');
     }
 
-    public function test_voting_list_only_shows_confirmed_operational_memberships(): void
+    public function test_voting_automatic_membership_and_manual_close(): void
     {
+        $this->freezeSecond();
         $this->admin();
         $a = $this->apartment('A6-1501');
         $b = $this->apartment('A6-1502');
-        $owner = User::factory()->create();
+        $u = User::factory()->create();
         $other = User::factory()->create();
-        $ma = $this->member($a, $owner, 'owner');
-        $mb = $this->member($b, $owner, 'co_owner');
-        $otherMember = $this->member($b, $other, 'owner');
-        $meeting = fn ($title) => $this->postJson(self::ADMIN.'/voting-sessions', ['title' => $title, 'opens_at' => now()->addDay()->toISOString(), 'closes_at' => now()->addDays(2)->toISOString()])->assertCreated()->json('data.id');
-        $first = $meeting('First');
-        $second = $meeting('Second');
-        $private = $meeting('Other owner only');
-        $this->asResident($owner);
-        $this->getJson(self::API.'/voting-sessions?page=1')->assertOk()->assertJsonCount(0, 'data');
-        foreach ([[$first, $ma], [$first, $mb], [$second, $mb], [$private, $otherMember]] as [$session, $member]) {
-            $this->putJson(self::ADMIN."/voting-sessions/$session/eligibilities", ['membership_id' => $member, 'eligible' => true])->assertOk();
-        }
-        $this->getJson(self::API.'/voting-sessions?page=1')->assertOk()->assertJsonCount(2, 'data')->assertJsonPath('data.0.id', $second)->assertJsonPath('data.1.id', $first);
-        $this->patchJson(self::ADMIN."/apartments/$b/activation", ['is_active' => false])->assertOk();
-        $this->getJson(self::API.'/voting-sessions?page=1')->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', $first);
+        $m = $this->member($a, $u, 'resident');
+        $this->member($b, $u, 'co_owner');
+        $this->member($b, $other, 'tenant_representative', now()->addHour()->toISOString());
+        $session = $this->postJson(self::ADMIN.'/voting-sessions', ['title' => 'Auto'])->assertCreated()->assertJsonPath('data.closes_at', null)->json('data.id');
+        $this->getJson(self::ADMIN.'/voting-sessions')->assertJsonPath('data.0.eligible_user_count', 2);
+        $this->getJson(self::ADMIN."/voting-sessions/$session/eligibilities")->assertOk()->assertJsonCount(2, 'data')->assertJsonFragment(['user_id' => $u->id, 'apartment_count' => 2]);
+        $this->putJson(self::ADMIN."/voting-sessions/$session/eligibilities", ['membership_id' => $m, 'eligible' => true])->assertConflict();
+        $this->asResident($u);
+        $this->getJson(self::API.'/voting-sessions')->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', $session);
         $this->patchJson(self::ADMIN."/apartments/$a/activation", ['is_active' => false])->assertOk();
-        $this->getJson(self::API.'/voting-sessions?page=1')->assertOk()->assertJsonCount(0, 'data');
-        $this->patchJson(self::ADMIN.'/settings/activation', ['is_active' => false])->assertOk();
-        $this->getJson(self::API.'/voting-sessions?page=1')->assertForbidden();
-        $this->assertDatabaseCount('minicrm_voting_eligibilities', 4);
-    }
-
-    public function test_voting_creation_requires_future_opening_and_allows_pre_open_confirmation(): void
-    {
-        $this->freezeSecond();
-        $this->admin();
-        $a = $this->apartment('A6-1501');
-        $owner = User::factory()->create();
-        $m = $this->member($a, $owner, 'owner');
-        $this->postJson(self::ADMIN.'/voting-sessions', ['title' => 'Already open', 'opens_at' => now()->toISOString(), 'closes_at' => now()->addDay()->toISOString()])->assertUnprocessable()->assertJsonValidationErrors('opens_at');
-        $session = $this->postJson(self::ADMIN.'/voting-sessions', ['title' => 'Scheduled', 'opens_at' => now()->addMinutes(15)->toISOString(), 'closes_at' => now()->addDay()->toISOString()])->assertCreated()->json('data.id');
-        $this->asResident($owner);
+        $this->getJson(self::API.'/voting-sessions')->assertOk()->assertJsonCount(1, 'data');
+        $this->patchJson(self::ADMIN."/apartments/$b/activation", ['is_active' => false])->assertOk();
         $this->getJson(self::API.'/voting-sessions')->assertOk()->assertJsonCount(0, 'data');
-        $this->putJson(self::ADMIN."/voting-sessions/$session/eligibilities", ['membership_id' => $m, 'eligible' => true])->assertOk();
-        $this->getJson(self::API.'/voting-sessions')->assertOk()->assertJsonPath('data.0.id', $session);
-        $this->travel(16)->minutes();
-        $this->putJson(self::ADMIN."/voting-sessions/$session/eligibilities", ['membership_id' => $m, 'eligible' => false])->assertConflict();
-        $this->getJson(self::API.'/voting-sessions')->assertOk()->assertJsonPath('data.0.id', $session);
+        $this->patchJson(self::ADMIN."/apartments/$b/activation", ['is_active' => true])->assertOk();
+        $this->asResident($other);
+        $this->getJson(self::API.'/voting-sessions')->assertOk()->assertJsonCount(1, 'data');
+        $this->travel(2)->hours();
+        $this->getJson(self::API.'/voting-sessions')->assertOk()->assertJsonCount(0, 'data');
+        $this->asResident($u);
+        $this->getJson(self::API.'/voting-sessions')->assertOk()->assertJsonCount(1, 'data');
+        $this->patchJson(self::ADMIN."/voting-sessions/$session/close")->assertOk();
+        $this->getJson(self::API.'/voting-sessions')->assertOk()->assertJsonCount(0, 'data');
+        $this->patchJson(self::ADMIN.'/settings/activation', ['is_active' => false])->assertOk();
+        $this->getJson(self::API.'/voting-sessions')->assertForbidden();
+        $this->assertDatabaseCount('minicrm_voting_eligibilities', 0);
         $this->travelBack();
     }
 
-    public function test_voting_requires_membership_to_outlast_close(): void
+    public function test_edit_membership_is_scoped_and_updates_voting_automatically(): void
     {
-        $this->freezeSecond();
         $this->admin();
-        $a = $this->apartment('A6-1501');
-        $closes = now()->addDay();
-        $short = $this->member($a, User::factory()->create(), 'tenant_representative', $closes->copy()->subHour()->toISOString());
-        $equal = $this->member($a, User::factory()->create(), 'tenant_representative', $closes->toISOString());
-        $long = $this->member($a, User::factory()->create(), 'tenant_representative', $closes->copy()->addMinute()->toISOString());
-        $owner = $this->member($a, User::factory()->create(), 'owner');
-        $session = $this->postJson(self::ADMIN.'/voting-sessions', ['title' => 'Meeting', 'opens_at' => now()->addHour()->toISOString(), 'closes_at' => $closes->toISOString()])->assertCreated()->json('data.id');
-        foreach ([$short, $equal] as $id) {
-            $this->putJson(self::ADMIN."/voting-sessions/$session/eligibilities", ['membership_id' => $id, 'eligible' => true])->assertConflict()->assertJsonPath('message', 'membership_expires_before_close');
-            $this->assertDatabaseMissing('minicrm_voting_eligibilities', ['session_id' => $session, 'membership_id' => $id]);
-        }
-        foreach ([$long, $owner] as $id) {
-            $this->putJson(self::ADMIN."/voting-sessions/$session/eligibilities", ['membership_id' => $id, 'eligible' => true])->assertOk();
-            $this->assertDatabaseHas('minicrm_voting_eligibilities', ['session_id' => $session, 'membership_id' => $id]);
-        }
+        $a = $this->apartment('A-1'); $b = $this->apartment('A-2');
+        $u = User::factory()->create();
+        $m = $this->member($a, $u, 'tenant_representative', now()->addHour()->toISOString());
+        $this->postJson(self::ADMIN.'/voting-sessions', ['title' => 'Auto'])->assertCreated();
+        $this->patchJson(self::ADMIN."/apartments/$b/members/$m", ['role' => 'resident', 'valid_until' => null])->assertNotFound();
+        $this->patchJson(self::ADMIN."/apartments/$a/members/$m", ['role' => 'tenant_representative', 'valid_until' => null])->assertUnprocessable();
+        $this->patchJson(self::ADMIN."/apartments/$a/members/$m", ['role' => 'resident', 'valid_until' => null])->assertOk()->assertJsonPath('data.id', $m)->assertJsonPath('data.valid_until', null);
+        $this->asResident($u);
+        $this->getJson(self::API.'/voting-sessions')->assertOk()->assertJsonCount(1, 'data');
+        $this->deleteJson(self::ADMIN."/apartments/$a/members/$m")->assertOk();
+        $this->getJson(self::API.'/voting-sessions')->assertOk()->assertJsonCount(0, 'data');
     }
 
     public function test_delete_voting_removes_only_selected_session_and_eligibilities(): void
@@ -116,11 +98,11 @@ final class MiniCrmTest extends TestCase
         $other = User::factory()->create();
         $m = $this->member($a, $owner, 'owner');
         $m2 = $this->member($a, $other, 'co_owner');
-        $create = fn ($title) => $this->postJson(self::ADMIN.'/voting-sessions', ['title' => $title, 'opens_at' => now()->addMinutes(15)->toISOString(), 'closes_at' => now()->addDay()->toISOString()])->assertCreated()->json('data.id');
+        $create = fn ($title) => $this->postJson(self::ADMIN.'/voting-sessions', ['title' => $title])->assertCreated()->json('data.id');
         $remove = $create('Demo');
         $keep = $create('Keep');
         foreach ([[$remove, $m], [$remove, $m2], [$keep, $m]] as [$session, $member]) {
-            $this->putJson(self::ADMIN."/voting-sessions/$session/eligibilities", ['membership_id' => $member, 'eligible' => true])->assertOk();
+            Crm::table('voting_eligibilities')->insert(['session_id' => $session, 'membership_id' => $member, 'created_at' => now(), 'updated_at' => now()]);
         }
         $this->asResident($owner);
         $this->getJson(self::API.'/voting-sessions')->assertOk()->assertJsonCount(2, 'data');

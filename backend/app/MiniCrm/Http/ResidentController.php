@@ -215,8 +215,7 @@ final class ResidentController
 
     public function voting(Request $r)
     {
-        $ids = Crm::operationalMemberships()->where('user_id', $this->uid($r))->whereIn('role', Crm::MANAGERS)->select('id');
-
-        return Crm::table('voting_sessions')->whereIn('id', Crm::table('voting_eligibilities')->whereIn('membership_id', $ids)->select('session_id'))->orderByDesc('id')->paginate(25);
+        $eligible = Crm::operationalMemberships()->where('user_id', $this->uid($r))->whereIn('role', Crm::ROLES)->exists();
+        return Crm::openVotingSessions()->when(! $eligible, fn ($q) => $q->whereRaw('1 = 0'))->orderByDesc('id')->paginate(25);
     }
 }

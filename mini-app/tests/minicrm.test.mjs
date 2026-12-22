@@ -1,17 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createCrmClient, parseCrmRoute, apartmentRoute, crmEntry } from '../src/minicrm/client.mjs';
-import { toLocalInput, fromLocalInput, fmtDate, votingMembershipReason } from '../../backend/resources/MiniCrm/js/format.js';
+import { toLocalInput, fromLocalInput, fmtDate } from '../../backend/resources/MiniCrm/js/format.js';
 
-test('eligibility picker compares Vietnam date offsets and rejects expiry at close', () => {
-  const close = '2099-12-22 06:30:00';
-  const member = { status: 'active', starts_at: '2020-01-01 00:00:00', valid_until: null };
-  assert.equal(votingMembershipReason(member, close), '');
-  assert.ok(votingMembershipReason({ ...member, valid_until: '2099-12-22T13:29:00+07:00' }, close));
-  assert.ok(votingMembershipReason({ ...member, valid_until: '2099-12-22T13:30:00+07:00' }, close));
-  assert.equal(votingMembershipReason({ ...member, valid_until: '2099-12-22T13:31:00+07:00' }, close), '');
-  assert.ok(votingMembershipReason({ ...member, status: 'revoked' }, close));
-});
 
 test('CRM date inputs and labels use Vietnam time, regardless of browser timezone', () => {
   assert.equal(toLocalInput('2026-12-21 18:15:00'), '2026-12-22T01:15');

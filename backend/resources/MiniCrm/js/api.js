@@ -43,6 +43,9 @@ const CODE_MESSAGES = {
   replace_lost_card: 'Thẻ đã báo mất không thể kích hoạt lại — hãy cấp thẻ mới.',
   voting_already_open: 'Đợt biểu quyết đã mở, không thể thay đổi danh sách đủ điều kiện.',
   membership_expires_before_close: 'Liên kết thành viên hết hạn trước hoặc đúng lúc đợt biểu quyết đóng. Hãy kiểm tra thời hạn hợp đồng với BQL.',
+  voting_eligibility_automatic: 'Tư cách biểu quyết được tính tự động từ liên kết căn hộ đang hiệu lực.',
+  voting_not_open: 'Đợt biểu quyết chưa mở hoặc đã đóng.',
+  membership_revoked: 'Liên kết đã thu hồi, không thể sửa. Hãy tạo liên kết mới theo hồ sơ xác minh.',
 };
 
 function csrfHeaders() {

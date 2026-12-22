@@ -245,10 +245,9 @@ final class MiniCrmUiTest extends TestCase
         $this->getJson(self::ADMIN.'/verifications')->assertOk()->assertJsonPath('data.0.user_name', 'Owner')->assertJsonPath('data.0.apartment_code', 'A-101');
         $this->patchJson(self::ADMIN."/verifications/$verification", ['status' => 'approved', 'decision_note' => 'Checked'])->assertOk();
         $membership = $this->getJson(self::ADMIN."/apartments/$apt")->assertOk()->json('data.members.0.id');
-        $voting = $this->postJson(self::ADMIN.'/voting-sessions', ['title' => 'Vote', 'opens_at' => now()->addDay(), 'closes_at' => now()->addDays(2)])->assertCreated()->json('data.id');
-        $this->putJson(self::ADMIN."/voting-sessions/$voting/eligibilities", ['membership_id' => $membership, 'eligible' => true])->assertOk();
+        $voting = $this->postJson(self::ADMIN.'/voting-sessions', ['title' => 'Vote'])->assertCreated()->json('data.id');
         $this->getJson(self::ADMIN."/voting-sessions/$voting/eligibilities")->assertOk()
-            ->assertJsonPath('data.0.user_name', 'Owner')->assertJsonPath('data.0.apartment_code', 'A-101')->assertJsonPath('data.0.role', 'owner');
+            ->assertJsonPath('data.0.user_name', 'Owner')->assertJsonPath('data.0.apartment_count', 1);
         $card = $this->postJson(self::ADMIN."/apartments/$apt/cards", ['membership_id' => $membership, 'type' => 'resident'])->assertCreated()->json('data.id');
         $this->patchJson(self::ADMIN."/cards/$card", ['status' => 'active', 'code' => 'CARD-01'])->assertOk();
         DB::table('minicrm_cards')->where('id', $card)->update(['valid_until' => now()->subDay()]);

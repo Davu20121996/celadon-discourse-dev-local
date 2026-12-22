@@ -193,6 +193,24 @@ final class AdminController
         return $this->ok(['id' => $membership, 'status' => 'revoked']);
     }
 
+    public function updateMembership(Request $r, int $apartment, int $membership)
+    {
+        Crm::allow($r, 'bql');
+        $d = $r->validate(['role' => 'required|in:'.implode(',', Crm::ROLES), 'starts_at' => 'nullable|date|before_or_equal:now', 'valid_until' => 'present|nullable|required_if:role,tenant_representative|date|after:now']);
+        $id = DB::transaction(function () use ($r, $d, $apartment, $membership) {
+            Crm::apartment($apartment, true);
+            $old = Crm::table('memberships')->where('apartment_id', $apartment)->where('id', $membership)->first();
+            abort_unless($old, 404);
+            abort_unless($old->status === 'active', 409, 'membership_revoked');
+            $id = Crm::assign($apartment, $old->user_id, $d['role'], isset($d['valid_until']) ? Carbon::parse($d['valid_until'])->utc()->toDateTimeString() : null, isset($d['starts_at']) ? Carbon::parse($d['starts_at'])->utc()->toDateTimeString() : ($old->starts_at ?? $old->created_at));
+            Crm::audit($r, 'membership.updated', 'membership', $id, ['role' => $d['role']]);
+            return $id;
+        }, 3);
+        $row = Crm::table('memberships')->find($id);
+        $row->effective = Crm::operationalMemberships()->where('id', $id)->exists();
+        return $this->ok($row);
+    }
+
     public function staff(Request $r, int $user)
     {
         Crm::allow($r);
@@ -347,19 +365,20 @@ final class AdminController
     public function voting(Request $r)
     {
         Crm::allow($r, 'bqt');
-
-        return $this->page($r, Crm::table('voting_sessions')->orderByDesc('id'));
+        $count = Crm::operationalMemberships()->whereIn('role', Crm::ROLES)->distinct()->count('user_id');
+        return $this->page($r, Crm::table('voting_sessions')->orderByDesc('id'))->through(function ($v) use ($count) {
+            $v->eligible_user_count = now()->gte($v->opens_at) && (! $v->closes_at || now()->lt($v->closes_at)) ? $count : 0;
+            return $v;
+        });
     }
 
     public function createVoting(Request $r)
     {
         Crm::allow($r, 'bqt');
-        $d = $r->validate(['title' => 'required|string|max:200', 'description' => 'nullable|string|max:5000', 'opens_at' => 'required|date|after:now', 'closes_at' => 'required|date|after:opens_at'], [
-            'opens_at.after' => 'Thời gian mở phải ở tương lai để BQT có thời gian xác nhận danh sách đủ điều kiện.',
-        ]);
-        foreach (['opens_at', 'closes_at'] as $key) {
-            $d[$key] = Carbon::parse($d[$key])->utc()->toDateTimeString();
-        }
+        $d = $r->validate(['title' => 'required|string|max:200', 'description' => 'nullable|string|max:5000', 'opens_at' => 'nullable|date|after:now', 'closes_at' => 'nullable|date|after:'.($r->filled('opens_at') ? 'opens_at' : 'now')]);
+        // New admin UI publishes immediately, with no scheduled closing time.
+        $d['opens_at'] = isset($d['opens_at']) ? Carbon::parse($d['opens_at'])->utc()->toDateTimeString() : now();
+        $d['closes_at'] = isset($d['closes_at']) ? Carbon::parse($d['closes_at'])->utc()->toDateTimeString() : null;
         $id = DB::transaction(function () use ($r, $d) {
             $id = Crm::table('voting_sessions')->insertGetId($d + ['created_at' => now(), 'updated_at' => now()]);
             Crm::audit($r, 'voting.created', 'session', $id);
@@ -374,28 +393,26 @@ final class AdminController
     {
         Crm::allow($r, 'bqt');
         abort_unless(Crm::table('voting_sessions')->find($session), 404);
-        if ($r->isMethod('GET')) {
-            return $this->page($r, Crm::eligibilityRows()->where('session_id', $session)->orderBy('membership_id'));
-        }
-        $d = $r->validate(['membership_id' => 'required|integer|exists:minicrm_memberships,id', 'eligible' => 'required|boolean']);
-        DB::transaction(function () use ($r, $session, $d) {
+        abort_unless($r->isMethod('GET'), 409, 'voting_eligibility_automatic');
+        $users = DB::query()->fromSub(Crm::votingUsers(), 'eligible')
+            ->join('users', 'users.id', '=', 'eligible.user_id')
+            ->select('eligible.user_id', 'users.name as user_name', 'eligible.apartment_count')
+            ->orderBy('eligible.user_id');
+        if (! Crm::openVotingSessions()->where('id', $session)->exists()) $users->whereRaw('1 = 0');
+        return $this->page($r, $users);
+    }
+
+    public function closeVoting(Request $r, int $session)
+    {
+        Crm::allow($r, 'bqt');
+        DB::transaction(function () use ($r, $session) {
             $v = Crm::table('voting_sessions')->where('id', $session)->lockForUpdate()->first();
             abort_unless($v, 404);
-            abort_if(now()->gte($v->opens_at), 409, 'voting_already_open');
-            $m = Crm::table('memberships')->find($d['membership_id']);
-            Crm::apartment($m->apartment_id, true);
-            $q = Crm::table('voting_eligibilities')->where('session_id', $session)->where('membership_id', $m->id);
-            if (! $d['eligible']) {
-                $q->delete();
-            } else {
-                $active = Crm::member($m->apartment_id, $m->user_id, true, operational: false);
-                abort_if($active->valid_until && $active->valid_until <= $v->closes_at, 409, 'membership_expires_before_close');
-                Crm::table('voting_eligibilities')->insertOrIgnore(['session_id' => $session, 'membership_id' => $m->id, 'created_at' => now(), 'updated_at' => now()]);
-            }
-            Crm::audit($r, 'voting.eligibility', 'session', $session, $d);
-        }, 3);
-
-        return $this->ok($d);
+            abort_if(now()->lt($v->opens_at) || ($v->closes_at && now()->gte($v->closes_at)), 409, 'voting_not_open');
+            Crm::table('voting_sessions')->where('id', $session)->update(['closes_at' => now(), 'updated_at' => now()]);
+            Crm::audit($r, 'voting.closed', 'session', $session);
+        });
+        return $this->ok(Crm::table('voting_sessions')->find($session));
     }
 
     public function deleteVoting(Request $r, int $session)

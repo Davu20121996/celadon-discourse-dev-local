@@ -18,6 +18,7 @@ Route::prefix('api/v1/minicrm/admin')->middleware([AuthenticateCrm::class.':staf
     Route::put('apartments/{apartment}', [A::class, 'saveApartment'])->whereNumber('apartment');
     Route::patch('apartments/{apartment}/activation', [A::class, 'setApartmentActivation'])->whereNumber('apartment');
     Route::post('apartments/{apartment}/members', [A::class, 'assign'])->whereNumber('apartment');
+    Route::patch('apartments/{apartment}/members/{membership}', [A::class, 'updateMembership'])->whereNumber(['apartment', 'membership']);
     Route::delete('apartments/{apartment}/members/{membership}', [A::class, 'revoke'])->whereNumber(['apartment', 'membership']);
     Route::get('groups', [A::class, 'groups']);
     Route::get('groups/options', [A::class, 'groupOptions']);
@@ -31,6 +32,7 @@ Route::prefix('api/v1/minicrm/admin')->middleware([AuthenticateCrm::class.':staf
     Route::patch('cards/{card}', [A::class, 'updateCard'])->whereNumber('card');
     Route::get('voting-sessions', [A::class, 'voting']);
     Route::post('voting-sessions', [A::class, 'createVoting']);
+    Route::patch('voting-sessions/{session}/close', [A::class, 'closeVoting'])->whereNumber('session');
     Route::delete('voting-sessions/{session}', [A::class, 'deleteVoting'])->whereNumber('session');
     Route::match(['get', 'put'], 'voting-sessions/{session}/eligibilities', [A::class, 'eligible'])->whereNumber('session');
     Route::get('audit-logs',[A::class, 'audit']);

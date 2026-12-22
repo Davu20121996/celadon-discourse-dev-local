@@ -262,12 +262,12 @@ function Voting({ profile, refreshProfile }) {
   const [page,setPage] = useState(1);
   const resource = useCrmResource(`voting-sessions?page=${page}`);
   const apartments = Array.isArray(profile.apartments) ? profile.apartments : [];
-  const canParticipate = apartments.some(a => managers.includes(a.membership?.role));
+  const canParticipate = apartments.length > 0;
   return <Panel title="Đợt biểu quyết đủ điều kiện" action={<Button secondary onClick={refreshProfile} disabled={resource.loading}>Làm mới</Button>}>
     {resource.error && <p className="mc-muted">{resource.errorStatus ? `Mã lỗi API: ${resource.errorStatus}` : 'Chưa tải được danh sách từ máy chủ.'}</p>}
     <State resource={resource}>{(items,payload) => <>
-      {!items.length && <div className="mc-card"><strong>Chưa có đợt biểu quyết</strong><p className="mc-muted">{!apartments.length ? 'Tài khoản chưa có liên kết căn hộ đang có hiệu lực. Hãy kiểm tra căn hộ và trạng thái kích hoạt với BQL.' : !canParticipate ? 'Vai trò cư dân hiện tại chưa thuộc nhóm được xét tư cách biểu quyết.' : 'BQT chưa xác nhận tư cách biểu quyết cho liên kết căn hộ của bạn.'}</p></div>}
-      {items.map(v => <div className="mc-card" key={v.id}><strong>{v.title}</strong>{v.description && <p>{v.description}</p>}<p className="mc-muted">Mở: {fmtDateTime(v.opens_at)} · Đóng: {fmtDateTime(v.closes_at)}</p></div>)}
+      {!items.length && <div className="mc-card"><strong>Chưa có đợt biểu quyết</strong><p className="mc-muted">{!canParticipate ? 'Tài khoản chưa có liên kết căn hộ đang có hiệu lực. Hãy kiểm tra căn hộ và trạng thái kích hoạt với BQL.' : 'Hiện chưa có đợt biểu quyết đang mở. Bạn tự động đủ điều kiện khi có đợt mới.'}</p></div>}
+      {items.map(v => <div className="mc-card" key={v.id}><div className="mc-heading"><strong>{v.title}</strong><span className="mc-status mc-status--active">Đang mở</span></div>{v.description && <p>{v.description}</p>}<p className="mc-muted">Mở: {fmtDateTime(v.opens_at)}{v.closes_at ? ` · Đóng: ${fmtDateTime(v.closes_at)}` : ' · BQT chủ động đóng'}</p></div>)}
       <PageNav page={page} setPage={setPage} payload={payload}/>
     </>}</State>
     <p className="mc-muted">Chỉ xem thông tin đợt biểu quyết; chưa hỗ trợ bỏ phiếu.</p>

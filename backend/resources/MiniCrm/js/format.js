@@ -144,14 +144,6 @@ export function membershipEffective(membership) {
   return !membership.valid_until || !isPast(membership.valid_until);
 }
 
-/** Match the server's eligibility rule; a lease expiring at close also fails. */
-export function votingMembershipReason(membership, closesAt) {
-  if (!membershipEffective(membership)) return 'Liên kết chưa hoặc không còn hiệu lực';
-  const end = parseApiDate(membership.valid_until);
-  const close = parseApiDate(closesAt);
-  if (membership.valid_until && (!end || !close || end.getTime() <= close.getTime())) return 'Hết hạn trước hoặc tại giờ đóng đợt';
-  return '';
-}
 
 export function capacityOf(apartment) {
   if (!apartment) return 0;
