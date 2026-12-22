@@ -4,6 +4,7 @@ namespace App\MiniCrm\Http;
 
 use App\MiniCrm\Services\AdminUserDirectory;
 use App\MiniCrm\Services\Crm;
+use App\MiniCrm\Services\Voting;
 use App\Models\User;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
@@ -121,8 +122,9 @@ final class AdminController
         }
         $p = $this->page($r, $q);
         $counts = Crm::active(Crm::table('memberships'))->whereIn('apartment_id', $p->pluck('id'))->selectRaw('apartment_id, count(*) as total')->groupBy('apartment_id')->pluck('total', 'apartment_id');
+        $localCounts = Crm::table('household_members')->where('status','active')->whereIn('apartment_id', $p->pluck('id'))->selectRaw('apartment_id, count(*) as total')->groupBy('apartment_id')->pluck('total','apartment_id');
 
-        return $p->through(fn ($a) => array_replace((array) $a, ['is_active' => (bool) $a->is_active, 'capacity' => Crm::limit($a), 'member_count' => (int) ($counts[$a->id] ?? 0)]));
+        return $p->through(fn ($a) => array_replace((array) $a, ['is_active' => (bool) $a->is_active, 'capacity' => Crm::limit($a), 'member_count' => (int) ($counts[$a->id] ?? 0) + (int) ($localCounts[$a->id] ?? 0)]));
     }
 
     public function apartmentOptions(Request $r)
@@ -140,7 +142,8 @@ final class AdminController
         $active = Crm::active(Crm::table('memberships'))->where('apartment_id', $apartment)->pluck('id');
         $operational = Crm::systemActive() && (bool) $a->is_active;
 
-        return $this->ok((array) $a + ['capacity' => Crm::limit($a), 'member_count' => $active->count(),
+        $household = Crm::table('household_members')->where('apartment_id',$apartment)->orderBy('id')->get();
+        return $this->ok((array) $a + ['capacity' => Crm::limit($a), 'member_count' => $active->count() + $household->where('status','active')->count(), 'household_members' => $household,
             'members' => $members->map(fn ($m) => (array) $m + ['name' => $names[$m->user_id], 'record_active' => $active->contains($m->id), 'effective' => $operational && $active->contains($m->id)]),
             'cards' => array_intersect(['super_admin', 'bql'], $r->attributes->get('crm_roles')) ? Crm::cardRows()->whereIn('membership_id', $members->pluck('id'))->get()->map([Crm::class, 'cardView']) : []]);
     }
@@ -152,7 +155,7 @@ final class AdminController
         $id = DB::transaction(function () use ($r, $d, $apartment) {
             if ($apartment) {
                 Crm::apartment($apartment, true);
-                abort_if(Crm::active(Crm::table('memberships'))->where('apartment_id', $apartment)->count() > ($d['bedrooms'] == 2 ? 7 : 10), 409, 'apartment_capacity_reached');
+                abort_if(Crm::occupancy($apartment) > ($d['bedrooms'] == 2 ? 7 : 10), 409, 'apartment_capacity_reached');
                 Crm::table('apartments')->where('id', $apartment)->update($d + ['updated_at' => now()]);
                 $id = $apartment;
             } else {
@@ -169,9 +172,10 @@ final class AdminController
     public function assign(Request $r, int $apartment)
     {
         Crm::allow($r, 'bql');
-        $d = $r->validate(['user_id' => 'required|integer|exists:users,id', 'role' => 'required|in:'.implode(',', Crm::ROLES), 'starts_at' => 'nullable|date|before_or_equal:now', 'valid_until' => 'nullable|required_if:role,tenant_representative|date|after:now']);
+        $d = $r->validate(['user_id' => 'required|integer|exists:users,id', 'role' => 'required|in:'.implode(',', Crm::ROLES), 'relationship' => 'nullable|in:'.implode(',', Crm::RELATIONSHIPS), 'starts_at' => 'nullable|date|before_or_equal:now', 'valid_until' => 'nullable|required_if:role,tenant_representative|date|after:now']);
         $id = DB::transaction(function () use ($r, $d, $apartment) {
             $id = Crm::assign($apartment, $d['user_id'], $d['role'], isset($d['valid_until']) ? Carbon::parse($d['valid_until'])->utc()->toDateTimeString() : null, isset($d['starts_at']) ? Carbon::parse($d['starts_at'])->utc()->toDateTimeString() : null);
+            if (array_key_exists('relationship',$d)) Crm::table('memberships')->where('id',$id)->update(['relationship'=>$d['relationship']]);
             Crm::audit($r, 'membership.assigned', 'membership', $id, ['role' => $d['role']]);
 
             return $id;
@@ -196,19 +200,52 @@ final class AdminController
     public function updateMembership(Request $r, int $apartment, int $membership)
     {
         Crm::allow($r, 'bql');
-        $d = $r->validate(['role' => 'required|in:'.implode(',', Crm::ROLES), 'starts_at' => 'nullable|date|before_or_equal:now', 'valid_until' => 'present|nullable|required_if:role,tenant_representative|date|after:now']);
+        $d = $r->validate(['role' => 'required|in:'.implode(',', Crm::ROLES), 'relationship' => 'nullable|in:'.implode(',', Crm::RELATIONSHIPS), 'starts_at' => 'nullable|date|before_or_equal:now', 'valid_until' => 'present|nullable|required_if:role,tenant_representative|date|after:now']);
         $id = DB::transaction(function () use ($r, $d, $apartment, $membership) {
             Crm::apartment($apartment, true);
             $old = Crm::table('memberships')->where('apartment_id', $apartment)->where('id', $membership)->first();
             abort_unless($old, 404);
             abort_unless($old->status === 'active', 409, 'membership_revoked');
             $id = Crm::assign($apartment, $old->user_id, $d['role'], isset($d['valid_until']) ? Carbon::parse($d['valid_until'])->utc()->toDateTimeString() : null, isset($d['starts_at']) ? Carbon::parse($d['starts_at'])->utc()->toDateTimeString() : ($old->starts_at ?? $old->created_at));
+            if (array_key_exists('relationship',$d)) Crm::table('memberships')->where('id',$id)->update(['relationship'=>$d['relationship']]);
             Crm::audit($r, 'membership.updated', 'membership', $id, ['role' => $d['role']]);
             return $id;
         }, 3);
         $row = Crm::table('memberships')->find($id);
         $row->effective = Crm::operationalMemberships()->where('id', $id)->exists();
         return $this->ok($row);
+    }
+
+    public function saveHouseholdMember(Request $r, int $apartment, ?int $household = null)
+    {
+        Crm::allow($r, 'bql');
+        $d = $r->validate(['name'=>'required|string|max:200', 'relationship'=>'required|in:parent,child,spouse,tenant,other']);
+        $id = DB::transaction(function () use ($r,$apartment,$household,$d) {
+            $a = Crm::apartment($apartment,true);
+            if ($household) {
+                $row = Crm::householdMembers($apartment)->where('id',$household)->first();
+                abort_unless($row,404);
+                Crm::table('household_members')->where('id',$household)->update($d + ['updated_at'=>now()]);
+                $id = $household;
+            } else {
+                abort_if(Crm::occupancy($apartment) >= Crm::limit($a),409,'apartment_capacity_reached');
+                $id = Crm::table('household_members')->insertGetId($d + ['apartment_id'=>$apartment,'status'=>'active','created_at'=>now(),'updated_at'=>now()]);
+            }
+            Crm::audit($r,'household.saved','household_member',$id);
+            return $id;
+        },3);
+        return $this->ok(Crm::table('household_members')->find($id),$household ? 200 : 201);
+    }
+
+    public function revokeHouseholdMember(Request $r, int $apartment, int $household)
+    {
+        Crm::allow($r,'bql');
+        DB::transaction(function () use ($r,$apartment,$household) {
+            Crm::apartment($apartment,true);
+            abort_unless(Crm::householdMembers($apartment)->where('id',$household)->update(['status'=>'revoked','updated_at'=>now()]),404);
+            Crm::audit($r,'household.revoked','household_member',$household);
+        },3);
+        return $this->ok(['id'=>$household,'status'=>'revoked']);
     }
 
     public function staff(Request $r, int $user)
@@ -288,16 +325,17 @@ final class AdminController
     public function decideVerification(Request $r, int $verification)
     {
         Crm::allow($r, 'bql');
-        $d = $r->validate(['status' => 'required|in:approved,rejected', 'decision_note' => 'required|string|max:1000']);
+        $d = $r->validate(['status' => 'required|in:approved,rejected', 'decision_note' => 'required|string|max:1000','relationship'=>'nullable|in:'.implode(',',Crm::RELATIONSHIPS)]);
         DB::transaction(function () use ($r, $d, $verification) {
             $v = Crm::table('verifications')->where('id', $verification)->lockForUpdate()->first();
             abort_unless($v, 404);
             abort_unless($v->status === 'pending', 409);
             if ($d['status'] === 'approved') {
                 abort_if($v->valid_until && now()->gte($v->valid_until), 409, 'verification_expired');
-                Crm::assign($v->apartment_id, $v->user_id, $v->role, $v->valid_until);
+                $id = Crm::assign($v->apartment_id, $v->user_id, $v->role, $v->valid_until);
+                if (array_key_exists('relationship',$d)) Crm::table('memberships')->where('id',$id)->update(['relationship'=>$d['relationship']]);
             }
-            Crm::table('verifications')->where('id', $verification)->update($d + ['updated_at' => now()]);
+            Crm::table('verifications')->where('id', $verification)->update(['status'=>$d['status'],'decision_note'=>$d['decision_note'],'updated_at' => now()]);
             Crm::audit($r, 'verification.'.$d['status'], 'verification', $verification);
         }, 3);
 
@@ -368,6 +406,7 @@ final class AdminController
         $count = Crm::operationalMemberships()->whereIn('role', Crm::ROLES)->distinct()->count('user_id');
         return $this->page($r, Crm::table('voting_sessions')->orderByDesc('id'))->through(function ($v) use ($count) {
             $v->eligible_user_count = now()->gte($v->opens_at) && (! $v->closes_at || now()->lt($v->closes_at)) ? $count : 0;
+            if ($v->type) $v->stats = Voting::stats($v, false);
             return $v;
         });
     }
@@ -375,29 +414,38 @@ final class AdminController
     public function createVoting(Request $r)
     {
         Crm::allow($r, 'bqt');
-        $d = $r->validate(['title' => 'required|string|max:200', 'description' => 'nullable|string|max:5000', 'opens_at' => 'nullable|date|after:now', 'closes_at' => 'nullable|date|after:'.($r->filled('opens_at') ? 'opens_at' : 'now')]);
+        $d = $r->validate(['title' => 'required|string|max:200', 'description' => 'nullable|string|max:5000', 'opens_at' => 'nullable|date|after:now', 'closes_at' => 'nullable|date|after:'.($r->filled('opens_at') ? 'opens_at' : 'now'),
+            'type' => 'nullable|in:agreement,election', 'vote_unit' => 'nullable|in:user,apartment',
+            'options' => 'required_if:type,election|prohibited_unless:type,election|array|min:2|max:50', 'options.*.label' => 'required|string|max:200|distinct:ignore_case', 'options.*.description' => 'nullable|string|max:2000']);
+        $options = $d['options'] ?? [];
+        unset($d['options']);
+        $d['vote_unit'] = $d['vote_unit'] ?? 'user';
+        if (($d['type'] ?? null) === 'agreement') $options = [['label' => 'Đồng ý'], ['label' => 'Không đồng ý']];
         // New admin UI publishes immediately, with no scheduled closing time.
         $d['opens_at'] = isset($d['opens_at']) ? Carbon::parse($d['opens_at'])->utc()->toDateTimeString() : now();
         $d['closes_at'] = isset($d['closes_at']) ? Carbon::parse($d['closes_at'])->utc()->toDateTimeString() : null;
-        $id = DB::transaction(function () use ($r, $d) {
+        if (!empty($d['type'])) { $d['opens_at'] = now(); $d['closes_at'] = null; }
+        $id = DB::transaction(function () use ($r, $d, $options) {
             $id = Crm::table('voting_sessions')->insertGetId($d + ['created_at' => now(), 'updated_at' => now()]);
+            foreach (array_values($options) as $i => $option) Crm::table('voting_options')->insert(['session_id' => $id, 'label' => $option['label'], 'description' => $option['description'] ?? null, 'position' => $i]);
             Crm::audit($r, 'voting.created', 'session', $id);
 
             return $id;
         });
 
-        return $this->ok(Crm::table('voting_sessions')->find($id), 201);
+        return $this->ok((array) Crm::table('voting_sessions')->find($id) + ['options' => Voting::options($id)], 201);
     }
 
     public function eligible(Request $r, int $session)
     {
         Crm::allow($r, 'bqt');
-        abort_unless(Crm::table('voting_sessions')->find($session), 404);
+        $v = Crm::table('voting_sessions')->find($session);
+        abort_unless($v, 404);
         abort_unless($r->isMethod('GET'), 409, 'voting_eligibility_automatic');
-        $users = DB::query()->fromSub(Crm::votingUsers(), 'eligible')
-            ->join('users', 'users.id', '=', 'eligible.user_id')
-            ->select('eligible.user_id', 'users.name as user_name', 'eligible.apartment_count')
-            ->orderBy('eligible.user_id');
+        $members = Voting::members($v)->select('user_id')->selectRaw('count(*) as apartment_count')->groupBy('user_id');
+        $users = $v->type && $v->vote_unit === 'user'
+            ? DB::table('users')->whereIn('users.id', Voting::zaloUsers())->leftJoinSub($members,'eligible','eligible.user_id','=','users.id')->select('users.id as user_id','users.name as user_name')->selectRaw('COALESCE(eligible.apartment_count,0) as apartment_count')->orderBy('users.id')
+            : DB::query()->fromSub($members, 'eligible')->join('users', 'users.id', '=', 'eligible.user_id')->select('eligible.user_id', 'users.name as user_name', 'eligible.apartment_count')->orderBy('eligible.user_id');
         if (! Crm::openVotingSessions()->where('id', $session)->exists()) $users->whereRaw('1 = 0');
         return $this->page($r, $users);
     }
@@ -409,8 +457,31 @@ final class AdminController
             $v = Crm::table('voting_sessions')->where('id', $session)->lockForUpdate()->first();
             abort_unless($v, 404);
             abort_if(now()->lt($v->opens_at) || ($v->closes_at && now()->gte($v->closes_at)), 409, 'voting_not_open');
-            Crm::table('voting_sessions')->where('id', $session)->update(['closes_at' => now(), 'updated_at' => now()]);
+            Crm::table('voting_sessions')->where('id', $session)->update(['closes_at' => now(), 'updated_at' => now(), 'eligible_at_close' => $v->type ? Voting::stats($v)['eligible_count'] : null]);
             Crm::audit($r, 'voting.closed', 'session', $session);
+        });
+        return $this->ok(Crm::table('voting_sessions')->find($session));
+    }
+
+    public function votingResults(Request $r, int $session)
+    {
+        Crm::allow($r, 'bqt');
+        $v = Crm::table('voting_sessions')->find($session);
+        abort_unless($v, 404);
+        return $this->ok((array) $v + ['stats' => Voting::stats($v, !Voting::open($v)), 'options' => Voting::options($session)]);
+    }
+
+    public function publishVoting(Request $r, int $session)
+    {
+        Crm::allow($r, 'bqt');
+        DB::transaction(function () use ($r, $session) {
+            $v = Crm::table('voting_sessions')->where('id', $session)->lockForUpdate()->first();
+            abort_unless($v, 404);
+            abort_unless($v->type && $v->closes_at && now()->gte($v->closes_at), 409, 'voting_not_closed');
+            if (!$v->published_at) {
+                Crm::table('voting_sessions')->where('id', $session)->update(['published_at' => now(), 'updated_at' => now()]);
+                Crm::audit($r, 'voting.published', 'session', $session);
+            }
         });
         return $this->ok(Crm::table('voting_sessions')->find($session));
     }
@@ -424,6 +495,7 @@ final class AdminController
             // concurrently after the dependent rows have been removed.
             $v = Crm::table('voting_sessions')->where('id', $session)->lockForUpdate()->first();
             abort_unless($v, 404);
+            abort_if(Voting::participants($session)->exists(), 409, 'voting_has_ballots');
             $count = Crm::table('voting_eligibilities')->where('session_id', $session)->delete();
             Crm::table('voting_sessions')->where('id', $session)->delete();
             Crm::audit($r, 'voting.deleted', 'session', $session, ['deleted_eligibilities' => $count]);

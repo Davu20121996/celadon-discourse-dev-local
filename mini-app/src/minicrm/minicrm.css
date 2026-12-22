@@ -43,3 +43,8 @@
 .mc .mc-kv dt { color: #6f5f7a; }
 .mc .mc-kv dd { margin: 0; overflow-wrap: anywhere; }
 .mc .mc-pagination { justify-content: center; font-size: 13px; }
+.mc .mc-ballot { border: 1px solid var(--line); border-radius: 12px; padding: 10px; }
+.mc .mc-ballot .mc-ballot-option { display: flex; align-items: center; gap: 10px; padding: 10px; border: 1px solid var(--line); border-radius: 9px; overflow-wrap: anywhere; }
+.mc .mc-ballot-option input { width: 20px; min-height: 20px; flex: 0 0 20px; accent-color: var(--brand-purple); padding: 0; }
+.mc .mc-ballot-option small { display: block; font-weight: 400; margin-top: 4px; }
+.mc .mc-results { display: grid; gap: 10px; }

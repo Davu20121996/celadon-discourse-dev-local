@@ -18,4 +18,5 @@ Route::prefix('v1/minicrm')->middleware([AuthenticateCrm::class.':resident', 'th
     Route::post('apartments/{apartment}/cards', [R::class, 'requestCard'])->whereNumber('apartment');
     Route::post('cards/{card}/report-lost', [R::class, 'reportLost'])->whereNumber('card');
     Route::get('voting-sessions', [R::class, 'voting']);
+    Route::post('voting-sessions/{session}/ballots', [R::class, 'castVote'])->whereNumber('session');
 });

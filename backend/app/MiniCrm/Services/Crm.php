@@ -14,6 +14,7 @@ final class Crm
     public const MANAGERS = ['owner', 'co_owner', 'tenant_representative'];
 
     public const CARD_TYPES = ['resident', 'motorcycle', 'car'];
+    public const RELATIONSHIPS = ['self', 'parent', 'child', 'spouse', 'tenant', 'other'];
 
     public static function table(string $name): Builder
     {
@@ -129,6 +130,18 @@ final class Crm
         return (int) $apt->bedrooms === 2 ? 7 : 10;
     }
 
+    public static function householdMembers(int $apt): Builder
+    {
+        return self::table('household_members')->where('apartment_id', $apt)->where('status', 'active');
+    }
+
+    public static function occupancy(int $apt, ?int $exceptUser = null): int
+    {
+        return self::active(self::table('memberships'))->where('apartment_id', $apt)
+            ->when($exceptUser !== null, fn ($q) => $q->where('user_id', '!=', $exceptUser))->count()
+            + self::householdMembers($apt)->count();
+    }
+
     public static function apartment(int $id, bool $lock = false): object
     {
         $q = self::table('apartments')->where('id', $id);
@@ -154,7 +167,7 @@ final class Crm
         $a = self::apartment($apt, true);
         $q = self::table('memberships')->where('apartment_id', $apt)->where('user_id', $user);
         $old = (clone $q)->first();
-        $count = self::active(self::table('memberships'))->where('apartment_id', $apt)->where('user_id', '!=', $user)->count();
+        $count = self::occupancy($apt, $user);
         abort_if($count >= self::limit($a), 409, 'apartment_capacity_reached');
         $values = ['role' => $role, 'status' => 'active', 'valid_until' => $until, 'starts_at' => $starts ?? ($old && $old->status === 'active' && (! $old->valid_until || now()->lt($old->valid_until)) ? ($old->starts_at ?? $old->created_at) : now()), 'updated_at' => now()];
         if ($old) {
@@ -210,6 +223,8 @@ final class Crm
                 return true;
             }
         }
+        if (Schema::hasTable('minicrm_voting_participations') && self::table('voting_participations')->where('voter_id',$id)
+            ->whereIn('session_id',self::table('voting_sessions')->where('vote_unit','user')->select('id'))->exists()) return true;
 
         return false;
     }

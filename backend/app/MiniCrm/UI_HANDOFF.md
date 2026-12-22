@@ -49,9 +49,11 @@
 | POST /apartments/{apartment}/cards | {membership_id,type,plate?,brand?,model?,color?,parking_position?} | BQL tạo yêu cầu/cấp thủ công (pending) |
 | PATCH /cards/{card} | {status,code?,valid_until?} | BQL cấp active với code duy nhất; locked/lost/revoked/rejected |
 | GET /voting-sessions | page,per_page | Đợt biểu quyết |
-| POST /voting-sessions | {title,description?} | BQT tạo và mở ngay, không chọn ngày |
+| POST /voting-sessions | {title,description?,type,vote_unit?,options?} | BQT tạo và mở ngay: agreement hoặc election; user hoặc apartment |
 | PATCH /voting-sessions/{session}/close | {} | BQT đóng đợt, lưu giờ đóng |
-| DELETE /voting-sessions/{session} | - | BQT/Super Admin xóa vĩnh viễn đợt và toàn bộ tư cách của đợt, kể cả đã mở/đóng; giữ user, căn hộ, đợt khác và audit |
+| DELETE /voting-sessions/{session} | - | BQT/Super Admin xóa đợt chưa có phiếu; đợt đã có phiếu trả 409 voting_has_ballots |
+| GET /voting-sessions/{session}/results | - | BQT xem tiến độ; kết quả từng phương án chỉ sau khi đóng |
+| PATCH /voting-sessions/{session}/publish | {} | BQT công bố kết quả sau khi đóng |
 | GET /voting-sessions/{session}/eligibilities | page,per_page | Danh sách tự động theo user_id, user_name, apartment_count |
 | PUT /voting-sessions/{session}/eligibilities | — | API cũ trả 409 voting_eligibility_automatic; không thêm tay |
 | GET /audit-logs | page,per_page | Super Admin xem log |
@@ -76,7 +78,8 @@ Danh sách User và số lượng user trên Dashboard đối chiếu ID từ `/
 | GET /cards | — | Thẻ cá nhân tất cả căn, kể cả lịch sử |
 | POST /apartments/{apartment}/cards | {membership_id,type,plate?,brand?,model?,color?,parking_position?} | Yêu cầu cấp thẻ trong căn |
 | POST /cards/{card}/report-lost | — | Báo mất thẻ cá nhân active/locked |
-| GET /voting-sessions | — | Đợt đang mở nếu có liên kết căn hộ Active còn hiệu lực, chỉ xem |
+| GET /voting-sessions | page | Đợt biểu quyết đủ điều kiện, options, units, is_open và results nếu đã công bố |
+| POST /voting-sessions/{session}/ballots | {option_id,apartment_id?} | Gửi phiếu duy nhất, không sửa; apartment_id bắt buộc nếu vote_unit=apartment |
 
 Không dùng membership_id thay apartment_id hoặc user_id. Dữ liệu user có thể xuất hiện trong nhiều căn. Khi chuyển căn, fetch lại chi tiết và action theo đúng ID. Không để manager của căn A thấy dữ liệu cá nhân ở căn B.
 
@@ -111,7 +114,7 @@ Migrations cũ đã được đọc: dùng users, external_identities, service_a
 **Chưa làm / cần quyết định thêm (không xây UI giả hoạt động):**
 - Đồng bộ Group Discourse/Authentik: nhóm CRM hiện là dữ liệu riêng cùng DB; cần chốt mapping nhóm, nguồn quyền đang cấp thủ công và chính sách thu hồi, API key có quyền phù hợp; không tự gỡ quyền forum hiện hữu.
 - Chưa có upload hồ sơ sở hữu/hợp đồng, nhập hàng loạt căn hộ, lưu trữ phương tiện độc lập; bản này có metadata xác minh, thông tin phương tiện theo thẻ.
-- Chỉ lập/đóng đợt, tư cách tự động, chưa có bỏ phiếu/kết quả/quy tắc số phiếu mỗi căn.
+- Chưa hỗ trợ tải ảnh ứng viên; đã hỗ trợ tên, mô tả và bỏ phiếu kín theo tài khoản hoặc căn hộ.
 - Chưa tích hợp phần cứng, hạn mức thẻ, thẻ dùng chung nhiều căn hộ; trạng thái CRM không phải trạng thái khóa vật lý.
 - Một role hiệu lực mỗi User/căn hộ; nhiều role ở nhiều căn. Nếu cần đồng thời nhiều role trong một căn, cần mở rộng contract.
 - Hết hạn được kiểm tra khi truy vấn/quyền; chưa có scheduled worker để ghi trạng thái hết hạn/phát đồng bộ ngoài hệ thống.
@@ -143,10 +146,27 @@ can_manage_members. Token is obtained by existing Zalo SDK session helper.
 
 ### Kiểm tra lỗi Mini App / Biểu quyết
 
-- Mini App chỉ lấy danh sách đủ điều kiện từ `GET /voting-sessions?page=1`; chưa hỗ trợ bỏ phiếu. API 200 với `data: []` là trạng thái chưa có đợt đủ điều kiện, không phải lỗi.
-- Quy trình mới: BQT chỉ nhập tiêu đề/mô tả, tạo là mở ngay; `closes_at=null` cho đến khi BQT đóng. Migration `2026_12_22_000003_allow_open_ended_voting.php` đổi `closes_at` thành nullable, giữ mốc thời gian cũ. API cũ có thể gửi lịch tương lai tương thích; UI mới không có trường ngày. Khi đóng, lưu giờ hiện tại và không còn trả đợt cho cư dân.
-- Tư cách tự động theo `system_active`, căn hộ `is_active` và membership đang hiệu lực ở thời điểm truy vấn, áp dụng cả chủ hộ, đồng sở hữu, khách thuê đại diện và cư dân. Một tài khoản nhiều căn chỉ đếm một lần, không thêm thủ công, không buộc hạn liên kết kéo dài đến khi đóng. Hết hạn/thu hồi/tắt căn thì quyền xem tự mất. Bảng voting_eligibilities cũ được giữ cho đối soát, không dùng cấp quyền; thao tác xóa đợt vẫn xóa các dòng cũ của đợt đó. Đợt cũ còn mở áp dụng quy tắc tự động mới; các đợt đã đóng chỉ có trong admin.
+- Mini App lấy danh sách đủ điều kiện từ `GET /voting-sessions?page=1` và gửi phiếu qua POST ballots. API 200 với `data: []` là trạng thái chưa có đợt đủ điều kiện, không phải lỗi.
+- Quy trình mới: BQT nhập tiêu đề/mô tả, loại và đơn vị tính phiếu, tạo là mở ngay; `closes_at=null` cho đến khi BQT đóng. Migration `2026_12_22_000003_allow_open_ended_voting.php` đổi `closes_at` thành nullable, giữ mốc thời gian cũ. API cũ có thể gửi lịch tương lai tương thích; UI mới không có trường ngày. Khi đóng, lưu giờ hiện tại và không còn trả đợt cho cư dân.
+- Tư cách tự động theo `system_active`, căn hộ `is_active` và membership đang hiệu lực ở thời điểm truy vấn, áp dụng cả chủ hộ, đồng sở hữu, khách thuê đại diện và cư dân. Một tài khoản nhiều căn chỉ đếm một lần, không thêm thủ công, không buộc hạn liên kết kéo dài đến khi đóng. Hết hạn/thu hồi/tắt căn thì quyền xem tự mất. Bảng voting_eligibilities cũ được giữ cho đối soát, không dùng cấp quyền; thao tác xóa đợt vẫn xóa các dòng cũ của đợt đó. Đợt cũ còn mở áp dụng quy tắc tự động mới; các đợt thông tin cũ đã đóng chỉ có trong admin; đợt bỏ phiếu mới vẫn hiển thị trạng thái đóng và kết quả sau khi công bố.
 - Sửa liên kết trực tiếp tại User/căn hộ: BQL/Super Admin gọi `PATCH /admin/apartments/{apartment}/members/{membership}` với `{role, starts_at?, valid_until}`. `valid_until` có thể null trừ khách thuê đại diện. ID phải thuộc đúng căn, không chỉnh liên kết revoked; giữ ID và lịch sử, chỉ cập nhật theo hồ sơ đã xác minh. API dùng transaction và kiểm tra capacity như khi thêm liên kết.
-- Xóa đợt từ Admin: xác nhận xóa vĩnh viễn, API `DELETE /admin/voting-sessions/{id}` trả `{data:{id,deleted:true,deleted_eligibilities:n}}`; xóa dữ liệu đúng đợt trong một transaction, audit `voting.deleted` giữ lại. Mini App không còn trả đợt này sau lần tải mới. Không có bảng phiếu/kết quả ở phiên bản này; nếu triển khai bỏ phiếu thật phải rà soát lại chính sách xóa trước khi phát hành.
+- Xóa đợt chưa có phiếu từ Admin: DELETE /admin/voting-sessions/{id}. Đợt đã có phiếu bị khóa xóa (409 voting_has_ballots); giữ user, căn hộ, audit và các đợt khác.
 - Khi kiểm tra trên Zalo testing, đóng bảng console Eruda để thấy nội dung màn hình. Nếu màn hình lỗi, vào Network xem request `me` và `voting-sessions` (URL, HTTP status và message; che Bearer token). `403` do Inactive là hành vi dự kiến. Lỗi WebSocket từ analytics và DOMException trong script Eruda bên ngoài không tự chứng minh API CRM lỗi.
 - Client xử lý response list sai định dạng bằng thông báo thử lại, không render payload lỗi; vòng đời visibility chỉ tải lại khi trạng thái hiển thị thay đổi để hạn chế request bị hủy khi chuyển nền.
+
+### Bỏ phiếu và công bố kết quả
+
+- Migration `2026_12_22_000004_add_voting_ballots.php` giữ nguyên các đợt cũ (`type=null`, chỉ thông tin), thêm `type`, `vote_unit`, `published_at`, `eligible_at_close` và ba bảng options, participations, ballots. Rollback bị chặn nếu đã có phiếu.
+- `agreement` tự sinh hai phương án Đồng ý, Không đồng ý; `election` yêu cầu `options:[{label,description?},...]` từ 2 đến 50 ứng viên khác tên. Tạo là mở ngay; phương án cố định sau khi tạo. Client cũ không gửi type vẫn tạo đợt thông tin.
+- `vote_unit=user`: mỗi tài khoản có ít nhất một membership hiệu lực ở căn Active được một phiếu. `vote_unit=apartment`: chỉ owner/co_owner/tenant_representative hiệu lực tại căn được gửi, ai gửi trước thì căn đã bỏ phiếu. Một người đại diện nhiều căn có thể gửi một phiếu cho từng căn. Không được cấp quyền khi MiniCRM Inactive.
+- `units:[{id,code,has_voted}]` là các đơn vị hiện tại tài khoản có thể đại diện; `code=null` nếu theo user. `options:[{id,label,description}]`; `is_open` do server xác định. `results` chỉ xuất hiện sau công bố, gồm `eligible_count,voted_count,remaining_count,options:[{id,label,description,votes}]`.
+- BQT theo dõi số đã gửi, chưa gửi khi mở; kết quả từng phương án được xem sau khi đóng. Chốt mẫu số tại thời điểm đóng: số đơn vị đã bỏ phiếu hợp lệ cộng số đơn vị hiện còn đủ điều kiện nhưng chưa gửi. Phiếu đã gửi hợp lệ không bị mất khi liên kết hết hạn/tắt sau đó. Cư dân không đủ quyền hiện tại không được xem đợt/kết quả.
+- Participation không lưu lựa chọn; ballot không lưu voter ID, không lưu timestamp hoặc audit lựa chọn. UUID ngẫu nhiên, một transaction và unique(session_id,voter_id) chống gửi trùng. Đây là bảo mật cấp ứng dụng, không phải giao thức bỏ phiếu ẩn danh mật mã chống người có toàn quyền DB/log giao dịch.
+
+### Hồ sơ hộ gia đình và biểu quyết qua Zalo (cập nhật)
+
+- Migration `2026_12_22_000005_add_household_members.php`: thêm `relationship` nullable vào membership; tạo `minicrm_household_members` riêng cho người chưa có tài khoản (name, relationship, apartment_id, status). Không tạo user/identity giả, không cấp quyền đăng nhập, phiếu, hay thẻ thông qua hồ sơ này.
+- Quan hệ với chủ hộ: `self` chính chủ hộ, `parent` ba/mẹ, `child` con, `spouse` vợ/chồng, `tenant` khách thuê, `other` khác. Vai trò và quan hệ là hai thuộc tính độc lập. UI BQL yêu cầu chọn quan hệ khi thêm/sửa liên kết hoặc duyệt xác minh; API cũ thiếu relationship vẫn giữ nguyên dữ liệu tương thích. Mã mời Zalo giữ nguyên; người nhận có thể được BQL xác nhận quan hệ trong chi tiết căn hộ sau khi nhận mã.
+- Admin BQL/Super Admin: POST `/apartments/{apartment}/household-members` body `{name,relationship}`; PATCH `/apartments/{apartment}/household-members/{household}` cùng body; DELETE cùng path để thu hồi hồ sơ, giữ lịch sử. Không cấp quyền chỉnh sửa cho cư dân. Id hồ sơ offline không phải membership_id. Khi người này có Zalo về sau, BQL cần gỡ hồ sơ offline trước khi liên kết tài khoản để không đếm trùng; chưa có thao tác gộp tự động.
+- `GET /apartments/{apartment}` trả thêm `household_members`; admin thấy lịch sử, resident chỉ thấy hồ sơ hiệu lực trong căn mình. `member_count` bao gồm liên kết đang hiệu lực và hồ sơ offline active. Mọi thao tác thêm thành viên, nhận/tạo mã mời và giảm số phòng đều áp dụng tổng sức chứa 7/10.
+- Quy tắc mới thay thế điều kiện vote_unit=user cũ: tất cả tài khoản đã xác thực Zalo trong Mini App, kể cả khách vãng lai; vẫn bắt buộc MiniCRM Active. Danh sách mẫu số từ external_identities provider=zalo và app_scope Mini App, distinct user_id. Đợt theo căn hộ và đợt thông tin cũ giữ nguyên quy tắc quyền căn hộ; hồ sơ không có Zalo không được bỏ phiếu. Phiếu cũ và mẫu số đã chốt khi đóng không thay đổi.

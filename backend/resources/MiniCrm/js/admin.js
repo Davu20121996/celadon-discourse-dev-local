@@ -5,7 +5,7 @@
 
 import { adminClient, ApiError, dataOf, pageOf } from './api.js';
 import {
-  CARD_STATUS_BADGE, CARD_STATUS_LABELS, CARD_TYPE_LABELS, ROLE_LABELS,
+  CARD_STATUS_BADGE, CARD_STATUS_LABELS, CARD_TYPE_LABELS, ROLE_LABELS, RELATIONSHIP_LABELS,
   STAFF_LABELS, VERIFICATION_STATUS_LABELS, capacityOf, debounce, esc,
   fmtDate, fmtDateTime, fromLocalInput, toLocalInput, isPast, membershipEffective,
   roleBadge, tagsHtml, parseApiDate,
@@ -212,7 +212,7 @@ const GUIDE_STEPS = [
     next: 'Nhóm CRM không cấp quyền staff và chưa đồng bộ sang nhóm Discourse/Authentik.', manage: isBqt, optional: true },
   { route: 'voting', title: 'Lập đợt biểu quyết', actor: 'BQT', phase: 'Nghiệp vụ cộng đồng',
     description: 'Biểu quyết → Lập đợt biểu quyết. Tạo là mở ngay; cư dân có căn hộ Active và liên kết hiệu lực tự động đủ điều kiện. BQT đóng khi kết thúc.',
-    next: 'Mỗi tài khoản chỉ tính một lần. Hiện chỉ quản lý đợt và danh sách đủ điều kiện, chưa có bỏ phiếu hay kết quả.', manage: isBqt, optional: true },
+    next: 'Theo dõi số phiếu đã gửi, đóng đợt rồi công bố kết quả. Phiếu đã gửi không được sửa hoặc xóa.', manage: isBqt, optional: true },
   { route: 'audit', title: 'Đối soát nhật ký', actor: 'Super Admin', phase: 'Kiểm soát',
     description: 'Nhật ký hoạt động → xem ai thao tác, thời gian, đối tượng và ngữ cảnh. Dùng khi cần đối soát việc cấp quyền, liên kết, thẻ và biểu quyết.',
     next: 'Kiểm tra định kỳ hoặc khi có thay đổi cần truy vết.', manage: canSuper, optional: true },
@@ -661,21 +661,21 @@ async function renderApartmentDetail(apartmentId) {
         <dl class="kv">
           <dt>Trạng thái căn</dt><dd>${activationBadge(Boolean(a.is_active))} ${canSuper() ? `<button type="button" class="btn btn--secondary btn--sm" data-action="apt-activation" data-id="${a.id}" data-active="${a.is_active ? '1' : '0'}">${a.is_active ? 'Chuyển Inactive' : 'Kích hoạt căn hộ'}</button>` : ''}<p class="small muted">${me.system_active && a.is_active ? 'Căn hộ đang được phép vận hành.' : 'Chỉ quản lý hồ sơ demo, chưa cấp quyền cư dân.'}</p></dd>
           <dt>Sức chứa</dt><dd>${capacityHtml(a)} <span class="muted">(chỉ tính liên kết đang hiệu lực)</span></dd>
-          <dt>Thành viên</dt><dd>${esc(a.members?.length ?? 0)} liên kết</dd>
+          <dt>Thành viên</dt><dd>${esc(a.member_count ?? 0)} người đang hiệu lực</dd>
         </dl>
       </div>
 
       <div class="panel" style="margin-bottom:1.2rem">
         <div class="panel__head">
           <h2>Thành viên căn hộ</h2>
-          ${isBql() ? `<button type="button" class="btn btn--sm" data-action="member-add" data-apt="${a.id}">Thêm thành viên</button>` : ''}
+          ${isBql() ? `<div class="row-actions"><button type="button" class="btn btn--sm" data-action="member-add" data-apt="${a.id}">Thêm người có tài khoản</button><button type="button" class="btn btn--secondary btn--sm" data-action="household-add" data-apt="${a.id}">Thêm người chưa có Zalo</button></div>` : ''}
         </div>
         ${a.members?.length ? `<div class="table-wrap"><table class="data-table">
           <thead><tr><th>Người dùng</th><th>Vai trò</th><th>Trạng thái</th><th>Bắt đầu</th><th>Hạn liên kết</th><th></th></tr></thead>
           <tbody>${a.members.map((m) => `
             <tr>
               <td><a href="#/users/${m.user_id}"><strong>${esc(m.name ?? `User #${m.user_id}`)}</strong></a> <span class="muted">#${m.user_id}</span></td>
-              <td>${roleBadge(m.role)}</td>
+              <td>${roleBadge(m.role)}<div class="small muted">Quan hệ: ${esc(RELATIONSHIP_LABELS[m.relationship] ?? 'Chưa xác nhận')}</div></td>
               <td>${memberStatusHtml(m)}</td>
               <td>${fmtDateTime(m.starts_at)}</td>
               <td>${m.valid_until ? fmtDate(m.valid_until) : '<span class="muted">Không hạn</span>'}</td>
@@ -687,6 +687,9 @@ async function renderApartmentDetail(apartmentId) {
             </tr>`).join('')}</tbody>
         </table></div>` : '<p class="muted">Căn hộ chưa có thành viên.</p>'}
         <p class="small muted">Mỗi người dùng có một vai trò hiệu lực tại căn này; cùng lúc có thể thuộc nhiều căn với vai trò khác nhau.</p>
+        <h3>Thành viên chưa có Zalo</h3>
+        ${a.household_members?.length ? `<div class="table-wrap"><table class="data-table"><thead><tr><th>Họ tên</th><th>Quan hệ với chủ hộ</th><th>Trạng thái</th><th></th></tr></thead><tbody>${a.household_members.map(m=>`<tr><td><strong>${esc(m.name)}</strong></td><td>${esc(RELATIONSHIP_LABELS[m.relationship])}</td><td>${m.status === 'active' ? 'Đã xác nhận' : 'Đã gỡ'}</td><td><div class="row-actions">${isBql() && m.status==='active' ? `<button type="button" class="btn btn--secondary btn--sm" data-action="household-edit" data-apt="${a.id}" data-id="${m.id}">Sửa</button><button type="button" class="btn btn--danger-ghost btn--sm" data-action="household-remove" data-apt="${a.id}" data-id="${m.id}">Gỡ</button>` : ''}</div></td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">Chưa có hồ sơ chưa có Zalo.</p>'}
+        <p class="small muted">Hồ sơ không có tài khoản vẫn tính vào sức chứa nhưng không có quyền đăng nhập hay bỏ phiếu.</p>
       </div>
 
       <div class="panel">
@@ -724,6 +727,7 @@ async function addMember(apartmentId) {
       { name: 'role', label: 'Vai trò tại căn', type: 'select', required: true, value: 'resident',
         options: Object.entries(ROLE_LABELS).filter(([k]) => k !== 'visitor')
           .map(([value, label]) => ({ value, label })) },
+      { name:'relationship', label:'Quan hệ với chủ hộ (BQL xác nhận)', type:'select', required:true, options:[{value:'',label:'Chọn quan hệ'},...Object.entries(RELATIONSHIP_LABELS).map(([value,label])=>({value,label}))] },
       { name: 'starts_at', label: 'Ngày bắt đầu liên kết (giờ Việt Nam)', type: 'datetime-local', value: toLocalInput(new Date()), required: true },
       { name: 'valid_until', label: 'Hạn liên kết (giờ Việt Nam)', type: 'datetime-local',
         hint: 'Bắt buộc với Khách thuê đại diện; các vai trò khác để trống nếu không giới hạn thời gian.',
@@ -736,6 +740,7 @@ async function addMember(apartmentId) {
       await api.post(`/apartments/${apartmentId}/members`, clean({
         user_id: user.id,
         role: v.role,
+        relationship: v.relationship,
         starts_at: fromLocalInput(v.starts_at),
         valid_until: v.role === 'tenant_representative' && v.valid_until ? fromLocalInput(v.valid_until) : null,
       }));
@@ -768,14 +773,24 @@ async function editMembership(apartmentId, membershipId, userId) {
     title: `Sửa liên kết ${member.name ?? ''} · ${detail.code}`, submitLabel: 'Lưu thay đổi',
     fields: [
       { name: 'role', label: 'Vai trò tại căn', type: 'select', required: true, value: member.role, options: Object.entries(ROLE_LABELS).filter(([k]) => k !== 'visitor').map(([value,label]) => ({value,label})) },
+      { name:'relationship', label:'Quan hệ với chủ hộ (BQL xác nhận)', type:'select', required:true, value:member.relationship ?? '', options:[{value:'',label:'Chọn quan hệ'},...Object.entries(RELATIONSHIP_LABELS).map(([value,label])=>({value,label}))] },
       { name: 'starts_at', label: 'Ngày bắt đầu (giờ Việt Nam)', type: 'datetime-local', value: toLocalInput(member.starts_at ?? member.created_at), required: true },
       { name: 'valid_until', label: 'Hạn liên kết (giờ Việt Nam)', type: 'datetime-local', value: toLocalInput(member.valid_until), hint: 'Bắt buộc với khách thuê đại diện; các vai trò khác có thể để trống. Chỉ sửa theo hồ sơ đã xác minh.' },
     ],
-    onSubmit: async v => api.patch(`/apartments/${apartmentId}/members/${membershipId}`, {role: v.role,
+    onSubmit: async v => api.patch(`/apartments/${apartmentId}/members/${membershipId}`, {role: v.role, relationship:v.relationship,
       starts_at: v.starts_at === toLocalInput(member.starts_at ?? member.created_at) ? null : fromLocalInput(v.starts_at),
       valid_until: v.valid_until === toLocalInput(member.valid_until) ? (parseApiDate(member.valid_until)?.toISOString() ?? null) : fromLocalInput(v.valid_until)}),
   });
   if (values) { toast('Đã cập nhật liên kết.'); userId ? renderUserDetail(userId) : renderApartmentDetail(apartmentId); }
+}
+
+async function editHousehold(apartmentId, id = null) {
+  const member = id ? dataOf(await api.get(`/apartments/${apartmentId}`)).household_members.find(m=>Number(m.id)===id) : null;
+  const values = await formDialog({title: id ? 'Sửa hồ sơ chưa có Zalo' : 'Thêm và xác nhận thành viên chưa có Zalo', submitLabel:'Xác nhận hồ sơ', fields:[
+    {name:'name',label:'Họ và tên',type:'text',required:true,value:member?.name ?? ''},
+    {name:'relationship',label:'Quan hệ với chủ hộ',type:'select',required:true,value:member?.relationship ?? '',options:[{value:'',label:'Chọn quan hệ'},...Object.entries(RELATIONSHIP_LABELS).filter(([k])=>k!=='self').map(([value,label])=>({value,label}))]},
+  ],onSubmit:async v => {const body={name:v.name.trim(),relationship:v.relationship}; if(id) await api.patch(`/apartments/${apartmentId}/household-members/${id}`,body); else await api.post(`/apartments/${apartmentId}/household-members`,body);}});
+  if(values){toast('Đã xác nhận hồ sơ thành viên.');await renderApartmentDetail(apartmentId);}
 }
 
 /* ---------------- Cards ---------------- */
@@ -1128,11 +1143,12 @@ async function decideVerification(id, decision) {
     title: decision === 'approved' ? 'Duyệt yêu cầu xác minh' : 'Từ chối yêu cầu xác minh',
     submitLabel: decision === 'approved' ? 'Duyệt và liên kết' : 'Từ chối',
     fields: [
+      ...(decision === 'approved' ? [{name:'relationship',label:'Quan hệ với chủ hộ',type:'select',required:true,options:[{value:'',label:'Chọn quan hệ'},...Object.entries(RELATIONSHIP_LABELS).map(([value,label])=>({value,label}))]}] : []),
       { name: 'decision_note', label: 'Ghi chú quyết định', type: 'textarea', required: true,
         hint: 'VD: Đã đối chiếu hồ sơ sở hữu/thuê tại văn phòng BQL.' },
     ],
     onSubmit: async (v) => {
-      await api.patch(`/verifications/${id}`, { status: decision, decision_note: v.decision_note.trim() });
+      await api.patch(`/verifications/${id}`, { status: decision, decision_note: v.decision_note.trim(), ...(decision==='approved' ? {relationship:v.relationship} : {}) });
     },
   });
   if (values) { toast(decision === 'approved' ? 'Đã duyệt — người dùng đã được liên kết vào căn hộ.' : 'Đã từ chối yêu cầu.'); loadVerifications(); }
@@ -1151,7 +1167,7 @@ async function renderVoting() {
         <h2>Đợt biểu quyết</h2>
         ${isBqt() ? '<button type="button" class="btn" data-action="voting-create">Lập đợt biểu quyết</button>' : ''}
       </div>
-      <p class="small muted">Tạo đợt là mở ngay; tư cách tự động theo căn hộ và liên kết còn hiệu lực. BQT đóng khi kết thúc. Bỏ phiếu/tổng hợp kết quả chưa triển khai.</p>
+      <p class="small muted">Tạo đợt là mở ngay. Theo tài khoản: mọi tài khoản Zalo đã xác thực; theo căn hộ: người đại diện còn hiệu lực. BQT đóng đợt và công bố kết quả.</p>
       <div data-voting-detail></div>
       <div class="table-wrap" data-voting-table></div>
       <div class="pager" data-voting-pager></div>
@@ -1171,7 +1187,7 @@ async function loadVotingSessions(openSessionId = null) {
     else {
       table.innerHTML = `
         <table class="data-table">
-          <thead><tr><th>Đợt biểu quyết</th><th>Mở</th><th>Đóng</th><th>Trạng thái</th><th>Người đủ điều kiện</th><th></th></tr></thead>
+          <thead><tr><th>Đợt biểu quyết</th><th>Mở</th><th>Đóng</th><th>Trạng thái</th><th>Tiến độ</th><th></th></tr></thead>
           <tbody>${meta.items.map((s) => {
             const now = Date.now();
             const opens = parseApiDate(s.opens_at)?.getTime() ?? 0;
@@ -1179,12 +1195,13 @@ async function loadVotingSessions(openSessionId = null) {
             const open = now >= opens && (closes == null || now < closes);
             const status = now < opens ? ['Chưa mở', 'badge--pending'] : open ? ['Đang mở', 'badge--active'] : ['Đã đóng', 'badge--expired'];
             return `<tr>
-              <td><strong>${esc(s.title)}</strong>${s.description ? `<div class="small muted">${esc(s.description)}</div>` : ''}</td>
+              <td><strong>${esc(s.title)}</strong><div class="small muted">${s.type === 'agreement' ? 'Đồng ý / Không đồng ý' : s.type === 'election' ? 'Bầu chọn ứng viên' : 'Đợt thông tin cũ'}${s.type ? ` · Theo ${s.vote_unit === 'apartment' ? 'căn hộ' : 'tài khoản'}` : ''}</div>${s.description ? `<div class="small muted">${esc(s.description)}</div>` : ''}</td>
               <td>${fmtDateTime(s.opens_at)}</td><td>${s.closes_at ? fmtDateTime(s.closes_at) : "BQT chủ động đóng"}</td>
-              <td><span class="badge ${status[1]}">${status[0]}</span></td><td>${esc(s.eligible_user_count ?? 0)}</td>
-              <td><div class="row-actions"><button type="button" class="btn btn--secondary btn--sm" data-action="voting-open" data-id="${s.id}">Danh sách tự động</button>
+              <td><span class="badge ${status[1]}">${s.published_at ? 'Đã công bố' : status[0]}</span></td><td>${s.stats ? `${esc(s.stats.voted_count)}/${esc(s.stats.eligible_count)} đã gửi` : esc(s.eligible_user_count ?? 0)}</td>
+              <td><div class="row-actions"><button type="button" class="btn btn--secondary btn--sm" data-action="voting-open" data-id="${s.id}">${s.type ? 'Chi tiết / Kết quả' : 'Danh sách tự động'}</button>
               ${isBqt() && open ? `<button type="button" class="btn btn--secondary btn--sm" data-action="voting-close" data-id="${s.id}" data-name="${esc(s.title)}">Đóng</button>` : ''}
-              ${isBqt() ? `<button type="button" class="btn btn--danger-ghost btn--sm" data-action="voting-delete" data-id="${s.id}" data-name="${esc(s.title)}">Xóa</button>` : ''}</div></td>
+              ${isBqt() && s.type && !open && now >= opens && !s.published_at ? `<button type="button" class="btn btn--sm" data-action="voting-publish" data-id="${s.id}">Công bố</button>` : ''}
+              ${isBqt() && !s.stats?.voted_count ? `<button type="button" class="btn btn--danger-ghost btn--sm" data-action="voting-delete" data-id="${s.id}" data-name="${esc(s.title)}">Xóa</button>` : ''}</div></td>
             </tr>`;
           }).join('')}</tbody>
         </table>`;
@@ -1204,9 +1221,11 @@ async function renderVotingDetail(host, sessionOrId, page = 1) {
   const session = typeof sessionOrId === 'object' ? sessionOrId : null;
   showLoading(host, 'Đang tải danh sách tự động…');
   try {
+    const result = dataOf(await api.get(`/voting-sessions/${sessionId}/results`));
     const meta = pageOf(await api.get(`/voting-sessions/${sessionId}/eligibilities`, { page, per_page: 25 }));
     host.innerHTML = `
-      <div class="notice notice--info" style="margin:1rem 0"><strong>${esc(session?.title ?? `Đợt #${sessionId}`)}</strong> — ${esc(meta.total)} người đủ điều kiện hiện tại. Tự động tính mỗi tài khoản một lần theo căn hộ Active và liên kết còn hiệu lực.</div>
+      ${result.type ? `<div class="panel" style="margin:1rem 0"><h3>${esc(result.title)}</h3><p>Đã gửi: <strong>${esc(result.stats.voted_count)}/${esc(result.stats.eligible_count)}</strong> · Chưa gửi: ${esc(result.stats.remaining_count)} (${result.vote_unit === 'apartment' ? 'căn hộ' : 'tài khoản'})</p>${result.stats.options ? result.stats.options.map(o => `<p>${esc(o.label)} — <strong>${esc(o.votes)} phiếu (${result.stats.voted_count ? (100 * o.votes / result.stats.voted_count).toFixed(1) : '0'}%)</strong></p>`).join('') : `<p class="muted">Kết quả từng phương án được mở sau khi đóng đợt.</p>`}${result.published_at ? '<p>Đã công bố kết quả.</p>' : ''}</div>` : ''}
+      <div class="notice notice--info" style="margin:1rem 0"><strong>${esc(session?.title ?? result.title)}</strong> - ${esc(meta.total)} tài khoản có quyền gửi hiện tại. ${result.vote_unit === 'apartment' ? 'Chủ hộ, đồng sở hữu hoặc khách thuê đại diện; mỗi căn chỉ một phiếu.' : 'Mỗi tài khoản chỉ một phiếu.'}</div>
       ${meta.items.length ? `<div class="table-wrap"><table class="data-table">
         <thead><tr><th>Người dùng</th><th>Số căn hộ hiệu lực</th></tr></thead>
         <tbody>${meta.items.map(e => `<tr><td><a href="#/users/${e.user_id}">${esc(e.user_name ?? `#${e.user_id}`)}</a></td><td>${esc(e.apartment_count)}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">Không có người đủ điều kiện hiện tại, hoặc đợt không còn mở.</p>'}`;
@@ -1220,19 +1239,40 @@ async function renderVotingDetail(host, sessionOrId, page = 1) {
 
 async function createVotingSession() {
   let createdId;
+  let candidateHost;
   const values = await formDialog({
     title: 'Lập đợt biểu quyết', submitLabel: 'Tạo và mở ngay',
     fields: [
       { name: 'title', label: 'Tiêu đề đợt', type: 'text', required: true },
       { name: 'description', label: 'Mô tả (không bắt buộc)', type: 'textarea', hint: 'Cư dân đủ điều kiện sẽ tự động thấy đợt. BQT chủ động đóng khi kết thúc.' },
+      { name: 'type', label: 'Loại biểu quyết', type: 'select', value: 'agreement', options: [{value:'agreement',label:'Đồng ý / Không đồng ý'}, {value:'election',label:'Bầu chọn ứng viên'}] },
+      { name: 'vote_unit', label: 'Đơn vị tính phiếu', type: 'select', value: 'user', options: [{value:'user',label:'Mỗi tài khoản Zalo một phiếu (kể cả khách vãng lai)'}, {value:'apartment',label:'Mỗi căn hộ một phiếu (người quản lý căn)'}] },
     ],
-    onSubmit: async v => { createdId = dataOf(await api.post('/voting-sessions', {title: v.title.trim(), description: v.description || null})).id; },
+    renderExtra: (host, form) => {
+      candidateHost = document.createElement('div');
+      const add = () => {
+        const row = document.createElement('div'); row.className = 'field';
+        row.innerHTML = '<input maxlength="200" placeholder="Tên ứng viên" aria-label="Tên ứng viên" data-candidate><textarea maxlength="2000" rows="2" placeholder="Thông tin ứng viên (không bắt buộc)" aria-label="Thông tin ứng viên" data-candidate-info></textarea><button type="button" class="btn btn--secondary btn--sm">Bỏ ứng viên</button>';
+        row.querySelector('button').onclick = () => { if (candidateHost.querySelectorAll('[data-candidate]').length > 2) row.remove(); };
+        candidateHost.insertBefore(row, candidateHost.lastChild);
+      };
+      const button = document.createElement('button'); button.type = 'button'; button.className = 'btn btn--secondary'; button.textContent = '+ Thêm ứng viên'; button.onclick = add;
+      candidateHost.append(button); add(); add();
+      const preview = document.createElement('p'); preview.textContent = 'Hai phương án: Đồng ý và Không đồng ý.';
+      const type = host.querySelector('[name="type"]');
+      const sync = () => { candidateHost.hidden = type.value !== 'election'; preview.hidden = type.value === 'election'; };
+      type.addEventListener('change', sync); host.append(preview, candidateHost); sync();
+    },
+    onSubmit: async v => {
+      const options = v.type === 'election' ? [...candidateHost.querySelectorAll('[data-candidate]')].map(input => ({label: input.value.trim(), description: input.parentElement.querySelector('[data-candidate-info]').value.trim() || null})) : undefined;
+      createdId = dataOf(await api.post('/voting-sessions', {title: v.title.trim(), description: v.description || null, type: v.type, vote_unit: v.vote_unit, ...(options ? {options} : {})})).id;
+    },
   });
   if (values) { toast('Đã mở đợt biểu quyết.'); votingState.page = 1; loadVotingSessions(createdId); }
 }
 
 async function closeVotingSession(id, name) {
-  if (!isBqt() || !await confirmDialog({title: 'Đóng đợt biểu quyết?', message: `Đợt “${name}” sẽ ngừng hiển thị trong danh sách đang mở của cư dân. Dữ liệu đợt được giữ lại.`, confirmLabel: 'Đóng đợt'})) return;
+  if (!isBqt() || !await confirmDialog({title: 'Đóng đợt biểu quyết?', message: `Đợt "${name}" sẽ ngừng nhận phiếu. Dữ liệu được giữ lại, BQT có thể công bố kết quả.`, confirmLabel: 'Đóng đợt'})) return;
   await api.patch(`/voting-sessions/${id}/close`, {});
   toast('Đã đóng đợt biểu quyết.');
   await loadVotingSessions();
@@ -1396,6 +1436,10 @@ contentEl.addEventListener('click', async (event) => {
       await editMembership(Number(target.dataset.apt), Number(target.dataset.membership), Number(target.dataset.user));
     } else if (action === 'member-remove') {
       await removeMember(Number(target.dataset.apt), Number(target.dataset.membership), target.dataset.name);
+    } else if (action === 'household-add' || action === 'household-edit') {
+      await editHousehold(Number(target.dataset.apt),target.dataset.id ? Number(target.dataset.id) : null);
+    } else if (action === 'household-remove') {
+      if(await confirmDialog({title:'Gỡ thành viên chưa có Zalo?',message:'Hồ sơ được lưu lịch sử và không còn tính vào sức chứa.',confirmLabel:'Gỡ',danger:true})) {await api.delete(`/apartments/${Number(target.dataset.apt)}/household-members/${Number(target.dataset.id)}`);await renderApartmentDetail(Number(target.dataset.apt));}
     } else if (action === 'card-create') {
       await createCard(Number(target.dataset.apt));
     } else if (action === 'card-action') {
@@ -1428,6 +1472,10 @@ contentEl.addEventListener('click', async (event) => {
       await deleteVotingSession(Number(target.dataset.id), target.dataset.name, target);
     } else if (action === 'voting-close') {
       await closeVotingSession(Number(target.dataset.id), target.dataset.name);
+    } else if (action === 'voting-publish') {
+      if (await confirmDialog({title:'Công bố kết quả?', message:'Cư dân đủ điều kiện sẽ xem được kết quả tổng hợp.', confirmLabel:'Công bố'})) {
+        await api.patch(`/voting-sessions/${Number(target.dataset.id)}/publish`, {}); toast('Đã công bố kết quả.'); await loadVotingSessions(Number(target.dataset.id));
+      }
     }
   } catch (error) {
     if (!handleAuthError(error)) toast(error.message, 'error');

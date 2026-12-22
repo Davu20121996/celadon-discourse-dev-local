@@ -10,6 +10,8 @@ export const ROLE_LABELS = {
   visitor: 'Khách vãng lai',
 };
 
+export const RELATIONSHIP_LABELS = { self:'Chính chủ hộ', parent:'Ba/mẹ', child:'Con', spouse:'Vợ/chồng', tenant:'Khách thuê', other:'Khác' };
+
 // Tag colours per handoff: owner tím, co_owner xanh dương, tenant cam,
 // resident xanh lá, visitor xám.
 export const ROLE_BADGE = {

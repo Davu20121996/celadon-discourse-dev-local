@@ -13,6 +13,9 @@ const codes = {
   already_member: 'Bạn đã là thành viên của căn hộ này.',
   invitation_unavailable: 'Lời mời đã hết hạn, đã hủy hoặc đã được sử dụng.',
   verification_pending: 'Bạn đã có yêu cầu xác minh đang chờ đối với căn hộ này.',
+  voting_already_cast: 'Phiếu đã được gửi. Hãy làm mới danh sách để kiểm tra.',
+  voting_not_open: 'Đợt biểu quyết chưa mở hoặc đã đóng.',
+  voting_option_invalid: 'Phương án không hợp lệ. Hãy làm mới danh sách.',
 };
 
 export class CrmApiError extends Error {
@@ -62,7 +65,7 @@ export function createCrmClient({ urlFor, getToken, invalidateToken = () => {}, 
     if (!payload || !Object.prototype.hasOwnProperty.call(payload, 'data') || payload.data == null || (list && !Array.isArray(payload.data))) {
       throw new CrmApiError(502, 'Máy chủ Mini CRM trả dữ liệu không hợp lệ.');
     }
-    if (method === 'GET' && /^voting-sessions(?:\?|$)/.test(path) && payload.data.some(v => !v || typeof v.title !== 'string' || v.id == null || (v.description != null && typeof v.description !== 'string'))) {
+    if (method === 'GET' && /^voting-sessions(?:\?|$)/.test(path) && payload.data.some(v => !v || typeof v.title !== 'string' || v.id == null || (v.description != null && typeof v.description !== 'string') || (v.type && (!['agreement','election'].includes(v.type) || !Array.isArray(v.options) || !Array.isArray(v.units) || typeof v.is_open !== 'boolean' || (v.results && !Array.isArray(v.results.options)))))) {
       throw new CrmApiError(502, 'Dữ liệu đợt biểu quyết không hợp lệ. Vui lòng thử lại.');
     }
     return payload;

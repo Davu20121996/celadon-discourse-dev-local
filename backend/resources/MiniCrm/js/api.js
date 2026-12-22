@@ -45,6 +45,10 @@ const CODE_MESSAGES = {
   membership_expires_before_close: 'Liên kết thành viên hết hạn trước hoặc đúng lúc đợt biểu quyết đóng. Hãy kiểm tra thời hạn hợp đồng với BQL.',
   voting_eligibility_automatic: 'Tư cách biểu quyết được tính tự động từ liên kết căn hộ đang hiệu lực.',
   voting_not_open: 'Đợt biểu quyết chưa mở hoặc đã đóng.',
+  voting_already_cast: 'Phiếu đã được gửi. Hãy làm mới danh sách.',
+  voting_has_ballots: 'Đợt đã có phiếu, không thể xóa.',
+  voting_not_closed: 'Cần đóng đợt trước khi công bố.',
+  voting_option_invalid: 'Phương án không hợp lệ.',
   membership_revoked: 'Liên kết đã thu hồi, không thể sửa. Hãy tạo liên kết mới theo hồ sơ xác minh.',
 };
 

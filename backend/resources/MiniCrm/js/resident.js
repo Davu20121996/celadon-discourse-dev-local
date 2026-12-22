@@ -8,7 +8,7 @@
 
 import { residentClient, ApiError, dataOf, pageOf } from './api.js';
 import {
-  CARD_STATUS_BADGE, CARD_STATUS_LABELS, CARD_TYPE_LABELS, ROLE_LABELS,
+  CARD_STATUS_BADGE, CARD_STATUS_LABELS, CARD_TYPE_LABELS, ROLE_LABELS, RELATIONSHIP_LABELS,
   VERIFICATION_STATUS_LABELS, capacityOf, esc, fmtDate, fmtDateTime,
   fromLocalInput, isPast, roleBadge, tagsHtml,
 } from './format.js';
@@ -232,11 +232,12 @@ async function renderApartment(apartmentId) {
         ${a.members?.length ? a.members.map((m) => `
           <div class="member-row">
             <div><strong>${esc(m.name ?? `Người dùng #${m.user_id}`)}</strong>
-              <div>${roleBadge(m.role)}${m.user_id === a.membership.user_id ? ' <span class="small muted">(bạn)</span>' : ''}</div></div>
+              <div>${roleBadge(m.role)}${m.user_id === a.membership.user_id ? ' <span class="small muted">(bạn)</span>' : ''}${m.relationship ? ` · ${esc(RELATIONSHIP_LABELS[m.relationship])}` : ''}</div></div>
             ${canManage && m.role === 'resident'
               ? `<button type="button" class="btn btn--danger-ghost btn--sm" data-action="member-remove" data-apt="${a.id}" data-membership="${m.id}" data-name="${esc(m.name ?? '')}">Gỡ</button>` : ''}
           </div>`).join('')
           : '<p class="muted">Chưa có thành viên đang hiệu lực.</p>'}
+        ${(a.household_members ?? []).map(m=>`<div class="member-row"><div><strong>${esc(m.name)}</strong><p class="small muted">${esc(RELATIONSHIP_LABELS[m.relationship])} · Chưa có Zalo</p></div></div>`).join('')}
         ${canManage ? '<p class="small muted" style="margin-top:.5rem">Bạn chỉ gỡ được thành viên có vai trò Cư dân. Muốn thay đổi chủ hộ/đồng sở hữu, hãy liên hệ Ban Quản lý.</p>'
           : '<p class="small muted" style="margin-top:.5rem">Bạn có thể xem danh sách thành viên. Người quản lý căn hộ mới được thêm hoặc gỡ thành viên.</p>'}
       </section>
@@ -533,7 +534,7 @@ async function renderVoting() {
   contentEl.innerHTML = `
     <section aria-labelledby="voting-heading">
       <h2 id="voting-heading">Đợt biểu quyết bạn đủ điều kiện</h2>
-      <p class="small muted">Chỉ xem thông tin đợt. Chức năng bỏ phiếu chưa triển khai trong phiên bản này.</p>
+      <p class="small muted">Phiếu kín. Sau khi gửi không thể chỉnh sửa.</p>
       <div data-voting-list></div>
       <div class="pager" data-voting-pager></div>
     </section>`;
@@ -554,9 +555,21 @@ async function loadVoting(page) {
         ${s.description ? `<p class="small muted" style="margin:.3rem 0 0">${esc(s.description)}</p>` : ''}
         <dl class="kv">
           <dt>Mở</dt><dd>${fmtDateTime(s.opens_at)}</dd>
-          <dt>Đóng</dt><dd>${fmtDateTime(s.closes_at)}</dd>
+          <dt>Đóng</dt><dd>${s.closes_at ? fmtDateTime(s.closes_at) : 'BQT chủ động đóng'}</dd>
         </dl>
+        ${s.type && s.is_open ? s.units.map(unit => unit.has_voted ? `<p>Đã bỏ phiếu ${unit.code ? `· Căn hộ ${esc(unit.code)}` : ''}</p>` : `<form data-ballot="${s.id}" data-apartment="${s.vote_unit === 'apartment' ? unit.id : ''}" class="dialog-form"><strong>${unit.code ? `Căn hộ ${esc(unit.code)}` : 'Chọn một phương án'}</strong>${s.options.map(o => `<label class="checkbox"><input type="radio" name="option_id" value="${o.id}" required><span>${esc(o.label)}${o.description ? ` — ${esc(o.description)}` : ''}</span></label>`).join('')}<button class="btn" type="submit">Gửi phiếu</button></form>`).join('') : s.results ? `<h3>Kết quả đã công bố</h3><p>${esc(s.results.voted_count)}/${esc(s.results.eligible_count)} đã gửi</p>${s.results.options.map(o => `<p>${esc(o.label)}: ${esc(o.votes)} phiếu</p>`).join('')}` : s.type ? '<p>Đã đóng, chờ công bố.</p>' : '<p>Đợt thông tin, không có phiếu.</p>'}
       </div>`).join('')}</div>`;
+    host.querySelectorAll('form[data-ballot]').forEach(form => form.addEventListener('submit', async event => {
+      event.preventDefault();
+      const button = form.querySelector('button'); if (button.disabled) return;
+      const option = new FormData(form).get('option_id'); if (!option) return;
+      button.disabled = true;
+      try {
+        if (!await confirmDialog({title:'Xác nhận gửi phiếu?',message:'Phiếu đã gửi không thể thay đổi.',confirmLabel:'Gửi phiếu'})) return;
+        await api.post(`/voting-sessions/${Number(form.dataset.ballot)}/ballots`, {option_id:Number(option), ...(form.dataset.apartment ? {apartment_id:Number(form.dataset.apartment)} : {})});
+        toast('Đã gửi phiếu.'); await loadVoting(page);
+      } catch (error) { toast(error.message, 'error'); } finally { button.disabled = false; }
+    }));
     renderPagination(pager, meta, (p) => loadVoting(p));
   } catch (error) {
     if (error?.status === 401) renderGate(); else showError(host, error, () => loadVoting(page));

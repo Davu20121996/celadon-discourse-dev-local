@@ -3,6 +3,7 @@
 namespace App\MiniCrm\Http;
 
 use App\MiniCrm\Services\Crm;
+use App\MiniCrm\Services\Voting;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -28,9 +29,10 @@ final class ResidentController
         $members = Crm::operationalMemberships()->where('user_id', $u->id)->get();
         $apts = Crm::table('apartments')->whereIn('id', $members->pluck('apartment_id'))->get()->keyBy('id');
         $counts = Crm::active(Crm::table('memberships'))->whereIn('apartment_id', $apts->keys())->selectRaw('apartment_id, count(*) as total')->groupBy('apartment_id')->pluck('total', 'apartment_id');
+        $localCounts = Crm::table('household_members')->where('status','active')->whereIn('apartment_id',$apts->keys())->selectRaw('apartment_id, count(*) as total')->groupBy('apartment_id')->pluck('total','apartment_id');
 
         return $this->ok(['id' => $u->id, 'name' => $u->name, 'system_active' => true, 'tags' => $members->pluck('role')->unique()->values()->all() ?: ['visitor'],
-            'apartments' => $members->map(fn ($m) => ['membership' => $m, 'apartment' => $apts->get($m->apartment_id), 'capacity' => Crm::limit($apts->get($m->apartment_id)), 'member_count' => (int) $counts[$m->apartment_id], 'can_manage_members' => in_array($m->role, Crm::MANAGERS, true)]),
+            'apartments' => $members->map(fn ($m) => ['membership' => $m, 'apartment' => $apts->get($m->apartment_id), 'capacity' => Crm::limit($apts->get($m->apartment_id)), 'member_count' => (int) $counts[$m->apartment_id] + (int) ($localCounts[$m->apartment_id] ?? 0), 'can_manage_members' => in_array($m->role, Crm::MANAGERS, true)]),
             'groups' => Crm::table('groups')->whereIn('id', Crm::table('group_users')->where('user_id', $u->id)->select('group_id'))->get()]);
     }
 
@@ -44,9 +46,10 @@ final class ResidentController
         // Viewing the household roster does not grant access to other members' cards or link history.
         $cardMembershipIds = $manager ? $members->pluck('id') : [$m->id];
 
-        return $this->ok((array) $a + ['membership' => $m, 'capacity' => Crm::limit($a), 'member_count' => $members->count(), 'can_manage_members' => $manager,
+        $household = Crm::householdMembers($apartment)->get(['id','name','relationship']);
+        return $this->ok((array) $a + ['membership' => $m, 'capacity' => Crm::limit($a), 'member_count' => $members->count() + $household->count(), 'can_manage_members' => $manager, 'household_members'=>$household,
             'members' => $members->map(fn ($member) => ($manager || $member->id === $m->id
-                ? (array) $member : ['id' => $member->id, 'user_id' => $member->user_id, 'role' => $member->role]) + ['name' => $names[$member->user_id]]),
+                ? (array) $member : ['id' => $member->id, 'user_id' => $member->user_id, 'role' => $member->role, 'relationship'=>$member->relationship]) + ['name' => $names[$member->user_id]]),
             'cards' => Crm::cardRows()->whereIn('membership_id', $cardMembershipIds)->get()->map([Crm::class, 'cardView'])]);
     }
 
@@ -57,7 +60,7 @@ final class ResidentController
         $id = DB::transaction(function () use ($r, $apartment, $uid, $token) {
             $a = Crm::apartment($apartment, true);
             Crm::member($apartment, $uid, true);
-            abort_if(Crm::active(Crm::table('memberships'))->where('apartment_id', $apartment)->count() >= Crm::limit($a), 409, 'apartment_capacity_reached');
+            abort_if(Crm::occupancy($apartment) >= Crm::limit($a), 409, 'apartment_capacity_reached');
             $id = Crm::table('invitations')->insertGetId(['apartment_id' => $apartment, 'inviter_id' => $uid, 'token_hash' => hash('sha256', $token), 'expires_at' => now()->addDay(), 'created_at' => now(), 'updated_at' => now()]);
             Crm::audit($r, 'invitation.created', 'invitation', $id);
 
@@ -216,7 +219,41 @@ final class ResidentController
 
     public function voting(Request $r)
     {
-        $eligible = Crm::operationalMemberships()->where('user_id', $this->uid($r))->whereIn('role', Crm::ROLES)->exists();
-        return Crm::openVotingSessions()->when(! $eligible, fn ($q) => $q->whereRaw('1 = 0'))->orderByDesc('id')->paginate(25);
+        $uid = $this->uid($r);
+        $members = Crm::operationalMemberships()->where('user_id', $uid);
+        $eligible = (clone $members)->whereIn('role', Crm::ROLES)->exists();
+        return Crm::table('voting_sessions')->where('opens_at', '<=', now())
+            ->where(fn ($q) => $q->whereNotNull('type')->orWhereNull('closes_at')->orWhere('closes_at', '>', now()))
+            ->when(! $eligible, fn ($q) => $q->where('vote_unit','user')->whereNotNull('type'))
+            ->orderByDesc('id')->paginate(25)->through(fn ($v) => Voting::residentView($v, $uid));
+    }
+
+    public function castVote(Request $r, int $session)
+    {
+        $d = $r->validate(['option_id' => 'required|integer|min:1', 'apartment_id' => 'nullable|integer|min:1']);
+        $uid = $this->uid($r);
+        DB::transaction(function () use ($session, $uid, $d) {
+            $v = Crm::table('voting_sessions')->where('id', $session)->lockForUpdate()->first();
+            abort_unless($v, 404);
+            abort_unless($v->type && Voting::open($v), 409, 'voting_not_open');
+            $apartmentVote = $v->vote_unit === 'apartment';
+            if ($apartmentVote) {
+                abort_unless(isset($d['apartment_id']), 422, 'voting_apartment_required');
+                Crm::requireOperationalApartment($d['apartment_id']);
+                abort_unless(Crm::active(Crm::table('memberships'))->where('apartment_id', $d['apartment_id'])->where('user_id', $uid)->whereIn('role', Crm::MANAGERS)->sharedLock()->first(), 403);
+                $voter = $d['apartment_id'];
+            } else {
+                abort_if(isset($d['apartment_id']), 422, 'voting_user_unit');
+                // The resident middleware verifies a real Zalo token and locks global activation.
+                abort_unless(Crm::systemActive(true),403,'minicrm_inactive');
+                $voter = $uid;
+            }
+            abort_unless(Crm::table('voting_options')->where('session_id', $session)->where('id', $d['option_id'])->exists(), 422, 'voting_option_invalid');
+            abort_if(Voting::participants($session)->where('voter_id', $voter)->exists(), 409, 'voting_already_cast');
+            Crm::table('voting_participations')->insert(['session_id' => $session, 'voter_id' => $voter]);
+            Crm::table('voting_ballots')->insert(['id' => (string) Str::uuid(), 'session_id' => $session, 'option_id' => $d['option_id']]);
+            // No per-voter choice or timestamp is written to the audit log.
+        }, 3);
+        return $this->ok(['submitted' => true], 201);
     }
 }

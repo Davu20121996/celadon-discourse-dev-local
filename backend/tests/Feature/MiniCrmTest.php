@@ -142,6 +142,97 @@ final class MiniCrmTest extends TestCase
 
     private const API = '/api/v1/minicrm';
 
+    public function test_zalo_visitor_can_vote_by_account_but_not_apartment(): void
+    {
+        $this->admin();
+        $visitor = User::factory()->create();
+        ExternalIdentity::create(['user_id'=>$visitor->id,'provider'=>'zalo','app_scope'=>config('bridge.zalo.miniapp_app_scope'),'external_subject'=>'crm-visitor-vote']);
+        $a = $this->apartment('PUBLIC-1',2,false);
+        $v = $this->postJson(self::ADMIN.'/voting-sessions',['title'=>'Public','type'=>'agreement'])->assertCreated()->json('data');
+        $apt = $this->postJson(self::ADMIN.'/voting-sessions',['title'=>'Apartment','type'=>'agreement','vote_unit'=>'apartment'])->assertCreated()->json('data');
+        $this->getJson(self::ADMIN."/voting-sessions/{$v['id']}/eligibilities")->assertOk()->assertJsonPath('total',1)->assertJsonPath('data.0.apartment_count',0);
+        $this->asResident($visitor);
+        $this->getJson(self::API.'/voting-sessions')->assertOk()->assertJsonCount(1,'data')->assertJsonPath('data.0.id',$v['id'])->assertJsonPath('data.0.units.0.has_voted',false);
+        $this->postJson(self::API."/voting-sessions/{$apt['id']}/ballots",['option_id'=>$apt['options'][0]['id'],'apartment_id'=>$a])->assertForbidden();
+        $this->postJson(self::API."/voting-sessions/{$v['id']}/ballots",['option_id'=>$v['options'][0]['id']])->assertCreated();
+        $this->postJson(self::API."/voting-sessions/{$v['id']}/ballots",['option_id'=>$v['options'][1]['id']])->assertConflict();
+        $this->assertTrue(Crm::protectsUser($visitor->id));
+        $this->getJson(self::ADMIN."/voting-sessions/{$v['id']}/results")->assertOk()->assertJsonPath('data.stats.eligible_count',1)->assertJsonPath('data.stats.voted_count',1);
+        $this->patchJson(self::ADMIN.'/settings/activation',['is_active'=>false])->assertOk();
+        $this->getJson(self::API.'/voting-sessions')->assertForbidden();
+    }
+
+    public function test_household_records_count_capacity_without_creating_users(): void
+    {
+        $this->admin();
+        $owner = User::factory()->create(); $guest = User::factory()->create();
+        $a = $this->apartment('HOUSE-1'); $b = $this->apartment('HOUSE-2');
+        $ownerId = $this->postJson(self::ADMIN."/apartments/$a/members",['user_id'=>$owner->id,'role'=>'owner','relationship'=>'self'])->assertOk()->assertJsonPath('data.relationship','self')->json('data.id');
+        $before = User::count();
+        $this->postJson(self::ADMIN."/apartments/$a/household-members",['name'=>'Child','relationship'=>'invalid'])->assertUnprocessable();
+        $child = $this->postJson(self::ADMIN."/apartments/$a/household-members",['name'=>'Child','relationship'=>'child'])->assertCreated()->json('data.id');
+        $this->patchJson(self::ADMIN."/apartments/$b/household-members/$child",['name'=>'Wrong','relationship'=>'parent'])->assertNotFound();
+        $this->patchJson(self::ADMIN."/apartments/$a/household-members/$child",['name'=>'Child Updated','relationship'=>'child'])->assertOk();
+        $this->asResident($owner);
+        $token = $this->postJson(self::API."/apartments/$a/invitations")->assertCreated()->json('data.token');
+        foreach (range(1,5) as $i) $this->postJson(self::ADMIN."/apartments/$a/household-members",['name'=>'Relative '.$i,'relationship'=>'parent'])->assertCreated();
+        $this->assertSame($before,User::count());
+        $this->getJson(self::API."/apartments/$a")->assertOk()->assertJsonPath('data.member_count',7)->assertJsonCount(6,'data.household_members')->assertJsonCount(1,'data.members');
+        $this->getJson(self::API.'/me')->assertOk()->assertJsonPath('data.apartments.0.member_count',7);
+        $this->postJson(self::API."/apartments/$a/invitations")->assertConflict();
+        $this->postJson(self::ADMIN."/apartments/$a/household-members",['name'=>'Overflow','relationship'=>'other'])->assertConflict();
+        $this->asResident($guest);
+        $this->getJson(self::API."/apartments/$a")->assertForbidden();
+        $this->postJson(self::API.'/invitations/accept',['token'=>$token])->assertConflict();
+        $this->deleteJson(self::ADMIN."/apartments/$a/household-members/$child")->assertOk();
+        $this->postJson(self::API.'/invitations/accept',['token'=>$token])->assertCreated();
+        $this->getJson(self::API."/apartments/$a")->assertOk()->assertJsonPath('data.member_count',7)->assertJsonCount(5,'data.household_members')->assertJsonCount(2,'data.members');
+        $this->assertDatabaseHas('minicrm_memberships',['id'=>$ownerId,'relationship'=>'self']);
+    }
+
+    public function test_ballot_types_anonymous_submission_and_publication(): void
+    {
+        $this->admin();
+        $a = $this->apartment('A6-vote-1');
+        $b = $this->apartment('A6-vote-2');
+        $owner = User::factory()->create(); $co = User::factory()->create(); $resident = User::factory()->create();
+        $this->member($a, $owner, 'owner'); $this->member($b, $owner, 'owner');
+        $this->member($a, $co, 'co_owner'); $this->member($a, $resident);
+        $agreement = $this->postJson(self::ADMIN.'/voting-sessions', ['title'=>'Agreement', 'type'=>'agreement'])->assertCreated()->assertJsonCount(2, 'data.options')->json('data');
+        $election = $this->postJson(self::ADMIN.'/voting-sessions', ['title'=>'Election', 'type'=>'election', 'vote_unit'=>'apartment', 'options'=>[['label'=>'A'],['label'=>'B'],['label'=>'C']]])->assertCreated()->assertJsonCount(3, 'data.options')->json('data');
+        $id = $agreement['id']; $eid = $election['id'];
+        $vote = ['option_id'=>$agreement['options'][0]['id']];
+        $aptVote = ['option_id'=>$election['options'][0]['id'], 'apartment_id'=>$a];
+        $this->asResident($resident);
+        $this->getJson(self::API.'/voting-sessions')->assertOk()->assertJsonCount(2, 'data')->assertJsonCount(0, 'data.0.units')->assertJsonMissingPath('data.0.results');
+        $this->postJson(self::API."/voting-sessions/$eid/ballots", $aptVote)->assertForbidden();
+        $this->postJson(self::API."/voting-sessions/$id/ballots", ['option_id'=>$election['options'][0]['id']])->assertUnprocessable();
+        $this->postJson(self::API."/voting-sessions/$id/ballots", $vote)->assertCreated();
+        $this->postJson(self::API."/voting-sessions/$id/ballots", $vote)->assertConflict();
+        $this->asResident($owner);
+        $this->postJson(self::API."/voting-sessions/$id/ballots", $vote)->assertCreated();
+        $this->postJson(self::API."/voting-sessions/$id/ballots", $vote)->assertConflict();
+        $this->postJson(self::API."/voting-sessions/$eid/ballots", $aptVote)->assertCreated();
+        $this->postJson(self::API."/voting-sessions/$eid/ballots", ['option_id'=>$election['options'][1]['id'], 'apartment_id'=>$b])->assertCreated();
+        $this->asResident($co);
+        $this->postJson(self::API."/voting-sessions/$eid/ballots", $aptVote)->assertConflict();
+        $this->getJson(self::API.'/voting-sessions')->assertOk()->assertJsonPath('data.0.units.0.has_voted', true)->assertJsonMissingPath('data.0.results');
+        $this->getJson(self::ADMIN."/voting-sessions/$eid/results")->assertOk()->assertJsonPath('data.stats.eligible_count', 2)->assertJsonPath('data.stats.voted_count', 2)->assertJsonMissingPath('data.stats.options');
+        $this->patchJson(self::ADMIN."/voting-sessions/$eid/publish")->assertConflict();
+        $this->deleteJson(self::ADMIN."/voting-sessions/$eid")->assertConflict();
+        $this->patchJson(self::ADMIN."/voting-sessions/$eid/close")->assertOk();
+        $this->postJson(self::API."/voting-sessions/$eid/ballots", $aptVote)->assertConflict();
+        $this->getJson(self::API.'/voting-sessions')->assertOk()->assertJsonMissingPath('data.0.results');
+        $this->patchJson(self::ADMIN."/voting-sessions/$eid/publish")->assertOk();
+        $this->getJson(self::API.'/voting-sessions')->assertOk()->assertJsonPath('data.0.results.options.0.votes', 1)->assertJsonPath('data.0.results.options.1.votes', 1)->assertJsonPath('data.0.results.options.2.votes', 0);
+        $this->assertSame(2, Crm::table('voting_ballots')->where('session_id',$eid)->count());
+        $this->assertSame(2, Crm::table('voting_participations')->where('session_id',$eid)->count());
+        $this->assertArrayNotHasKey('voter_id', (array) Crm::table('voting_ballots')->first());
+        $this->assertArrayNotHasKey('option_id', (array) Crm::table('voting_participations')->first());
+        $this->patchJson(self::ADMIN.'/settings/activation', ['is_active'=>false])->assertOk();
+        $this->postJson(self::API."/voting-sessions/$id/ballots", $vote)->assertForbidden();
+    }
+
     private function admin(bool $activate = true): void
     {
         config(['auth.backend_admin.enabled' => true, 'bridge.mock_mode' => false]);

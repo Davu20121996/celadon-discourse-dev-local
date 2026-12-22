@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ROLE_LABELS, CARD_TYPE_LABELS, CARD_STATUS_LABELS, VERIFICATION_STATUS_LABELS, fmtDateTime, fmtDate } from '../../../backend/resources/MiniCrm/js/format.js';
+import { ROLE_LABELS, RELATIONSHIP_LABELS, CARD_TYPE_LABELS, CARD_STATUS_LABELS, VERIFICATION_STATUS_LABELS, fmtDateTime, fmtDate } from '../../../backend/resources/MiniCrm/js/format.js';
 import { apartmentRoute, crmEntry } from './client.mjs';
 import { useCrmResource, useCrmAction } from './hooks';
 import { Icon } from '../icons';
@@ -203,9 +203,10 @@ function Apartment({ id, navigate }) {
     <Panel title={`Thành viên trong căn hộ (${a.member_count})`}>
       <Feedback error={action.error}/>
       {a.members.map(m => <div className="mc-row" key={m.id}>
-        <div><strong>{m.name}</strong>{m.id === a.membership.id && <span className="mc-tag mc-tag--self">Bạn</span>}<small><Role value={m.role}/></small></div>
+        <div><strong>{m.name}</strong>{m.id === a.membership.id && <span className="mc-tag mc-tag--self">Bạn</span>}<small><Role value={m.role}/>{m.relationship && <span className="mc-tag mc-tag--self">{RELATIONSHIP_LABELS[m.relationship]}</span>}</small></div>
         {a.can_manage_members && m.role === 'resident' && <ConfirmAction busy={action.busy} label="Gỡ" message="Gỡ thành viên và thu hồi thẻ tại căn này?" onConfirm={() => action.run(`apartments/${id}/members/${m.id}`,'DELETE',undefined,resource.reload)}/>}
       </div>)}
+      {(a.household_members ?? []).map(m => <div className="mc-row" key={`household-${m.id}`}><div><strong>{m.name}</strong><small><span className="mc-tag mc-tag--resident">{RELATIONSHIP_LABELS[m.relationship]}</span> <span className="mc-tag mc-tag--visitor">Chưa có Zalo</span></small></div></div>)}
       {!a.can_manage_members && <p className="mc-muted">Bạn có thể xem danh sách thành viên. Người quản lý căn hộ mới có quyền thêm hoặc gỡ thành viên.</p>}
     </Panel>
     {a.can_manage_members && <InvitationPanel apartment={id} full={a.member_count >= a.capacity}/>}
@@ -256,19 +257,32 @@ function Verifications() {
     </Panel>
   </>;
 }
+function BallotForm({ session, unit, reload }) {
+  const [choice,setChoice] = useState('');
+  const [confirm,setConfirm] = useState(false);
+  const action = useCrmAction();
+  if (unit.has_voted) return <p className="mc-status mc-status--active">{unit.code ? `Căn hộ ${unit.code} đã bỏ phiếu` : 'Bạn đã bỏ phiếu'}</p>;
+  return <form className="mc-form mc-ballot" onSubmit={e => {e.preventDefault(); if (!choice) return; if (!confirm) {setConfirm(true);return;} action.run(`voting-sessions/${session.id}/ballots`, 'POST', {option_id:Number(choice), ...(unit.code ? {apartment_id:unit.id} : {})}, reload);}}>
+    {unit.code && <ApartmentCode code={unit.code}/>}
+    {session.options.map(o => <label className="mc-ballot-option" key={o.id}><input type="radio" name={`vote-${session.id}-${unit.id}`} checked={String(o.id) === choice} disabled={action.busy || confirm} onChange={() => {setChoice(String(o.id));setConfirm(false);}}/><span>{o.label}{o.description && <small>{o.description}</small>}</span></label>)}
+    <Feedback error={action.error}/>
+    {confirm && <p className="mc-muted">Xác nhận gửi phiếu? Phiếu đã gửi không thể thay đổi.</p>}
+    <div className="mc-actions">{confirm && <Button secondary disabled={action.busy} onClick={() => setConfirm(false)}>Quay lại</Button>}<Button type="submit" disabled={!choice || action.busy}>{action.busy ? 'Đang gửi…' : confirm ? 'Xác nhận gửi phiếu' : 'Gửi phiếu'}</Button></div>
+  </form>;
+}
 function Voting({ profile, refreshProfile }) {
   const [page,setPage] = useState(1);
   const resource = useCrmResource(`voting-sessions?page=${page}`);
-  const apartments = Array.isArray(profile.apartments) ? profile.apartments : [];
-  const canParticipate = apartments.length > 0;
   return <Panel title="Đợt biểu quyết đủ điều kiện" action={<Button secondary onClick={refreshProfile} disabled={resource.loading}>Làm mới</Button>}>
     {resource.error && <p className="mc-muted">{resource.errorStatus ? `Mã lỗi API: ${resource.errorStatus}` : 'Chưa tải được danh sách từ máy chủ.'}</p>}
     <State resource={resource}>{(items,payload) => <>
-      {!items.length && <div className="mc-card"><strong>Chưa có đợt biểu quyết</strong><p className="mc-muted">{!canParticipate ? 'Tài khoản chưa có liên kết căn hộ đang có hiệu lực. Hãy kiểm tra căn hộ và trạng thái kích hoạt với BQL.' : 'Hiện chưa có đợt biểu quyết đang mở. Bạn tự động đủ điều kiện khi có đợt mới.'}</p></div>}
-      {items.map(v => <div className="mc-card" key={v.id}><div className="mc-heading"><strong>{v.title}</strong><span className="mc-status mc-status--active">Đang mở</span></div>{v.description && <p>{v.description}</p>}<p className="mc-muted">Mở: {fmtDateTime(v.opens_at)}{v.closes_at ? ` · Đóng: ${fmtDateTime(v.closes_at)}` : ' · BQT chủ động đóng'}</p></div>)}
+      {!items.length && <div className="mc-card"><strong>Chưa có đợt biểu quyết</strong><p className="mc-muted">Tài khoản Zalo đã xác thực được tham gia các đợt theo tài khoản. Đợt theo căn hộ cần liên kết hợp lệ.</p></div>}
+      {items.map(v => <div className="mc-card" key={v.id}><div className="mc-heading"><strong>{v.title}</strong><span className={'mc-status'+(v.is_open ? ' mc-status--active' : '')}>{v.published_at ? 'Đã công bố' : v.is_open ? 'Đang mở' : 'Đã đóng'}</span></div>{v.description && <p>{v.description}</p>}<p className="mc-muted">Mở: {fmtDateTime(v.opens_at)}{v.closes_at ? ` · Đóng: ${fmtDateTime(v.closes_at)}` : ' · BQT chủ động đóng'}</p>
+      {v.type ? <><p className="mc-muted">{v.vote_unit === 'apartment' ? 'Một phiếu mỗi căn hộ. Người quản lý gửi trước sẽ đại diện cho căn.' : 'Một phiếu mỗi tài khoản.'} Phiếu kín.</p>
+        {v.is_open ? (v.units.length ? v.units.map(unit => <BallotForm key={unit.id} session={v} unit={unit} reload={resource.reload}/>) : <p className="mc-muted">Bạn có thể xem đợt này nhưng chỉ người quản lý căn hộ được gửi phiếu.</p>) : v.results ? <div className="mc-results"><strong>Kết quả biểu quyết</strong><p className="mc-muted">{v.results.voted_count}/{v.results.eligible_count} đã gửi phiếu</p>{v.results.options.map(o => <div key={o.id} className="mc-capacity"><div className="mc-heading"><span>{o.label}</span><strong>{o.votes} phiếu ({v.results.voted_count ? (100*o.votes/v.results.voted_count).toFixed(1) : '0'}%)</strong></div><progress value={o.votes} max={v.results.voted_count || 1}/></div>)}</div> : <p className="mc-muted">Đã đóng. Chờ BQT công bố kết quả.</p>}
+      </> : <p className="mc-muted">Đợt thông tin, không có phiếu.</p>}</div>)}
       <PageNav page={page} setPage={setPage} payload={payload}/>
     </>}</State>
-    <p className="mc-muted">Chỉ xem thông tin đợt biểu quyết; chưa hỗ trợ bỏ phiếu.</p>
   </Panel>;
 }
 
