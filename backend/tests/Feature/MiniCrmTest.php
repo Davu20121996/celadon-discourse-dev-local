@@ -394,6 +394,46 @@ final class MiniCrmTest extends TestCase
         $this->assertDatabaseCount('minicrm_voting_ballots',1);
     }
 
+    public function test_owner_can_become_tenant_with_atomic_replacement_in_active_apartment(): void
+    {
+        $this->admin();
+        $a = $this->apartment('TRANSFER-OWNER', 2, false);
+        $owner = User::factory()->create(); $replacement = User::factory()->create(); $other = User::factory()->create();
+        $path = self::ADMIN."/apartments/$a";
+        $m = $this->postJson("$path/members", ['user_id'=>$owner->id,'role'=>'owner','relationship'=>'self','is_residing'=>false])->assertOk()->json('data.id');
+        $replacementId = $this->member($a, $replacement, 'co_owner');
+        foreach (range(1,6) as $i) $this->postJson("$path/household-members", ['name'=>'Relative '.$i,'relationship'=>'child'])->assertCreated();
+        $this->patchJson("$path/activation", ['is_active'=>true])->assertOk();
+        $changes = ['role'=>'tenant_representative','relationship'=>'tenant','valid_until'=>now()->addMonth()->toISOString()];
+        $this->patchJson("$path/members/$m", $changes)->assertConflict();
+        $this->patchJson("$path/members/$m", $changes + ['replacement_owner_user_id'=>$owner->id,'replacement_owner_is_residing'=>false])->assertUnprocessable();
+        $this->patchJson("$path/members/$m", $changes + ['replacement_owner_user_id'=>$replacement->id,'replacement_owner_is_residing'=>true])->assertConflict();
+        // Both writes rolled back when moving the old non-resident owner into a full apartment.
+        $this->assertDatabaseHas('minicrm_memberships',['id'=>$m,'role'=>'owner','is_residing'=>false]);
+        $this->assertDatabaseHas('minicrm_memberships',['id'=>$replacementId,'role'=>'co_owner']);
+        $this->assertDatabaseMissing('minicrm_audit_logs',['entity_id'=>$a,'action'=>'apartment.owner_transferred']);
+        $this->patchJson("$path/members/$m", $changes + ['replacement_owner_user_id'=>$replacement->id,'replacement_owner_is_residing'=>false])->assertOk()->assertJsonPath('data.role','tenant_representative')->assertJsonPath('data.relationship','tenant');
+        $this->assertDatabaseHas('minicrm_memberships',['id'=>$replacementId,'role'=>'owner','is_residing'=>false,'relationship'=>'self','valid_until'=>null]);
+        $this->getJson($path)->assertOk()->assertJsonPath('data.is_active',true)->assertJsonPath('data.owner_count',1)->assertJsonPath('data.owner_ready',true)->assertJsonPath('data.member_count',7)->assertJsonPath('data.total_member_count',8);
+        $this->assertDatabaseHas('minicrm_audit_logs',['entity_id'=>$a,'action'=>'apartment.owner_transferred']);
+        // Do not allow transfer parameters when editing an ordinary member.
+        $this->patchJson("$path/members/$m", $changes + ['replacement_owner_user_id'=>$other->id,'replacement_owner_is_residing'=>false])->assertUnprocessable();
+    }
+
+    public function test_owner_transfer_can_select_account_not_yet_linked_to_apartment(): void
+    {
+        $this->admin();
+        $a = $this->apartment('TRANSFER-NEW', 2, false);
+        $owner = User::factory()->create(); $replacement = User::factory()->create();
+        $path = self::ADMIN."/apartments/$a";
+        $m = $this->member($a, $owner, 'owner');
+        $this->patchJson("$path/activation", ['is_active'=>true])->assertOk();
+        $changes = ['role'=>'tenant_representative','relationship'=>'tenant','valid_until'=>now()->addMonth()->toISOString(),'replacement_owner_user_id'=>$replacement->id,'replacement_owner_is_residing'=>false];
+        $this->patchJson("$path/members/$m", $changes)->assertOk();
+        $this->assertDatabaseHas('minicrm_memberships',['apartment_id'=>$a,'user_id'=>$replacement->id,'role'=>'owner','relationship'=>'self','is_residing'=>false]);
+        $this->getJson($path)->assertOk()->assertJsonPath('data.is_active',true)->assertJsonPath('data.owner_ready',true)->assertJsonPath('data.member_count',1)->assertJsonPath('data.total_member_count',2);
+    }
+
     public function test_three_bedroom_total_capacity_changes_with_owner_residency(): void
     {
         $this->admin();

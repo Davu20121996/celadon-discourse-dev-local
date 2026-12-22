@@ -199,7 +199,7 @@ final class Crm
         return $m;
     }
 
-    public static function assign(int $apt, int $user, string $role, ?string $until = null, ?string $starts = null, ?bool $isResiding = null): int
+    public static function assign(int $apt, int $user, string $role, ?string $until = null, ?string $starts = null, ?bool $isResiding = null, bool $ownerTransfer = false): int
     {
         // Caller must be inside a transaction. All membership writes serialize on apartment.
         $a = self::apartment($apt, true);
@@ -210,9 +210,9 @@ final class Crm
             abort_if($until !== null, 422, 'owner_no_expiry');
             abort_if(self::owners($apt)->where('user_id', '!=', $user)->exists(), 409, 'apartment_owner_exists');
         }
-        abort_if($a->is_active && $old && $old->role === 'owner' && $old->status === 'active' && $role !== 'owner', 409, 'apartment_owner_required');
+        abort_if(! $ownerTransfer && $a->is_active && $old && $old->role === 'owner' && $old->status === 'active' && $role !== 'owner', 409, 'apartment_owner_required');
         $count = self::occupancy($apt, $user);
-        abort_if($residing && $count >= self::limit($a), 409, 'apartment_capacity_reached');
+        abort_if(! $ownerTransfer && $residing && $count >= self::limit($a), 409, 'apartment_capacity_reached');
         $values = ['is_residing' => $residing, 'role' => $role, 'status' => 'active', 'valid_until' => $until, 'starts_at' => $starts ?? ($old && $old->status === 'active' && (! $old->valid_until || now()->lt($old->valid_until)) ? ($old->starts_at ?? $old->created_at) : now()), 'updated_at' => now()];
         if ($old) {
             if ($old->status === 'revoked') {

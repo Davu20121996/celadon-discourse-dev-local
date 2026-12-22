@@ -137,6 +137,7 @@ table.data-table { width: 100%; border-collapse: collapse; font-size: .94rem; }
 
 /* ---------- Forms ---------- */
 .field { display: flex; flex-direction: column; gap: .3rem; margin-bottom: .85rem; }
+.field[hidden] { display: none; }
 .field label { font-weight: 600; font-size: .9rem; }
 .field input, .field select, .field textarea, .toolbar input, .toolbar select, [data-history-search] {
   border: 1px solid var(--line-strong); border-radius: var(--control-radius); padding: .52rem .7rem; background: var(--surface); width: 100%; min-width: 0;

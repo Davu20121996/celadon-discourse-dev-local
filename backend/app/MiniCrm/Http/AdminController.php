@@ -222,14 +222,26 @@ final class AdminController
     public function updateMembership(Request $r, int $apartment, int $membership)
     {
         Crm::allow($r, 'bql');
-        $d = $r->validate(['role' => 'required|in:'.implode(',', Crm::ROLES), 'is_residing' => 'sometimes|boolean', 'relationship' => 'nullable|in:'.implode(',', Crm::RELATIONSHIPS), 'starts_at' => 'nullable|date|before_or_equal:now', 'valid_until' => 'present|nullable|required_if:role,tenant_representative|date|after:now']);
+        $d = $r->validate(['role' => 'required|in:'.implode(',', Crm::ROLES), 'is_residing' => 'sometimes|boolean', 'relationship' => 'nullable|in:'.implode(',', Crm::RELATIONSHIPS), 'starts_at' => 'nullable|date|before_or_equal:now', 'valid_until' => 'present|nullable|required_if:role,tenant_representative|date|after:now', 'replacement_owner_user_id'=>'nullable|integer|exists:users,id', 'replacement_owner_is_residing'=>'required_with:replacement_owner_user_id|boolean']);
         $id = DB::transaction(function () use ($r, $d, $apartment, $membership) {
-            Crm::apartment($apartment, true);
+            $a = Crm::apartment($apartment, true);
             $old = Crm::table('memberships')->where('apartment_id', $apartment)->where('id', $membership)->first();
             abort_unless($old, 404);
             abort_unless($old->status === 'active', 409, 'membership_revoked');
-            $id = Crm::assign($apartment, $old->user_id, $d['role'], isset($d['valid_until']) ? Carbon::parse($d['valid_until'])->utc()->toDateTimeString() : null, isset($d['starts_at']) ? Carbon::parse($d['starts_at'])->utc()->toDateTimeString() : ($old->starts_at ?? $old->created_at), isset($d['is_residing']) ? (bool) $d['is_residing'] : null);
+            $replacement = $d['replacement_owner_user_id'] ?? null;
+            $isOwnerChange = $old->role === 'owner' && $d['role'] !== 'owner';
+            abort_if($replacement !== null && ! $isOwnerChange, 422, 'owner_transfer_invalid');
+            abort_if($replacement && (int) $replacement === (int) $old->user_id, 422, 'owner_transfer_invalid');
+            // During a transfer, defer capacity and last-owner checks until BOTH changes are made under the apartment lock.
+            $id = Crm::assign($apartment, $old->user_id, $d['role'], isset($d['valid_until']) ? Carbon::parse($d['valid_until'])->utc()->toDateTimeString() : null, isset($d['starts_at']) ? Carbon::parse($d['starts_at'])->utc()->toDateTimeString() : ($old->starts_at ?? $old->created_at), isset($d['is_residing']) ? (bool) $d['is_residing'] : null, $replacement !== null);
             if (array_key_exists('relationship',$d)) Crm::table('memberships')->where('id',$id)->update(['relationship'=>$d['relationship']]);
+            if ($replacement !== null) {
+                $newId = Crm::assign($apartment, (int) $replacement, 'owner', null, null, (bool) $d['replacement_owner_is_residing'], true);
+                Crm::table('memberships')->where('id', $newId)->update(['relationship'=>'self', 'updated_at'=>now()]);
+                Crm::requirePrimaryOwner($apartment);
+                abort_if(Crm::occupancy($apartment) > Crm::limit($a), 409, 'apartment_capacity_reached');
+                Crm::audit($r, 'apartment.owner_transferred', 'apartment', $apartment, ['previous_membership_id'=>$id,'new_membership_id'=>$newId,'new_owner_is_residing'=>(bool) $d['replacement_owner_is_residing']]);
+            }
             Crm::audit($r, 'membership.updated', 'membership', $id, ['role' => $d['role'], 'is_residing' => (bool) Crm::table('memberships')->where('id', $id)->value('is_residing')]);
             return $id;
         }, 3);

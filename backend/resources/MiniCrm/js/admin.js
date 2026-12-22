@@ -373,7 +373,7 @@ function userPicker(host, { labelText = 'Tìm người dùng theo tên' } = {}) 
     state.textContent = 'Chọn một người dùng đã đăng ký trong danh sách kết quả.';
     search(input.value);
   });
-  return { getSelected: () => selected };
+  return { getSelected: () => selected, element: wrapper };
 }
 
 /* ---------------- Dashboard ---------------- */
@@ -784,18 +784,48 @@ async function editMembership(apartmentId, membershipId, userId) {
   const detail = dataOf(await api.get(`/apartments/${apartmentId}`));
   const member = detail.members?.find(m => Number(m.id) === membershipId);
   if (!member) throw new ApiError(404, 'Không tìm thấy liên kết.');
+  const needsReplacement = v => Boolean(detail.is_active) && member.role === 'owner' && v.role !== 'owner';
+  let picker;
   const values = await formDialog({
     title: `Sửa liên kết ${member.name ?? ''} · ${detail.code}`, submitLabel: 'Lưu thay đổi',
     fields: [
       { name: 'role', label: 'Vai trò tại căn', type: 'select', required: true, value: member.role, options: Object.entries(ROLE_LABELS).filter(([k]) => k !== 'visitor').map(([value,label]) => ({value,label})) },
       { name:'relationship', label:'Quan hệ với chủ hộ (BQL xác nhận)', type:'select', required:true, value:member.relationship ?? '', options:[{value:'',label:'Chọn quan hệ'},...Object.entries(RELATIONSHIP_LABELS).map(([value,label])=>({value,label}))] },
       { name: 'is_residing', label: 'Tình trạng cư trú của chủ hộ', type: 'checkboxes', value: Number(member.is_residing ?? 1) ? ['yes'] : [], options: [{value:'yes',label:'Chủ hộ đang ở tại căn hộ'}], hint: 'Bỏ tích nếu chủ hộ không ở. Vẫn giữ quyền quản lý và biểu quyết, không tính vào sức chứa.', showIf: v => v.role === 'owner' },
+      { name: 'replacement_owner_user_id', label: 'Chủ hộ chính mới', type: 'select', value: '', showIf: needsReplacement,
+        options: [{value:'',label:'Chọn chủ hộ mới'}, ...detail.members.filter(m=>Number(m.id)!==membershipId && m.record_active).map(m=>({value:String(m.user_id),label:`${m.name} · ${ROLE_LABELS[m.role] ?? m.role}`})), {value:'search',label:'Tìm tài khoản khác…'}],
+        hint: 'Căn vẫn Active. Cả hai vai trò sẽ được cập nhật cùng lúc sau khi BQL đối chiếu hồ sơ.' },
+      { name: 'replacement_owner_is_residing', label: 'Cư trú của chủ hộ mới', type: 'checkboxes', value:['yes'], options:[{value:'yes',label:'Chủ hộ mới đang ở tại căn hộ'}], showIf: needsReplacement,
+        hint:'Bỏ tích nếu chủ hộ mới không ở; không tính vào sức chứa.' },
       { name: 'starts_at', label: 'Ngày bắt đầu (giờ Việt Nam)', type: 'datetime-local', value: toLocalInput(member.starts_at ?? member.created_at), required: true },
       { name: 'valid_until', label: 'Hạn liên kết (giờ Việt Nam)', type: 'datetime-local', value: toLocalInput(member.valid_until), hint: 'Bắt buộc với khách thuê đại diện; chủ hộ chính không có hạn.', showIf: v => v.role !== 'owner' },
     ],
-    onSubmit: async v => api.patch(`/apartments/${apartmentId}/members/${membershipId}`, {role: v.role, relationship:v.relationship, ...(v.role === 'owner' ? {is_residing:v.is_residing.includes('yes')} : {}),
-      starts_at: v.starts_at === toLocalInput(member.starts_at ?? member.created_at) ? null : fromLocalInput(v.starts_at),
-      valid_until: v.role === 'owner' ? null : v.valid_until === toLocalInput(member.valid_until) ? (parseApiDate(member.valid_until)?.toISOString() ?? null) : fromLocalInput(v.valid_until)}),
+    renderExtra: (host, form) => {
+      picker = userPicker(host, {labelText:'Tìm chủ hộ mới theo tên'});
+      const syncPicker = () => {
+        const role = form.querySelector('[name="role"]')?.value;
+        const selected = form.querySelector('[name="replacement_owner_user_id"]')?.value;
+        picker.element.hidden = !(needsReplacement({role}) && selected === 'search');
+      };
+      form.addEventListener('change', syncPicker);
+      // Fields are appended to the form after renderExtra, so read from host first.
+      picker.element.hidden = true;
+      host.querySelector('[name="role"]').addEventListener('change', e => {
+        if (e.target.value === 'tenant_representative' && member.role === 'owner') host.querySelector('[name="relationship"]').value='tenant';
+      });
+    },
+    onSubmit: async v => {
+      const body = {role:v.role, relationship:v.relationship, ...(v.role === 'owner' ? {is_residing:v.is_residing.includes('yes')} : {}),
+        starts_at: v.starts_at === toLocalInput(member.starts_at ?? member.created_at) ? null : fromLocalInput(v.starts_at),
+        valid_until: v.role === 'owner' ? null : v.valid_until === toLocalInput(member.valid_until) ? (parseApiDate(member.valid_until)?.toISOString() ?? null) : fromLocalInput(v.valid_until)};
+      if (needsReplacement(v)) {
+        const replacementId = v.replacement_owner_user_id === 'search' ? picker?.getSelected()?.id : Number(v.replacement_owner_user_id);
+        if (!replacementId || Number(replacementId) === Number(member.user_id)) throw new ApiError(422, 'Hãy chọn một chủ hộ mới khác chủ hộ hiện tại.', {replacement_owner_user_id:['Bắt buộc chọn chủ hộ mới để căn tiếp tục Active.']});
+        body.replacement_owner_user_id = Number(replacementId);
+        body.replacement_owner_is_residing = v.replacement_owner_is_residing.includes('yes');
+      }
+      await api.patch(`/apartments/${apartmentId}/members/${membershipId}`, body);
+    },
   });
   if (values) { toast('Đã cập nhật liên kết.'); userId ? renderUserDetail(userId) : renderApartmentDetail(apartmentId); }
 }

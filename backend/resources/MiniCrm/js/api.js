@@ -32,7 +32,8 @@ const ERROR_MESSAGES = {
 const CODE_MESSAGES = {
   minicrm_inactive: 'Mini CRM đang Inactive. Vui lòng liên hệ Ban Quản lý.',
   apartment_inactive: 'Căn hộ đang Inactive, chưa có quyền quản lý.',
-  apartment_owner_required: 'Căn hộ Active phải có đúng một chủ hộ chính không thời hạn. Hãy bổ sung chủ hộ hoặc chuyển căn Inactive trước khi đổi/gỡ chủ hộ.',
+  apartment_owner_required: 'Căn hộ Active phải có đúng một chủ hộ chính. Khi đổi vai trò chủ hộ, hãy chọn chủ hộ mới; khi trả căn, cần chuyển Inactive trước.',
+  owner_transfer_invalid: 'Chọn người khác làm chủ hộ chính. Chỉ áp dụng khi đổi vai trò chủ hộ hiện tại.',
   apartment_owner_exists: 'Căn hộ đã có chủ hộ chính. Hãy chọn vai trò đồng sở hữu hoặc đổi chủ hộ khi căn Inactive.',
   owner_no_expiry: 'Chủ hộ chính không có hạn liên kết.',
   apartment_capacity_reached: 'Căn hộ đã đủ số thành viên tối đa (2 phòng ngủ: 7 người, 3 phòng ngủ: 10 người).',
