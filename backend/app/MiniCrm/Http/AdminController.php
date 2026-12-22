@@ -2,6 +2,7 @@
 
 namespace App\MiniCrm\Http;
 
+use App\MiniCrm\Services\AdminUserDirectory;
 use App\MiniCrm\Services\Crm;
 use App\Models\User;
 use Illuminate\Http\Request;
@@ -11,6 +12,8 @@ use Illuminate\Validation\Rule;
 
 final class AdminController
 {
+    public function __construct(private readonly AdminUserDirectory $directory) {}
+
     private function page(Request $r, $q)
     {
         return $q->paginate(min(100, max(1, (int) $r->query('per_page', 25))));
@@ -30,13 +33,13 @@ final class AdminController
     {
         Crm::allow($r, 'bql', 'bqt');
 
-        return $this->ok(['users' => User::count(), 'apartments' => Crm::table('apartments')->count(), 'active_memberships' => Crm::active(Crm::table('memberships'))->count(), 'pending_verifications' => Crm::table('verifications')->where('status', 'pending')->count(), 'pending_cards' => Crm::table('cards')->where('status', 'pending')->count()]);
+        return $this->ok(['users' => $this->directory->activeUsers()->count(), 'apartments' => Crm::table('apartments')->count(), 'active_memberships' => Crm::active(Crm::table('memberships'))->count(), 'pending_verifications' => Crm::table('verifications')->where('status', 'pending')->count(), 'pending_cards' => Crm::table('cards')->where('status', 'pending')->count()]);
     }
 
     public function users(Request $r)
     {
         Crm::allow($r, 'bql', 'bqt');
-        $q = User::query()->select('id', 'name', 'email_verified_at')->orderBy('id');
+        $q = $this->directory->activeUsers()->select('id', 'name', 'email_verified_at')->orderBy('id');
         if ($s = $r->query('search')) {
             $q->where('name', 'like', '%'.substr((string) $s, 0, 100).'%');
         }
@@ -57,10 +60,11 @@ final class AdminController
         }
         $page = $this->page($r, $q);
         $members = Crm::active(Crm::table('memberships'))->whereIn('user_id', $page->pluck('id'))->get()->groupBy('user_id');
-        $page->through(function ($u) use ($members) {
+        $avatars = $this->directory->avatars($page->pluck('id')->all());
+        $page->through(function ($u) use ($members, $avatars) {
             $links = $members->get($u->id, collect());
 
-            return ['id' => $u->id, 'name' => $u->name, 'tags' => $links->pluck('role')->unique()->values()->all() ?: ['visitor'], 'apartment_count' => $links->count()];
+            return ['id' => $u->id, 'name' => $u->name, 'avatar_url' => $avatars[$u->id] ?? null, 'tags' => $links->pluck('role')->unique()->values()->all() ?: ['visitor'], 'apartment_count' => $links->count()];
         });
 
         return $page;
@@ -74,7 +78,7 @@ final class AdminController
         $active = Crm::active(Crm::table('memberships'))->where('user_id', $user)->get();
         $apts = Crm::table('apartments')->whereIn('id', $links->pluck('apartment_id'))->get()->keyBy('id');
 
-        return $this->ok(['id' => $u->id, 'name' => $u->name, 'tags' => $active->pluck('role')->unique()->values()->all() ?: ['visitor'],
+        return $this->ok(['id' => $u->id, 'name' => $u->name, 'avatar_url' => $this->directory->avatars([$u->id])[$u->id] ?? null, 'tags' => $active->pluck('role')->unique()->values()->all() ?: ['visitor'],
             'apartments' => $links->map(fn ($m) => ['membership' => $m, 'apartment' => $apts->get($m->apartment_id), 'effective' => $active->contains('id', $m->id)]),
             'groups' => Crm::table('groups')->whereIn('id', Crm::table('group_users')->where('user_id', $user)->select('group_id'))->get(),
             'staff_roles' => Crm::table('staff')->where('user_id', $user)->pluck('role'),

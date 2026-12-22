@@ -170,7 +170,7 @@ const GUIDE_STEPS = [
     next: 'Cần có căn hộ trước khi liên kết cư dân.', manage: isBql },
   { route: 'users', title: 'Kiểm tra người dùng', actor: 'BQL / BQT', phase: 'Dữ liệu nền',
     description: 'Người dùng → Tìm tên → Chi tiết. Kiểm tra tài khoản đã đăng ký, tag vai trò, căn hộ liên kết và danh tính. Một người có thể liên kết nhiều căn.',
-    next: 'Nếu chưa có tài khoản, người dùng cần đăng ký trước; CRM không tạo tài khoản giả.', manage: () => isBql() || isBqt() },
+    next: 'Danh sách chỉ hiện người dùng đã liên kết với tài khoản Active trên Discourse. Người chưa xuất hiện cần hoàn tất đăng ký và đồng bộ diễn đàn.', manage: () => isBql() || isBqt() },
   { route: 'verifications', title: 'Xác minh và liên kết thành viên', actor: 'BQL', phase: 'Nghiệp vụ cư dân',
     description: 'Xác minh → kiểm tra hồ sơ → Duyệt/Từ chối yêu cầu. Hoặc Căn hộ → Chi tiết → Thêm thành viên với hồ sơ đã xác minh. Duyệt sẽ tạo hoặc cập nhật vai trò tại căn.',
     next: 'Chủ hộ, đồng sở hữu và khách thuê đại diện còn hiệu lực có thể mời/gỡ cư dân; khách thuê phải có thời hạn.', manage: isBql },
@@ -236,6 +236,17 @@ function setNavActive(route) {
 }
 
 /* ---------------- shared fragments ---------------- */
+
+function userAvatarHtml(user) {
+  const name = String(user.name ?? '').trim();
+  const initials = name.split(/\s+/u).slice(-2).map((part) => Array.from(part)[0] ?? '').join('').toLocaleUpperCase('vi') || '?';
+  return `<span class="crm-user-avatar" aria-hidden="true"><span>${esc(initials)}</span>${user.avatar_url ? `<img src="${esc(user.avatar_url)}" alt="" width="36" height="36" loading="lazy" referrerpolicy="no-referrer" data-zalo-avatar>` : ''}</span>`;
+}
+
+// An expired Zalo CDN URL should show the initials instead of a broken image.
+contentEl.addEventListener('error', (event) => {
+  if (event.target.matches?.('img[data-zalo-avatar]')) event.target.remove();
+}, true);
 
 function memberStatusHtml(member) {
   if (member.status === 'revoked') return '<span class="badge badge--revoked">Đã thu hồi</span>';
@@ -310,7 +321,8 @@ function userPicker(host, { labelText = 'Tìm người dùng theo tên' } = {}) 
         for (const user of meta.items) {
           const btn = document.createElement('button');
           btn.type = 'button';
-          btn.innerHTML = `<span>${esc(user.name)}</span><span class="muted">#${user.id}</span>`;
+          btn.innerHTML = `<span class="crm-user-name">${userAvatarHtml(user)}<span>${esc(user.name)}</span></span><span class="muted">#${user.id}</span>`;
+          btn.addEventListener('error', (event) => { if (event.target.matches?.('img[data-zalo-avatar]')) event.target.remove(); }, true);
           btn.addEventListener('click', () => {
             selected = user;
             input.value = user.name;
@@ -345,7 +357,7 @@ async function renderDashboard() {
     contentEl.innerHTML = `
       <div class="stat-grid">
         ${[
-          ['Người dùng', d.users, '#/users', 'Xem danh sách'],
+          ['Người dùng Active', d.users, '#/users', 'Xem danh sách'],
           ['Căn hộ', d.apartments, '#/apartments', 'Xem danh sách'],
           ['Liên kết đang hiệu lực', d.active_memberships, '', ''],
           ['Xác minh chờ duyệt', d.pending_verifications, isBql() ? '#/verifications' : '', isBql() ? 'Xét duyệt ngay' : ''],
@@ -382,6 +394,7 @@ async function renderUsers() {
   setNavActive('users');
   contentEl.innerHTML = `
     <div class="panel">
+      <p class="small muted crm-directory-note">Chỉ hiển thị tài khoản liên kết với người dùng Active trên Discourse.</p>
       <form class="toolbar" data-form="users-filter">
         <div class="field"><label for="uf-search">Tìm theo tên</label>
           <input id="uf-search" type="search" value="${esc(usersState.search)}" placeholder="Tên người dùng"></div>
@@ -414,7 +427,7 @@ async function loadUsers() {
   try {
     const meta = pageOf(await api.get('/users', { ...usersState, per_page: 25 }));
     if (!meta.items.length) {
-      showEmpty(table, 'Không có người dùng nào khớp bộ lọc.');
+      showEmpty(table, 'Không có người dùng Active nào khớp bộ lọc.');
       pager.innerHTML = '';
       return;
     }
@@ -424,7 +437,7 @@ async function loadUsers() {
         <tbody>${meta.items.map((u) => `
           <tr>
             <td>#${u.id}</td>
-            <td><strong>${esc(u.name)}</strong></td>
+            <td><div class="crm-user-name">${userAvatarHtml(u)}<strong>${esc(u.name)}</strong></div></td>
             <td>${tagsHtml(u.tags)}</td>
             <td>${esc(u.apartment_count)}</td>
             <td><a class="btn btn--secondary btn--sm" href="#/users/${u.id}">Chi tiết</a></td>
@@ -463,7 +476,7 @@ async function renderUserDetail(userId) {
     contentEl.innerHTML = `
       <div class="panel">
         <div class="panel__head">
-          <div><h2>${esc(u.name)}</h2><p class="muted">#${u.id} · ${tagsHtml(u.tags)}</p></div>
+          <div class="crm-user-name crm-user-profile">${userAvatarHtml(u)}<div><h2>${esc(u.name)}</h2><p class="muted">#${u.id} · ${tagsHtml(u.tags)}</p></div></div>
           <a class="btn btn--secondary" href="#/users">← Danh sách người dùng</a>
         </div>
         ${u.staff_roles?.length ? `<p class="small">Staff: ${(u.staff_roles).map((r) => `<span class="badge badge--neutral">${esc(STAFF_LABELS[r] ?? r)}</span>`).join(' ')}</p>` : ''}

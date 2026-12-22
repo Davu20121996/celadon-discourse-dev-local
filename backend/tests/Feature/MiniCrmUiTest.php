@@ -4,11 +4,14 @@ namespace Tests\Feature;
 
 use App\Models\BackendAdmin;
 use App\Models\ExternalIdentity;
+use App\Models\DiscourseUserContact;
+use App\Models\ServiceAccountLink;
 use App\Models\User;
 use App\Services\IdentityLinkResult;
 use App\Services\ZaloMiniAppService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
 
 final class MiniCrmUiTest extends TestCase
@@ -39,6 +42,12 @@ final class MiniCrmUiTest extends TestCase
         ])->assertCreated()->json('data.id');
 
         $owner = User::factory()->create(['name' => 'Nguyen Van A']);
+        $forum = 'https://forum.example.test';
+        config(['services.discourse.base_url' => $forum, 'services.discourse.api_key' => 'test-key', 'services.discourse.api_username' => 'system']);
+        ServiceAccountLink::remember($owner, 'discourse', $forum, '42', 'nguyen');
+        Http::fake([$forum.'/admin/users/list/active.json*' => Http::response([
+            ['id' => 42, 'username' => 'nguyen', 'admin' => false, 'active' => true],
+        ])]);
         $membershipId = $this->postJson(self::ADMIN."/apartments/$aptId/members", [
             'user_id' => $owner->id, 'role' => 'owner',
         ])->assertOk()->json('data.id');
@@ -130,6 +139,58 @@ final class MiniCrmUiTest extends TestCase
                 ->assertOk()
                 ->assertJsonStructure(['data', 'current_page', 'last_page', 'total']);
         }
+    }
+
+    public function test_directory_only_shows_active_linked_forum_users_and_saved_zalo_avatars(): void
+    {
+        $forum = 'https://forum.example.test';
+        config(['auth.backend_admin.enabled' => true, 'bridge.mock_mode' => false,
+            'services.discourse.base_url' => $forum, 'services.discourse.api_key' => 'test-key', 'services.discourse.api_username' => 'system']);
+        $this->actingAs(BackendAdmin::forceCreate(['email' => 'active@example.test', 'password' => 'test-password']), 'backend_admin');
+        $active = User::factory()->create(['name' => 'Vu']);
+        $orphan = User::factory()->create(['name' => 'Vu']);
+        $inactive = User::factory()->create(['name' => 'Vu']);
+        $legacy = User::factory()->create(['name' => 'Legacy']);
+        $otherForum = User::factory()->create(['name' => 'Other']);
+        ServiceAccountLink::remember($active, 'discourse', $forum, '42', 'vu');
+        ServiceAccountLink::remember($inactive, 'discourse', $forum, '43', 'inactive');
+        ServiceAccountLink::remember($otherForum, 'discourse', 'https://other.example.test', '44', 'other');
+        $avatar = 'https://s120-ava-talk.zadn.vn/example.jpg';
+        ExternalIdentity::forceCreate(['user_id' => $active->id, 'provider' => 'zalo', 'app_scope' => 'miniapp', 'external_subject' => 'active', 'avatar_url' => $avatar]);
+        $legacyIdentity = ExternalIdentity::forceCreate(['user_id' => $legacy->id, 'provider' => 'zalo', 'app_scope' => 'miniapp', 'external_subject' => 'legacy', 'avatar_url' => 'https://outside.example.test/image.jpg']);
+        $orphanIdentity = ExternalIdentity::forceCreate(['user_id' => $orphan->id, 'provider' => 'zalo', 'app_scope' => 'miniapp', 'external_subject' => 'orphan']);
+        DiscourseUserContact::create(['forum_key' => ServiceAccountLink::instanceKey($forum), 'discourse_user_id' => '45', 'zalo_identity_id' => $legacyIdentity->id]);
+        DiscourseUserContact::create(['forum_key' => ServiceAccountLink::instanceKey($forum), 'discourse_user_id' => '42', 'zalo_identity_id' => $orphanIdentity->id]);
+        Http::preventStrayRequests();
+        Http::fake([$forum.'/admin/users/list/active.json*' => Http::response([
+            ['id' => 42, 'username' => 'vu', 'admin' => false, 'active' => true],
+            ['id' => 43, 'username' => 'inactive', 'admin' => false, 'active' => false],
+            ['id' => 44, 'username' => 'other', 'admin' => false, 'active' => true],
+            ['id' => 45, 'username' => 'legacy', 'admin' => false, 'active' => true],
+        ])]);
+
+        $this->getJson(self::ADMIN.'/users')->assertOk()->assertJsonPath('total', 2)
+            ->assertJsonPath('data.0.id', $active->id)->assertJsonPath('data.0.avatar_url', $avatar)
+            ->assertJsonPath('data.1.id', $legacy->id)->assertJsonPath('data.1.avatar_url', null)
+            ->assertJsonMissing(['id' => $orphan->id])->assertJsonMissing(['id' => $inactive->id]);
+        $this->getJson(self::ADMIN.'/users?search=Vu&role=visitor')->assertOk()->assertJsonPath('total', 1);
+        $this->getJson(self::ADMIN.'/users/'.$active->id)->assertOk()->assertJsonPath('data.avatar_url', $avatar);
+        $this->getJson(self::ADMIN.'/dashboard')->assertOk()->assertJsonPath('data.users', 2);
+        Http::assertSentCount(1);
+        $this->assertDatabaseHas('users', ['id' => $orphan->id]);
+    }
+
+    public function test_directory_never_falls_back_to_all_users_when_active_api_fails(): void
+    {
+        $forum = 'https://forum.example.test';
+        config(['auth.backend_admin.enabled' => true, 'bridge.mock_mode' => false,
+            'services.discourse.base_url' => $forum, 'services.discourse.api_key' => 'test-key', 'services.discourse.api_username' => 'system']);
+        $this->actingAs(BackendAdmin::forceCreate(['email' => 'failure@example.test', 'password' => 'test-password']), 'backend_admin');
+        User::factory()->create();
+        Http::preventStrayRequests();
+        Http::fake([$forum.'/admin/users/list/active.json*' => Http::response([], 403)]);
+        $this->getJson(self::ADMIN.'/users')->assertStatus(502)->assertJsonMissingPath('data');
+        Http::assertSentCount(1);
     }
 
     public function test_invitation_listing_is_scoped_and_never_exposes_the_token(): void

@@ -29,8 +29,8 @@
 |---|---|---|
 | GET /me | — | roles: super_admin/bql/bqt; điều kiện hiện menu |
 | GET /dashboard | — | users, apartments, active_memberships, pending_verifications, pending_cards |
-| GET /users | search (tên), role, apartment_id, group_id, page, per_page | Danh sách user, tags, apartment_count |
-| GET /users/{user} | — | Chi tiết: tags, apartments[{membership,apartment,effective}], groups, staff_roles, identities, service_accounts, cards |
+| GET /users | search (tên), role, apartment_id, group_id, page, per_page | Chỉ user nội bộ liên kết với Discourse Active, tags, apartment_count, avatar_url (nullable) |
+| GET /users/{user} | — | Chi tiết: avatar_url, tags, apartments[{membership,apartment,effective}], groups, staff_roles, identities, service_accounts, cards |
 | PUT /users/{user}/staff | {roles:["bql","bqt"]} hoặc [] | Super Admin cấp/thu hồi vai trò |
 | GET /apartments | search (mã căn), page, per_page | Danh sách căn hộ + capacity, member_count |
 | POST /apartments | {code,building,floor,bedrooms:2 hoặc 3} | Tạo căn |
@@ -55,6 +55,8 @@
 | GET /audit-logs | page,per_page | Super Admin xem log |
 
 Admin role quyền chi tiết: BQL ghi căn hộ/thành viên/xác minh/thẻ; BQT ghi group/eligibility; cả hai xem directory User/căn hộ; super_admin có mọi quyền. Group không tự cấp quyền staff.
+
+Danh sách User và số lượng user trên Dashboard đối chiếu ID từ `/admin/users/list/active.json` của Discourse (cache 30 giây) với `service_account_links` cùng instance; hỗ trợ liên kết cũ qua `discourse_user_contacts` nếu không xung đột. Không tải danh sách All, không gộp theo tên và không xóa user hoặc lịch sử. Nếu API Discourse lỗi, trả lỗi thay vì hiển thị toàn bộ user. `avatar_url` chỉ lấy từ ảnh Zalo hợp lệ đã lưu, có thể null; UI hiện chữ viết tắt khi không có ảnh hoặc ảnh hết hạn. Chi tiết user theo ID vẫn truy cập được theo quyền cũ để đối soát lịch sử.
 
 ## 4. Mini App endpoints (prefix /api/v1/minicrm)
 

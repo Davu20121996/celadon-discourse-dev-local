@@ -94,6 +94,13 @@ code { font: .84em ui-monospace, Consolas, monospace; background: var(--surface-
 .stat-card__label { color: var(--muted); font-size: .88rem; }
 .stat-card a { margin-top: auto; padding-top: .3rem; font-size: .86rem; font-weight: 600; }
 .table-wrap { overflow-x: auto; }
+.crm-directory-note { margin-bottom: .8rem; }
+.crm-user-name { display: flex; align-items: center; gap: .65rem; min-width: 0; }
+.crm-user-name > strong, .crm-user-name > span:last-child, .crm-user-name > div { min-width: 0; overflow-wrap: anywhere; }
+.crm-user-avatar { position: relative; display: grid; place-items: center; flex: 0 0 36px; width: 36px; height: 36px; border-radius: 50%; overflow: hidden; background: var(--brand-soft); color: var(--brand-dark); font-size: .76rem; font-weight: 700; border: 1px solid var(--line); }
+.crm-user-avatar img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; border-radius: inherit; }
+.crm-user-profile .crm-user-avatar { width: 48px; height: 48px; flex-basis: 48px; font-size: 1rem; }
+.crm-user-profile p { margin-bottom: 0; }
 table.data-table { width: 100%; border-collapse: collapse; font-size: .94rem; }
 .data-table th, .data-table td { padding: .6rem .65rem; border-bottom: 1px solid var(--line); text-align: left; vertical-align: middle; }
 .data-table td:has(> .btn, > .row-actions > .btn) { width: 1%; white-space: nowrap; }

@@ -8,6 +8,7 @@ use App\Models\User;
 use App\Support\DiscourseConnectPayload;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Response;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 
@@ -33,11 +34,11 @@ final class DiscourseUserDirectory
             && filled($this->connection['credentials']['api_username'] ?? null) ? $url : null;
     }
 
-    private function allUsers(): array
+    private function allUsers(bool $activeOnly = false): array
     {
         $users = [];
         for ($apiPage = 1; ; $apiPage++) {
-            $response = $this->send('GET', '/admin/users/list/all.json', ['query' => [
+            $response = $this->send('GET', $activeOnly ? '/admin/users/list/active.json' : '/admin/users/list/all.json', ['query' => [
                 'page' => $apiPage, 'order' => 'username', 'asc' => 'true', 'show_emails' => 'false',
             ]]);
             $rows = $this->userList($response);
@@ -58,6 +59,18 @@ final class DiscourseUserDirectory
         }
 
         return $users;
+    }
+
+    /** Active forum accounts only; the CRM maps these IDs to its own users. */
+    public function activeUserIds(): array
+    {
+        $forum = $this->baseUrl();
+        abort_if($forum === null, 503, 'Chưa cấu hình kết nối Discourse để xác minh tài khoản Active.');
+        $key = 'discourse-active-users:'.hash('sha256', json_encode([$forum, $this->connection['credentials']]));
+
+        return Cache::remember($key, 30, fn () => array_values(array_column(
+            $this->residentCandidates($this->allUsers(activeOnly: true)), 'id'
+        )));
     }
 
     private function residentCandidates(array $users): array
@@ -391,6 +404,7 @@ final class DiscourseUserDirectory
         $operation = match (true) {
             str_starts_with($path, '/u/by-external/') => 'lookup_external_id',
             $path === '/admin/users/list/all.json' => isset($options['query']['email']) ? 'lookup_email' : 'list_users',
+            $path === '/admin/users/list/active.json' => 'list_active_users',
             $path === '/groups/visitor.json' => 'lookup_visitor_group',
             $path === '/groups/cu-dan.json' => 'lookup_resident_group',
             $method === 'PUT' && str_starts_with($path, '/groups/') => 'assign_group_members',
