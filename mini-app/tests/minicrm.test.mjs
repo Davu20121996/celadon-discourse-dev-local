@@ -41,7 +41,7 @@ test('resident client uses SDK token only in Bearer header, no cookie or redirec
     getToken: async () => 'zalo-sdk-test-token',
     fetchImpl: async (url, options) => {
       calls.push({ url, options });
-      return new Response(JSON.stringify({ data: { id: 7 }, current_page: 1 }), { status: 200 });
+      return new Response(JSON.stringify({ data: url.includes('/invitations?') ? [] : { id: 7 }, current_page: 1 }), { status: 200 });
     },
   });
   await request('me');
@@ -53,6 +53,25 @@ test('resident client uses SDK token only in Bearer header, no cookie or redirec
   assert.equal(calls[1].url, 'https://backend.test/api/v1/minicrm/apartments/7/invitations?page=2');
   assert.deepEqual(JSON.parse(calls[2].options.body), { membership_id: 2, type: 'resident' });
   assert.ok(calls.every(call => !call.url.includes('zalo-sdk-test-token')));
+});
+
+test('voting list accepts an empty page and rejects malformed API data', async () => {
+  let data = [];
+  const request = createCrmClient({ urlFor: p => 'https://backend.test/' + p, getToken: async () => 'token',
+    fetchImpl: async () => new Response(JSON.stringify({ data, current_page: 1, last_page: 1 }), { status: 200 }) });
+  assert.deepEqual((await request('voting-sessions?page=1')).data, []);
+  data = {};
+  await assert.rejects(request('voting-sessions?page=1'), e => e.status === 502);
+  data = null;
+  await assert.rejects(request('voting-sessions?page=1'), e => e.status === 502);
+});
+
+test('a cancelled token lookup never starts a CRM fetch', async () => {
+  const controller = new AbortController();
+  const request = createCrmClient({ urlFor: p => 'https://backend.test/' + p,
+    getToken: async () => { controller.abort(); return 'token'; },
+    fetchImpl: () => assert.fail('Aborted request must not fetch') });
+  await assert.rejects(request('voting-sessions', { signal: controller.signal }), e => e.name === 'AbortError');
 });
 
 test('401 invalidates SDK cache and a 409 preserves business error', async () => {

@@ -33,7 +33,11 @@ export function createCrmClient({ urlFor, getToken, invalidateToken = () => {}, 
       if (signal.aborted) throw error;
       throw new CrmApiError(401, errors[401]);
     }
-    if (signal.aborted) throw new DOMException('Aborted', 'AbortError');
+    if (signal.aborted) {
+      const error = new Error('Aborted');
+      error.name = 'AbortError';
+      throw error;
+    }
     if (typeof token !== 'string' || !token) throw new CrmApiError(401, errors[401]);
     let response;
     try {
@@ -52,7 +56,12 @@ export function createCrmClient({ urlFor, getToken, invalidateToken = () => {}, 
       const details = response.status === 422 && payload?.errors ? Object.values(payload.errors).flat().join(' ') : '';
       throw new CrmApiError(response.status, codes[payload?.message] ?? (details || errors[response.status] || 'Máy chủ Mini CRM chưa sẵn sàng. Vui lòng thử lại.'));
     }
-    if (!payload || !Object.hasOwn(payload, 'data')) throw new CrmApiError(502, 'Máy chủ Mini CRM trả dữ liệu không hợp lệ.');
+    // Older iOS WebViews may not implement Object.hasOwn. Validate list shape
+    // before handing it to React, so an unexpected response shows retry UI.
+    const list = /^(cards|verifications|voting-sessions|apartments\/\d+\/invitations)(?:\?|$)/.test(path) && method === 'GET';
+    if (!payload || !Object.prototype.hasOwnProperty.call(payload, 'data') || payload.data == null || (list && !Array.isArray(payload.data))) {
+      throw new CrmApiError(502, 'Máy chủ Mini CRM trả dữ liệu không hợp lệ.');
+    }
     return payload;
   };
 }

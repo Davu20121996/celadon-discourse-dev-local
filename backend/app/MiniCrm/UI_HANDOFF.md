@@ -125,3 +125,20 @@ Card list/detail (các danh sách thẻ lồng trong User/Apartment và GET /car
 Native Zalo Mini App integration: `mini-app/src/minicrm/` reuses this contract.
 The profile entry is derived from GET /me and each apartment's server-provided
 can_manage_members. Token is obtained by existing Zalo SDK session helper.
+
+## 8. Activation / chế độ demo (22/12/2026)
+
+- Migration `2026_12_22_000002_add_minicrm_activation.php`: thêm `minicrm_settings` (singleton id=1), `minicrm_apartments.is_active` và `minicrm_memberships.starts_at`. Mặc định hệ thống/căn cũ/căn mới đều Inactive. Giữ nguyên hồ sơ cũ; ngày bắt đầu của liên kết cũ lấy từ `created_at`.
+- `GET /admin/me` trả `data.system_active` (boolean). `PATCH /admin/settings/activation` với `{ "is_active": true/false }` trả `data.system_active`. `PATCH /admin/apartments/{id}/activation` cùng body trả thông tin căn hộ có `data.is_active`. Các path trên tương đối với `/api/v1/minicrm`; chỉ Super Admin được sửa trạng thái, middleware session/CSRF và audit log như trước.
+- Hai điều kiện bắt buộc để quyền cư dân có hiệu lực: hệ thống Active **và** căn hộ Active, bên cạnh vai trò, thời hạn và quyền nghiệp vụ hiện hành. Khi tắt, admin vẫn quản lý hồ sơ demo; không xóa liên kết/thẻ/eligibility. Khi bật lại, hồ sơ còn hợp lệ có thể có hiệu lực trong MiniCRM — phải đối soát nội dung trước khi bật. Chưa tích hợp cấp quyền/thu hồi quyền ngoài MiniCRM (Discourse/Authentik/thiết bị).
+- Admin danh sách/chi tiết căn hộ có `is_active`; chi tiết liên kết có `record_active` (hồ sơ còn hiệu lực theo ngày) và `effective` (quyền thực tế sau hai công tắc). Dashboard có `effective_memberships` bên cạnh `active_memberships`. Thẻ có `effective_status` (`inactive` nếu trạng thái hồ sơ active nhưng chưa được phép vận hành), `effective_active`; lọc admin `status=inactive` để kiểm tra hồ sơ demo. Không hiểu `status=active` lưu trong hồ sơ là đã được cấp quyền thật.
+- Resident `GET /me` luôn báo `system_active` sau xác minh Zalo. Nếu false: tags visitor, không trả căn hộ/nhóm; các endpoint khác trả 403 `minicrm_inactive`. Khi hệ thống Active, chỉ trả liên kết thuộc căn hộ Active; truy cập/thao tác căn Inactive bị từ chối `apartment_inactive`. Danh sách thẻ, xác minh, biểu quyết lọc căn được phép. Mini App không tự bypass khi lỗi API; không hiển thị màn hình nghiệp vụ khi hệ thống Inactive.
+- Admin vẫn đọc danh sách người dùng Active trên Discourse để đối chiếu ID; đây là truy vấn chỉ đọc, không cấp nhóm hoặc đồng bộ quyền. Các chức năng CRM không ghi vào Discourse.
+- `POST /admin/apartments/{id}/members`: `starts_at` tùy chọn ISO 8601 (mặc định thời điểm hiện tại khi tạo/tái liên kết, giữ ngày cũ nếu chỉ cập nhật liên kết còn hiệu lực mà không gửi ngày). `valid_until` để trống mặc định, bắt buộc trong tương lai khi role `tenant_representative`. `PATCH /admin/cards/{id}`: `issued_at` mặc định thời điểm cấp đầu tiên, không sửa ngày cấp gốc khi khóa/mở lại. DB UTC, hiển thị giờ Việt Nam (Asia/Ho_Chi_Minh). Không cấp ngày tương lai cho `starts_at` hoặc `issued_at`.
+- Quy trình demo: giữ toàn hệ thống Inactive → BQL nhập căn hộ và hồ sơ, BQT thiết lập nhóm/eligibility → kiểm tra dữ liệu → Super Admin bật từng căn và toàn hệ thống khi được phép mở cho cư dân. Không chạy migrate:fresh hoặc deploy production trong quy trình kiểm thử.
+
+### Kiểm tra lỗi Mini App / Biểu quyết
+
+- Mini App chỉ lấy danh sách đủ điều kiện từ `GET /voting-sessions?page=1`; chưa hỗ trợ bỏ phiếu. API 200 với `data: []` là trạng thái chưa có đợt đủ điều kiện, không phải lỗi.
+- Khi kiểm tra trên Zalo testing, đóng bảng console Eruda để thấy nội dung màn hình. Nếu màn hình lỗi, vào Network xem request `me` và `voting-sessions` (URL, HTTP status và message; che Bearer token). `403` do Inactive là hành vi dự kiến. Lỗi WebSocket từ analytics và DOMException trong script Eruda bên ngoài không tự chứng minh API CRM lỗi.
+- Client xử lý response list sai định dạng bằng thông báo thử lại, không render payload lỗi; vòng đời visibility chỉ tải lại khi trạng thái hiển thị thay đổi để hạn chế request bị hủy khi chuyển nền.

@@ -272,14 +272,9 @@ function Voting() {
 }
 
 export function MiniCrmPage({ route, navigate, session }) {
-  const [visible,setVisible] = useState(document.visibilityState !== 'hidden');
-  const status = useCrmResource('me', visible && crmAvailable(session));
-  useEffect(() => {
-    const change = () => setVisible(document.visibilityState !== 'hidden');
-    document.addEventListener('visibilitychange',change);
-    return () => document.removeEventListener('visibilitychange',change);
-  },[]);
-  if (!visible) return null;
+  // A single visibility lifecycle: the resource clears on hide and refreshes
+  // on resume, rather than also restarting it through a separate state effect.
+  const status = useCrmResource('me', crmAvailable(session));
   if (!crmAvailable(session)) return <div className="mc"><Panel><p>{session.status === 'loading' ? 'Đang xác minh tài khoản Zalo…' : 'Hãy mở ứng dụng trong Zalo để sử dụng Mini CRM.'}</p></Panel></div>;
   const selected = route.section === 'apartment' ? 'apartments' : route.section;
   return <div className="mc"><State resource={status}>{profile => profile.system_active !== true ? <InactiveNotice reload={status.reload}/> : <>

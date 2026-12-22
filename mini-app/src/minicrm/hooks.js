@@ -11,6 +11,7 @@ export function useCrmResource(path, enabled = true) {
     if (!enabled || !path) return;
     let controller;
     let timeout;
+    let lastVisibility = document.visibilityState;
     const load = () => {
       clearTimeout(timeout);
       controller?.abort();
@@ -18,25 +19,32 @@ export function useCrmResource(path, enabled = true) {
         setState({ path, loading: true });
         return;
       }
-      controller = new AbortController();
-      const signal = controller.signal;
+      const current = new AbortController();
+      controller = current;
+      const signal = current.signal;
       setState({ path, loading: true });
       timeout = setTimeout(() => {
-        controller.abort();
+        current.abort();
         setState({ path, error: 'Máy chủ phản hồi quá lâu. Vui lòng thử lại.' });
       }, 15000);
       miniCrmRequest(path, { signal }).then(payload => {
         if (!signal.aborted) setState({ path, payload });
       }).catch(error => {
-        if (!signal.aborted) setState({ path, error: error.message });
+        if (!signal.aborted) setState({ path, error: error?.message || 'Không tải được dữ liệu Mini CRM. Vui lòng thử lại.' });
       }).finally(() => { if (!signal.aborted) clearTimeout(timeout); });
     };
+    const onVisibilityChange = () => {
+      // Native WebViews can dispatch duplicate visibility events.
+      if (lastVisibility === document.visibilityState) return;
+      lastVisibility = document.visibilityState;
+      load();
+    };
     load();
-    document.addEventListener('visibilitychange', load);
+    document.addEventListener('visibilitychange', onVisibilityChange);
     return () => {
       controller?.abort();
       clearTimeout(timeout);
-      document.removeEventListener('visibilitychange', load);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
     };
   }, [path, enabled, version]);
   return { ...(enabled && state.path === path ? state : { loading: true }), reload };
