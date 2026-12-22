@@ -211,14 +211,29 @@ final class MiniCrmTest extends TestCase
         $m = $this->member($a, $owner, 'owner');
         $this->member($b, $owner, 'resident');
         $this->asResident($owner);
+        $ownerCard = $this->postJson(self::API."/apartments/$a/cards", ['membership_id' => $m, 'type' => 'resident'])->assertCreated()->json('data.id');
         $this->postJson(self::API."/apartments/$b/invitations")->assertForbidden();
         $token = $this->postJson(self::API."/apartments/$a/invitations")->assertCreated()->json('data.token');
         $this->asResident($guest);
         $this->getJson(self::API."/apartments/$b")->assertForbidden();
-        $this->postJson(self::API.'/invitations/accept', ['token' => $token])->assertCreated();
+        $guestMember = $this->postJson(self::API.'/invitations/accept', ['token' => $token])->assertCreated()->json('data.id');
         $this->postJson(self::API.'/invitations/accept', ['token' => $token])->assertConflict();
         $this->deleteJson(self::API."/apartments/$a/members/$m")->assertForbidden();
-        $this->getJson(self::API."/apartments/$a")->assertOk()->assertJsonCount(1, 'data.members');
+        $this->postJson(self::API."/apartments/$a/invitations")->assertForbidden();
+        $this->postJson(self::API."/apartments/$a/cards", ['membership_id' => $m, 'type' => 'resident'])->assertForbidden();
+        $guestCard = $this->postJson(self::API."/apartments/$a/cards", ['membership_id' => $guestMember, 'type' => 'resident'])->assertCreated()->json('data.id');
+        $this->getJson(self::API."/apartments/$a")->assertOk()
+            ->assertJsonPath('data.can_manage_members', false)->assertJsonPath('data.member_count', 2)
+            ->assertJsonCount(2, 'data.members')->assertJsonPath('data.members.0.name', $owner->name)
+            ->assertJsonPath('data.members.1.name', $guest->name)->assertJsonMissingPath('data.members.0.valid_until')
+            ->assertJsonCount(1, 'data.cards')->assertJsonPath('data.cards.0.id', $guestCard);
+        $this->asResident($owner);
+        $this->getJson(self::API."/apartments/$a")->assertOk()->assertJsonCount(2, 'data.members')
+            ->assertJsonCount(2, 'data.cards')->assertJsonFragment(['id' => $ownerCard]);
+        $this->deleteJson(self::API."/apartments/$a/members/$guestMember")->assertOk();
+        $this->getJson(self::API."/apartments/$a")->assertOk()->assertJsonCount(1, 'data.members')->assertJsonPath('data.member_count', 1);
+        $this->asResident($guest);
+        $this->getJson(self::API."/apartments/$a")->assertForbidden();
     }
 
     public function test_expired_tenant_cannot_manage_and_does_not_count(): void

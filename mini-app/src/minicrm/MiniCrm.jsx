@@ -13,8 +13,8 @@ const crmAvailable = session => session.status !== 'preview' && session.status !
 function Role({ value }) {
   return <span className={'mc-tag mc-tag--' + value}>{ROLE_LABELS[value] ?? value}</span>;
 }
-function Tags({ values = [] }) {
-  return <div className="mc-tags">{values.map(role => <Role key={role} value={role} />)}</div>;
+function ApartmentCode({ code }) {
+  return <span className="mc-tag mc-tag--apartment">Căn hộ {code}</span>;
 }
 function Button({ secondary, danger, children, ...props }) {
   return <button type="button" className={'mc-btn' + (secondary ? ' mc-btn--secondary' : '') + (danger ? ' mc-btn--danger' : '')} {...props}>{children}</button>;
@@ -66,11 +66,10 @@ export function MiniCrmProfileEntry({ session, navigate }) {
         if (profile.system_active !== true) return <InactiveNotice reload={resource.reload}/>;
         const entry = crmEntry(profile);
         return <Panel title={entry.label} action={<Button secondary onClick={resource.reload}>Làm mới</Button>}>
-          <Tags values={profile.tags}/>
           <p className="mc-muted">{entry.count ? `Bạn đang liên kết với ${entry.count} căn hộ.` : 'Bạn chưa có căn hộ được xác minh.'}</p>
           {profile.apartments?.slice(0, 2).map(({ apartment, membership }) =>
             <button key={membership.id} type="button" className="mc-entry" onClick={() => navigate(apartmentRoute(apartment.id))}>
-              <span><strong>{apartment.code}</strong><small>{ROLE_LABELS[membership.role]}</small></span><Icon name="back" className="mc-chevron"/>
+              <span><ApartmentCode code={apartment.code}/></span><Icon name="back" className="mc-chevron"/>
             </button>
           )}
           <Button onClick={() => navigate('minicrm')}>{entry.label}{entry.count > 2 ? ` (${entry.count})` : ''}</Button>
@@ -94,12 +93,11 @@ function AcceptInvitation({ reload }) {
 function Apartments({ navigate, resource }) {
   return <State resource={resource}>{profile => profile.system_active !== true ? <InactiveNotice reload={resource.reload}/> : <>
     <Panel title="Căn hộ của tôi" action={<Button secondary onClick={resource.reload}>Làm mới</Button>}>
-      <Tags values={profile.tags}/>
       {!profile.apartments?.length && <p className="mc-muted">Chưa có căn hộ liên kết. Bạn có thể gửi yêu cầu xác minh hoặc nhận lời mời.</p>}
       {profile.apartments?.map(entry => {
         const { apartment, membership } = entry;
         return <div className="mc-card" key={membership.id}>
-          <div className="mc-heading"><strong>{apartment.code}</strong><Role value={membership.role}/></div>
+          <div className="mc-heading"><ApartmentCode code={apartment.code}/></div>
           <p className="mc-muted">Tòa {apartment.building} · Tầng {apartment.floor} · {apartment.bedrooms}PN</p>
           <Capacity count={entry.member_count} capacity={entry.capacity}/>
           <p className="mc-muted">Bắt đầu liên kết: {fmtDateTime(membership.starts_at)}</p>
@@ -196,23 +194,23 @@ function Apartment({ id, navigate }) {
   const [requestCard,setRequestCard] = useState(false);
   const [notice,setNotice] = useState('');
   return <State resource={resource}>{a => <>
-    <Panel title={a.code} action={<Button secondary onClick={resource.reload}>Làm mới</Button>}>
-      <Tags values={[a.membership.role]}/><p className="mc-muted">Tòa {a.building} · Tầng {a.floor} · {a.bedrooms}PN</p>
+    <Panel title={<ApartmentCode code={a.code}/>} action={<Button secondary onClick={resource.reload}>Làm mới</Button>}>
+      <p className="mc-muted">Tòa {a.building} · Tầng {a.floor} · {a.bedrooms}PN</p>
       <Capacity capacity={a.capacity} count={a.member_count}/>
       <p className="mc-muted">Bắt đầu liên kết: {fmtDateTime(a.membership.starts_at)}</p>
       {a.membership.valid_until && <p className="mc-muted">Hạn liên kết: {fmtDate(a.membership.valid_until)}</p>}
     </Panel>
-    <Panel title="Thành viên căn hộ">
+    <Panel title={`Thành viên trong căn hộ (${a.member_count})`}>
       <Feedback error={action.error}/>
       {a.members.map(m => <div className="mc-row" key={m.id}>
-        <div><strong>{m.name}</strong><small><Role value={m.role}/></small></div>
+        <div><strong>{m.name}</strong>{m.id === a.membership.id && <span className="mc-tag mc-tag--self">Bạn</span>}<small><Role value={m.role}/></small></div>
         {a.can_manage_members && m.role === 'resident' && <ConfirmAction busy={action.busy} label="Gỡ" message="Gỡ thành viên và thu hồi thẻ tại căn này?" onConfirm={() => action.run(`apartments/${id}/members/${m.id}`,'DELETE',undefined,resource.reload)}/>}
       </div>)}
-      {!a.can_manage_members && <p className="mc-muted">Bạn chỉ xem được liên kết của bản thân.</p>}
+      {!a.can_manage_members && <p className="mc-muted">Bạn có thể xem danh sách thành viên. Người quản lý căn hộ mới có quyền thêm hoặc gỡ thành viên.</p>}
     </Panel>
     {a.can_manage_members && <InvitationPanel apartment={id} full={a.member_count >= a.capacity}/>}
     <Panel title={a.can_manage_members ? 'Thẻ của căn hộ' : 'Thẻ của tôi tại căn hộ'} action={<Button secondary onClick={() => setRequestCard(v => !v)}>{requestCard ? 'Đóng' : 'Yêu cầu cấp thẻ'}</Button>}>
-      {requestCard && <RequestCard apartment={id} membership={a.membership} members={a.members} onDone={() => {setRequestCard(false);setNotice('Đã gửi yêu cầu cấp thẻ đến BQL.');resource.reload();}}/>}
+      {requestCard && <RequestCard apartment={id} membership={a.membership} members={a.can_manage_members ? a.members : a.members.filter(m => m.id === a.membership.id)} onDone={() => {setRequestCard(false);setNotice('Đã gửi yêu cầu cấp thẻ đến BQL.');resource.reload();}}/>}
       {notice && <p role="status">{notice}</p>}
       <CardList cards={a.cards ?? []} ownMembership={a.membership.id} onChanged={resource.reload}/>
     </Panel>

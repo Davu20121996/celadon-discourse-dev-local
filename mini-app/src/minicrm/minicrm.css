@@ -12,6 +12,8 @@
 .mc .mc-tag--tenant_representative { background: #ffedd5; color: #9a3412; }
 .mc .mc-tag--resident, .mc .mc-status--active { background: #dcfce7; color: #166534; }
 .mc .mc-tag--visitor, .mc .mc-status--expired { background: #e5e7eb; color: #4b5563; }
+.mc .mc-tag--apartment { background: #f1e8f5; color: var(--plum); font-size: 14px; font-weight: 750; max-width: 100%; overflow-wrap: anywhere; }
+.mc .mc-tag--self { margin-left: 6px; background: #f3f0f6; color: #59415f; }
 .mc .mc-status--pending { background: #fffaeb; color: #92400e; }
 .mc .mc-status--lost, .mc .mc-status--revoked, .mc .mc-status--rejected { background: #fef2f2; color: #b42318; }
 .mc .mc-btn { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; border-radius: 12px; padding: 9px 13px; border: 1px solid transparent; background: var(--brand-purple); color: white; font: inherit; font-size: 14px; font-weight: 650; }

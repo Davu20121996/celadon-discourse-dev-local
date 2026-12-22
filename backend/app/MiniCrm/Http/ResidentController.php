@@ -39,14 +39,15 @@ final class ResidentController
         $m = Crm::member($apartment, $this->uid($r));
         $a = Crm::apartment($apartment);
         $manager = in_array($m->role, Crm::MANAGERS, true);
-        $members = Crm::active(Crm::table('memberships'))->where('apartment_id', $apartment);
-        $count = (clone $members)->count();
-        $visible = ($manager ? $members : $members->where('id', $m->id))->get();
-        $names = DB::table('users')->whereIn('id', $visible->pluck('user_id'))->pluck('name', 'id');
+        $members = Crm::active(Crm::table('memberships'))->where('apartment_id', $apartment)->orderBy('id')->get();
+        $names = DB::table('users')->whereIn('id', $members->pluck('user_id'))->pluck('name', 'id');
+        // Viewing the household roster does not grant access to other members' cards or link history.
+        $cardMembershipIds = $manager ? $members->pluck('id') : [$m->id];
 
-        return $this->ok((array) $a + ['membership' => $m, 'capacity' => Crm::limit($a), 'member_count' => $count, 'can_manage_members' => $manager,
-            'members' => $visible->map(fn ($m) => (array) $m + ['name' => $names[$m->user_id]]),
-            'cards' => Crm::cardRows()->whereIn('membership_id', $visible->pluck('id'))->get()->map([Crm::class, 'cardView'])]);
+        return $this->ok((array) $a + ['membership' => $m, 'capacity' => Crm::limit($a), 'member_count' => $members->count(), 'can_manage_members' => $manager,
+            'members' => $members->map(fn ($member) => ($manager || $member->id === $m->id
+                ? (array) $member : ['id' => $member->id, 'user_id' => $member->user_id, 'role' => $member->role]) + ['name' => $names[$member->user_id]]),
+            'cards' => Crm::cardRows()->whereIn('membership_id', $cardMembershipIds)->get()->map([Crm::class, 'cardView'])]);
     }
 
     public function invite(Request $r, int $apartment)

@@ -170,9 +170,8 @@ async function renderProfile() {
           const m = entry.membership;
           return `<div class="list-item">
             <div class="list-item__head">
-              <div><strong>${esc(a?.code ?? `#${m.apartment_id}`)}</strong>
+              <div><strong>Căn hộ ${esc(a?.code ?? `#${m.apartment_id}`)}</strong>
                 <div class="small muted">${esc(a?.building ?? '')} · Tầng ${esc(a?.floor ?? '')}</div></div>
-              ${roleBadge(m.role)}
             </div>
             <div style="margin-top:.5rem">${capacityHtml(a, entry.member_count)}</div>
             ${m.valid_until ? `<p class="small muted" style="margin-top:.4rem">Hạn liên kết: ${fmtDate(m.valid_until)}${isPast(m.valid_until) ? ' (đã hết hạn)' : ''}</p>` : ''}
@@ -211,16 +210,14 @@ async function renderApartment(apartmentId) {
   showLoading(contentEl);
   try {
     const a = dataOf(await api.get(`/apartments/${apartmentId}`));
-    const myRole = a.membership?.role;
     const canManage = Boolean(a.can_manage_members);
     contentEl.innerHTML = `
       <section class="surface">
         <div class="surface__head">
           <div>
-            <h2>${esc(a.code)}</h2>
+            <h2>Căn hộ ${esc(a.code)}</h2>
             <p class="small muted" style="margin:0">${esc(a.building)} · Tầng ${esc(a.floor)} · ${esc(a.bedrooms)} phòng ngủ</p>
           </div>
-          ${roleBadge(myRole)}
         </div>
         ${capacityHtml(a, a.member_count)}
         ${a.membership?.valid_until ? `<p class="small muted" style="margin-top:.4rem">Hạn liên kết của bạn: ${fmtDate(a.membership.valid_until)}</p>` : ''}
@@ -231,7 +228,7 @@ async function renderApartment(apartmentId) {
       </section>
 
       <section class="surface" aria-labelledby="members-heading">
-        <h2 id="members-heading">Thành viên</h2>
+        <h2 id="members-heading">Thành viên trong căn hộ (${esc(a.member_count)})</h2>
         ${a.members?.length ? a.members.map((m) => `
           <div class="member-row">
             <div><strong>${esc(m.name ?? `Người dùng #${m.user_id}`)}</strong>
@@ -241,7 +238,7 @@ async function renderApartment(apartmentId) {
           </div>`).join('')
           : '<p class="muted">Chưa có thành viên đang hiệu lực.</p>'}
         ${canManage ? '<p class="small muted" style="margin-top:.5rem">Bạn chỉ gỡ được thành viên có vai trò Cư dân. Muốn thay đổi chủ hộ/đồng sở hữu, hãy liên hệ Ban Quản lý.</p>'
-          : '<p class="small muted" style="margin-top:.5rem">Cư dân chỉ xem được liên kết của chính mình trong căn này.</p>'}
+          : '<p class="small muted" style="margin-top:.5rem">Bạn có thể xem danh sách thành viên. Người quản lý căn hộ mới được thêm hoặc gỡ thành viên.</p>'}
       </section>
 
       ${canManage ? `<section class="surface" aria-labelledby="invitation-heading">
@@ -253,7 +250,7 @@ async function renderApartment(apartmentId) {
         ${a.cards?.length ? `<div class="list">${a.cards.map((c) => cardItemHtml(c, { showReportLost: c.membership_id === a.membership.id })).join('')}</div>`
           : '<div class="surface"><p class="muted" style="margin:0">Chưa có thẻ nào trong căn hộ này.</p></div>'}
       </section>`;
-    contentEl.dataset.apartmentMembers = JSON.stringify(a.members ?? []);
+    contentEl.dataset.apartmentMembers = JSON.stringify(canManage ? (a.members ?? []) : (a.members ?? []).filter(m => m.id === a.membership.id));
     if (canManage) await loadInvitations(apartmentId);
   } catch (error) {
     if (error?.status === 401) renderGate();

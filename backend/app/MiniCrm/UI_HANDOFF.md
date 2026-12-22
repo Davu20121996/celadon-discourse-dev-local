@@ -65,7 +65,7 @@ Danh sách User và số lượng user trên Dashboard đối chiếu ID từ `/
 | Method + path | Body | Màn hình |
 |---|---|---|
 | GET /me | — | Hồ sơ: id,name,tags,groups,apartments[{membership,apartment,capacity,member_count,can_manage_members}] |
-| GET /apartments/{apartment} | — | Chi tiết chọn căn, membership, members, cards; manager thấy toàn căn, resident chỉ bản thân |
+| GET /apartments/{apartment} | - | Chi tiết chọn căn, membership, members (mọi thành viên đang hiệu lực trong cùng căn), cards (manager thấy toàn căn, resident chỉ thẻ bản thân) |
 | GET /apartments/{apartment}/invitations | page | Danh sách lời mời của căn hộ (manager), không có token hay token_hash |
 | POST /apartments/{apartment}/invitations | — | Manager tạo mã mời, trả {id,token,expires_in:86400}; UI share QR/Zalo theo SDK, token chỉ trả một lần |
 | DELETE /apartments/{apartment}/invitations/{invitation} | — | Manager hủy lời mời chưa dùng |
@@ -79,6 +79,8 @@ Danh sách User và số lượng user trên Dashboard đối chiếu ID từ `/
 | GET /voting-sessions | — | Đợt đang mở nếu có liên kết căn hộ Active còn hiệu lực, chỉ xem |
 
 Không dùng membership_id thay apartment_id hoặc user_id. Dữ liệu user có thể xuất hiện trong nhiều căn. Khi chuyển căn, fetch lại chi tiết và action theo đúng ID. Không để manager của căn A thấy dữ liệu cá nhân ở căn B.
+
+Danh sách `members` của cư dân thường gồm `id`, `user_id`, `name`, `role` của mọi thành viên đang hiệu lực; liên kết bản thân và danh sách của manager vẫn có đầy đủ trường membership. `member_count` bằng số dòng `members`. Quyền mời/gỡ thành viên và yêu cầu thẻ cho người khác chỉ dành cho manager; cư dân thường chỉ yêu cầu thẻ cho membership của mình. Hệ thống và căn hộ vẫn phải Active, tài khoản ngoài căn không được truy cập.
 
 ## 5. Data contract / UI tags
 
