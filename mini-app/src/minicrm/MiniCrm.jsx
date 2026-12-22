@@ -40,9 +40,10 @@ function PageNav({ payload, page, setPage }) {
     <Button secondary disabled={page >= payload.last_page} onClick={() => setPage(page + 1)}>Tiếp</Button>
   </div>;
 }
-function Capacity({ count = 0, capacity = 0 }) {
+function Capacity({ count = 0, capacity = 0, total = count, totalCapacity = capacity }) {
   return <div className="mc-capacity"><span>{count}/{capacity} người đang ở</span>
     <progress value={Math.min(count, capacity)} max={capacity || 1} aria-label="Số người đang ở tại căn hộ"/>
+    <span>{total}/{totalCapacity} thành viên liên kết</span>
   </div>;
 }
 function ConfirmAction({ label, message, onConfirm, busy }) {
@@ -99,7 +100,7 @@ function Apartments({ navigate, resource }) {
         return <div className="mc-card" key={membership.id}>
           <div className="mc-heading"><ApartmentCode code={apartment.code}/></div>
           <p className="mc-muted">Tòa {apartment.building} · Tầng {apartment.floor} · {apartment.bedrooms}PN</p>
-          <Capacity count={entry.member_count} capacity={entry.capacity}/>
+          <Capacity count={entry.member_count} capacity={entry.capacity} total={entry.total_member_count} totalCapacity={entry.total_member_capacity}/>
           <p className="mc-muted">Bắt đầu liên kết: {fmtDateTime(membership.starts_at)}</p>
           {membership.valid_until && <p className="mc-muted">Hạn liên kết: {fmtDate(membership.valid_until)}</p>}
           <Button onClick={() => navigate(apartmentRoute(apartment.id))}>{entry.can_manage_members ? 'Quản lý căn hộ' : 'Xem căn hộ'}</Button>
@@ -196,7 +197,7 @@ function Apartment({ id, navigate }) {
   return <State resource={resource}>{a => <>
     <Panel title={<ApartmentCode code={a.code}/>} action={<Button secondary onClick={resource.reload}>Làm mới</Button>}>
       <p className="mc-muted">Tòa {a.building} · Tầng {a.floor} · {a.bedrooms}PN</p>
-      <Capacity capacity={a.capacity} count={a.member_count}/>
+      <Capacity capacity={a.capacity} count={a.member_count} total={a.total_member_count} totalCapacity={a.total_member_capacity}/>
       <p className="mc-muted">Bắt đầu liên kết: {fmtDateTime(a.membership.starts_at)}</p>
       {a.membership.valid_until && <p className="mc-muted">Hạn liên kết: {fmtDate(a.membership.valid_until)}</p>}
     </Panel>

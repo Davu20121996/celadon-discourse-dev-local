@@ -96,12 +96,13 @@ function clean(values) {
   );
 }
 
-function capacityHtml(apartment, count) {
+function capacityHtml(apartment, count, total = count, totalCapacity = capacityOf(apartment)) {
   const capacity = capacityOf(apartment);
   const pct = capacity ? Math.min(100, Math.round(((count ?? 0) / capacity) * 100)) : 0;
   return `<div>
     <div class="small muted" style="margin-bottom:.25rem">${esc(count ?? 0)}/${capacity} người đang ở</div>
     <div class="capacity-bar"><div class="capacity-bar__fill${(count ?? 0) >= capacity ? ' is-full' : ''}" style="width:${pct}%"></div></div>
+    <div class="small muted" style="margin-top:.25rem">${esc(total ?? 0)}/${esc(totalCapacity)} thành viên liên kết</div>
   </div>`;
 }
 
@@ -173,7 +174,7 @@ async function renderProfile() {
               <div><strong>Căn hộ ${esc(a?.code ?? `#${m.apartment_id}`)}</strong>
                 <div class="small muted">${esc(a?.building ?? '')} · Tầng ${esc(a?.floor ?? '')}</div></div>
             </div>
-            <div style="margin-top:.5rem">${capacityHtml(a, entry.member_count)}</div>
+            <div style="margin-top:.5rem">${capacityHtml(a, entry.member_count, entry.total_member_count, entry.total_member_capacity)}</div>
             ${m.valid_until ? `<p class="small muted" style="margin-top:.4rem">Hạn liên kết: ${fmtDate(m.valid_until)}${isPast(m.valid_until) ? ' (đã hết hạn)' : ''}</p>` : ''}
             <div class="row-actions" style="margin-top:.6rem">
               <a class="btn btn--secondary btn--sm" href="#/apartment/${m.apartment_id}">Xem chi tiết</a>
@@ -219,7 +220,7 @@ async function renderApartment(apartmentId) {
             <p class="small muted" style="margin:0">${esc(a.building)} · Tầng ${esc(a.floor)} · ${esc(a.bedrooms)} phòng ngủ</p>
           </div>
         </div>
-        ${capacityHtml(a, a.member_count)}
+        ${capacityHtml(a, a.member_count, a.total_member_count, a.total_member_capacity)}
         ${a.membership?.valid_until ? `<p class="small muted" style="margin-top:.4rem">Hạn liên kết của bạn: ${fmtDate(a.membership.valid_until)}</p>` : ''}
         <div class="row-actions" style="margin-top:.7rem">
           <button type="button" class="btn btn--sm" data-action="request-card-own" data-apt="${a.id}" data-membership="${a.membership.id}">Yêu cầu cấp thẻ cho tôi</button>

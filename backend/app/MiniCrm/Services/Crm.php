@@ -156,6 +156,23 @@ final class Crm
         return $q->where(fn ($q) => $q->where('role', '!=', 'owner')->orWhere('is_residing', true));
     }
 
+    public static function nonResidentOwners(): Builder
+    {
+        return self::active(self::table('memberships'))->where('role', 'owner')->where('is_residing', false);
+    }
+
+    /** Capacity remains the number of actual residents; the primary owner may live elsewhere. */
+    public static function capacityStats(object $apt, int $occupancy, int $nonResidentOwners): array
+    {
+        return [
+            'capacity' => self::limit($apt),
+            'member_count' => $occupancy,
+            'total_member_count' => $occupancy + $nonResidentOwners,
+            'total_member_capacity' => self::limit($apt) + min(1, $nonResidentOwners),
+            'non_resident_owner_count' => $nonResidentOwners,
+        ];
+    }
+
     public static function occupancy(int $apt, ?int $exceptUser = null): int
     {
         return self::residing(self::active(self::table('memberships')))->where('apartment_id', $apt)

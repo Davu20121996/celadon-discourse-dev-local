@@ -329,6 +329,11 @@ final class MiniCrmTest extends TestCase
         $this->postJson(self::API."/voting-sessions/{$vote['id']}/ballots", ['option_id'=>$vote['options'][0]['id'],'apartment_id'=>$a])->assertCreated();
         foreach (range(1,7) as $i) $this->postJson("$path/household-members", ['name'=>'Member '.$i,'relationship'=>'child'])->assertCreated();
         $this->getJson(self::API."/apartments/$a")->assertOk()->assertJsonPath('data.member_count',7)->assertJsonCount(1,'data.members')->assertJsonCount(7,'data.household_members');
+        $this->getJson(self::API."/apartments/$a")->assertOk()->assertJsonPath('data.capacity',7)->assertJsonPath('data.total_member_count',8)->assertJsonPath('data.total_member_capacity',8)->assertJsonPath('data.non_resident_owner_count',1);
+        $this->getJson(self::API.'/me')->assertOk()->assertJsonPath('data.apartments.0.total_member_count',8)->assertJsonPath('data.apartments.0.total_member_capacity',8);
+        $this->getJson(self::ADMIN."/apartments/$a")->assertOk()->assertJsonPath('data.total_member_count',8)->assertJsonPath('data.total_member_capacity',8);
+        $this->getJson(self::ADMIN.'/apartments?search=OWNER-RESIDENCY')->assertOk()->assertJsonPath('data.0.member_count',7)->assertJsonPath('data.0.total_member_count',8)->assertJsonPath('data.0.total_member_capacity',8);
+        $this->postJson("$path/household-members", ['name'=>'Overflow','relationship'=>'child'])->assertConflict();
         $this->patchJson("$path/members/$m", ['role'=>'owner','valid_until'=>null,'is_residing'=>true])->assertConflict();
         $this->patchJson("$path/members/$m", ['role'=>'resident','valid_until'=>null])->assertConflict();
         $this->deleteJson("$path/members/$m")->assertConflict();
@@ -337,6 +342,23 @@ final class MiniCrmTest extends TestCase
         $this->deleteJson("$path/members/$m")->assertOk();
         $this->patchJson("$path/activation", ['is_active'=>true])->assertConflict();
         $this->assertDatabaseCount('minicrm_voting_ballots',1);
+    }
+
+    public function test_three_bedroom_total_capacity_changes_with_owner_residency(): void
+    {
+        $this->admin();
+        $a = $this->apartment('OWNER-3PN', 3, false);
+        $owner = User::factory()->create();
+        $path = self::ADMIN."/apartments/$a";
+        $m = $this->postJson("$path/members", ['user_id'=>$owner->id,'role'=>'owner'])->assertOk()->json('data.id');
+        $this->patchJson("$path/activation", ['is_active'=>true])->assertOk();
+        $this->getJson($path)->assertOk()->assertJsonPath('data.member_count',1)->assertJsonPath('data.total_member_count',1)->assertJsonPath('data.total_member_capacity',10);
+        $this->patchJson("$path/members/$m", ['role'=>'owner','valid_until'=>null,'is_residing'=>false])->assertOk();
+        $this->getJson($path)->assertOk()->assertJsonPath('data.member_count',0)->assertJsonPath('data.total_member_count',1)->assertJsonPath('data.total_member_capacity',11);
+        foreach (range(1,10) as $i) $this->postJson("$path/household-members", ['name'=>'Member '.$i,'relationship'=>'child'])->assertCreated();
+        $this->getJson($path)->assertOk()->assertJsonPath('data.member_count',10)->assertJsonPath('data.total_member_count',11)->assertJsonPath('data.total_member_capacity',11);
+        $this->postJson("$path/household-members", ['name'=>'Overflow','relationship'=>'child'])->assertConflict();
+        $this->patchJson("$path/members/$m", ['role'=>'owner','valid_until'=>null,'is_residing'=>true])->assertConflict();
     }
 
     private function admin(bool $activate = true): void

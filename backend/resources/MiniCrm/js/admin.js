@@ -318,10 +318,10 @@ function capacityHtml(apartment) {
   const count = apartment.member_count ?? 0;
   const pct = capacity ? Math.min(100, Math.round((count / capacity) * 100)) : 0;
   return `<div class="row-actions" style="align-items:center">
-    <span>${count}/${capacity}</span>
-    <span class="capacity-bar" role="img" aria-label="${count} trên ${capacity} thành viên">
+    <span>${count}/${capacity} người đang ở</span>
+    <span class="capacity-bar" role="img" aria-label="${count} trên ${capacity} người đang ở">
       <span class="capacity-bar__fill${count >= capacity ? ' is-full' : ''}" style="display:block;width:${pct}%"></span>
-    </span></div>`;
+    </span></div><div class="small muted">${apartment.total_member_count ?? count}/${apartment.total_member_capacity ?? capacity} thành viên liên kết${apartment.non_resident_owner_count ? ' (gồm chủ hộ không ở)' : ''}</div>`;
 }
 
 /** User search picker used inside dialogs. Returns {getSelected}. */
@@ -662,8 +662,7 @@ async function renderApartmentDetail(apartmentId) {
         <dl class="kv">
           <dt>Trạng thái căn</dt><dd>${activationBadge(Boolean(a.is_active))} ${canSuper() ? `<button type="button" class="btn btn--secondary btn--sm" data-action="apt-activation" data-id="${a.id}" data-active="${a.is_active ? '1' : '0'}">${a.is_active ? 'Chuyển Inactive' : 'Kích hoạt căn hộ'}</button>` : ''}<p class="small muted">${me.system_active && a.is_active ? 'Căn hộ đang được phép vận hành.' : 'Chỉ quản lý hồ sơ demo, chưa cấp quyền cư dân.'}</p></dd>
           <dt>Chủ hộ chính</dt><dd>${a.owner_ready ? esc(a.members.find(m=>m.role==='owner' && m.record_active)?.name ?? 'Đã có chủ hộ') : '<span class="badge badge--pending">Cần đúng một chủ hộ chính có hiệu lực, không thời hạn</span>'}</dd>
-          <dt>Sức chứa</dt><dd>${capacityHtml(a)} <span class="muted">(số người đang ở; không tính chủ hộ không cư trú)</span></dd>
-          <dt>Thành viên</dt><dd>${esc((a.members?.filter(m=>m.record_active).length ?? 0) + (a.household_members?.length ?? 0))} người có liên kết hiệu lực</dd>
+          <dt>Sức chứa</dt><dd>${capacityHtml(a)}</dd>
         </dl>
       </div>
 

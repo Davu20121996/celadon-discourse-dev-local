@@ -31,9 +31,10 @@ final class ResidentController
         $apts = Crm::table('apartments')->whereIn('id', $members->pluck('apartment_id'))->get()->keyBy('id');
         $counts = Crm::residing(Crm::active(Crm::table('memberships')))->whereIn('apartment_id', $apts->keys())->selectRaw('apartment_id, count(*) as total')->groupBy('apartment_id')->pluck('total', 'apartment_id');
         $localCounts = Crm::table('household_members')->where('status','active')->whereIn('apartment_id',$apts->keys())->selectRaw('apartment_id, count(*) as total')->groupBy('apartment_id')->pluck('total','apartment_id');
+        $nonResidentOwners = Crm::nonResidentOwners()->whereIn('apartment_id', $apts->keys())->selectRaw('apartment_id, count(*) as total')->groupBy('apartment_id')->pluck('total', 'apartment_id');
 
         return $this->ok(['id' => $u->id, 'name' => $u->name, 'system_active' => true, 'tags' => $members->pluck('role')->unique()->values()->all() ?: ['visitor'],
-            'apartments' => $members->map(fn ($m) => ['membership' => $m, 'apartment' => $apts->get($m->apartment_id), 'capacity' => Crm::limit($apts->get($m->apartment_id)), 'member_count' => (int) ($counts[$m->apartment_id] ?? 0) + (int) ($localCounts[$m->apartment_id] ?? 0), 'can_manage_members' => in_array($m->role, Crm::MANAGERS, true)]),
+            'apartments' => $members->map(fn ($m) => ['membership' => $m, 'apartment' => $apts->get($m->apartment_id), 'can_manage_members' => in_array($m->role, Crm::MANAGERS, true)] + Crm::capacityStats($apts->get($m->apartment_id), (int) ($counts[$m->apartment_id] ?? 0) + (int) ($localCounts[$m->apartment_id] ?? 0), (int) ($nonResidentOwners[$m->apartment_id] ?? 0))),
             'groups' => Crm::table('groups')->whereIn('id', Crm::table('group_users')->where('user_id', $u->id)->select('group_id'))->get()]);
     }
 
@@ -48,7 +49,7 @@ final class ResidentController
         $cardMembershipIds = $manager ? $members->pluck('id') : [$m->id];
 
         $household = Crm::householdMembers($apartment)->get(['id','name','relationship']);
-        return $this->ok((array) $a + ['membership' => $m, 'capacity' => Crm::limit($a), 'member_count' => Crm::occupancy($apartment), 'can_manage_members' => $manager, 'household_members'=>$household,
+        return $this->ok((array) $a + Crm::capacityStats($a, Crm::occupancy($apartment), Crm::nonResidentOwners()->where('apartment_id', $apartment)->count()) + ['membership' => $m, 'can_manage_members' => $manager, 'household_members'=>$household,
             'members' => $members->map(fn ($member) => ($manager || $member->id === $m->id
                 ? (array) $member : ['id' => $member->id, 'user_id' => $member->user_id, 'role' => $member->role, 'relationship'=>$member->relationship, 'is_residing'=>(bool) $member->is_residing]) + ['name' => $names[$member->user_id]]),
             'cards' => Crm::cardRows()->whereIn('membership_id', $cardMembershipIds)->get()->map([Crm::class, 'cardView'])]);

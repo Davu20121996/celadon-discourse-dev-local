@@ -125,8 +125,9 @@ final class AdminController
         $p = $this->page($r, $q);
         $counts = Crm::residing(Crm::active(Crm::table('memberships')))->whereIn('apartment_id', $p->pluck('id'))->selectRaw('apartment_id, count(*) as total')->groupBy('apartment_id')->pluck('total', 'apartment_id');
         $localCounts = Crm::table('household_members')->where('status','active')->whereIn('apartment_id', $p->pluck('id'))->selectRaw('apartment_id, count(*) as total')->groupBy('apartment_id')->pluck('total','apartment_id');
+        $nonResidentOwners = Crm::nonResidentOwners()->whereIn('apartment_id', $p->pluck('id'))->selectRaw('apartment_id, count(*) as total')->groupBy('apartment_id')->pluck('total', 'apartment_id');
 
-        return $p->through(fn ($a) => array_replace((array) $a, ['is_active' => (bool) $a->is_active, 'capacity' => Crm::limit($a), 'member_count' => (int) ($counts[$a->id] ?? 0) + (int) ($localCounts[$a->id] ?? 0)]));
+        return $p->through(fn ($a) => array_replace((array) $a, ['is_active' => (bool) $a->is_active] + Crm::capacityStats($a, (int) ($counts[$a->id] ?? 0) + (int) ($localCounts[$a->id] ?? 0), (int) ($nonResidentOwners[$a->id] ?? 0))));
     }
 
     public function apartmentOptions(Request $r)
@@ -145,7 +146,7 @@ final class AdminController
         $operational = Crm::systemActive() && (bool) $a->is_active;
 
         $household = Crm::householdMembers($apartment)->orderBy('id')->get();
-        return $this->ok((array) $a + ['capacity' => Crm::limit($a), 'member_count' => Crm::occupancy($apartment), 'owner_count' => Crm::owners($apartment)->count(), 'owner_ready' => Crm::ownerReady(Crm::owners($apartment)->get()), 'household_members' => $household,
+        return $this->ok((array) $a + Crm::capacityStats($a, Crm::occupancy($apartment), Crm::nonResidentOwners()->where('apartment_id', $apartment)->count()) + ['owner_count' => Crm::owners($apartment)->count(), 'owner_ready' => Crm::ownerReady(Crm::owners($apartment)->get()), 'household_members' => $household,
             'members' => $members->map(fn ($m) => (array) $m + ['name' => $names[$m->user_id], 'record_active' => $active->contains($m->id), 'effective' => $operational && $active->contains($m->id)]),
             'cards' => array_intersect(['super_admin', 'bql'], $r->attributes->get('crm_roles')) ? Crm::cardRows()->whereIn('membership_id', $members->pluck('id'))->get()->map([Crm::class, 'cardView']) : []]);
     }
