@@ -80,6 +80,29 @@ final class HtmlDocumentTest extends TestCase
             '<p>Report</p><a href="'.$url.'" target="_blank" rel="noopener noreferrer">Xem tài liệu đính kèm</a>');
     }
 
+    public function test_direct_cdn_iframe_and_attachment_links_survive_for_mini_app(): void
+    {
+        $forum = 'https://forum.example.test';
+        $cdn = 'https://a6a-discourse-cdn.alnataplus.com/BCVH/report.html?year=2026&amp;month=2#summary';
+        $content = app(\App\Services\PublicForumContent::class);
+        $html = $content->sanitizeHtml('<iframe src="'.$cdn.'" onload="bad()"></iframe>'
+            .'<iframe src="https://a6a-discourse-cdn.alnataplus.com.evil.test/report.html"></iframe>'
+            .'<iframe src="https://a6a-discourse-cdn.alnataplus.com/report.pdf"></iframe>'
+            .'<p>[Report.pdf|attachment] (upload://abc123.pdf) (4.6 MB)</p>'
+            .'<a href="/uploads/short-url/abc123.pdf">PDF</a>'
+            .'<a href="upload://xyz789.pdf">Other PDF</a>'
+            .'<pre>[Example.pdf|attachment](upload://abc123.pdf)</pre>', $forum);
+
+        $this->assertStringContainsString('href="'.$cdn.'"', $html);
+        $this->assertStringNotContainsString('<iframe', $html);
+        $this->assertStringNotContainsString('onload', $html);
+        $this->assertStringNotContainsString('evil.test', $html);
+        $this->assertStringNotContainsString('cdn.alnataplus.com/report.pdf', $html);
+        $this->assertStringContainsString('href="'.$forum.'/uploads/short-url/abc123.pdf" target="_blank" rel="noopener noreferrer">Report.pdf</a> (4.6 MB)', $html);
+        $this->assertStringContainsString('href="'.$forum.'/uploads/short-url/xyz789.pdf"', $html);
+        $this->assertStringContainsString('<pre>[Example.pdf|attachment](upload://abc123.pdf)</pre>', $html);
+    }
+
     public function test_document_lifecycle_and_guest_post(): void
     {
         $this->get(self::ADMIN)->assertRedirect('/admin/login');

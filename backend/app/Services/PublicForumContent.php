@@ -113,17 +113,25 @@ final class PublicForumContent
                 return '';
             }
             $prefix = rtrim(config('app.url'), '/').'/documents/';
-            if (str_starts_with($src[2], $prefix) && Str::isUuid(substr($src[2], strlen($prefix)))) {
-                return '<a href="'.e($src[2]).'">Xem tài liệu đính kèm</a>';
+            $srcUrl = html_entity_decode($src[2], ENT_QUOTES | ENT_HTML5, 'UTF-8');
+            $documentUrl = strtok($srcUrl, '?#') ?: $srcUrl;
+            if (str_starts_with($documentUrl, $prefix) && Str::isUuid(substr($documentUrl, strlen($prefix)))) {
+                return '<a href="'.e($documentUrl).'">Xem tài liệu đính kèm</a>';
             }
             // Linked HTML documents are embedded by their source URL; only
             // admin-registered links become a viewer link in the Mini App.
-            $srcUrl = html_entity_decode($src[2], ENT_QUOTES, 'UTF-8');
             if (str_starts_with($srcUrl, 'https://') && ! str_contains($srcUrl, '\\')
-                && ($id = \App\Models\HtmlDocument::query()->where('published', true)
+                && ($document = \App\Models\HtmlDocument::query()
                     ->where(fn ($query) => $query->where('external_url', $srcUrl)
-                        ->orWhere('external_url', strtok($srcUrl, '#') ?: $srcUrl))->value('id'))) {
-                return '<a href="'.e($prefix.$id).'">Xem tài liệu đính kèm</a>';
+                        ->orWhere('external_url', strtok($srcUrl, '#') ?: $srcUrl))->first(['id', 'published']))) {
+                return $document->published ? '<a href="'.e($prefix.$document->id).'">Xem tài liệu đính kèm</a>' : '';
+            }
+
+            // Reports posted directly in Discourse can use our trusted report CDN.
+            // The Mini App reconstructs a sandboxed viewer; no iframe markup survives.
+            if (filter_var($srcUrl, FILTER_VALIDATE_URL) && ! str_contains($srcUrl, '\\')
+                && preg_match('~\Ahttps://a6a-discourse-cdn\.alnataplus\.com/[^?#]+\.html?(?:[?#]|\z)~i', $srcUrl)) {
+                return '<a href="'.e($srcUrl).'">Xem tài liệu đính kèm</a>';
             }
 
             return '';
@@ -147,7 +155,8 @@ final class PublicForumContent
             // Chỉ cho phép href/target/rel trên <a>
             if ($tag === 'a') {
                 preg_match('/\bhref\s*=\s*(["\'])(.*?)\1/i', $attrs, $href);
-                $url = $href[2] ?? '';
+                $url = html_entity_decode($href[2] ?? '', ENT_QUOTES | ENT_HTML5, 'UTF-8');
+                $url = $this->attachmentUrl($url, $forum) ?? $url;
                 // Chỉ http/https, bỏ javascript:
                 if (! preg_match('#\Ahttps?://#i', $url)) {
                     return '';
@@ -205,7 +214,45 @@ final class PublicForumContent
             return "<{$tag}{$classAttr}>";
         }, $html) ?? $html;
 
-        return trim($html);
+        return trim($this->restoreAttachmentLinks($html, $forum));
+    }
+
+    private function attachmentUrl(string $url, string $forum): ?string
+    {
+        if (! filter_var($forum, FILTER_VALIDATE_URL) || ! str_starts_with($forum, 'https://')) {
+            return null;
+        }
+        if (preg_match('~\Aupload://([a-zA-Z0-9]{1,64}\.[a-zA-Z0-9]{1,10})\z~', $url, $match)) {
+            return rtrim($forum, '/').'/uploads/short-url/'.$match[1];
+        }
+        if (preg_match('~\A/(?:uploads|secure-uploads)/[^\s\\\\]+\z~', $url)) {
+            return rtrim($forum, '/').$url;
+        }
+
+        return null;
+    }
+
+    private function restoreAttachmentLinks(string $html, string $forum): string
+    {
+        // Discourse may leave attachment Markdown as text after a raw HTML block.
+        // Do not rewrite source examples or existing links.
+        $parts = preg_split('~(<[^>]+>)~', $html, -1, PREG_SPLIT_DELIM_CAPTURE);
+        $skip = 0;
+        foreach ($parts as &$part) {
+            if (preg_match('~\A</(a|pre|code)>~i', $part)) {
+                $skip = max(0, $skip - 1);
+            } elseif (preg_match('~\A<(a|pre|code)(?:\s|>)~i', $part)) {
+                $skip++;
+            } elseif ($skip === 0 && ! str_starts_with($part, '<')) {
+                $part = preg_replace_callback('~\[([^\[\]\r\n]+)\|attachment\]\s*\(\s*(upload://[a-zA-Z0-9]{1,64}\.[a-zA-Z0-9]{1,10})\s*\)~i', function ($match) use ($forum) {
+                    $url = $this->attachmentUrl($match[2], $forum);
+                    return $url ? '<a href="'.e($url).'" target="_blank" rel="noopener noreferrer">'.$match[1].'</a>' : $match[0];
+                }, $part) ?? $part;
+            }
+        }
+        unset($part);
+
+        return implode('', $parts);
     }
 }
 
