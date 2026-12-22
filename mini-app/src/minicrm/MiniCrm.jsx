@@ -1,0 +1,289 @@
+import { useEffect, useRef, useState } from 'react';
+import { ROLE_LABELS, CARD_TYPE_LABELS, CARD_STATUS_LABELS, VERIFICATION_STATUS_LABELS, fmtDateTime, fmtDate } from '../../../backend/resources/MiniCrm/js/format.js';
+import { apartmentRoute, crmEntry } from './client.mjs';
+import { useCrmResource, useCrmAction } from './hooks';
+import { Icon } from '../icons';
+import './minicrm.css';
+
+const managers = ['owner', 'co_owner', 'tenant_representative'];
+const inviteLabels = { pending: 'Đang chờ', accepted: 'Đã tham gia', expired: 'Hết hạn', revoked: 'Đã hủy' };
+const dateInput = value => value ? new Date(value + '+07:00').toISOString() : null;
+const crmAvailable = session => session.status !== 'preview' && session.status !== 'loading';
+
+function Role({ value }) {
+  return <span className={'mc-tag mc-tag--' + value}>{ROLE_LABELS[value] ?? value}</span>;
+}
+function Tags({ values = [] }) {
+  return <div className="mc-tags">{values.map(role => <Role key={role} value={role} />)}</div>;
+}
+function Button({ secondary, danger, children, ...props }) {
+  return <button type="button" className={'mc-btn' + (secondary ? ' mc-btn--secondary' : '') + (danger ? ' mc-btn--danger' : '')} {...props}>{children}</button>;
+}
+function Panel({ title, children, action }) {
+  return <section className="surface mc-panel">{title && <div className="mc-heading"><h2>{title}</h2>{action}</div>}{children}</section>;
+}
+function Feedback({ error }) { return error ? <p className="mc-error" role="alert">{error}</p> : null; }
+function State({ resource, children }) {
+  if (resource.loading) return <Panel><p role="status">Đang tải thông tin…</p></Panel>;
+  if (resource.error) return <Panel><Feedback error={resource.error}/><Button secondary onClick={resource.reload}>Thử lại</Button></Panel>;
+  if (!resource.payload) return null;
+  return children(resource.payload.data, resource.payload);
+}
+function PageNav({ payload, page, setPage }) {
+  if (!(payload?.last_page > 1)) return null;
+  return <div className="mc-actions mc-pagination">
+    <Button secondary disabled={page <= 1} onClick={() => setPage(page - 1)}>Trước</Button>
+    <span>{page}/{payload.last_page}</span>
+    <Button secondary disabled={page >= payload.last_page} onClick={() => setPage(page + 1)}>Tiếp</Button>
+  </div>;
+}
+function Capacity({ count = 0, capacity = 0 }) {
+  return <div className="mc-capacity"><span>{count}/{capacity} thành viên</span>
+    <progress value={Math.min(count, capacity)} max={capacity || 1} aria-label="Số thành viên căn hộ"/>
+  </div>;
+}
+function ConfirmAction({ label, message, onConfirm, busy }) {
+  const [confirm, setConfirm] = useState(false);
+  if (!confirm) return <Button secondary danger onClick={() => setConfirm(true)} disabled={busy}>{label}</Button>;
+  return <div className="mc-confirm"><p>{message}</p><div className="mc-actions">
+    <Button secondary onClick={() => setConfirm(false)} disabled={busy}>Không</Button>
+    <Button danger disabled={busy} onClick={() => { setConfirm(false); onConfirm(); }}>Xác nhận</Button>
+  </div></div>;
+}
+
+export function MiniCrmProfileEntry({ session, navigate }) {
+  const enabled = crmAvailable(session);
+  const resource = useCrmResource('me', enabled);
+  if (!enabled) return null;
+  return <div className="mc">
+    {resource.loading ? <Panel><p role="status">Đang kiểm tra căn hộ liên kết…</p></Panel> : resource.error ?
+      <Panel title="Căn hộ"><Feedback error={resource.error}/><Button secondary onClick={resource.reload}>Làm mới</Button></Panel> :
+      resource.payload && (() => {
+        const profile = resource.payload.data;
+        const entry = crmEntry(profile);
+        return <Panel title={entry.label} action={<Button secondary onClick={resource.reload}>Làm mới</Button>}>
+          <Tags values={profile.tags}/>
+          <p className="mc-muted">{entry.count ? `Bạn đang liên kết với ${entry.count} căn hộ.` : 'Bạn chưa có căn hộ được xác minh.'}</p>
+          {profile.apartments?.slice(0, 2).map(({ apartment, membership }) =>
+            <button key={membership.id} type="button" className="mc-entry" onClick={() => navigate(apartmentRoute(apartment.id))}>
+              <span><strong>{apartment.code}</strong><small>{ROLE_LABELS[membership.role]}</small></span><Icon name="back" className="mc-chevron"/>
+            </button>
+          )}
+          <Button onClick={() => navigate('minicrm')}>{entry.label}{entry.count > 2 ? ` (${entry.count})` : ''}</Button>
+        </Panel>;
+      })()}
+  </div>;
+}
+
+function AcceptInvitation({ reload }) {
+  const [token, setToken] = useState('');
+  const action = useCrmAction();
+  const [notice,setNotice] = useState('');
+  return <Panel title="Nhận lời mời vào căn hộ">
+    <form className="mc-form" onSubmit={e => { e.preventDefault(); action.run('invitations/accept','POST',{ token: token.trim() }, () => {setToken('');setNotice('Đã tham gia căn hộ.');reload();}); }}>
+      <label>Mã lời mời<input value={token} onChange={e => setToken(e.target.value)} required minLength={64} maxLength={64} autoComplete="off" placeholder="Nhập mã mời 64 ký tự"/></label>
+      <Feedback error={action.error}/>{notice && <p role="status">{notice}</p>}
+      <Button type="submit" disabled={action.busy || token.trim().length !== 64}>Chấp nhận lời mời</Button>
+    </form>
+  </Panel>;
+}
+function Apartments({ navigate }) {
+  const resource = useCrmResource('me');
+  return <State resource={resource}>{profile => <>
+    <Panel title="Căn hộ của tôi" action={<Button secondary onClick={resource.reload}>Làm mới</Button>}>
+      <Tags values={profile.tags}/>
+      {!profile.apartments?.length && <p className="mc-muted">Chưa có căn hộ liên kết. Bạn có thể gửi yêu cầu xác minh hoặc nhận lời mời.</p>}
+      {profile.apartments?.map(entry => {
+        const { apartment, membership } = entry;
+        return <div className="mc-card" key={membership.id}>
+          <div className="mc-heading"><strong>{apartment.code}</strong><Role value={membership.role}/></div>
+          <p className="mc-muted">Tòa {apartment.building} · Tầng {apartment.floor} · {apartment.bedrooms}PN</p>
+          <Capacity count={entry.member_count} capacity={entry.capacity}/>
+          {membership.valid_until && <p className="mc-muted">Hạn liên kết: {fmtDate(membership.valid_until)}</p>}
+          <Button onClick={() => navigate(apartmentRoute(apartment.id))}>{entry.can_manage_members ? 'Quản lý căn hộ' : 'Xem căn hộ'}</Button>
+        </div>;
+      })}
+    </Panel>
+    <AcceptInvitation reload={resource.reload}/>
+  </>}</State>;
+}
+function InvitationPanel({ apartment, full }) {
+  const [page,setPage] = useState(1);
+  const [token,setToken] = useState('');
+  const [copied,setCopied] = useState(false);
+  const action = useCrmAction();
+  const resource = useCrmResource(`apartments/${apartment}/invitations?page=${page}`);
+  const tokenInput = useRef(null);
+  useEffect(() => {
+    const hide = () => { if (document.visibilityState === 'hidden') {setToken('');setCopied(false);} };
+    document.addEventListener('visibilitychange',hide);
+    return () => document.removeEventListener('visibilitychange',hide);
+  },[]);
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(token);
+      setCopied(true);
+    } catch {
+      tokenInput.current?.select();
+      setCopied(false);
+    }
+  }
+  return <Panel title="Lời mời thành viên" action={<Button secondary disabled={action.busy || full} onClick={() => action.run(`apartments/${apartment}/invitations`,'POST',{}, data => {setToken(data.token);setCopied(false);setPage(1);resource.reload();})}>Tạo lời mời</Button>}>
+    {full && <p className="mc-muted">Căn hộ đã đủ số thành viên.</p>}
+    <Feedback error={action.error}/>
+    {token && <div className="mc-card">
+      <strong>Mã mời có hiệu lực 24 giờ</strong>
+      <p className="mc-muted">Chỉ hiển thị một lần. Sao chép và gửi riêng cho người được mời.</p>
+      <input ref={tokenInput} className="mc-token" readOnly value={token} aria-label="Mã lời mời"/>
+      <div className="mc-actions"><Button secondary onClick={copy}>{copied ? 'Đã sao chép' : 'Sao chép'}</Button><Button secondary onClick={() => {setToken('');setCopied(false);}}>Đóng mã</Button></div>
+    </div>}
+    <State resource={resource}>{(items,payload) => <>
+      {!items.length && <p className="mc-muted">Chưa có lời mời.</p>}
+      {items.map(i => <div className="mc-row" key={i.id}>
+        <div><strong>{inviteLabels[i.status] ?? i.status}</strong><small>{i.inviter_name} · Hạn {fmtDateTime(i.expires_at)}</small>{i.recipient_name && <small>Người nhận: {i.recipient_name}</small>}</div>
+        {i.status === 'pending' && <ConfirmAction label="Hủy" message="Hủy mã mời này?" busy={action.busy} onConfirm={() => action.run(`apartments/${apartment}/invitations/${i.id}`,'DELETE',undefined,resource.reload)}/>}
+      </div>)}
+      <PageNav payload={payload} page={page} setPage={setPage}/>
+    </>}</State>
+  </Panel>;
+}
+function RequestCard({ apartment, membership, members, onDone }) {
+  const [type,setType] = useState('resident');
+  const action = useCrmAction();
+  return <form className="mc-form mc-card" onSubmit={e => {
+    e.preventDefault();
+    const fields = Object.fromEntries(new FormData(e.currentTarget));
+    const body = Object.fromEntries(Object.entries(fields).filter(([,v]) => v.trim()));
+    body.membership_id = Number(body.membership_id ?? membership.id);
+    action.run(`apartments/${apartment}/cards`,'POST',body,onDone);
+  }}>
+    <h3>Yêu cầu cấp thẻ</h3>
+    <label>Người được cấp<select name="membership_id" defaultValue={membership.id}>{members.map(m => <option key={m.id} value={m.id}>{m.name ?? (m.id === membership.id ? 'Bản thân' : 'Thành viên')} · {ROLE_LABELS[m.role]}</option>)}</select></label>
+    <label>Loại thẻ<select name="type" value={type} onChange={e => setType(e.target.value)}>{Object.entries(CARD_TYPE_LABELS).map(([value,label]) => <option key={value} value={value}>{label}</option>)}</select></label>
+    {type !== 'resident' && <>
+      <label>Biển số xe<input name="plate" required maxLength={32}/></label>
+      <label>Hãng xe<input name="brand" maxLength={100}/></label>
+      <label>Dòng xe<input name="model" maxLength={100}/></label>
+      <label>Màu xe<input name="color" maxLength={64}/></label>
+      {type === 'car' && <label>Vị trí đỗ (nếu có)<input name="parking_position" maxLength={64}/></label>}
+    </>}
+    <Feedback error={action.error}/>
+    <div className="mc-actions"><Button type="submit" disabled={action.busy}>Gửi yêu cầu</Button></div>
+  </form>;
+}
+function CardList({ cards, ownMembership, onChanged }) {
+  const action = useCrmAction();
+  return <>
+    <Feedback error={action.error}/>
+    {!cards.length && <p className="mc-muted">Chưa có thẻ.</p>}
+    {cards.map(c => <div className="mc-card" key={c.id}>
+      <div className="mc-heading"><strong>{CARD_TYPE_LABELS[c.type] ?? c.type}</strong><span className={'mc-status mc-status--'+(c.effective_status ?? c.status)}>{CARD_STATUS_LABELS[c.effective_status ?? c.status] ?? c.status}</span></div>
+      <p className="mc-muted">{c.apartment_code}{c.user_name ? ' · '+c.user_name : ''}</p>
+      <dl className="mc-kv"><dt>Mã thẻ</dt><dd>{c.code ?? 'Chưa cấp'}</dd>{c.plate && <><dt>Biển số</dt><dd>{c.plate}</dd></>}
+        {(c.brand || c.model || c.color) && <><dt>Xe</dt><dd>{[c.brand,c.model,c.color].filter(Boolean).join(' · ')}</dd></>}
+        {c.parking_position && <><dt>Vị trí đỗ</dt><dd>{c.parking_position}</dd></>}<dt>Hạn thẻ</dt><dd>{c.valid_until ? fmtDate(c.valid_until) : 'Không ghi hạn'}</dd></dl>
+      {(ownMembership == null || String(c.membership_id) === String(ownMembership)) && ['active','locked'].includes(c.status) && <ConfirmAction label="Báo mất" message="Thẻ sẽ được đánh dấu báo mất, không thể kích hoạt lại." busy={action.busy} onConfirm={() => action.run(`cards/${c.id}/report-lost`,'POST',{},onChanged)}/>}
+    </div>)}
+  </>;
+}
+function Apartment({ id, navigate }) {
+  const resource = useCrmResource(`apartments/${id}`);
+  const action = useCrmAction();
+  const [requestCard,setRequestCard] = useState(false);
+  const [notice,setNotice] = useState('');
+  return <State resource={resource}>{a => <>
+    <Panel title={a.code} action={<Button secondary onClick={resource.reload}>Làm mới</Button>}>
+      <Tags values={[a.membership.role]}/><p className="mc-muted">Tòa {a.building} · Tầng {a.floor} · {a.bedrooms}PN</p>
+      <Capacity capacity={a.capacity} count={a.member_count}/>
+      {a.membership.valid_until && <p className="mc-muted">Hạn liên kết: {fmtDate(a.membership.valid_until)}</p>}
+    </Panel>
+    <Panel title="Thành viên căn hộ">
+      <Feedback error={action.error}/>
+      {a.members.map(m => <div className="mc-row" key={m.id}>
+        <div><strong>{m.name}</strong><small><Role value={m.role}/></small></div>
+        {a.can_manage_members && m.role === 'resident' && <ConfirmAction busy={action.busy} label="Gỡ" message="Gỡ thành viên và thu hồi thẻ tại căn này?" onConfirm={() => action.run(`apartments/${id}/members/${m.id}`,'DELETE',undefined,resource.reload)}/>}
+      </div>)}
+      {!a.can_manage_members && <p className="mc-muted">Bạn chỉ xem được liên kết của bản thân.</p>}
+    </Panel>
+    {a.can_manage_members && <InvitationPanel apartment={id} full={a.member_count >= a.capacity}/>}
+    <Panel title={a.can_manage_members ? 'Thẻ của căn hộ' : 'Thẻ của tôi tại căn hộ'} action={<Button secondary onClick={() => setRequestCard(v => !v)}>{requestCard ? 'Đóng' : 'Yêu cầu cấp thẻ'}</Button>}>
+      {requestCard && <RequestCard apartment={id} membership={a.membership} members={a.members} onDone={() => {setRequestCard(false);setNotice('Đã gửi yêu cầu cấp thẻ đến BQL.');resource.reload();}}/>}
+      {notice && <p role="status">{notice}</p>}
+      <CardList cards={a.cards ?? []} ownMembership={a.membership.id} onChanged={resource.reload}/>
+    </Panel>
+    <Button secondary onClick={() => navigate('minicrm')}>Xem tất cả căn hộ</Button>
+  </>}</State>;
+}
+function PersonalCards({ navigate }) {
+  const [page,setPage] = useState(1);
+  const resource = useCrmResource(`cards?page=${page}`);
+  return <Panel title="Thẻ của tôi" action={<Button secondary onClick={resource.reload}>Làm mới</Button>}>
+    <Button secondary onClick={() => navigate('minicrm')}>Chọn căn hộ để yêu cầu cấp thẻ</Button>
+    <State resource={resource}>{(cards,payload) => <><CardList cards={cards} onChanged={resource.reload}/><PageNav page={page} setPage={setPage} payload={payload}/></>}</State>
+    <p className="mc-muted">Trạng thái thẻ là hồ sơ quản lý, chưa kết nối thiết bị ra vào.</p>
+  </Panel>;
+}
+function Verifications() {
+  const [page,setPage] = useState(1);
+  const [role,setRole] = useState('owner');
+  const [notice,setNotice] = useState('');
+  const resource = useCrmResource(`verifications?page=${page}`);
+  const action = useCrmAction();
+  return <>
+    <Panel title="Yêu cầu xác minh căn hộ">
+      <form className="mc-form" onSubmit={e => {
+        e.preventDefault();
+        const form = e.currentTarget;
+        const fields = Object.fromEntries(new FormData(form));
+        action.run('verifications','POST',{apartment_code:fields.apartment_code.trim(),role, ...(fields.valid_until ? {valid_until:dateInput(fields.valid_until)} : {}),note:fields.note.trim() || undefined}, () => {setNotice('Đã gửi yêu cầu xác minh đến BQL.');form.reset();setRole('owner');setPage(1);resource.reload();});
+      }}>
+        <label>Mã căn hộ<input name="apartment_code" required maxLength={64} placeholder="VD: A6-1501"/></label>
+        <label>Vai trò<select value={role} onChange={e => setRole(e.target.value)}>{managers.map(r => <option value={r} key={r}>{ROLE_LABELS[r]}</option>)}</select></label>
+        {role === 'tenant_representative' && <label>Hạn đại diện (giờ Việt Nam)<input type="datetime-local" name="valid_until" required/></label>}
+        <label>Ghi chú cho BQL<textarea name="note" maxLength={1000} rows={3} placeholder="Không nhập số giấy tờ nhạy cảm."/></label>
+        <Feedback error={action.error}/>{notice && <p role="status">{notice}</p>}<Button type="submit" disabled={action.busy}>Gửi xác minh</Button>
+      </form>
+    </Panel>
+    <Panel title="Lịch sử xác minh">
+      <State resource={resource}>{(items,payload) => <>
+        {!items.length && <p className="mc-muted">Chưa có yêu cầu.</p>}
+        {items.map(v => <div key={v.id} className="mc-card"><div className="mc-heading"><strong>{v.apartment_code}</strong><span className="mc-status">{VERIFICATION_STATUS_LABELS[v.status]}</span></div><Role value={v.role}/><p className="mc-muted">{fmtDateTime(v.created_at)}</p>{v.decision_note && <p>{v.decision_note}</p>}</div>)}
+        <PageNav page={page} setPage={setPage} payload={payload}/>
+      </>}</State>
+    </Panel>
+  </>;
+}
+function Voting() {
+  const [page,setPage] = useState(1);
+  const resource = useCrmResource(`voting-sessions?page=${page}`);
+  return <Panel title="Đợt biểu quyết đủ điều kiện">
+    <State resource={resource}>{(items,payload) => <>
+      {!items.length && <p className="mc-muted">Chưa có đợt biểu quyết được xác nhận đủ điều kiện.</p>}
+      {items.map(v => <div className="mc-card" key={v.id}><strong>{v.title}</strong>{v.description && <p>{v.description}</p>}<p className="mc-muted">Mở: {fmtDateTime(v.opens_at)} · Đóng: {fmtDateTime(v.closes_at)}</p></div>)}
+      <PageNav page={page} setPage={setPage} payload={payload}/>
+    </>}</State>
+    <p className="mc-muted">Chỉ xem thông tin đợt biểu quyết; chưa hỗ trợ bỏ phiếu.</p>
+  </Panel>;
+}
+
+export function MiniCrmPage({ route, navigate, session }) {
+  const [visible,setVisible] = useState(document.visibilityState !== 'hidden');
+  useEffect(() => {
+    const change = () => setVisible(document.visibilityState !== 'hidden');
+    document.addEventListener('visibilitychange',change);
+    return () => document.removeEventListener('visibilitychange',change);
+  },[]);
+  if (!visible) return null;
+  if (!crmAvailable(session)) return <div className="mc"><Panel><p>{session.status === 'loading' ? 'Đang xác minh tài khoản Zalo…' : 'Hãy mở ứng dụng trong Zalo để sử dụng Mini CRM.'}</p></Panel></div>;
+  const selected = route.section === 'apartment' ? 'apartments' : route.section;
+  return <div className="mc">
+    <nav className="mc-tabs" aria-label="Quản lý căn hộ">
+      {[['apartments','Căn hộ','minicrm'],['cards','Thẻ','minicrm/cards'],['verifications','Xác minh','minicrm/verifications'],['voting','Biểu quyết','minicrm/voting']].map(([key,label,path]) => <button key={key} type="button" aria-pressed={selected === key} onClick={() => navigate(path)}>{label}</button>)}
+    </nav>
+    {route.section === 'apartments' && <Apartments navigate={navigate}/>}
+    {route.section === 'apartment' && <Apartment key={route.id} id={route.id} navigate={navigate}/>}
+    {route.section === 'cards' && <PersonalCards navigate={navigate}/>}
+    {route.section === 'verifications' && <Verifications/>}
+    {route.section === 'voting' && <Voting/>}
+  </div>;
+}

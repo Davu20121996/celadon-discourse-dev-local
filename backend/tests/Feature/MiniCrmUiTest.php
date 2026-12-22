@@ -208,6 +208,21 @@ final class MiniCrmUiTest extends TestCase
             ->assertSee('data-resident-root', false);
     }
 
+    public function test_zalo_mini_app_cross_origin_preflight_accepts_bearer_and_json(): void
+    {
+        $response = $this->withHeaders([
+            'Origin' => 'https://h5.zdn.vn',
+            'Access-Control-Request-Method' => 'POST',
+            'Access-Control-Request-Headers' => 'authorization,content-type',
+        ])->options(self::API.'/invitations/accept');
+
+        $response->assertNoContent();
+        $headers = strtolower((string) $response->headers->get('Access-Control-Allow-Headers'));
+        $this->assertStringContainsString('authorization', $headers);
+        $this->assertStringContainsString('content-type', $headers);
+        $this->assertNotSame('true', $response->headers->get('Access-Control-Allow-Credentials'));
+    }
+
     public function test_ui_assets_are_served_with_js_mime_type(): void
     {
         foreach (['admin.js', 'resident.js', 'api.js', 'format.js', 'ui.js'] as $asset) {

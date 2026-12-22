@@ -24,6 +24,11 @@ function serviceUrl(raw, path = '', query = {}) {
   }
 }
 
+export const miniCrmUrl = (path) => {
+  const [resource, query] = path.split('?', 2);
+  if (!/^[a-z0-9/-]+$/.test(resource)) return null;
+  return serviceUrl(backendUrl, '/api/v1/minicrm/' + resource, Object.fromEntries(new URLSearchParams(query)));
+};
 export const miniAppSessionUrl = serviceUrl(backendUrl, '/api/v1/auth/zalo/miniapp/session');
 export const miniAppProfileUrl = serviceUrl(backendUrl, '/api/v1/auth/zalo/miniapp');
 export const forumInteractionUrl = (path) => serviceUrl(backendUrl, '/api/v1/auth/zalo/miniapp/forum/' + path);

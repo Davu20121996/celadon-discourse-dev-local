@@ -1,0 +1,76 @@
+const errors = {
+  401: 'Phiên Zalo đã hết hạn. Hãy mở lại Mini App hoặc thử lại.',
+  403: 'Bạn không có quyền truy cập hoặc liên kết căn hộ đã hết hiệu lực.',
+  404: 'Không tìm thấy dữ liệu Mini CRM.',
+  409: 'Dữ liệu đã thay đổi. Hãy làm mới và kiểm tra lại.',
+  422: 'Thông tin chưa hợp lệ.',
+  429: 'Bạn thao tác quá nhanh. Vui lòng thử lại sau.',
+};
+const codes = {
+  apartment_capacity_reached: 'Căn hộ đã đủ số thành viên tối đa.',
+  already_member: 'Bạn đã là thành viên của căn hộ này.',
+  invitation_unavailable: 'Lời mời đã hết hạn, đã hủy hoặc đã được sử dụng.',
+  verification_pending: 'Bạn đã có yêu cầu xác minh đang chờ đối với căn hộ này.',
+};
+
+export class CrmApiError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+}
+
+export function createCrmClient({ urlFor, getToken, invalidateToken = () => {}, fetchImpl = fetch }) {
+  return async function request(path, { method = 'GET', body, signal = new AbortController().signal } = {}) {
+    const url = urlFor(path);
+    if (!url) throw new CrmApiError(0, 'Chưa cấu hình máy chủ Mini CRM.');
+    let token;
+    try {
+      token = await getToken(signal);
+    } catch (error) {
+      if (signal.aborted) throw error;
+      throw new CrmApiError(401, errors[401]);
+    }
+    if (signal.aborted) throw new DOMException('Aborted', 'AbortError');
+    if (typeof token !== 'string' || !token) throw new CrmApiError(401, errors[401]);
+    let response;
+    try {
+      response = await fetchImpl(url, {
+        method, signal, credentials: 'omit', cache: 'no-store', redirect: 'error',
+        headers: { Accept: 'application/json', Authorization: 'Bearer ' + token, ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}) },
+        ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+      });
+    } catch (error) {
+      if (signal.aborted) throw error;
+      throw new CrmApiError(0, 'Không kết nối được Mini CRM. Vui lòng thử lại.');
+    }
+    const payload = await response.json().catch(() => null);
+    if (response.status === 401) invalidateToken(token);
+    if (!response.ok) {
+      const details = response.status === 422 && payload?.errors ? Object.values(payload.errors).flat().join(' ') : '';
+      throw new CrmApiError(response.status, codes[payload?.message] ?? (details || errors[response.status] || 'Máy chủ Mini CRM chưa sẵn sàng. Vui lòng thử lại.'));
+    }
+    if (!payload || !Object.hasOwn(payload, 'data')) throw new CrmApiError(502, 'Máy chủ Mini CRM trả dữ liệu không hợp lệ.');
+    return payload;
+  };
+}
+
+export function apartmentRoute(id) {
+  return 'minicrm/apartments/' + id;
+}
+export function parseCrmRoute(path) {
+  if (path === 'minicrm') return { section: 'apartments' };
+  const apt = /^minicrm\/apartments\/([1-9][0-9]{0,18})$/.exec(path);
+  if (apt) return { section: 'apartment', id: apt[1] };
+  const tab = /^minicrm\/(cards|verifications|voting)$/.exec(path);
+  return tab ? { section: tab[1] } : null;
+}
+
+export function crmEntry(profile) {
+  const apartments = Array.isArray(profile?.apartments) ? profile.apartments : [];
+  return {
+    count: apartments.length,
+    canManage: apartments.some(entry => entry.can_manage_members === true),
+    label: apartments.length ? (apartments.some(entry => entry.can_manage_members === true) ? 'Quản lý căn hộ' : 'Căn hộ của tôi') : 'Liên kết căn hộ',
+  };
+}

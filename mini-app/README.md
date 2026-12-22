@@ -92,3 +92,20 @@ npm run deploy:testing
 
 Lệnh đóng gói lại `www/` ở chế độ Testing trước khi đưa lên Zalo. Dùng tài khoản Zalo có quyền trên Mini App Diamond A6 và quét QR của bản Testing trên điện thoại. Dùng `npm run build` để đóng gói bản gửi duyệt. Các biến `VITE_*` chỉ chứa địa chỉ công khai.
 
+
+## Mini CRM trong Zalo Mini App
+
+Giao diện cư dân đã port sang React tại `src/minicrm/`, sử dụng API backend
+`/api/v1/minicrm` trên VITE_API_BASE_URL. Không cần nhúng trang web /minicrm
+hoặc cung cấp token thủ công; dùng SDK access token qua miniapp-api.js.
+
+- Hồ sơ → chưa liên kết: “Liên kết căn hộ”, có xác minh và nhận mã mời.
+- Hồ sơ → là thành viên: “Căn hộ của tôi”, chỉ xem theo quyền của từng căn.
+- Hồ sơ → là chủ hộ/đồng sở hữu/khách thuê đại diện còn hiệu lực: “Quản lý căn hộ”,
+  danh sách căn hộ và thao tác mời/gỡ cư dân, thẻ, xác minh và biểu quyết chỉ xem.
+- Tài khoản có nhiều căn hộ: quyền lấy từ server riêng theo từng căn hộ.
+- Mở lại Hồ sơ, quay lại từ nền hoặc bấm Làm mới để nhận cập nhật từ Admin.
+- API giữ nguyên quyền server; token SDK chỉ ở memory và Authorization header.
+
+Triển khai backend đã migrate Mini CRM trước, sau đó build bản testing và kiểm thử
+với tài khoản Zalo thật đã được BQL liên kết căn hộ trong Admin CRM.

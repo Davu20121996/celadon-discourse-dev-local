@@ -1,4 +1,5 @@
-import { forumInteractionUrl, miniAppProfileUrl, miniAppSessionUrl } from './community';
+import { forumInteractionUrl, miniAppProfileUrl, miniAppSessionUrl, miniCrmUrl } from './community';
+import { createCrmClient } from './minicrm/client.mjs';
 import { uploadPhotos } from './comment-images.mjs';
 
 class MiniAppApiError extends Error {
@@ -63,6 +64,12 @@ async function getMiniAppAccessToken(signal) {
   }
   return accessToken;
 }
+
+export const miniCrmRequest = createCrmClient({
+  urlFor: miniCrmUrl,
+  getToken: getMiniAppAccessToken,
+  invalidateToken: token => { if (cachedToken === token) { cachedToken = null; cachedTokenExpiry = 0; } },
+});
 
 async function postZaloAccessToken(url, signal, data = {}, { accessToken, acceptPendingProfile = false } = {}) {
   if (!url) throw new Error('Mini App identity API is unavailable.');

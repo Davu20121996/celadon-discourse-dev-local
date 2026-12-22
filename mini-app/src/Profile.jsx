@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { AccountAvatar } from './icons';
 import { isForumEnrollmentPending, openZaloPermissionSettings } from './miniapp-api';
 import { PermissionSheet } from './Sheet';
+import { MiniCrmProfileEntry } from './minicrm/MiniCrm';
 
 const sessionMessages = {
   loading: 'Đang xác minh tài khoản cư dân.',
@@ -10,7 +11,7 @@ const sessionMessages = {
   preview: 'Mở Diamond A6 trong Zalo để xem trạng thái hồ sơ cư dân.',
 };
 
-export function Profile({ session }) {
+export function Profile({ session, navigate }) {
   const { saving, error, phoneNotice, member, cancelProfileSync, syncProfile } = session;
   const [settingsError, setSettingsError] = useState('');
   const [sheetMode, setSheetMode] = useState(null);
@@ -41,6 +42,8 @@ export function Profile({ session }) {
           <p role="status">{sessionMessages[session.status]}</p>
         </div>
       </section>
+
+      <MiniCrmProfileEntry session={session} navigate={navigate} />
 
       {session.status === 'failed' && !isSaving && (
         <button type="button" className="secondary-button" onClick={session.retry}>

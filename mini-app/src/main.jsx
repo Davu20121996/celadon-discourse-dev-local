@@ -7,6 +7,8 @@ import { CategoryGrid, CommunityHome } from './CommunityHome';
 import { Icon } from './icons';
 import { isZaloWebView, scanMiniAppQr } from './miniapp-api';
 import { Profile } from './Profile';
+import { MiniCrmPage } from './minicrm/MiniCrm';
+import { parseCrmRoute } from './minicrm/client.mjs';
 import { useResidentSession } from './useResidentSession';
 import diamondLogo from './assets/Diamond-Alnata-Plus.png';
 
@@ -106,7 +108,8 @@ function App() {
   const params = new URLSearchParams(query);
   const selector = path.match(/^topic\/([a-z0-9-]{1,60})$/)?.[1];
   const category = categoryByKey.get(path.match(/^category\/([a-z0-9-]{1,60})$/)?.[1] ?? selector);
-  const page = category ? 'category' : selector ? 'topic' : path !== 'topic' && Object.hasOwn(titles, path) ? path : 'home';
+  const crmRoute = parseCrmRoute(path);
+  const page = crmRoute ? 'minicrm' : category ? 'category' : selector ? 'topic' : path !== 'topic' && Object.hasOwn(titles, path) ? path : 'home';
   const session = useResidentSession();
   const isFeed = ['forum', 'category', 'notifications', 'privacy'].includes(page);
   const feedCategory = ['notifications', 'privacy'].includes(page) ? page : category?.key;
@@ -119,10 +122,11 @@ function App() {
   const feedPage = Number.isInteger(requestedPage) && requestedPage > 0 && requestedPage <= 1000 ? requestedPage : 1;
   const from = params.get('from') ?? '';
   const fromFeed = /^(forum|notifications|privacy|category\/[a-z0-9-]{1,60})(\?(sort=top&)?(subcategory=[1-9][0-9]{0,18}(&page=[1-9][0-9]*)?|page=[1-9][0-9]*|sort=top))?$/.test(from);
-  const back = page === 'topic' ? (fromFeed ? from : 'forum')
+  const back = page === 'minicrm' ? (crmRoute.section === 'apartment' ? 'minicrm' : 'profile')
+    : page === 'topic' ? (fromFeed ? from : 'forum')
     : page === 'profile' && /^topic\/[a-z0-9-]{1,60}(\?.*)?$/.test(from) ? from
       : subcategory ? feedPath : category && category.key !== 'management' ? 'forum' : 'home';
-  const backLabel = back.startsWith('category/') ? 'Về chuyên mục'
+  const backLabel = back === 'minicrm' ? 'Về căn hộ của tôi' : back === 'profile' ? 'Về hồ sơ' : back.startsWith('category/') ? 'Về chuyên mục'
     : back.startsWith('forum') ? 'Về diễn đàn'
       : back.startsWith('notifications') ? 'Về thông báo'
         : back.startsWith('privacy') ? 'Về quyền riêng tư'
@@ -212,10 +216,11 @@ function App() {
           <header className="inner-header">
             <button className="icon-button" aria-label={backLabel}
               onClick={() => navigate(back)}><Icon name="back" /></button>
-            <h1>{category?.label ?? titles[page]}</h1>
+            <h1>{crmRoute ? (crmRoute.section === 'cards' ? 'Thẻ của tôi' : crmRoute.section === 'verifications' ? 'Xác minh căn hộ' : crmRoute.section === 'voting' ? 'Biểu quyết' : 'Căn hộ của tôi') : category?.label ?? titles[page]}</h1>
           </header>
           <main className="inner-content" id="main-content">
-            {page === 'profile' && <Profile session={session} />}
+            {page === 'profile' && <Profile session={session} navigate={navigate} />}
+            {page === 'minicrm' && <MiniCrmPage route={crmRoute} navigate={navigate} session={session} />}
             {page === 'service-requests' && (
               <section className="surface flow-card">
                 <h2>Coming soon</h2>

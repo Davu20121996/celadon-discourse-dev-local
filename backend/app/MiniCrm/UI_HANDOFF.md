@@ -119,3 +119,7 @@ Card list/detail (các danh sách thẻ lồng trong User/Apartment và GET /car
 - GET /voting-sessions/{session}/eligibilities trả user_id, user_name, apartment_id, apartment_code, role cùng membership_id; phân trang.
 - Admin UI: /admin/minicrm; resident shell: /minicrm. Host SDK thực tế vẫn cần token provider trước khi nạp resident.js.
 - Admin GET /apartments/options và GET /groups/options trả danh sách compact {data: [{id,code}]} hoặc {data: [{id,slug,name}]}; chỉ Staff có quyền xem. UI dùng cho dropdown, không lấy nhiều trang dữ liệu chi tiết.
+
+Native Zalo Mini App integration: `mini-app/src/minicrm/` reuses this contract.
+The profile entry is derived from GET /me and each apartment's server-provided
+can_manage_members. Token is obtained by existing Zalo SDK session helper.

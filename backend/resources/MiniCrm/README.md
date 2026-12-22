@@ -124,3 +124,9 @@ Chạy UI cục bộ: `php artisan serve`, mở `/admin/minicrm` (đăng nhập 
 và `/minicrm` (chế độ dev: dán token Zalo).
 
 - Admin GET /apartments/options và GET /groups/options trả danh sách compact {data: [{id,code}]} hoặc {data: [{id,slug,name}]}; chỉ Staff có quyền xem. UI dùng cho dropdown, không lấy nhiều trang dữ liệu chi tiết.
+
+### Native Mini App (đã tích hợp)
+UI cư dân REACT hiện đặt ở `mini-app/src/minicrm/`. Khi mở Hồ sơ trong Zalo,
+Mini App gọi GET /api/v1/minicrm/me bằng SDK token để hiện Quản lý căn hộ,
+Căn hộ của tôi hoặc Liên kết căn hộ theo quyền thực tế. Không cần nhúng web shell
+hay truyền token thủ công. Web shell /minicrm vẫn dành cho kiểm thử độc lập.
