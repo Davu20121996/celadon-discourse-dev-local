@@ -194,13 +194,6 @@ h1, h2, p { margin: 0; }
 }
 
 .hero-motto span { display: block; width: fit-content; max-width: 100%; }
-.hero-intro .hero-motto span { animation: motto-reveal 770ms steps(28, end) 150ms both; }
-.hero-intro .hero-motto span + span { animation-delay: 940ms; animation-timing-function: steps(32, end); }
-
-@keyframes motto-reveal {
-  from { clip-path: inset(-9px 100% -9px -9px); }
-  to { clip-path: inset(-9px -9px -9px -9px); }
-}
 
 .account-band {
   position: relative;

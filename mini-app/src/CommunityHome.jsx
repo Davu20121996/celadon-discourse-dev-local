@@ -6,8 +6,6 @@ import heroPhoto from './assets/ho-boi-diamond-alnata-plus-blue-sky.jpg';
 import diamondIcon from './assets/miniapp-diamond-icon.webp';
 import diamondWordmark from './assets/miniapp-diamond-wordmark.webp';
 
-let heroIntroPlayed = false;
-
 function Artwork({ source, fallback, className, fallbackClassName, ...props }) {
   const [failed, setFailed] = useState(null);
   const showSource = source && source !== failed;
@@ -18,7 +16,6 @@ function Artwork({ source, fallback, className, fallbackClassName, ...props }) {
 }
 
 export function CommunityHero({ member, onProfile, onTopic, content }) {
-  const [playIntro] = useState(() => !heroIntroPlayed);
   const [failedLogo, setFailedLogo] = useState(null);
   const [contactNotice, setContactNotice] = useState(false);
   const contactId = content?.contact_topic_id;
@@ -27,12 +24,8 @@ export function CommunityHero({ member, onProfile, onTopic, content }) {
   const line1 = content?.line1 ?? heroCopy.line1;
   const line2 = content?.line2 ?? heroCopy.line2;
 
-  useEffect(() => {
-    heroIntroPlayed = true;
-  }, []);
-
   return (
-    <header className={playIntro ? 'community-hero hero-intro' : 'community-hero'}>
+    <header className="community-hero">
       <div className="hero-scene">
         <Artwork className="hero-photo" fallbackClassName="hero-photo--pool"
           source={contentImageUrl(content?.image_url)} fallback={heroPhoto} alt="" fetchpriority="high" />
