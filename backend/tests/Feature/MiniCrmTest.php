@@ -86,6 +86,55 @@ final class MiniCrmTest extends TestCase
         $this->travelBack();
     }
 
+    public function test_delete_voting_removes_only_selected_session_and_eligibilities(): void
+    {
+        $this->freezeSecond();
+        $this->admin();
+        $a = $this->apartment('A6-1501');
+        $owner = User::factory()->create();
+        $other = User::factory()->create();
+        $m = $this->member($a, $owner, 'owner');
+        $m2 = $this->member($a, $other, 'co_owner');
+        $create = fn ($title) => $this->postJson(self::ADMIN.'/voting-sessions', ['title' => $title, 'opens_at' => now()->addMinutes(15)->toISOString(), 'closes_at' => now()->addDay()->toISOString()])->assertCreated()->json('data.id');
+        $remove = $create('Demo');
+        $keep = $create('Keep');
+        foreach ([[$remove, $m], [$remove, $m2], [$keep, $m]] as [$session, $member]) {
+            $this->putJson(self::ADMIN."/voting-sessions/$session/eligibilities", ['membership_id' => $member, 'eligible' => true])->assertOk();
+        }
+        $this->asResident($owner);
+        $this->getJson(self::API.'/voting-sessions')->assertOk()->assertJsonCount(2, 'data');
+        // An already open session can also be deleted; eligibility edits remain locked.
+        $this->travel(16)->minutes();
+        $this->deleteJson(self::ADMIN."/voting-sessions/$remove")->assertOk()->assertJsonPath('data.deleted', true)->assertJsonPath('data.deleted_eligibilities', 2);
+        $this->assertDatabaseMissing('minicrm_voting_sessions', ['id' => $remove]);
+        $this->assertDatabaseMissing('minicrm_voting_eligibilities', ['session_id' => $remove]);
+        $this->assertDatabaseHas('minicrm_voting_eligibilities', ['session_id' => $keep, 'membership_id' => $m]);
+        $this->assertDatabaseHas('minicrm_memberships', ['id' => $m, 'user_id' => $owner->id]);
+        $this->assertDatabaseHas('minicrm_apartments', ['id' => $a]);
+        $this->assertDatabaseHas('users', ['id' => $other->id]);
+        $this->assertDatabaseHas('minicrm_audit_logs', ['action' => 'voting.deleted', 'entity_id' => $remove]);
+        $this->getJson(self::API.'/voting-sessions')->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', $keep);
+        $this->deleteJson(self::ADMIN."/voting-sessions/$remove")->assertNotFound();
+        $this->travelBack();
+    }
+
+    public function test_voting_delete_requires_bqt_or_super_admin_even_in_demo(): void
+    {
+        $this->admin(false);
+        $session = $this->postJson(self::ADMIN.'/voting-sessions', ['title' => 'Demo', 'opens_at' => now()->addDay()->toISOString(), 'closes_at' => now()->addDays(2)->toISOString()])->assertCreated()->json('data.id');
+        $staff = User::factory()->create();
+        $staff->forceFill(['bridge_subject' => (string) \Illuminate\Support\Str::uuid()])->save();
+        ExternalIdentity::forceCreate(['user_id' => $staff->id, 'provider' => 'zalo', 'app_scope' => 'miniapp', 'external_subject' => 'voting-staff']);
+        $this->putJson(self::ADMIN.'/users/'.$staff->id.'/staff', ['roles' => ['bql']])->assertOk();
+        config(['auth.backend_admin.enabled' => false]);
+        $this->actingAs($staff, 'web')->withSession(['bridge.live_zalo_user' => $staff->bridge_subject]);
+        $this->deleteJson(self::ADMIN."/voting-sessions/$session")->assertForbidden();
+        $this->assertDatabaseHas('minicrm_voting_sessions', ['id' => $session]);
+        Crm::table('staff')->where('user_id', $staff->id)->update(['role' => 'bqt']);
+        $this->deleteJson(self::ADMIN."/voting-sessions/$session")->assertOk()->assertJsonPath('data.deleted_eligibilities', 0);
+        $this->assertDatabaseMissing('minicrm_voting_sessions', ['id' => $session]);
+    }
+
     private const ADMIN = '/api/v1/minicrm/admin';
 
     private const API = '/api/v1/minicrm';

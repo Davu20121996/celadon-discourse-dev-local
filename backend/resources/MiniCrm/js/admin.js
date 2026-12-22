@@ -1162,7 +1162,8 @@ async function loadVotingSessions(openSessionId = null) {
               <td><strong>${esc(s.title)}</strong>${s.description ? `<div class="small muted">${esc(s.description)}</div>` : ''}</td>
               <td>${fmtDateTime(s.opens_at)}</td><td>${fmtDateTime(s.closes_at)}</td>
               <td><span class="badge ${status[1]}">${status[0]}</span></td>
-              <td><button type="button" class="btn btn--secondary btn--sm" data-action="voting-open" data-id="${s.id}">Tư cách biểu quyết</button></td>
+              <td><div class="row-actions"><button type="button" class="btn btn--secondary btn--sm" data-action="voting-open" data-id="${s.id}">Tư cách biểu quyết</button>
+              ${isBqt() ? `<button type="button" class="btn btn--danger-ghost btn--sm" data-action="voting-delete" data-id="${s.id}" data-name="${esc(s.title)}">Xóa</button>` : ''}</div></td>
             </tr>`;
           }).join('')}</tbody>
         </table>`;
@@ -1296,6 +1297,25 @@ async function removeEligibility(sessionId, membershipId) {
     loadVotingSessions(sessionId);
   } catch (error) {
     if (!handleAuthError(error)) toast(error.message, 'error');
+  }
+}
+
+async function deleteVotingSession(sessionId, name, button) {
+  if (!isBqt() || button.disabled) return;
+  button.disabled = true;
+  try {
+    const ok = await confirmDialog({
+      title: 'Xóa đợt biểu quyết?',
+      message: `Xóa vĩnh viễn đợt “${name}” và toàn bộ danh sách tư cách của đợt này. Không xóa người dùng, căn hộ hoặc dữ liệu đợt khác. Không thể hoàn tác.`,
+      confirmLabel: 'Xóa đợt', danger: true,
+    });
+    if (!ok) return;
+    await api.delete(`/voting-sessions/${sessionId}`);
+    toast('Đã xóa đợt biểu quyết và danh sách tư cách.');
+    votingState.page = 1;
+    await loadVotingSessions();
+  } finally {
+    button.disabled = false;
   }
 }
 
@@ -1464,6 +1484,8 @@ contentEl.addEventListener('click', async (event) => {
       await createVotingSession();
     } else if (action === 'voting-open') {
       loadVotingSessions(Number(target.dataset.id));
+    } else if (action === 'voting-delete') {
+      await deleteVotingSession(Number(target.dataset.id), target.dataset.name, target);
     } else if (action === 'elig-add') {
       await addEligibility(Number(target.dataset.session));
     } else if (action === 'elig-remove') {

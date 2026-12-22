@@ -380,6 +380,7 @@ final class AdminController
         $d = $r->validate(['membership_id' => 'required|integer|exists:minicrm_memberships,id', 'eligible' => 'required|boolean']);
         DB::transaction(function () use ($r, $session, $d) {
             $v = Crm::table('voting_sessions')->where('id', $session)->lockForUpdate()->first();
+            abort_unless($v, 404);
             abort_if(now()->gte($v->opens_at), 409, 'voting_already_open');
             $m = Crm::table('memberships')->find($d['membership_id']);
             Crm::apartment($m->apartment_id, true);
@@ -395,6 +396,24 @@ final class AdminController
         }, 3);
 
         return $this->ok($d);
+    }
+
+    public function deleteVoting(Request $r, int $session)
+    {
+        Crm::allow($r, 'bqt');
+
+        $deleted = DB::transaction(function () use ($r, $session) {
+            // Same lock as eligibility edits so no confirmation can be added
+            // concurrently after the dependent rows have been removed.
+            $v = Crm::table('voting_sessions')->where('id', $session)->lockForUpdate()->first();
+            abort_unless($v, 404);
+            $count = Crm::table('voting_eligibilities')->where('session_id', $session)->delete();
+            Crm::table('voting_sessions')->where('id', $session)->delete();
+            Crm::audit($r, 'voting.deleted', 'session', $session, ['deleted_eligibilities' => $count]);
+            return $count;
+        }, 3);
+
+        return $this->ok(['id' => $session, 'deleted' => true, 'deleted_eligibilities' => $deleted]);
     }
 
     public function audit(Request $r)

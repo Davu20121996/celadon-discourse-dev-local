@@ -31,6 +31,7 @@ Route::prefix('api/v1/minicrm/admin')->middleware([AuthenticateCrm::class.':staf
     Route::patch('cards/{card}', [A::class, 'updateCard'])->whereNumber('card');
     Route::get('voting-sessions', [A::class, 'voting']);
     Route::post('voting-sessions', [A::class, 'createVoting']);
+    Route::delete('voting-sessions/{session}', [A::class, 'deleteVoting'])->whereNumber('session');
     Route::match(['get', 'put'], 'voting-sessions/{session}/eligibilities', [A::class, 'eligible'])->whereNumber('session');
     Route::get('audit-logs',[A::class, 'audit']);
 });
