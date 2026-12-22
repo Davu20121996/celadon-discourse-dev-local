@@ -30,7 +30,7 @@ export function useCrmResource(path, enabled = true) {
       miniCrmRequest(path, { signal }).then(payload => {
         if (!signal.aborted) setState({ path, payload });
       }).catch(error => {
-        if (!signal.aborted) setState({ path, error: error?.message || 'Không tải được dữ liệu Mini CRM. Vui lòng thử lại.' });
+        if (!signal.aborted) setState({ path, error: error?.message || 'Không tải được dữ liệu Mini CRM. Vui lòng thử lại.', errorStatus: error?.status });
       }).finally(() => { if (!signal.aborted) clearTimeout(timeout); });
     };
     const onVisibilityChange = () => {

@@ -1169,7 +1169,7 @@ async function loadVotingSessions(openSessionId = null) {
       renderPagination(pager, meta, (page) => { votingState.page = page; loadVotingSessions(); });
     }
     if (detail) {
-      if (openSessionId) await renderVotingDetail(detail, meta.items.find((s) => s.id === openSessionId) ?? openSessionId);
+      if (openSessionId) await renderVotingDetail(detail, meta.items.find((s) => Number(s.id) === Number(openSessionId)) ?? openSessionId);
       else detail.innerHTML = '';
     }
   } catch (error) {
@@ -1197,7 +1197,7 @@ async function renderVotingDetail(host, sessionOrId, page = 1) {
           <td>${esc(e.user_name ?? `#${e.user_id}`)} · <a href="#/apartments/${e.apartment_id}">${esc(e.apartment_code ?? `#${e.apartment_id}`)}</a> · ${roleBadge(e.role)}</td>
           <td>${fmtDateTime(e.created_at)}</td>
           <td>${canEdit ? `<button type="button" class="btn btn--danger-ghost btn--sm" data-action="elig-remove" data-session="${sessionId}" data-membership="${e.membership_id}">Gỡ tư cách</button>` : ''}</td></tr>`).join('')}
-        </tbody></table></div>` : '<p class="muted">Chưa có ai được xác nhận đủ điều kiện.</p>'}`;
+        </tbody></table></div>` : `<div class="notice notice--info"><strong>Chưa có ai được xác nhận đủ điều kiện.</strong><p>${canEdit ? 'Bấm Thêm người đủ điều kiện để cấp tư cách. Sau khi cấp, đợt sẽ hiện trong Mini App của người được cấp (nếu hệ thống và căn hộ Active), kể cả trước giờ mở.' : 'Đợt này không có người đủ điều kiện nên sẽ không xuất hiện trong Mini App. Nếu đã mở, hãy lập đợt mới với giờ mở trong tương lai rồi cấp tư cách trước khi mở.'}</p></div>`}`;
     const pager = document.createElement('div');
     pager.className = 'pager';
     host.append(pager);
@@ -1208,25 +1208,29 @@ async function renderVotingDetail(host, sessionOrId, page = 1) {
 }
 
 async function createVotingSession() {
+  let createdId = null;
+  const opens = new Date(Date.now() + 15 * 60 * 1000);
+  const closes = new Date(opens.getTime() + 24 * 60 * 60 * 1000);
   const values = await formDialog({
     title: 'Lập đợt biểu quyết',
     submitLabel: 'Tạo đợt',
     fields: [
       { name: 'title', label: 'Tiêu đề đợt', type: 'text', required: true },
       { name: 'description', label: 'Mô tả (không bắt buộc)', type: 'textarea' },
-      { name: 'opens_at', label: 'Mở biểu quyết lúc', type: 'datetime-local', required: true },
-      { name: 'closes_at', label: 'Đóng biểu quyết lúc', type: 'datetime-local', required: true },
+      { name: 'opens_at', label: 'Mở biểu quyết lúc (giờ Việt Nam)', type: 'datetime-local', required: true, value: toLocalInput(opens), hint: 'Mặc định sau 15 phút. Chọn giờ tương lai để kịp xác nhận tư cách; không thể thay đổi danh sách khi đợt đã mở.' },
+      { name: 'closes_at', label: 'Đóng biểu quyết lúc (giờ Việt Nam)', type: 'datetime-local', required: true, value: toLocalInput(closes) },
     ],
     onSubmit: async (v) => {
-      await api.post('/voting-sessions', clean({
+      const result = dataOf(await api.post('/voting-sessions', clean({
         title: v.title.trim(),
         description: v.description || null,
         opens_at: fromLocalInput(v.opens_at),
         closes_at: fromLocalInput(v.closes_at),
-      }));
+      })));
+      createdId = result.id;
     },
   });
-  if (values) { toast('Đã lập đợt biểu quyết.'); votingState.page = 1; loadVotingSessions(); }
+  if (values) { toast('Đã lập đợt. Hãy thêm người đủ điều kiện trước giờ mở.'); votingState.page = 1; loadVotingSessions(createdId); }
 }
 
 async function addEligibility(sessionId) {

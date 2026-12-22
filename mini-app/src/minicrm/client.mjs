@@ -62,6 +62,9 @@ export function createCrmClient({ urlFor, getToken, invalidateToken = () => {}, 
     if (!payload || !Object.prototype.hasOwnProperty.call(payload, 'data') || payload.data == null || (list && !Array.isArray(payload.data))) {
       throw new CrmApiError(502, 'Máy chủ Mini CRM trả dữ liệu không hợp lệ.');
     }
+    if (method === 'GET' && /^voting-sessions(?:\?|$)/.test(path) && payload.data.some(v => !v || typeof v.title !== 'string' || v.id == null || (v.description != null && typeof v.description !== 'string'))) {
+      throw new CrmApiError(502, 'Dữ liệu đợt biểu quyết không hợp lệ. Vui lòng thử lại.');
+    }
     return payload;
   };
 }

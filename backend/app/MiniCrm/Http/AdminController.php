@@ -354,7 +354,9 @@ final class AdminController
     public function createVoting(Request $r)
     {
         Crm::allow($r, 'bqt');
-        $d = $r->validate(['title' => 'required|string|max:200', 'description' => 'nullable|string|max:5000', 'opens_at' => 'required|date', 'closes_at' => 'required|date|after:opens_at']);
+        $d = $r->validate(['title' => 'required|string|max:200', 'description' => 'nullable|string|max:5000', 'opens_at' => 'required|date|after:now', 'closes_at' => 'required|date|after:opens_at'], [
+            'opens_at.after' => 'Thời gian mở phải ở tương lai để BQT có thời gian xác nhận danh sách đủ điều kiện.',
+        ]);
         foreach (['opens_at', 'closes_at'] as $key) {
             $d[$key] = Carbon::parse($d[$key])->utc()->toDateTimeString();
         }

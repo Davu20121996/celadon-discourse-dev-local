@@ -64,6 +64,10 @@ test('voting list accepts an empty page and rejects malformed API data', async (
   await assert.rejects(request('voting-sessions?page=1'), e => e.status === 502);
   data = null;
   await assert.rejects(request('voting-sessions?page=1'), e => e.status === 502);
+  data = [null];
+  await assert.rejects(request('voting-sessions?page=1'), e => e.status === 502);
+  data = [{ id: 1, title: 'Meeting', description: null, opens_at: '2026-12-23 02:00:00', closes_at: '2026-12-24 02:00:00' }];
+  assert.equal((await request('voting-sessions?page=1')).data[0].title, 'Meeting');
 });
 
 test('a cancelled token lookup never starts a CRM fetch', async () => {

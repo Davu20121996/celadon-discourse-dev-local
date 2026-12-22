@@ -140,5 +140,6 @@ can_manage_members. Token is obtained by existing Zalo SDK session helper.
 ### Kiểm tra lỗi Mini App / Biểu quyết
 
 - Mini App chỉ lấy danh sách đủ điều kiện từ `GET /voting-sessions?page=1`; chưa hỗ trợ bỏ phiếu. API 200 với `data: []` là trạng thái chưa có đợt đủ điều kiện, không phải lỗi.
+- Quy trình lập đợt: thời điểm mở phải ở tương lai (API `POST /admin/voting-sessions` kiểm tra `opens_at > now`, UI mặc định 15 phút sau hiện tại). Sau khi tạo, Admin tự mở danh sách tư cách để BQT thêm người trước giờ mở. Cư dân được xác nhận có thể xem đợt ngay cả trước giờ mở nếu hệ thống và căn hộ Active. Đợt đã mở mà chưa có người đủ điều kiện sẽ không xuất hiện trong Mini App; hãy tạo đợt mới, không sửa danh sách sau giờ mở.
 - Khi kiểm tra trên Zalo testing, đóng bảng console Eruda để thấy nội dung màn hình. Nếu màn hình lỗi, vào Network xem request `me` và `voting-sessions` (URL, HTTP status và message; che Bearer token). `403` do Inactive là hành vi dự kiến. Lỗi WebSocket từ analytics và DOMException trong script Eruda bên ngoài không tự chứng minh API CRM lỗi.
 - Client xử lý response list sai định dạng bằng thông báo thử lại, không render payload lỗi; vòng đời visibility chỉ tải lại khi trạng thái hiển thị thay đổi để hạn chế request bị hủy khi chuyển nền.

@@ -258,12 +258,15 @@ function Verifications() {
     </Panel>
   </>;
 }
-function Voting() {
+function Voting({ profile, refreshProfile }) {
   const [page,setPage] = useState(1);
   const resource = useCrmResource(`voting-sessions?page=${page}`);
-  return <Panel title="Đợt biểu quyết đủ điều kiện">
+  const apartments = Array.isArray(profile.apartments) ? profile.apartments : [];
+  const canParticipate = apartments.some(a => managers.includes(a.membership?.role));
+  return <Panel title="Đợt biểu quyết đủ điều kiện" action={<Button secondary onClick={refreshProfile} disabled={resource.loading}>Làm mới</Button>}>
+    {resource.error && <p className="mc-muted">{resource.errorStatus ? `Mã lỗi API: ${resource.errorStatus}` : 'Chưa tải được danh sách từ máy chủ.'}</p>}
     <State resource={resource}>{(items,payload) => <>
-      {!items.length && <p className="mc-muted">Chưa có đợt biểu quyết được xác nhận đủ điều kiện.</p>}
+      {!items.length && <div className="mc-card"><strong>Chưa có đợt biểu quyết</strong><p className="mc-muted">{!apartments.length ? 'Tài khoản chưa có liên kết căn hộ đang có hiệu lực. Hãy kiểm tra căn hộ và trạng thái kích hoạt với BQL.' : !canParticipate ? 'Vai trò cư dân hiện tại chưa thuộc nhóm được xét tư cách biểu quyết.' : 'BQT chưa xác nhận tư cách biểu quyết cho liên kết căn hộ của bạn.'}</p></div>}
       {items.map(v => <div className="mc-card" key={v.id}><strong>{v.title}</strong>{v.description && <p>{v.description}</p>}<p className="mc-muted">Mở: {fmtDateTime(v.opens_at)} · Đóng: {fmtDateTime(v.closes_at)}</p></div>)}
       <PageNav page={page} setPage={setPage} payload={payload}/>
     </>}</State>
@@ -285,6 +288,6 @@ export function MiniCrmPage({ route, navigate, session }) {
     {route.section === 'apartment' && <Apartment key={route.id} id={route.id} navigate={navigate}/>}
     {route.section === 'cards' && <PersonalCards navigate={navigate}/>}
     {route.section === 'verifications' && <Verifications/>}
-    {route.section === 'voting' && <Voting/>}
+    {route.section === 'voting' && <Voting profile={profile} refreshProfile={status.reload}/>}
   </>}</State></div>;
 }
