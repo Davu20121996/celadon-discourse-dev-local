@@ -86,6 +86,27 @@ final class MiniCrmTest extends TestCase
         $this->travelBack();
     }
 
+    public function test_voting_requires_membership_to_outlast_close(): void
+    {
+        $this->freezeSecond();
+        $this->admin();
+        $a = $this->apartment('A6-1501');
+        $closes = now()->addDay();
+        $short = $this->member($a, User::factory()->create(), 'tenant_representative', $closes->copy()->subHour()->toISOString());
+        $equal = $this->member($a, User::factory()->create(), 'tenant_representative', $closes->toISOString());
+        $long = $this->member($a, User::factory()->create(), 'tenant_representative', $closes->copy()->addMinute()->toISOString());
+        $owner = $this->member($a, User::factory()->create(), 'owner');
+        $session = $this->postJson(self::ADMIN.'/voting-sessions', ['title' => 'Meeting', 'opens_at' => now()->addHour()->toISOString(), 'closes_at' => $closes->toISOString()])->assertCreated()->json('data.id');
+        foreach ([$short, $equal] as $id) {
+            $this->putJson(self::ADMIN."/voting-sessions/$session/eligibilities", ['membership_id' => $id, 'eligible' => true])->assertConflict()->assertJsonPath('message', 'membership_expires_before_close');
+            $this->assertDatabaseMissing('minicrm_voting_eligibilities', ['session_id' => $session, 'membership_id' => $id]);
+        }
+        foreach ([$long, $owner] as $id) {
+            $this->putJson(self::ADMIN."/voting-sessions/$session/eligibilities", ['membership_id' => $id, 'eligible' => true])->assertOk();
+            $this->assertDatabaseHas('minicrm_voting_eligibilities', ['session_id' => $session, 'membership_id' => $id]);
+        }
+    }
+
     public function test_delete_voting_removes_only_selected_session_and_eligibilities(): void
     {
         $this->freezeSecond();

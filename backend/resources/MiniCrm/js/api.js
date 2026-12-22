@@ -42,7 +42,7 @@ const CODE_MESSAGES = {
   card_expired: 'Thẻ đã hết hạn. Hãy gia hạn (valid_until) khi kích hoạt lại.',
   replace_lost_card: 'Thẻ đã báo mất không thể kích hoạt lại — hãy cấp thẻ mới.',
   voting_already_open: 'Đợt biểu quyết đã mở, không thể thay đổi danh sách đủ điều kiện.',
-  membership_expires_before_close: 'Liên kết thành viên hết hạn trước khi đợt biểu quyết đóng.',
+  membership_expires_before_close: 'Liên kết thành viên hết hạn trước hoặc đúng lúc đợt biểu quyết đóng. Hãy kiểm tra thời hạn hợp đồng với BQL.',
 };
 
 function csrfHeaders() {
