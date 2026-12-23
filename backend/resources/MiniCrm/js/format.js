@@ -130,6 +130,18 @@ export function fromLocalInput(value) {
   return Number.isNaN(date.getTime()) ? null : date.toISOString();
 }
 
+/** First whole minute strictly after now, as a Vietnam datetime-local value. */
+export function nextLocalMinute(now = Date.now()) {
+  return toLocalInput(new Date((Math.floor(now / 60000) + 1) * 60000));
+}
+
+/** A representative expiry is required and must still be in the future at submission. */
+export function verificationExpiry(value, now = Date.now()) {
+  const iso = fromLocalInput(value);
+  if (!iso || Date.parse(iso) <= now) return null;
+  return iso;
+}
+
 export function debounce(fn, wait = 350) {
   let timer = null;
   return (...args) => {

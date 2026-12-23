@@ -536,7 +536,12 @@ final class ResidentController
 
     public function verify(Request $r)
     {
-        $d = $r->validate(['apartment_code' => 'required|string|max:64', 'role' => 'required|in:'.implode(',', Crm::MANAGERS), 'valid_until' => 'nullable|required_if:role,tenant_representative|prohibited_if:role,owner|date|after:now', 'note' => 'nullable|string|max:1000']);
+        $d = $r->validate(['apartment_code' => 'required|string|max:64', 'role' => 'required|in:'.implode(',', Crm::MANAGERS), 'valid_until' => 'nullable|required_if:role,tenant_representative|prohibited_if:role,owner|date|after:now', 'note' => 'nullable|string|max:1000'], [
+            'valid_until.required_if'=>'Vui lòng chọn hạn đại diện theo hợp đồng.',
+            'valid_until.date'=>'Ngày và giờ hết hạn đại diện không hợp lệ.',
+            'valid_until.after'=>'Hạn đại diện phải sau thời điểm hiện tại. Vui lòng chọn lại ngày và giờ.',
+            'valid_until.prohibited_if'=>'Chủ hộ không cần nhập hạn đại diện.',
+        ]);
         $uid = $this->uid($r);
         $apt = Crm::table('apartments')->where('code', $d['apartment_code'])->first();
         abort_unless($apt, 404);

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createCrmClient, parseCrmRoute, apartmentRoute, crmEntry, buildMemberSlots, memberInvitationStatus, apartmentCardGroups } from '../src/minicrm/client.mjs';
-import { toLocalInput, fromLocalInput, fmtDate } from '../../backend/resources/MiniCrm/js/format.js';
+import { toLocalInput, fromLocalInput, fmtDate, nextLocalMinute, verificationExpiry } from '../../backend/resources/MiniCrm/js/format.js';
 
 
 test('CRM date inputs and labels use Vietnam time, regardless of browser timezone', () => {
@@ -9,6 +9,15 @@ test('CRM date inputs and labels use Vietnam time, regardless of browser timezon
   assert.equal(fromLocalInput('2026-12-22T01:15'), '2026-12-21T18:15:00.000Z');
   assert.equal(fmtDate('2026-12-21 18:15:00'), '22/12/2026');
   assert.equal(fromLocalInput(''), null);
+});
+
+test('representative expiry rejects past/equal and converts future Vietnam time', () => {
+  const now = Date.parse('2026-12-23T08:33:00Z');
+  assert.equal(nextLocalMinute(now), '2026-12-23T15:34');
+  assert.equal(verificationExpiry('2026-12-23T15:32',now), null);
+  assert.equal(verificationExpiry('2026-12-23T15:33',now), null);
+  assert.equal(verificationExpiry('',now), null);
+  assert.equal(verificationExpiry('2026-12-23T15:34',now), '2026-12-23T08:34:00.000Z');
 });
 
 test('activation rejection is presented as a business permission error', async () => {

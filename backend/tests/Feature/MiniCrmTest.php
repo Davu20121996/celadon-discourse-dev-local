@@ -15,6 +15,17 @@ final class MiniCrmTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_verification_representative_expiry_requires_future_time_in_vietnamese(): void
+    {
+        $this->admin();
+        $this->apartment('EXPIRY-1');
+        $this->asResident(User::factory()->create());
+        $data = ['apartment_code'=>'EXPIRY-1','role'=>'tenant_representative'];
+        $this->postJson(self::API.'/verifications',$data+['valid_until'=>now()->subMinute()->toISOString()])
+            ->assertUnprocessable()->assertJsonPath('errors.valid_until.0','Hạn đại diện phải sau thời điểm hiện tại. Vui lòng chọn lại ngày và giờ.');
+        $this->postJson(self::API.'/verifications',$data+['valid_until'=>now()->addDay()->toISOString()])->assertCreated();
+    }
+
     public function test_group_verification_and_voting_eligibility(): void
     {
         $this->admin();
