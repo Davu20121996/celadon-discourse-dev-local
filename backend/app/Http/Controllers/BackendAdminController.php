@@ -54,10 +54,10 @@ final class BackendAdminController extends Controller
             $settings = ServiceConnection::settings($service);
             $credentials = $settings['credentials'];
             $tested = ($feedback['service'] ?? null) === $service ? $feedback : [];
-            $baseUrl = $tested['base_url'] ?? $settings['base_url'];
+            $baseUrl = $service === 'glpi' ? $settings['base_url'] : ($tested['base_url'] ?? $settings['base_url']);
             $username = $tested['api_username'] ?? $credentials['api_username'] ?? '';
 
-            if ($request->session()->get('errors')?->getBag($service)->any()) {
+            if ($service !== 'glpi' && $request->session()->get('errors')?->getBag($service)->any()) {
                 $oldUrl = $request->old('base_url');
                 $oldUsername = $request->old('api_username');
                 $baseUrl = is_string($oldUrl) ? $oldUrl : $baseUrl;
@@ -70,7 +70,7 @@ final class BackendAdminController extends Controller
                 'base_url' => $baseUrl,
                 'api_username' => $username,
                 'configuration_url' => ServiceConnection::configurationUrl($service, $baseUrl),
-                'has_token' => $usesSavedUrl && filled($credentials['api_token'] ?? $credentials['api_key'] ?? $credentials['user_token'] ?? null),
+                'has_token' => $usesSavedUrl && ($service !== 'glpi' || filled($baseUrl)) && filled($credentials['api_token'] ?? $credentials['api_key'] ?? $credentials['user_token'] ?? null),
                 'has_app_token' => $usesSavedUrl && filled($credentials['app_token'] ?? null),
             ];
         }
@@ -104,7 +104,6 @@ final class BackendAdminController extends Controller
             'discourse_miniapp' => ['secret'],
             'authentik' => ['api_token'],
             'authentik_provider' => ['client_secret', 'signing_key'],
-            'glpi' => ['user_token', 'app_token'],
             default => [],
         };
         abort_unless(in_array($field, $allowed, true), 404);

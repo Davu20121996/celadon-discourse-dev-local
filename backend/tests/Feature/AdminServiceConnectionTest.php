@@ -36,8 +36,8 @@ class AdminServiceConnectionTest extends TestCase
         $this->post('/admin/connections/authentik/reveal/api_token')->assertOk()->assertContent('authentik-test-secret');
         $this->post('/admin/connections/authentik_provider/reveal/client_secret')->assertOk()->assertContent('oidc-test-secret');
         $this->post('/admin/connections/authentik_provider/reveal/signing_key')->assertOk()->assertContent("public-test-key\nsecond-line");
-        $this->post('/admin/connections/glpi/reveal/user_token')->assertOk()->assertContent('glpi-user-test-secret');
-        $this->post('/admin/connections/glpi/reveal/app_token')->assertOk()->assertContent('glpi-app-test-secret');
+        $this->post('/admin/connections/glpi/reveal/user_token')->assertNotFound();
+        $this->post('/admin/connections/glpi/reveal/app_token')->assertNotFound();
         $this->post('/admin/connections/discourse_miniapp/reveal/secret')->assertOk()->assertContent('discourse-connect-test-secret');
         $this->post('/admin/connections/discourse/reveal/client_secret')->assertNotFound();
     }
@@ -71,7 +71,10 @@ class AdminServiceConnectionTest extends TestCase
 
     public function test_discourse_key_and_glpi_tokens_are_checked_without_saving_and_the_glpi_session_is_closed(): void
     {
-        config(['auth.backend_admin.enabled' => true]);
+        config(['auth.backend_admin.enabled' => true,
+            'services.glpi.base_url' => 'https://glpi.example.test/glpi',
+            'services.glpi.user_token' => 'a-glpi-user-secret',
+            'services.glpi.app_token' => 'a-glpi-app-secret']);
         $this->signInAsAdmin();
         Http::preventStrayRequests();
         Http::fake([
@@ -91,9 +94,6 @@ class AdminServiceConnectionTest extends TestCase
 
         $this->post('/admin/connections/glpi', [
             'action' => 'test',
-            'base_url' => 'https://glpi.example.test/glpi',
-            'user_token' => 'a-glpi-user-secret',
-            'app_token' => 'a-glpi-app-secret',
         ])->assertSessionHas('connection_feedback.success', true);
         Http::assertSent(fn (Request $request) => str_ends_with($request->url(), '/initSession')
             && $request->hasHeader('Authorization', 'user_token a-glpi-user-secret')
@@ -103,6 +103,51 @@ class AdminServiceConnectionTest extends TestCase
             && $request->hasHeader('App-Token', 'a-glpi-app-secret')
             && ! $request->hasHeader('Authorization'));
         $this->assertDatabaseCount('service_connections', 0);
+    }
+
+    public function test_production_glpi_allows_only_the_configured_internal_http_url(): void
+    {
+        config(['auth.backend_admin.enabled'=>true, 'services.glpi.base_url'=>'http://glpi_web']);
+        $this->signInAsAdmin();
+        $this->app->detectEnvironment(fn () => 'production');
+        Http::preventStrayRequests();
+        Http::fake([
+            'http://glpi_web/apirest.php/initSession'=>Http::response(['session_token'=>'session-glpi']),
+            'http://glpi_web/apirest.php/killSession'=>Http::response(['session_killed'=>true]),
+        ]);
+        $credentials = ['user_token'=>'user-glpi','app_token'=>'app-glpi'];
+        $this->assertTrue(ServiceConnection::validBaseUrl('http://glpi_web','glpi'));
+        $this->assertNull(app(\App\Services\ServiceConnectionCheck::class)->run('glpi','http://glpi_web',$credentials));
+        $this->assertFalse(ServiceConnection::validBaseUrl('http://other-service','glpi'));
+        $this->assertNotNull(app(\App\Services\ServiceConnectionCheck::class)->run('glpi','http://other-service',$credentials));
+        $this->assertFalse(ServiceConnection::validBaseUrl('http://glpi_web','discourse'));
+        Http::assertSentCount(2);
+    }
+
+    public function test_glpi_client_reads_items_using_env_credentials_and_closes_sessions_on_errors(): void
+    {
+        config(['services.glpi.base_url'=>'http://glpi_web','services.glpi.user_token'=>'user-glpi','services.glpi.app_token'=>'app-glpi']);
+        ServiceConnection::create(['service'=>'glpi','base_url'=>'https://old.example.test','credentials'=>['user_token'=>'old-user','app_token'=>'old-app']]);
+        Http::preventStrayRequests();
+        Http::fake([
+            'http://glpi_web/apirest.php/initSession'=>Http::response(['session_token'=>'session-glpi']),
+            'http://glpi_web/apirest.php/Ticket/12'=>Http::response(['id'=>12,'name'=>'Test']),
+            'http://glpi_web/apirest.php/Ticket/13'=>Http::response(['ERROR_UNKNOWN','private-upstream-detail'],403),
+            'http://glpi_web/apirest.php/killSession'=>Http::response(['session_killed'=>true]),
+        ]);
+        $client = \App\Services\GlpiClient::configured();
+        $this->assertSame(12,$client->getItem('Ticket',12)['id']);
+        try {
+            $client->getItem('Ticket',13);
+            $this->fail('Expected sanitized GLPI API exception.');
+        } catch (\App\Services\GlpiApiException $error) {
+            $this->assertStringContainsString('403',$error->getMessage());
+            $this->assertStringNotContainsString('private-upstream-detail',$error->getMessage());
+        }
+        Http::assertSent(fn (Request $request)=>str_ends_with($request->url(),'/Ticket/12')
+            && $request->hasHeader('Session-Token','session-glpi') && $request->hasHeader('App-Token','app-glpi') && ! $request->hasHeader('Authorization'));
+        $this->assertCount(2,Http::recorded(fn (Request $request)=>str_ends_with($request->url(),'/killSession')));
+        Http::assertSentCount(6);
     }
 
     public function test_authentik_forbidden_keeps_the_url_and_shows_the_token_configuration_link(): void
@@ -133,7 +178,10 @@ class AdminServiceConnectionTest extends TestCase
 
     public function test_glpi_error_codes_distinguish_client_ip_and_tokens_without_echoing_upstream_details(): void
     {
-        config(['auth.backend_admin.enabled' => true]);
+        config(['auth.backend_admin.enabled' => true,
+            'services.glpi.base_url' => 'https://glpi.example.test',
+            'services.glpi.user_token' => 'test-glpi-user-token',
+            'services.glpi.app_token' => 'test-glpi-app-token']);
         $this->signInAsAdmin();
         Http::preventStrayRequests();
         Http::fakeSequence('https://glpi.example.test/apirest.php/initSession')
@@ -144,9 +192,6 @@ class AdminServiceConnectionTest extends TestCase
 
         $request = [
             'action' => 'test',
-            'base_url' => 'https://glpi.example.test',
-            'user_token' => 'test-glpi-user-token',
-            'app_token' => 'test-glpi-app-token',
         ];
 
         $this->post('/admin/connections/glpi', $request)->assertRedirect('/admin')
@@ -164,6 +209,29 @@ class AdminServiceConnectionTest extends TestCase
         $this->get('/admin')->assertSee('HTTP 400')->assertDontSee('upstream-details-must-stay-private');
 
         Http::assertSentCount(4);
+    }
+
+    public function test_glpi_env_is_authoritative_and_admin_cannot_override_or_reveal_it(): void
+    {
+        config(['auth.backend_admin.enabled'=>true, 'services.glpi.base_url'=>'http://glpi_web',
+            'services.glpi.public_base_url'=>'', 'services.glpi.user_token'=>'env-user-secret', 'services.glpi.app_token'=>'env-app-secret']);
+        $legacy = ServiceConnection::create(['service'=>'glpi','base_url'=>'https://old.example.test',
+            'credentials'=>['user_token'=>'legacy-secret','app_token'=>'legacy-app']]);
+        $this->signInAsAdmin();
+        Http::preventStrayRequests();
+        $this->get('/admin')->assertOk()->assertSee('GLPI_BASE_URL')->assertSee('GLPI_PUBLIC_BASE_URL')
+            ->assertSee('http://glpi_web')->assertDontSee('env-user-secret')->assertDontSee('env-app-secret')
+            ->assertDontSee('https://old.example.test')->assertDontSee('name="clear_app_token"', false);
+        $this->post('/admin/connections/glpi', ['action'=>'save'])->assertSessionHasErrorsIn('glpi', ['action']);
+        $this->post('/admin/connections/glpi', ['action'=>'test','base_url'=>'https://other.example.test','user_token'=>'other-token'])
+            ->assertSessionHasErrorsIn('glpi', ['base_url','user_token']);
+        Http::assertNothingSent();
+        $this->assertSame('https://old.example.test', $legacy->refresh()->base_url);
+        $this->assertSame('env-user-secret', ServiceConnection::settings('glpi')['credentials']['user_token']);
+        config(['services.glpi.user_token'=>'', 'services.glpi.app_token'=>'']);
+        $this->assertSame(['user_token'=>'','app_token'=>''], ServiceConnection::settings('glpi')['credentials']);
+        $this->post('/admin/connections/glpi', ['action'=>'test'])->assertSessionHas('connection_feedback.success', false);
+        Http::assertNothingSent();
     }
 
     public function test_policy_default_preserves_previous_admin_choices_and_can_be_saved_or_cleared(): void

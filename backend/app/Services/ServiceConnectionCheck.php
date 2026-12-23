@@ -37,54 +37,19 @@ final class ServiceConnectionCheck
                             ? null : 'Discourse chưa xác nhận đúng API Username.');
 
                 case 'glpi':
-                    if (filled($credentials['app_token'] ?? null)) {
-                        $client->withHeaders(['App-Token' => $credentials['app_token']]);
+                    try {
+                        (new GlpiClient($baseUrl, $credentials))->check();
+
+                        return null;
+                    } catch (GlpiApiException $error) {
+                        return $error->getMessage();
                     }
-                    $response = (clone $client)->withHeaders([
-                        'Authorization' => 'user_token '.$credentials['user_token'],
-                    ])->get($baseUrl.'/apirest.php/initSession');
-                    $error = $this->glpiError($response);
-                    if ($error !== null) {
-                        return 'GLPI initSession · '.$error;
-                    }
-
-                    $session = $response->json('session_token');
-                    if (! is_string($session) || ! preg_match('/\A[\x21-\x7e]{1,4096}\z/', $session)) {
-                        return 'GLPI chưa trả phiên REST API V1 hợp lệ.';
-                    }
-
-                    $closed = $client->withHeaders(['Session-Token' => $session])->get($baseUrl.'/apirest.php/killSession');
-
-                    $error = $this->glpiError($closed);
-
-                    return $error === null ? null : 'GLPI đã mở phiên nhưng chưa đóng được phiên kiểm tra. '.$error;
             }
         } catch (ConnectionException) {
             return 'Không kết nối được từ backend. Kiểm tra URL, mạng và chứng chỉ HTTPS.';
         }
 
         return 'Dịch vụ chưa được hỗ trợ.';
-    }
-
-    private function glpiError(Response $response): ?string
-    {
-        $error = $this->responseError($response);
-        if ($error === null) {
-            return null;
-        }
-
-        $code = $response->json('0');
-        $hint = match ($code) {
-            'ERROR_NOT_ALLOWED_IP' => 'IP nguồn chưa được API client cho phép. Mở cấu hình GLPI và kiểm tra dải IP của client đang bật.',
-            'ERROR_APP_TOKEN_PARAMETERS_MISSING' => 'Nhập App-Token của API client đang bật.',
-            'ERROR_WRONG_APP_TOKEN_PARAMETER' => 'App-Token không khớp với API client của GLPI.',
-            'ERROR_GLPI_LOGIN_USER_TOKEN' => 'User Token không hợp lệ. Sao chép lại API token trong tùy chọn tài khoản GLPI.',
-            'ERROR_LOGIN_PARAMETERS_MISSING' => 'GLPI chưa nhận được User Token.',
-            'ERROR_LOGIN_WITH_TOKEN_DISABLED' => 'Bật đăng nhập bằng External token trong cấu hình REST API V1 của GLPI.',
-            default => null,
-        };
-
-        return $hint === null ? $error : 'GLPI trả HTTP '.$response->status().' ('.$code.'). '.$hint;
     }
 
     private function responseError(Response $response): ?string

@@ -47,7 +47,7 @@
                         <div class="section-heading">
                             <div>
                                 <h2 id="connections-heading">Đã cấu hình {{ $connectedCount }}/{{ count($connections) }} dịch vụ</h2>
-                                <p>Nhập URL gốc mà backend có thể truy cập. Nút Kiểm tra sẽ thử thông tin đăng nhập mà chưa lưu.</p>
+                                <p>Kiểm tra kết nối các dịch vụ. GLPI sử dụng cấu hình môi trường của backend (.env); các dịch vụ khác có thể lưu cấu hình tại đây.</p>
                             </div>
                         </div>
 
@@ -77,7 +77,7 @@
                                             <p class="service-desc">{{ $meta['description'] }}</p>
                                         </div>
                                         <span class="service-state {{ $connection['has_token'] ? 'service-state--on' : 'service-state--off' }}">
-                                            {{ $connection['has_token'] ? 'Đã kết nối' : 'Chưa cấu hình' }}
+                                            {{ $connection['has_token'] ? ($service === 'glpi' ? 'Đã cấu hình' : 'Đã kết nối') : 'Chưa cấu hình' }}
                                         </span>
                                     </div>
                                     <details class="admin-fold" @if ($formErrors->any() || ($feedback['service'] ?? null) === $service) open @endif>
@@ -91,6 +91,25 @@
 
                                     <form class="form-stack" method="post" action="{{ route('admin.connections.update', $service, absolute: false) }}">
                                         @csrf
+                                        @if ($service === 'glpi')
+                                            <p class="field-hint">Đọc từ .env / Environment của Dockhand. Chỉ kiểm tra kết nối, không chỉnh sửa hoặc hiển thị giá trị token tại Admin.</p>
+                                            <div class="field">
+                                                <label for="glpi-url">GLPI_BASE_URL</label>
+                                                <input id="glpi-url" type="text" readonly value="{{ $connection['base_url'] }}" placeholder="Chưa cấu hình">
+                                            </div>
+                                            <div class="field">
+                                                <label for="glpi-public-url">GLPI_PUBLIC_BASE_URL (tùy chọn)</label>
+                                                <input id="glpi-public-url" type="text" readonly value="{{ config('services.glpi.public_base_url') }}" placeholder="Chưa có domain public">
+                                            </div>
+                                            <div class="field">
+                                                <label>GLPI_USER_TOKEN</label>
+                                                <span class="field-hint">{{ $connection['has_token'] ? 'Đã cấu hình' : 'Chưa cấu hình đầy đủ' }}</span>
+                                            </div>
+                                            <div class="field">
+                                                <label>GLPI_APP_TOKEN (tùy cấu hình)</label>
+                                                <span class="field-hint">{{ $connection['has_app_token'] ? 'Đã cấu hình' : 'Chưa cấu hình' }}</span>
+                                            </div>
+                                        @else
                                         <div class="field">
                                             <label for="{{ $service }}-url">URL gốc</label>
                                             <input id="{{ $service }}-url" type="url" name="base_url" required
@@ -126,21 +145,6 @@
                                                 @endif
                                             @endforeach
                                         @endif
-                                        @if ($service === 'glpi')
-                                            <div class="field">
-                                                <label for="glpi-app-token">App-Token <span class="optional">(tùy cấu hình)</span></label>
-                                                <span class="secret-control">
-                                                    <input id="glpi-app-token" type="password" name="app_token" autocomplete="new-password"
-                                                        placeholder="{{ $connection['has_app_token'] ? 'Đã cấu hình · để trống để giữ lại' : '' }}">
-                                                    @include('backend-admin-secret-toggle', ['secretToggleFor' => 'glpi-app-token'])
-                                                </span>
-                                                @if ($connection['has_app_token'])
-                                                    @include('backend-admin-copy-credential', ['credentialService' => 'glpi', 'credentialField' => 'app_token', 'credentialLabel' => 'App-Token'])
-                                                @endif
-                                            </div>
-                                            @if ($connection['has_app_token'])
-                                                <label class="checkbox"><input type="checkbox" name="clear_app_token" value="1"> Bỏ App-Token</label>
-                                            @endif
                                         @endif
 
                                         @foreach ($formErrors->all() as $error)
@@ -154,10 +158,12 @@
                                         @endif
 
                                         <div class="actions">
+                                            @if ($service !== 'glpi')
                                             <button type="submit" name="action" value="save">
                                                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2Z"/><path d="M17 21v-8H7v8M7 3v5h8"/></svg>
                                                 <span>Lưu</span>
                                             </button>
+                                            @endif
                                             <button class="secondary" type="submit" name="action" value="test">
                                                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m8.5 12.5 2.5 2.5 4.5-5"/></svg>
                                                 <span>Kiểm tra</span>

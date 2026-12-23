@@ -30,7 +30,9 @@ final class ServiceConnection extends Model
     /** @return array{base_url: string, credentials: array<string, string>} */
     public static function settings(string $service): array
     {
-        $saved = self::find($service);
+        // GLPI API configuration is deployment-owned. Never fall back to a
+        // legacy database credential, even when an environment value is blank.
+        $saved = $service === 'glpi' ? null : self::find($service);
         if ($saved !== null) {
             return ['base_url' => $saved->base_url, 'credentials' => $saved->credentials];
         }
@@ -61,8 +63,14 @@ final class ServiceConnection extends Model
             };
         }
 
-        if (! self::validBaseUrl($baseUrl)) {
+        if (! self::validBaseUrl($baseUrl, $service)) {
             return null;
+        }
+
+        // A Docker hostname is reachable from Laravel, not the user's browser.
+        if ($service === 'glpi' && ! app()->environment('local', 'testing') && str_starts_with($baseUrl, 'http://')) {
+            $baseUrl = rtrim((string) config('services.glpi.public_base_url'), '/');
+            if (! self::validBaseUrl($baseUrl)) return null;
         }
 
         // Docker's host alias is for requests from Laravel; the browser opens localhost.
@@ -85,14 +93,21 @@ final class ServiceConnection extends Model
             && in_array(parse_url($url, PHP_URL_PATH), [null, '', '/'], true);
     }
 
-    public static function validBaseUrl(string $url): bool
+    public static function validBaseUrl(string $url, ?string $service = null): bool
     {
         $parts = parse_url($url);
+        // Docker service names may contain an underscore (glpi_web), which
+        // FILTER_VALIDATE_URL rejects. Permit only the exact configured target.
+        $configuredGlpi = $service === 'glpi' && is_array($parts)
+            && ($parts['scheme'] ?? null) === 'http'
+            && rtrim($url, '/') === rtrim((string) config('services.glpi.base_url'), '/')
+            && preg_match('~\Ahttp://[a-zA-Z0-9_-]+(?::[0-9]{1,5})?(?:/[a-zA-Z0-9_./-]*)?\z~', $url);
 
-        return filter_var($url, FILTER_VALIDATE_URL) !== false
+        return (filter_var($url, FILTER_VALIDATE_URL) !== false || $configuredGlpi)
             && is_array($parts) && isset($parts['host'])
             && ! array_intersect(array_keys($parts), ['user', 'pass', 'query', 'fragment'])
             && ($parts['scheme'] === 'https'
-                || ($parts['scheme'] === 'http' && app()->environment('local', 'testing')));
+                || ($parts['scheme'] === 'http' && (app()->environment('local', 'testing')
+                    || $configuredGlpi)));
     }
 }

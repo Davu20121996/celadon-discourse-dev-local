@@ -13,16 +13,34 @@ final class AdminServiceConnectionController extends Controller
     public function update(Request $request, string $service, ServiceConnectionCheck $check): RedirectResponse
     {
         $current = ServiceConnection::settings($service);
+        if ($service === 'glpi') {
+            $request->validateWithBag('glpi', [
+                'action' => ['required', 'in:test'],
+                'base_url' => ['prohibited'],
+                'user_token' => ['prohibited'],
+                'app_token' => ['prohibited'],
+                'clear_app_token' => ['prohibited'],
+            ]);
+
+            $error = $check->run('glpi', $current['base_url'], $current['credentials']);
+
+            return redirect()->route('admin.index')->with('connection_feedback', [
+                'service' => 'glpi',
+                'base_url' => $current['base_url'],
+                'message' => $error ?? 'Xác thực API thành công.',
+                'success' => $error === null,
+            ]);
+        }
+
         $required = match ($service) {
             'authentik' => ['api_token'],
             'discourse' => ['api_key'],
-            'glpi' => ['user_token'],
         };
         $secretRules = ['nullable', 'string', 'max:4096', 'regex:/\A[\x21-\x7e]+\z/'];
         $rules = [
             'action' => ['required', 'in:save,test'],
-            'base_url' => ['required', 'string', 'max:512', function (string $attribute, mixed $value, \Closure $fail): void {
-                if (is_string($value) && ! ServiceConnection::validBaseUrl($value)) {
+            'base_url' => ['required', 'string', 'max:512', function (string $attribute, mixed $value, \Closure $fail) use ($service): void {
+                if (is_string($value) && ! ServiceConnection::validBaseUrl($value, $service)) {
                     $fail('Nhập URL gốc HTTPS, hoặc HTTP nếu đang chạy local.');
                 }
             }],
@@ -32,10 +50,6 @@ final class AdminServiceConnectionController extends Controller
         }
         if ($service === 'discourse') {
             $rules['api_username'] = ['required', 'string', 'max:100', 'regex:/\A[^\x00-\x20\x7f]+\z/'];
-        }
-        if ($service === 'glpi') {
-            $rules['app_token'] = $secretRules;
-            $rules['clear_app_token'] = ['nullable', 'boolean'];
         }
 
         $data = $request->validateWithBag($service, $rules);
@@ -51,10 +65,6 @@ final class AdminServiceConnectionController extends Controller
         }
         if ($service === 'discourse') {
             $credentials['api_username'] = $data['api_username'];
-        }
-        if ($service === 'glpi') {
-            $credentials['app_token'] = ! empty($data['clear_app_token'])
-                ? '' : ($data['app_token'] ?? $credentials['app_token'] ?? '');
         }
 
         if ($data['action'] === 'save') {

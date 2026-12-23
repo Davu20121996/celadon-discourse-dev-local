@@ -71,6 +71,7 @@ return [
 
     'glpi' => [
         'base_url' => env('GLPI_BASE_URL'),
+        'public_base_url' => env('GLPI_PUBLIC_BASE_URL'),
         'sso_url' => env('GLPI_SSO_URL'),
         'zalo_login_url' => env('GLPI_ZALO_LOGIN_URL'),
         'handoff_key' => env('GLPI_ZALO_HANDOFF_KEY'),

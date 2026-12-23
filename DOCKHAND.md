@@ -177,3 +177,18 @@ Callback cố định theo origin Discourse, ví dụ https://forum.alnataplus.c
 4. Chạy php -d extension=pdo_sqlite vendor/bin/phpunit --filter test_forum_button trong backend. Test dùng HTTP giả lập. Khi cần hoàn tác, tắt riêng nút OAuth2 Zalo và giữ các đường đăng nhập cũ.
 
 Tham khảo [Discourse OAuth2 Basic](https://meta.discourse.org/t/discourse-oauth2-basic/33879).
+
+## GLPI REST API nội bộ
+
+Stack a6a-glpi và backend mini-app-a6a cùng tham gia mạng diamonda6_net. Cấu hình môi trường Dockhand stack mini-app-a6a:
+
+- GLPI_BASE_URL=http://glpi_web (HTTP nội bộ; nếu GLPI được cài tại /glpi thì thêm /glpi vào URL).
+- GLPI_PUBLIC_BASE_URL=https://<domain-glpi> (tùy chọn, dùng cho nút mở cấu hình API bằng trình duyệt).
+- GLPI_USER_TOKEN và GLPI_APP_TOKEN (App-Token nếu API client yêu cầu), nhập trong Environment của Dockhand (đánh dấu Secret) hoặc `.env`/`env.docker` khi chạy local. Không nhập token tại Admin.
+- GLPI_SSO_URL, GLPI_ZALO_LOGIN_URL và GLPI_ZALO_HANDOFF_KEY dùng riêng cho đăng nhập, không thay bằng URL nội bộ.
+
+GLPI: bật REST API V1, cho phép đăng nhập bằng External token, cấp tài khoản API quyền tối thiểu cần thiết và giới hạn API client theo mạng/IP của backend. Không cần publish cổng GLPI ra Internet. Backend chỉ chấp nhận URL HTTP production của GLPI khi trùng chính xác GLPI_BASE_URL; các dịch vụ khác giữ nguyên yêu cầu HTTPS.
+
+GLPI REST API chỉ đọc biến môi trường; bản ghi GLPI cũ trong database được giữ nguyên nhưng không còn được sử dụng, kể cả khi biến môi trường để trống. Admin > Kết nối dịch vụ > GLPI chỉ xem URL và trạng thái cấu hình, kiểm tra kết nối; không được lưu hoặc xem token. Sau khi cập nhật Environment, recreate container Laravel (hoặc cập nhật `.env` và làm mới config cache nếu chạy Laravel trực tiếp). Nút Kiểm tra thực hiện initSession, sau đó killSession; không tạo ticket hoặc ghi dữ liệu GLPI. Cấu hình đăng nhập Mini App (SSO) độc lập, không thay đổi.
+
+Laravel có App\Services\GlpiClient::configured() cho các chức năng server-side sau này: check(), getItem('Ticket', 123), getItems('Ticket', 0, 50). Client đóng session sau mỗi thao tác, sử dụng token chỉ trong header, không đi theo redirect và không đưa nội dung lỗi upstream/secret ra UI. Chưa cung cấp API public cho Mini App hoặc thao tác ghi dữ liệu GLPI.

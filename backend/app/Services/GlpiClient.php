@@ -1,0 +1,132 @@
+<?php
+
+namespace App\Services;
+
+use App\Models\ServiceConnection;
+use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Http\Client\PendingRequest;
+use Illuminate\Http\Client\Response;
+use Illuminate\Support\Facades\Http;
+
+/**
+ * GLPI REST API V1, server-side only. Never forwards tokens to the Mini App.
+ * Each operation opens and closes its own session.
+ */
+final class GlpiClient
+{
+    public function __construct(private readonly string $baseUrl, private readonly array $credentials) {}
+
+    public static function configured(): self
+    {
+        $settings = ServiceConnection::settings('glpi');
+
+        return new self($settings['base_url'], $settings['credentials']);
+    }
+
+    public function check(): void
+    {
+        $this->withSession(fn (PendingRequest $client) => null);
+    }
+
+    public function getItem(string $type, int $id): array
+    {
+        $this->validateType($type);
+        if ($id < 1) throw new GlpiApiException('ID GLPI không hợp lệ.');
+
+        return $this->withSession(fn (PendingRequest $client) => $this->read($client, $type.'/'.$id));
+    }
+
+    public function getItems(string $type, int $start = 0, int $limit = 50): array
+    {
+        $this->validateType($type);
+        if ($start < 0 || $limit < 1 || $limit > 100) throw new GlpiApiException('Phạm vi dữ liệu GLPI không hợp lệ.');
+
+        return $this->withSession(fn (PendingRequest $client) => $this->read($client, $type, ['range'=>$start.'-'.($start+$limit-1)]));
+    }
+
+    private function validateType(string $type): void
+    {
+        // Accept GLPI item type names, never a caller-supplied URL or path.
+        if (! preg_match('/\A[A-Za-z][A-Za-z0-9_]{0,63}\z/', $type)) {
+            throw new GlpiApiException('Loại dữ liệu GLPI không hợp lệ.');
+        }
+    }
+
+    private function url(string $endpoint): string
+    {
+        return rtrim($this->baseUrl, '/').'/apirest.php/'.$endpoint;
+    }
+
+    private function withSession(callable $operation): mixed
+    {
+        if (! ServiceConnection::validBaseUrl($this->baseUrl, 'glpi')) {
+            throw new GlpiApiException('URL API GLPI không hợp lệ hoặc chưa được cấu hình.');
+        }
+        $userToken = $this->credentials['user_token'] ?? '';
+        $appToken = $this->credentials['app_token'] ?? '';
+        if (! is_string($userToken) || ! preg_match('/\A[\x21-\x7e]{1,4096}\z/', $userToken)) {
+            throw new GlpiApiException('Chưa cấu hình User Token GLPI hợp lệ.');
+        }
+        if (! is_string($appToken) || ($appToken !== '' && ! preg_match('/\A[\x21-\x7e]{1,4096}\z/', $appToken))) {
+            throw new GlpiApiException('App-Token GLPI không hợp lệ.');
+        }
+        $client = Http::acceptJson()->withoutRedirecting()->connectTimeout(3)->timeout(5);
+        if ($appToken !== '') $client->withHeaders(['App-Token'=>$appToken]);
+
+        try {
+            $response = (clone $client)->withHeaders(['Authorization'=>'user_token '.$userToken])->get($this->url('initSession'));
+            $this->ensureSuccess($response, 'GLPI initSession');
+            $session = $response->json('session_token');
+            if (! is_string($session) || ! preg_match('/\A[\x21-\x7e]{1,4096}\z/', $session)) {
+                throw new GlpiApiException('GLPI chưa trả phiên REST API V1 hợp lệ.');
+            }
+            $sessionClient = $client->withHeaders(['Session-Token'=>$session]);
+            $completed = false;
+            try {
+                $result = $operation($sessionClient);
+                $completed = true;
+
+                return $result;
+            } finally {
+                try {
+                    $this->ensureSuccess($sessionClient->get($this->url('killSession')), 'GLPI đã mở phiên nhưng chưa đóng được phiên');
+                } catch (GlpiApiException|ConnectionException $error) {
+                    // Do not hide the original operation failure.
+                    if ($completed) throw $error;
+                }
+            }
+        } catch (ConnectionException) {
+            throw new GlpiApiException('Không kết nối được từ backend. Kiểm tra URL, mạng và chứng chỉ HTTPS.');
+        }
+    }
+
+    private function read(PendingRequest $client, string $endpoint, array $query = []): array
+    {
+        $response = $client->get($this->url($endpoint), $query);
+        $this->ensureSuccess($response, 'GLPI đọc dữ liệu');
+        $data = $response->json();
+        if (! is_array($data)) throw new GlpiApiException('GLPI chưa trả dữ liệu JSON hợp lệ.');
+
+        return $data;
+    }
+
+    private function ensureSuccess(Response $response, string $operation): void
+    {
+        if ($response->successful()) return;
+        $code = $response->json('0');
+        $hint = match ($code) {
+            'ERROR_NOT_ALLOWED_IP' => 'IP nguồn chưa được API client cho phép. Mở cấu hình GLPI và kiểm tra dải IP của client đang bật.',
+            'ERROR_APP_TOKEN_PARAMETERS_MISSING' => 'Nhập App-Token của API client đang bật.',
+            'ERROR_WRONG_APP_TOKEN_PARAMETER' => 'App-Token không khớp với API client của GLPI.',
+            'ERROR_GLPI_LOGIN_USER_TOKEN' => 'User Token không hợp lệ. Sao chép lại API token trong tùy chọn tài khoản GLPI.',
+            'ERROR_LOGIN_PARAMETERS_MISSING' => 'GLPI chưa nhận được User Token.',
+            'ERROR_LOGIN_WITH_TOKEN_DISABLED' => 'Bật đăng nhập bằng External token trong cấu hình REST API V1 của GLPI.',
+            default => null,
+        };
+        $error = $response->redirect()
+            ? 'Dịch vụ trả chuyển hướng. Kiểm tra URL API và lớp proxy.'
+            : ($hint === null ? 'Dịch vụ trả HTTP '.$response->status().'. Kiểm tra token, quyền API và URL.'
+                : 'GLPI trả HTTP '.$response->status().' ('.$code.'). '.$hint);
+        throw new GlpiApiException($operation.' · '.$error);
+    }
+}
