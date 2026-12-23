@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\ServiceConnection;
+use App\Services\GlpiConnectionStatus;
 use App\Services\ServiceConnectionCheck;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -23,6 +24,7 @@ final class AdminServiceConnectionController extends Controller
             ]);
 
             $error = $check->run('glpi', $current['base_url'], $current['credentials']);
+            GlpiConnectionStatus::record($current, $error);
 
             return redirect()->route('admin.index')->with('connection_feedback', [
                 'service' => 'glpi',

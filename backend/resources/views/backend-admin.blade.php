@@ -57,6 +57,8 @@
                                     $formErrors = $errors->getBag($service);
                                     $feedback = session('connection_feedback');
                                     $meta = $serviceMeta[$service] ?? ['description' => '', 'icon' => ''];
+                                    $glpiStatus = $connection['glpi_status'] ?? null;
+                                    $isConnected = $glpiStatus ? $glpiStatus['state'] === 'connected' : $connection['has_token'];
                                     $tokenField = match ($service) {
                                         'authentik' => 'api_token',
                                         'discourse' => 'api_key',
@@ -68,7 +70,7 @@
                                         'glpi' => 'User Token',
                                     };
                                 @endphp
-                                <section class="card service-card {{ $connection['has_token'] ? 'service-card--configured' : '' }}"
+                                <section class="card service-card {{ $isConnected ? 'service-card--configured' : '' }}"
                                     aria-labelledby="title-{{ $service }}">
                                     <div class="service-card__head">
                                         <span class="service-icon">{!! $meta['icon'] !!}</span>
@@ -76,10 +78,18 @@
                                             <h2 id="title-{{ $service }}">{{ $connection['label'] }}</h2>
                                             <p class="service-desc">{{ $meta['description'] }}</p>
                                         </div>
-                                        <span class="service-state {{ $connection['has_token'] ? 'service-state--on' : 'service-state--off' }}">
-                                            {{ $connection['has_token'] ? ($service === 'glpi' ? 'Đã cấu hình' : 'Đã kết nối') : 'Chưa cấu hình' }}
+                                        <span class="service-state {{ $isConnected ? 'service-state--on' : (($glpiStatus['state'] ?? '') === 'failed' ? 'service-state--error' : 'service-state--off') }}" @if ($glpiStatus) id="glpi-connection-status" data-state="{{ $glpiStatus['state'] }}" @endif>
+                                            {{ $glpiStatus['label'] ?? ($connection['has_token'] ? 'Đã kết nối' : 'Chưa cấu hình') }}
                                         </span>
                                     </div>
+                                    @if ($glpiStatus)
+                                        <div class="glpi-status-summary {{ $isConnected ? 'glpi-status-summary--success' : ($glpiStatus['state'] === 'failed' ? 'glpi-status-summary--error' : '') }}" role="status">
+                                            <p>{{ $glpiStatus['message'] }}</p>
+                                            @if ($glpiStatus['checked_at'])
+                                                <small>Kiểm tra lần cuối: {{ $glpiStatus['checked_at'] }} (giờ Việt Nam). Kết quả có hiệu lực 15 phút.</small>
+                                            @endif
+                                        </div>
+                                    @endif
                                     <details class="admin-fold" @if ($formErrors->any() || ($feedback['service'] ?? null) === $service) open @endif>
                                         <summary>Cấu hình {{ $connection['label'] }}</summary>
                                     @if ($connection['configuration_url'])
@@ -103,11 +113,11 @@
                                             </div>
                                             <div class="field">
                                                 <label>GLPI_USER_TOKEN</label>
-                                                <span class="field-hint">{{ $connection['has_token'] ? 'Đã cấu hình' : 'Chưa cấu hình đầy đủ' }}</span>
+                                                <span class="field-hint">{{ $connection['has_user_token'] ? 'Backend đã nhận token' : 'Backend chưa nhận token (bắt buộc)' }}</span>
                                             </div>
                                             <div class="field">
                                                 <label>GLPI_APP_TOKEN (tùy cấu hình)</label>
-                                                <span class="field-hint">{{ $connection['has_app_token'] ? 'Đã cấu hình' : 'Chưa cấu hình' }}</span>
+                                                <span class="field-hint">{{ $connection['has_app_token'] ? 'Backend đã nhận token' : 'Backend chưa nhận token' }}</span>
                                             </div>
                                         @else
                                         <div class="field">
@@ -150,7 +160,7 @@
                                         @foreach ($formErrors->all() as $error)
                                             <p class="feedback error" role="alert">{{ $error }}</p>
                                         @endforeach
-                                        @if (($feedback['service'] ?? null) === $service)
+                                        @if ($service !== 'glpi' && ($feedback['service'] ?? null) === $service)
                                             <p class="feedback {{ $feedback['success'] ? 'success' : 'error' }}" role="status">{{ $feedback['message'] }}</p>
                                             @if (isset($feedback['base_url']))
                                                 <p class="optional">URL vừa kiểm tra: {{ $feedback['base_url'] }}</p>
@@ -166,7 +176,7 @@
                                             @endif
                                             <button class="secondary" type="submit" name="action" value="test">
                                                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m8.5 12.5 2.5 2.5 4.5-5"/></svg>
-                                                <span>Kiểm tra</span>
+                                                <span>{{ $service === 'glpi' ? 'Kiểm tra kết nối' : 'Kiểm tra' }}</span>
                                             </button>
                                         </div>
                                     </form>

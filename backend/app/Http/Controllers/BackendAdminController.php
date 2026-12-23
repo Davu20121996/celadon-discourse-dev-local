@@ -73,6 +73,10 @@ final class BackendAdminController extends Controller
                 'has_token' => $usesSavedUrl && ($service !== 'glpi' || filled($baseUrl)) && filled($credentials['api_token'] ?? $credentials['api_key'] ?? $credentials['user_token'] ?? null),
                 'has_app_token' => $usesSavedUrl && filled($credentials['app_token'] ?? null),
             ];
+            if ($service === 'glpi') {
+                $connections[$service]['glpi_status'] = \App\Services\GlpiConnectionStatus::current($settings);
+                $connections[$service]['has_user_token'] = filled($credentials['user_token'] ?? null);
+            }
         }
 
         $discourse = DiscourseMiniAppSettings::current();

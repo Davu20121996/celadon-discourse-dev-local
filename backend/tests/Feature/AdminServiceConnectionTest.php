@@ -234,6 +234,35 @@ class AdminServiceConnectionTest extends TestCase
         Http::assertNothingSent();
     }
 
+    public function test_glpi_connection_badge_reflects_last_verified_result_and_invalidates_on_config_change(): void
+    {
+        config(['auth.backend_admin.enabled'=>true, 'services.glpi.base_url'=>'http://glpi_web',
+            'services.glpi.user_token'=>'env-user-secret', 'services.glpi.app_token'=>'env-app-secret']);
+        $this->signInAsAdmin();
+        Http::preventStrayRequests();
+        Http::fake([
+            'http://glpi_web/apirest.php/initSession'=>Http::sequence()
+                ->push(['session_token'=>'session-glpi'])
+                ->push(['ERROR_NOT_ALLOWED_IP','private message'], 400),
+            'http://glpi_web/apirest.php/killSession'=>Http::response(['session_killed'=>true]),
+        ]);
+        $this->get('/admin')->assertOk()->assertSee('data-state="unchecked"', false)->assertSee('Chưa kiểm tra');
+        Http::assertNothingSent();
+        $this->post('/admin/connections/glpi', ['action'=>'test'])->assertSessionHas('connection_feedback.success', true);
+        $this->get('/admin')->assertSee('data-state="connected"', false)->assertSee('Kết nối thành công')->assertSee('Kiểm tra lần cuối');
+        $this->get('/admin')->assertSee('data-state="connected"', false)->assertDontSee('env-user-secret')->assertDontSee('env-app-secret');
+        $this->post('/admin/connections/glpi', ['action'=>'test'])->assertSessionHas('connection_feedback.success', false);
+        $this->get('/admin')->assertSee('data-state="failed"', false)->assertSee('Kết nối lỗi')->assertSee('ERROR_NOT_ALLOWED_IP')->assertDontSee('private message');
+        config(['services.glpi.app_token'=>'changed-app-secret']);
+        $this->get('/admin')->assertSee('data-state="unchecked"', false)->assertDontSee('changed-app-secret');
+        config(['services.glpi.app_token'=>'env-app-secret']);
+        $this->travel(16)->minutes();
+        $this->get('/admin')->assertSee('data-state="unchecked"', false);
+        config(['services.glpi.user_token'=>'']);
+        $this->get('/admin')->assertSee('data-state="missing"', false)->assertSee('Backend chưa nhận: GLPI_USER_TOKEN');
+        Http::assertSentCount(3);
+    }
+
     public function test_policy_default_preserves_previous_admin_choices_and_can_be_saved_or_cleared(): void
     {
         config(['auth.backend_admin.enabled' => true]);
