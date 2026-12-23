@@ -176,3 +176,13 @@ Card list/detail (các danh sách thẻ lồng trong User/Apartment và GET /car
 4. Lời mời trực tiếp đã phát hành trước đây (target_user_id) vẫn có thể xác nhận từ danh sách cũ. Mã 64 ký tự hiện hữu vẫn hỗ trợ. Không cần thêm migration mới ngoài 000011 ở bản trước, chưa deploy.
 
 - Cập nhật 23/12/2026: bỏ ô nhập lại SĐT trên Mini App. API thêm thành viên chỉ cần name, phone, relationship; phone_confirmation không bắt buộc (nếu client cũ truyền thì vẫn kiểm tra trùng). Giữ nguyên định dạng 0/84, tối đa 11 chữ số và quy trình người nhận xác minh SĐT.
+
+
+### 23/12/2026 — Chờ chủ hộ duyệt yêu cầu SĐT (thay thế xác minh Zalo bắt buộc)
+- UI nhận lời mời chỉ có SĐT và nút Gửi yêu cầu tham gia; ẩn nút xác minh SĐT Zalo. Khách vẫn phải đăng nhập Mini App bằng Zalo nhưng không cần chia sẻ SĐT.
+- POST `/api/v1/minicrm/invitations/phone-request` {phone} (HTTP 202 {id,status:pending}); chỉ chọn hồ sơ chờ liên kết duy nhất tương ứng với hash của số đã nhập, không trả căn hộ hay tên hồ sơ trước khi chủ hộ duyệt. Chặn sai SĐT, trùng nhiều căn hoặc yêu cầu của tài khoản khác đang chờ. Cùng tài khoản gửi lại là idempotent. Hạn yêu cầu 24h; từ chối/hết hạn cho phép gửi lại. Mỗi hồ sơ chỉ được nhận một lần. Không cho thêm SĐT đang giữ slot ở căn khác; nếu dữ liệu cũ trùng nhiều căn, sử dụng mã liên kết riêng. Người có nhiều căn hộ vẫn có thể được cấp liên kết hợp lệ bằng mã.
+- GET `/api/v1/minicrm/invitations/my-phone-requests` trả lịch sử trạng thái của chính tài khoản (pending/accepted/revoked/expired). Bấm Làm mới để tải trạng thái và căn hộ.
+- GET `/api/v1/minicrm/apartments/{id}/phone-requests` chỉ Chủ hộ đang hiệu lực (role owner) xem. POST cùng route thêm /{invitation} với {decision:approve|reject} chỉ Chủ hộ của đúng căn mới được quyết định. Duyệt tạo membership resident đúng hồ sơ, chuyển thẻ, không thêm slot mới; từ chối giải phóng yêu cầu chờ nhưng giữ hồ sơ/slot. Đồng sở hữu/khách thuê đại diện được thêm hồ sơ như cũ, không duyệt thay chủ hộ.
+- Migration 000012 thêm requires_owner_approval cho invitations, mặc định false để giữ lời mời cũ. Endpoint phone-claim cũ nay cũng chỉ gửi yêu cầu chờ duyệt; incoming/accept cũ không đọc/nhận yêu cầu cần chủ hộ duyệt. Mã liên kết 64 ký tự vẫn được hỗ trợ.
+- Audit phone_request.created/approved/rejected/denied ghi actor, target user, hồ sơ và căn hộ khi xác định được; không ghi số điện thoại/hashes. Khóa căn hộ, kiểm tra lại hồ sơ và request trong transaction để chặn nhận/duyệt trùng.
+- Không deploy; cần chạy migration trước khi cập nhật API/UI môi trường testing/staging.

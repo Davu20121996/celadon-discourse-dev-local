@@ -15,6 +15,10 @@ Route::prefix('v1/minicrm')->middleware([AuthenticateCrm::class.':resident', 'th
     Route::post('apartments/{apartment}/phone-invitations', [R::class, 'phoneInvite'])->whereNumber('apartment')->middleware('throttle:10,1');
     Route::post('invitations/phone-lookup', [R::class, 'phoneLookup'])->middleware('throttle:10,1');
     Route::post('invitations/phone-claim', [R::class, 'phoneClaim'])->middleware('throttle:10,1');
+    Route::post('invitations/phone-request', [R::class, 'phoneRequest'])->middleware('throttle:10,1');
+    Route::get('invitations/my-phone-requests', [R::class, 'myPhoneRequests']);
+    Route::get('apartments/{apartment}/phone-requests', [R::class, 'ownerPhoneRequests'])->whereNumber('apartment');
+    Route::post('apartments/{apartment}/phone-requests/{invitation}', [R::class, 'decidePhoneRequest'])->whereNumber(['apartment','invitation']);
     Route::get('invitations/incoming', [R::class, 'incoming']);
     Route::post('invitations/{invitation}/accept', [R::class, 'acceptPhone'])->whereNumber('invitation');
     Route::post('invitations/accept', [R::class, 'accept']);

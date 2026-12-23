@@ -250,49 +250,87 @@ final class MiniCrmTest extends TestCase
         $this->assertDatabaseHas('minicrm_memberships',['id'=>$ownerId,'relationship'=>'self']);
     }
 
-    public function test_phone_invitation_requires_verified_target_and_acceptance(): void
+    public function test_phone_request_requires_owner_approval_and_is_bound_to_one_profile(): void
     {
         $this->withoutMiddleware(\Illuminate\Routing\Middleware\ThrottleRequests::class);
         $this->admin();
         $a = $this->apartment('PHONE-1');
         $b = $this->apartment('PHONE-2');
         $owner = User::factory()->create();
+        $otherOwner = User::factory()->create();
+        $coOwner = User::factory()->create();
         $guest = User::factory()->create();
         $stranger = User::factory()->create();
         $this->member($a,$owner,'owner');
-        $this->member($b,$owner,'owner');
+        $this->member($a,$coOwner,'co_owner');
+        $this->member($b,$otherOwner,'owner');
         $this->asResident($owner);
         $path = self::API."/apartments/$a/phone-invitations";
         $data = ['phone'=>'0912345678','name'=>'Guest','relationship'=>'child'];
-        $this->postJson($path,['relationship'=>'child','name'=>'Missing phone'])->assertUnprocessable();
         foreach (['owner','co_owner','tenant_representative','visitor'] as $role) {
             $this->postJson($path,$data+['role'=>$role])->assertUnprocessable()->assertJsonPath('message','member_role_not_allowed');
         }
         $row = $this->postJson($path,$data+['role'=>'resident'])->assertCreated()->assertJsonPath('data.status','offline')->assertJsonMissingPath('data.token')->json('data.id');
-        $row2 = $this->postJson(self::API."/apartments/$b/phone-invitations",$data)->assertCreated()->json('data.id');
-        $this->assertDatabaseMissing('minicrm_memberships',['user_id'=>$guest->id]);
-        $this->assertDatabaseCount('minicrm_invitations',0);
-        $this->postJson($path,array_replace($data,['phone'=>'84912345678','phone_confirmation'=>'84912345678']))->assertConflict();
-        $code = $this->postJson(self::API."/apartments/$a/invitations",['household_member_id'=>$row])->assertCreated()->json('data.token');
-
-        $lookup = self::API.'/invitations/phone-lookup';
-        $claim = self::API.'/invitations/phone-claim';
-        $input = ['phone'=>'84912345678','household_member_id'=>$row];
-        $this->asResident($stranger);
-        $this->postJson($lookup,['phone'=>$data['phone']])->assertForbidden()->assertJsonPath('message','phone_verification_required');
-        $this->postJson($claim,$input)->assertForbidden();
+        $this->asResident($otherOwner);
+        $this->postJson(self::API."/apartments/$b/phone-invitations",$data)->assertConflict();
+        $otherRow = $this->postJson(self::API."/apartments/$b/phone-invitations",array_replace($data,['phone'=>'0900000000']))->assertCreated()->json('data.id');
+        $request = self::API.'/invitations/phone-request';
+        $legacy = self::API.'/invitations/phone-claim';
+        $input = ['phone'=>'84912345678'];
         $this->asResident($guest);
-        $this->postJson($lookup,['phone'=>$data['phone']])->assertForbidden();
-        ExternalIdentity::forceCreate(['user_id'=>$guest->id,'provider'=>'zalo','app_scope'=>config('bridge.zalo.miniapp_app_scope'),'external_subject'=>'phone-invite-guest','phone_lookup_hash'=>hash_hmac('sha256','84912345678',(string)config('app.key')),'phone_verified_at'=>now()]);
-        $this->postJson($lookup,['phone'=>$data['phone']])->assertOk()->assertJsonCount(2,'data')->assertJsonPath('data.0.id',$row)->assertJsonPath('data.1.id',$row2);
-        $this->postJson($claim,$input+['role'=>'owner'])->assertUnprocessable();
+        $this->postJson($request,['phone'=>'0912345679'])->assertConflict();
+        $this->postJson($legacy,$input+['household_member_id'=>$otherRow])->assertConflict();
+        $id = $this->postJson($request,$input)->assertStatus(202)->assertJsonPath('data.status','pending')->assertJsonMissingPath('data.apartment_id')->json('data.id');
+        $this->postJson($request,$input)->assertStatus(202)->assertJsonPath('data.id',$id);
+        $this->postJson($legacy,$input+['household_member_id'=>$row])->assertStatus(202)->assertJsonPath('data.id',$id);
         $this->assertDatabaseMissing('minicrm_memberships',['user_id'=>$guest->id]);
-        $this->postJson($claim,$input)->assertCreated()->assertJsonPath('data.role','resident')->assertJsonPath('data.relationship','child')->assertJsonPath('data.added_by',$owner->id);
+        $this->getJson(self::API.'/invitations/incoming')->assertJsonCount(0,'data');
+        $this->postJson(self::API."/invitations/$id/accept")->assertNotFound();
+        $this->getJson(self::API.'/invitations/my-phone-requests')->assertJsonPath('data.0.status','pending');
+        $this->asResident($stranger);
+        $this->postJson($request,$input)->assertConflict()->assertJsonPath('message','phone_request_unavailable');
+        $this->getJson(self::API.'/invitations/my-phone-requests')->assertJsonCount(0,'data');
+        $decide = self::API."/apartments/$a/phone-requests/$id";
+        $this->asResident($otherOwner);
+        $this->postJson(self::API."/apartments/$b/phone-requests/$id",['decision'=>'approve'])->assertNotFound();
+        $this->asResident($coOwner);
+        $this->postJson($decide,['decision'=>'approve'])->assertForbidden();
+        $this->getJson(self::API."/apartments/$a/phone-requests")->assertForbidden();
+        $this->asResident($owner);
+        $this->getJson(self::API."/apartments/$a/phone-requests")->assertJsonCount(1,'data')->assertJsonPath('data.0.id',$id);
+        $this->postJson($decide,['decision'=>'approve'])->assertCreated()->assertJsonPath('data.role','resident')->assertJsonPath('data.user_id',$guest->id)->assertJsonPath('data.added_by',$owner->id);
+        $this->postJson($decide,['decision'=>'approve'])->assertConflict();
         $this->assertDatabaseHas('minicrm_household_members',['id'=>$row,'status'=>'linked','phone_lookup_hash'=>null]);
-        $this->postJson($claim,$input)->assertNotFound();
-        $this->postJson(self::API.'/invitations/accept',['token'=>$code])->assertConflict();
-        $this->postJson($lookup,['phone'=>$data['phone']])->assertOk()->assertJsonCount(1,'data')->assertJsonPath('data.0.id',$row2);
-        $this->assertDatabaseHas('minicrm_audit_logs',['action'=>'invitation.accepted']);
+        $this->asResident($guest);
+        $this->getJson(self::API.'/invitations/my-phone-requests')->assertJsonPath('data.0.status','accepted');
+        $this->assertDatabaseMissing('minicrm_memberships',['apartment_id'=>$b,'user_id'=>$guest->id]);
+        $this->asResident($stranger);
+        $this->postJson($request,$input)->assertConflict();
+        $this->assertDatabaseMissing('minicrm_memberships',['user_id'=>$stranger->id]);
+        $this->assertDatabaseHas('minicrm_audit_logs',['action'=>'phone_request.created','entity_id'=>$id]);
+        $this->assertDatabaseHas('minicrm_audit_logs',['action'=>'phone_request.approved','entity_id'=>$id]);
+        $this->assertDatabaseHas('minicrm_audit_logs',['action'=>'phone_request.denied','entity_id'=>$id]);
+    }
+
+    public function test_rejected_phone_request_can_be_retried_by_correct_account(): void
+    {
+        $this->withoutMiddleware(\Illuminate\Routing\Middleware\ThrottleRequests::class);
+        $this->admin();
+        $a = $this->apartment('PHONE-RETRY');
+        $owner = User::factory()->create();
+        $wrong = User::factory()->create();
+        $correct = User::factory()->create();
+        $this->member($a,$owner,'owner');
+        $this->asResident($owner);
+        $this->postJson(self::API."/apartments/$a/phone-invitations",['phone'=>'0912345678','name'=>'Guest','relationship'=>'child'])->assertCreated();
+        $this->asResident($wrong);
+        $id = $this->postJson(self::API.'/invitations/phone-request',['phone'=>'0912345678'])->assertStatus(202)->json('data.id');
+        $this->asResident($owner);
+        $this->postJson(self::API."/apartments/$a/phone-requests/$id",['decision'=>'reject'])->assertOk();
+        $this->asResident($correct);
+        $newId = $this->postJson(self::API.'/invitations/phone-request',['phone'=>'0912345678'])->assertStatus(202)->json('data.id');
+        $this->assertNotSame($id,$newId);
+        $this->assertDatabaseMissing('minicrm_memberships',['user_id'=>$correct->id]);
     }
 
     public function test_phone_confirmation_and_unregistered_number_creates_offline_profile(): void
