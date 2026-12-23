@@ -195,18 +195,24 @@ function HouseholdMembers({ apartment, members, canManage, full, onChanged, onIn
     </div>)}
   </>;
 }
-function RequestCard({ apartment, membership, members, onDone }) {
+function RequestCard({ apartment, membership, members, householdMembers = [], onDone }) {
   const [type,setType] = useState('resident');
   const action = useCrmAction();
   return <form className="mc-form mc-card" onSubmit={e => {
     e.preventDefault();
     const fields = Object.fromEntries(new FormData(e.currentTarget));
     const body = Object.fromEntries(Object.entries(fields).filter(([,v]) => v.trim()));
-    body.membership_id = Number(body.membership_id ?? membership.id);
+    const [kind, memberId] = fields.recipient.split(':');
+    delete body.recipient;
+    body[kind === 'household' ? 'household_member_id' : 'membership_id'] = Number(memberId);
     action.run(`apartments/${apartment}/cards`,'POST',body,onDone);
   }}>
     <h3>Yêu cầu cấp thẻ</h3>
-    <label>Người được cấp<select name="membership_id" defaultValue={membership.id}>{members.map(m => <option key={m.id} value={m.id}>{m.name ?? (m.id === membership.id ? 'Bản thân' : 'Thành viên')} · {ROLE_LABELS[m.role]}</option>)}</select></label>
+    <label>Thành viên được cấp thẻ<select name="recipient" required defaultValue={members.length === 1 && householdMembers.length === 0 ? `member:${members[0].id}` : ''}>
+      <option value="" disabled>Chọn thành viên trong căn hộ</option>
+      {members.map(m => <option key={`member:${m.id}`} value={`member:${m.id}`}>{m.name ?? (m.id === membership.id ? 'Bản thân' : 'Thành viên')} · {ROLE_LABELS[m.role]}</option>)}
+      {householdMembers.map(m => <option key={`household:${m.id}`} value={`household:${m.id}`}>{m.name} · {RELATIONSHIP_LABELS[m.relationship]} · Chưa có Zalo</option>)}
+    </select></label>
     <label>Loại thẻ<select name="type" value={type} onChange={e => setType(e.target.value)}>{Object.entries(CARD_TYPE_LABELS).map(([value,label]) => <option key={value} value={value}>{label}</option>)}</select></label>
     {type !== 'resident' && <>
       <label>Biển số xe<input name="plate" required maxLength={32}/></label>
@@ -219,18 +225,18 @@ function RequestCard({ apartment, membership, members, onDone }) {
     <div className="mc-actions"><Button type="submit" disabled={action.busy}>Gửi yêu cầu</Button></div>
   </form>;
 }
-function CardList({ cards, ownMembership, onChanged }) {
+function CardList({ cards, ownMembership, canManageHousehold = false, onChanged }) {
   const action = useCrmAction();
   return <>
     <Feedback error={action.error}/>
     {!cards.length && <p className="mc-muted">Chưa có thẻ.</p>}
     {cards.map(c => <div className="mc-card" key={c.id}>
       <div className="mc-heading"><strong>{CARD_TYPE_LABELS[c.type] ?? c.type}</strong><span className={'mc-status mc-status--'+(c.effective_status ?? c.status)}>{CARD_STATUS_LABELS[c.effective_status ?? c.status] ?? c.status}</span></div>
-      <p className="mc-muted">{c.apartment_code}{c.user_name ? ' · '+c.user_name : ''}</p>
+      <p className="mc-muted">{c.apartment_code}{c.user_name ? ' · '+c.user_name : ''}{c.household_member_id ? ' · Chưa có Zalo' : ''}</p>
       <dl className="mc-kv"><dt>Mã thẻ</dt><dd>{c.code ?? 'Chưa cấp'}</dd>{c.plate && <><dt>Biển số</dt><dd>{c.plate}</dd></>}
         {(c.brand || c.model || c.color) && <><dt>Xe</dt><dd>{[c.brand,c.model,c.color].filter(Boolean).join(' · ')}</dd></>}
         {c.parking_position && <><dt>Vị trí đỗ</dt><dd>{c.parking_position}</dd></>}<dt>Ngày cấp</dt><dd>{fmtDateTime(c.issued_at)}</dd><dt>Hạn thẻ</dt><dd>{c.valid_until ? fmtDate(c.valid_until) : 'Không ghi hạn'}</dd></dl>
-      {(ownMembership == null || String(c.membership_id) === String(ownMembership)) && ['active','locked'].includes(c.status) && <ConfirmAction label="Báo mất" message="Thẻ sẽ được đánh dấu báo mất, không thể kích hoạt lại." busy={action.busy} onConfirm={() => action.run(`cards/${c.id}/report-lost`,'POST',{},onChanged)}/>}
+      {(ownMembership == null || String(c.membership_id) === String(ownMembership) || (canManageHousehold && c.household_member_id)) && ['active','locked'].includes(c.status) && <ConfirmAction label="Báo mất" message="Thẻ sẽ được đánh dấu báo mất, không thể kích hoạt lại." busy={action.busy} onConfirm={() => action.run(`cards/${c.id}/report-lost`,'POST',{},onChanged)}/>}
     </div>)}
   </>;
 }
@@ -258,9 +264,9 @@ function Apartment({ id, navigate }) {
     </Panel>
     {a.can_manage_members && <InvitationPanel key={invitationVersion} apartment={id} full={a.member_count >= a.capacity}/>}
     <Panel title={(a.can_manage_cards ?? a.can_manage_members) ? 'Thẻ của căn hộ' : 'Thẻ của tôi tại căn hộ'} action={<Button secondary onClick={() => setRequestCard(v => !v)}>{requestCard ? 'Đóng' : 'Yêu cầu cấp thẻ'}</Button>}>
-      {requestCard && <RequestCard apartment={id} membership={a.membership} members={(a.can_manage_cards ?? a.can_manage_members) ? a.members : a.members.filter(m => m.id === a.membership.id)} onDone={() => {setRequestCard(false);setNotice('Đã gửi yêu cầu cấp thẻ đến BQL.');resource.reload();}}/>}
+      {requestCard && <RequestCard apartment={id} membership={a.membership} members={(a.can_manage_cards ?? a.can_manage_members) ? a.members : a.members.filter(m => m.id === a.membership.id)} householdMembers={(a.can_manage_cards ?? a.can_manage_members) ? a.household_members ?? [] : []} onDone={() => {setRequestCard(false);setNotice('Đã gửi yêu cầu cấp thẻ đến BQL.');resource.reload();}}/>}
       {notice && <p role="status">{notice}</p>}
-      <CardList cards={a.cards ?? []} ownMembership={a.membership.id} onChanged={resource.reload}/>
+      <CardList cards={a.cards ?? []} ownMembership={a.membership.id} canManageHousehold={a.can_manage_cards ?? a.can_manage_members} onChanged={resource.reload}/>
     </Panel>
     <Button secondary onClick={() => navigate('minicrm')}>Xem tất cả căn hộ</Button>
   </>}</State>;

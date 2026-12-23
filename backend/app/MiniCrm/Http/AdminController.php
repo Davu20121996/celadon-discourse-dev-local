@@ -148,7 +148,7 @@ final class AdminController
         $household = Crm::householdMembers($apartment)->orderBy('id')->get();
         return $this->ok((array) $a + Crm::capacityStats($a, Crm::occupancy($apartment), Crm::nonResidentOwners()->where('apartment_id', $apartment)->count()) + ['owner_count' => Crm::owners($apartment)->count(), 'owner_ready' => Crm::ownerReady(Crm::owners($apartment)->get()), 'household_members' => $household,
             'members' => $members->map(fn ($m) => (array) $m + ['name' => $names[$m->user_id], 'record_active' => $active->contains($m->id), 'effective' => $operational && $active->contains($m->id)]),
-            'cards' => array_intersect(['super_admin', 'bql'], $r->attributes->get('crm_roles')) ? Crm::cardRows()->whereIn('membership_id', $members->pluck('id'))->get()->map([Crm::class, 'cardView']) : []]);
+            'cards' => array_intersect(['super_admin', 'bql'], $r->attributes->get('crm_roles')) ? Crm::cardRows()->where('apartment.id',$apartment)->where(fn ($q) => $q->whereIn('minicrm_cards.membership_id',$members->pluck('id'))->orWhere('household.status','active'))->get()->map([Crm::class, 'cardView']) : []]);
     }
 
     public function saveApartment(Request $r, ?int $apartment = null)
@@ -389,9 +389,13 @@ final class AdminController
     public function cards(Request $r)
     {
         Crm::allow($r, 'bql');
-        $q = Crm::cardRows()->where('membership.status','!=','revoked')->orderByDesc('minicrm_cards.id');
+        $q = Crm::cardRows()->whereRaw("COALESCE(membership.status, household.status) != 'revoked'")->orderByDesc('minicrm_cards.id');
         if ($a = $r->query('apartment_id')) {
-            $q->whereIn('membership_id', Crm::table('memberships')->where('apartment_id', $a)->select('id'));
+            $q->where('apartment.id',$a);
+        }
+        if ($search = $r->query('search')) {
+            $term = '%'.substr((string) $search,0,100).'%';
+            $q->where(fn ($q) => $q->where('card_user.name','like',$term)->orWhere('household.name','like',$term)->orWhere('minicrm_cards.code','like',$term)->orWhere('minicrm_cards.plate','like',$term));
         }
         if ($t = $r->query('type')) {
             $q->where('minicrm_cards.type', $t);
@@ -418,13 +422,19 @@ final class AdminController
         DB::transaction(function () use ($r, $d, $card) {
             $c = Crm::table('cards')->find($card);
             abort_unless($c, 404);
-            $m = Crm::table('memberships')->find($c->membership_id);
-            Crm::apartment($m->apartment_id, true);
+            $m = $c->membership_id ? Crm::table('memberships')->find($c->membership_id) : null;
+            $h = $c->household_member_id ? Crm::table('household_members')->find($c->household_member_id) : null;
+            abort_unless($m || $h,404);
+            $apartment = $m->apartment_id ?? $h->apartment_id;
+            Crm::apartment($apartment, true);
             $c = Crm::table('cards')->where('id', $card)->lockForUpdate()->first();
             abort_unless($c,404);
+            $m = $c->membership_id ? Crm::table('memberships')->where('id',$c->membership_id)->lockForUpdate()->first() : null;
+            abort_unless($m || $c->household_member_id,404);
             abort_if(in_array($c->status, ['revoked', 'rejected'], true), 409);
             if ($d['status'] === 'active') {
-                Crm::member($m->apartment_id, $m->user_id, operational: false);
+                if ($m) Crm::member($m->apartment_id, $m->user_id, operational: false);
+                else abort_unless(Crm::householdMembers($apartment)->where('id',$c->household_member_id)->exists(),403);
                 abort_unless(($d['code'] ?? $c->code), 422, 'card_code_required');
                 abort_if($c->status === 'lost', 409, 'replace_lost_card');
                 abort_if(! array_key_exists('valid_until', $d) && $c->valid_until && now()->gte($c->valid_until), 409, 'card_expired');
@@ -439,7 +449,7 @@ final class AdminController
                 abort_unless($d['code'] === $c->code, 409, 'card_code_immutable');
             }
             Crm::table('cards')->where('id', $card)->update($d + ['updated_at' => now()]);
-            Crm::audit($r, 'card.'.$d['status'], 'card', $card);
+            Crm::audit($r, 'card.'.$d['status'], 'card', $card, ['apartment_id'=>$apartment,'user_id'=>$m->user_id ?? null,'household_member_id'=>$c->household_member_id,'before'=>['status'=>$c->status],'after'=>['status'=>$d['status']]]);
         }, 3);
 
         return $this->ok(Crm::cardView(Crm::cardRows()->where('minicrm_cards.id', $card)->first()));

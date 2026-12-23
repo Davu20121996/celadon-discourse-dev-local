@@ -303,6 +303,44 @@ final class MiniCrmTest extends TestCase
         $this->assertSame('revoked',$c['after']['status']);
     }
 
+    public function test_cards_for_household_member_are_searchable_and_follow_zalo_link_or_checkout(): void
+    {
+        $this->admin();
+        $a = $this->apartment('CARD-HOUSEHOLD',2,false);
+        $b = $this->apartment('CARD-OTHER',2,false);
+        $owner = User::factory()->create(); $resident = User::factory()->create(); $childUser = User::factory()->create();
+        $ownerId = $this->member($a,$owner,'owner'); $this->member($b,$owner,'owner'); $residentId = $this->member($a,$resident);
+        $this->patchJson(self::ADMIN."/apartments/$a/activation",['is_active'=>true])->assertOk();
+        $this->patchJson(self::ADMIN."/apartments/$b/activation",['is_active'=>true])->assertOk();
+        $child = $this->postJson(self::ADMIN."/apartments/$a/household-members",['name'=>'Child Card','relationship'=>'child'])->assertCreated()->json('data.id');
+        $other = $this->postJson(self::ADMIN."/apartments/$a/household-members",['name'=>'Other Card','relationship'=>'parent'])->assertCreated()->json('data.id');
+        $this->asResident($owner);
+        $path = self::API."/apartments/$a";
+        $this->postJson("$path/cards",['type'=>'resident'])->assertUnprocessable();
+        $this->postJson("$path/cards",['type'=>'resident','membership_id'=>$ownerId,'household_member_id'=>$child])->assertUnprocessable();
+        $this->postJson(self::API."/apartments/$b/cards",['type'=>'resident','household_member_id'=>$child])->assertNotFound();
+        $card = $this->postJson("$path/cards",['type'=>'motorcycle','plate'=>'51A-12345','household_member_id'=>$child])->assertCreated()->json('data.id');
+        $otherCard = $this->postJson(self::ADMIN."/apartments/$a/cards",['type'=>'resident','household_member_id'=>$other])->assertCreated()->json('data.id');
+        $this->patchJson(self::ADMIN."/cards/$card",['status'=>'active','code'=>'CHILD-VEHICLE'])->assertOk()->assertJsonPath('data.user_name','Child Card')->assertJsonPath('data.effective_status','active');
+        $this->getJson(self::ADMIN.'/cards?search=Child%20Card&status=active')->assertOk()->assertJsonPath('data.0.id',$card)->assertJsonPath('total',1);
+        $this->getJson(self::ADMIN.'/cards?search=51A-12345')->assertOk()->assertJsonPath('total',1);
+        $this->getJson("$path")->assertOk()->assertJsonCount(2,'data.cards');
+        $this->asResident($resident);
+        $this->postJson("$path/cards",['type'=>'resident','household_member_id'=>$child])->assertForbidden();
+        $this->getJson("$path")->assertOk()->assertJsonCount(0,'data.cards');
+        $this->postJson(self::API."/cards/$card/report-lost")->assertForbidden();
+        $this->asResident($owner);
+        $token = $this->postJson("$path/invitations",['household_member_id'=>$child])->assertCreated()->json('data.token');
+        $this->asResident($childUser);
+        $linked = $this->postJson(self::API.'/invitations/accept',['token'=>$token])->assertCreated()->json('data.id');
+        $this->assertDatabaseHas('minicrm_cards',['id'=>$card,'membership_id'=>$linked,'household_member_id'=>null,'code'=>'CHILD-VEHICLE']);
+        $this->getJson(self::API.'/cards')->assertOk()->assertJsonPath('data.0.id',$card);
+        $this->asResident($owner);
+        $this->deleteJson("$path/household-members/$other")->assertOk();
+        $this->assertDatabaseMissing('minicrm_cards',['id'=>$otherCard]);
+        $this->getJson(self::ADMIN."/apartments/$a/checkout-history?search=Other%20Card")->assertOk()->assertJsonPath('data.0.cards.0.id',$otherCard);
+    }
+
     public function test_manager_adds_and_links_household_member_at_full_capacity(): void
     {
         $this->admin();

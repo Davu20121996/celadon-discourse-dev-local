@@ -60,12 +60,14 @@ final class Crm
 
     public static function cardRows(): Builder
     {
-        return self::table('cards')->join('minicrm_memberships as membership', 'membership.id', '=', 'minicrm_cards.membership_id')
-            ->join('minicrm_apartments as apartment', 'apartment.id', '=', 'membership.apartment_id')
-            ->join('users as card_user', 'card_user.id', '=', 'membership.user_id')
+        return self::table('cards')->leftJoin('minicrm_memberships as membership', 'membership.id', '=', 'minicrm_cards.membership_id')
+            ->leftJoin('minicrm_household_members as household', 'household.id', '=', 'minicrm_cards.household_member_id')
+            ->join('minicrm_apartments as apartment', 'apartment.id', '=', DB::raw('COALESCE(membership.apartment_id, household.apartment_id)'))
+            ->leftJoin('users as card_user', 'card_user.id', '=', 'membership.user_id')
             ->join('minicrm_settings as settings', 'settings.id', '=', DB::raw('1'))
-            ->select('minicrm_cards.*', 'membership.user_id', 'membership.apartment_id', 'apartment.code as apartment_code',
-                'membership.status as membership_status', 'membership.starts_at as membership_starts_at', 'membership.valid_until as membership_valid_until', 'card_user.name as user_name', 'apartment.is_active as apartment_active', 'settings.is_active as system_active');
+            ->select('minicrm_cards.*', 'membership.user_id', 'apartment.id as apartment_id', 'apartment.code as apartment_code',
+                'membership.starts_at as membership_starts_at', 'membership.valid_until as membership_valid_until', 'apartment.is_active as apartment_active', 'settings.is_active as system_active')
+            ->selectRaw('COALESCE(membership.status, household.status) as membership_status, COALESCE(card_user.name, household.name) as user_name');
     }
 
     public static function verificationRows(): Builder
@@ -109,14 +111,14 @@ final class Crm
         $query->where('minicrm_cards.status', 'active');
 
         if ($status === 'inactive') {
-            return $query->where('membership.status', 'active')->where(fn ($q) => $q->whereNull('membership.valid_until')->orWhere('membership.valid_until', '>', now()))
+            return $query->whereRaw("COALESCE(membership.status, household.status) = 'active'")->where(fn ($q) => $q->whereNull('membership.valid_until')->orWhere('membership.valid_until', '>', now()))
                 ->where(fn ($q) => $q->whereNull('minicrm_cards.valid_until')->orWhere('minicrm_cards.valid_until', '>', now()))
                 ->where(fn ($q) => $q->where('settings.is_active', false)->orWhere('apartment.is_active', false)->orWhere('membership.starts_at', '>', now()));
         }
         return $status === 'expired'
-            ? $query->where(fn ($q) => $q->where('membership.status', '!=', 'active')
+            ? $query->where(fn ($q) => $q->whereRaw("COALESCE(membership.status, household.status) != 'active'")
                 ->orWhere('membership.valid_until', '<=', now())->orWhere('minicrm_cards.valid_until', '<=', now()))
-            : $query->where('membership.status', 'active')->where('settings.is_active', true)->where('apartment.is_active', true)
+            : $query->whereRaw("COALESCE(membership.status, household.status) = 'active'")->where('settings.is_active', true)->where('apartment.is_active', true)
                 ->where(fn ($q) => $q->whereNull('membership.starts_at')->orWhere('membership.starts_at', '<=', now()))
                 ->where(fn ($q) => $q->whereNull('membership.valid_until')->orWhere('membership.valid_until', '>', now()))
                 ->where(fn ($q) => $q->whereNull('minicrm_cards.valid_until')->orWhere('minicrm_cards.valid_until', '>', now()));

@@ -707,7 +707,7 @@ async function renderApartmentDetail(apartmentId) {
                   <td><code>${esc(c.code ?? 'Chưa cấp mã')}</code></td>
                   <td>${esc(CARD_TYPE_LABELS[c.type] ?? c.type)}</td>
                   <td>${vehicleText(c)}</td>
-                  <td><a href="#/users/${c.user_id}">${esc(c.user_name ?? `#${c.user_id}`)}</a></td>
+                  <td>${c.user_id ? `<a href="#/users/${c.user_id}">${esc(c.user_name ?? `#${c.user_id}`)}</a>` : `${esc(c.user_name ?? '—')} <span class="small muted">· Chưa có Zalo</span>`}</td>
                   <td>${cardStatusHtml(c)}</td>
                   <td><div class="row-actions">${cardActionsHtml(c)}</div></td>
                 </tr>`).join('')}</tbody>
@@ -844,20 +844,17 @@ async function editHousehold(apartmentId, id = null) {
 
 async function createCard(apartment, members = null) {
   // members: when opened from apartment detail. Otherwise load the apartment.
-  let memberList = members;
-  if (!memberList) {
-    const detail = dataOf(await api.get(`/apartments/${apartment}`));
-    memberList = detail.members;
-  }
-  const effective = memberList.filter((m) => membershipEffective(m));
-  if (!effective.length) { toast('Căn hộ chưa có thành viên đang hiệu lực để cấp thẻ.', 'error'); return; }
+  const detail = dataOf(await api.get(`/apartments/${apartment}`));
+  const effective = detail.members.filter(m => membershipEffective(m));
+  const household = detail.household_members ?? [];
+  if (!effective.length && !household.length) { toast('Căn hộ chưa có thành viên đang hiệu lực để cấp thẻ.', 'error'); return; }
   const isVehicle = (v) => v.type && v.type !== 'resident';
   const values = await formDialog({
     title: 'Yêu cầu cấp thẻ (chờ cấp)',
     submitLabel: 'Tạo yêu cầu thẻ',
     fields: [
-      { name: 'membership_id', label: 'Thành viên', type: 'select', required: true,
-        options: effective.map((m) => ({ value: String(m.id), label: `${m.name ?? `User #${m.user_id}`} · ${ROLE_LABELS[m.role] ?? m.role}` })) },
+      { name: 'recipient', label: 'Thành viên được cấp thẻ', type: 'select', required: true, value:'',
+        options: [{value:'',label:'Chọn thành viên'}, ...effective.map(m=>({value:`member:${m.id}`,label:`${m.name ?? `User #${m.user_id}`} · ${ROLE_LABELS[m.role] ?? m.role}`})), ...household.map(m=>({value:`household:${m.id}`,label:`${m.name} · ${RELATIONSHIP_LABELS[m.relationship]} · Chưa có Zalo`}))] },
       { name: 'type', label: 'Loại thẻ', type: 'select', required: true, value: 'resident',
         options: Object.entries(CARD_TYPE_LABELS).map(([value, label]) => ({ value, label })) },
       { name: 'plate', label: 'Biển số xe', type: 'text', required: true, hint: 'Bắt buộc với thẻ xe máy/thẻ ô tô.',
@@ -868,8 +865,10 @@ async function createCard(apartment, members = null) {
       { name: 'parking_position', label: 'Vị trí đỗ', type: 'text', showIf: isVehicle },
     ],
     onSubmit: async (v) => {
+      if (!v.recipient) throw new ApiError(422,'Hãy chọn thành viên được cấp thẻ.');
+      const [kind,memberId] = v.recipient.split(':');
       const body = clean({
-        membership_id: Number(v.membership_id),
+        [kind === 'household' ? 'household_member_id' : 'membership_id']: Number(memberId),
         type: v.type,
         plate: isVehicle(v) ? v.plate : null,
         brand: isVehicle(v) ? v.brand : null,
@@ -947,6 +946,7 @@ async function renderCards() {
         </div>
       </div>
       <form class="toolbar" data-form="cards-filter">
+        <div class="field"><label for="cf-search">Thành viên, mã thẻ, biển số</label><input type="search" id="cf-search" value="${esc(cardsState.search ?? '')}" placeholder="Nhập từ khóa"></div>
         <div class="field"><label for="cf-apartment">Căn hộ</label><select id="cf-apartment"></select></div>
         <div class="field"><label for="cf-status">Trạng thái</label>
           <select id="cf-status">
@@ -981,7 +981,7 @@ async function loadCards() {
             <td>${esc(CARD_TYPE_LABELS[c.type] ?? c.type)}</td>
             <td>${vehicleText(c)}${c.parking_position ? `<div class="small muted">Vị trí đỗ: ${esc(c.parking_position)}</div>` : ''}</td>
             <td>${c.apartment_id ? `<a href="#/apartments/${c.apartment_id}">${esc(c.apartment_code ?? `#${c.apartment_id}`)}</a>` : '—'}</td>
-            <td><a href="#/users/${c.user_id}">${esc(c.user_name ?? `#${c.user_id}`)}</a></td>
+            <td>${c.user_id ? `<a href="#/users/${c.user_id}">${esc(c.user_name ?? `#${c.user_id}`)}</a>` : `${esc(c.user_name ?? '—')} <span class="small muted">· Chưa có Zalo</span>`}</td>
             <td>${cardStatusHtml(c)}${c.effective_status === 'expired' ? '<div class="small muted">Hết hiệu lực theo thời hạn</div>' : ''}</td>
             <td>${fmtDateTime(c.issued_at)}</td>
             <td>${fmtDate(c.valid_until)}</td>
@@ -1460,6 +1460,7 @@ contentEl.addEventListener('submit', async (event) => {
       aptsState.page = 1;
       await loadApartments();
     } else if (kind === 'cards-filter') {
+      cardsState.search = form.querySelector('#cf-search').value.trim();
       cardsState.apartment_id = form.querySelector('#cf-apartment').value;
       cardsState.status = form.querySelector('#cf-status').value;
       cardsState.page = 1;
