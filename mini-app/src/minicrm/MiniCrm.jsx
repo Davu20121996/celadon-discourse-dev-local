@@ -439,9 +439,8 @@ function MemberSlots({ id, navigate }) {
         {slot !== null && free > 0 && <form className="mc-form mc-card" onSubmit={e=>{
           e.preventDefault(); const data=Object.fromEntries(new FormData(e.currentTarget));
           if (!offline && !/^(?:0|84)[0-9]{9}$/.test(data.phone)) {setPhoneError('Nhập 10 số bắt đầu bằng 0 hoặc 11 số bắt đầu bằng 84.');return;}
-          if (!offline && data.phone !== data.phone_confirmation) {setPhoneError('Số điện thoại xác nhận không trùng khớp.');return;}
           setPhoneError('');
-          action.run('apartments/'+id+(offline?'/household-members':'/phone-invitations'),'POST',offline?{name:data.name.trim(),relationship:data.relationship}:{name:data.name.trim(),phone:data.phone,phone_confirmation:data.phone_confirmation,relationship:data.relationship},()=>{
+          action.run('apartments/'+id+(offline?'/household-members':'/phone-invitations'),'POST',offline?{name:data.name.trim(),relationship:data.relationship}:{name:data.name.trim(),phone:data.phone,relationship:data.relationship},()=>{
             setSlot(null);setNotice(offline?'Đã thêm hồ sơ cư dân. Có thể liên kết Zalo bằng mã sau.':'Đã giữ chỗ. Người được thêm vào Mini App → Căn hộ → Nhận lời mời bằng số điện thoại để xác minh và tham gia.');resource.reload();
           });
         }}>
@@ -451,7 +450,6 @@ function MemberSlots({ id, navigate }) {
           <label>Họ và tên<input name="name" required maxLength={200}/></label>
           {!offline && <>
             <label>Số điện thoại<input name="phone" type="tel" inputMode="numeric" required maxLength={11} pattern="(?:0|84)[0-9]{9}" placeholder="0912345678" autoComplete="off" onChange={()=>setPhoneError('')}/></label>
-            <label>Nhập lại số điện thoại<input name="phone_confirmation" type="tel" inputMode="numeric" required maxLength={11} pattern="(?:0|84)[0-9]{9}" placeholder="Nhập lại số điện thoại" autoComplete="off" onChange={()=>setPhoneError('')}/></label>
             <p className="mc-muted">Tối đa 11 số, bắt đầu bằng 0 hoặc 84. Không bắt buộc có Zalo.</p>
           </>}
           <label>Quan hệ với chủ hộ<select name="relationship" required defaultValue=""><option value="" disabled>Chọn quan hệ</option>{Object.entries(RELATIONSHIP_LABELS).filter(([v])=>v!=='self').map(([v,label])=><option key={v} value={v}>{label}</option>)}</select></label>

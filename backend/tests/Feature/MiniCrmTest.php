@@ -263,8 +263,8 @@ final class MiniCrmTest extends TestCase
         $this->member($b,$owner,'owner');
         $this->asResident($owner);
         $path = self::API."/apartments/$a/phone-invitations";
-        $data = ['phone'=>'0912345678','phone_confirmation'=>'0912345678','name'=>'Guest','relationship'=>'child'];
-        $this->postJson($path,['phone'=>'0900000000','relationship'=>'child','name'=>'Missing confirmation'])->assertUnprocessable();
+        $data = ['phone'=>'0912345678','name'=>'Guest','relationship'=>'child'];
+        $this->postJson($path,['relationship'=>'child','name'=>'Missing phone'])->assertUnprocessable();
         foreach (['owner','co_owner','tenant_representative','visitor'] as $role) {
             $this->postJson($path,$data+['role'=>$role])->assertUnprocessable()->assertJsonPath('message','member_role_not_allowed');
         }
@@ -305,7 +305,7 @@ final class MiniCrmTest extends TestCase
         $this->member($a,$owner,'owner');
         $this->asResident($owner);
         $path = self::API."/apartments/$a/phone-invitations";
-        $data = ['name'=>'Offline child','relationship'=>'child','phone'=>'0912345678','phone_confirmation'=>'0912345678'];
+        $data = ['name'=>'Offline child','relationship'=>'child','phone'=>'0912345678'];
         foreach (['1234567890','09123456789','849123456789','+84912345678','09x2345678','09123456'] as $bad) {
             $this->postJson($path,array_replace($data,['phone'=>$bad,'phone_confirmation'=>$bad]))->assertUnprocessable();
         }

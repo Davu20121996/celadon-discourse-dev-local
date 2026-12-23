@@ -133,12 +133,12 @@ final class ResidentController
         $this->requireResidentRole($r);
         $d = $r->validate([
             'phone'=>'required|string|max:11',
-            'phone_confirmation'=>'required|string|max:11',
+            'phone_confirmation'=>'sometimes|required|string|max:11',
             'name'=>'required|string|max:200',
             'relationship'=>'required|in:parent,child,spouse,tenant,other',
         ]);
         abort_unless(preg_match('/\A(?:0|84)([0-9]{9})\z/', $d['phone'], $match), 422, 'invalid_phone');
-        abort_unless($d['phone'] === $d['phone_confirmation'], 422, 'phone_confirmation_mismatch');
+        abort_if(isset($d['phone_confirmation']) && $d['phone'] !== $d['phone_confirmation'], 422, 'phone_confirmation_mismatch');
         $hashes = array_map(fn ($prefix) => hash_hmac('sha256', $prefix.$match[1], (string) config('app.key')), ['0','84']);
         $result = DB::transaction(function () use ($r,$apartment,$d,$hashes) {
             $a = Crm::apartment($apartment,true);
