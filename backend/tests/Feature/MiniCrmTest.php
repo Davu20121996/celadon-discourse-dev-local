@@ -64,6 +64,36 @@ final class MiniCrmTest extends TestCase
         $this->assertNotContains('card.lost',array_column($otherLogs,'action'));
     }
 
+    public function test_postgres_audit_filters_cast_text_context_and_bind_json_ids_as_strings(): void
+    {
+        $previous = \Illuminate\Support\Facades\DB::getDefaultConnection();
+        $connection = \Illuminate\Support\Facades\DB::connection('pgsql');
+        // Laravel's pretend logger quotes bindings through PDO; provide a
+        // local SQLite PDO for quoting only and never open a PG connection.
+        $pdo = \Illuminate\Support\Facades\DB::connection($previous)->getPdo();
+        $connection->setPdo($pdo)->setReadPdo($pdo);
+        $request = \Illuminate\Http\Request::create('/api/v1/minicrm/admin/audit-logs', 'GET', [
+            'apartment_id'=>12, 'user_id'=>34, 'actor'=>'Audit Owner',
+        ]);
+        $request->attributes->set('crm_roles', ['super_admin']);
+        try {
+            \Illuminate\Support\Facades\DB::setDefaultConnection('pgsql');
+            // Compile the real paginator query without connecting to a database.
+            $queries = $connection->pretend(fn () => app(\App\MiniCrm\Http\AdminController::class)->audit($request));
+        } finally {
+            \Illuminate\Support\Facades\DB::setDefaultConnection($previous);
+            \Illuminate\Support\Facades\DB::purge('pgsql');
+        }
+        $this->assertNotEmpty($queries);
+        $sql = $queries[0]['query'];
+        $this->assertStringContainsString("::jsonb ->> 'apartment_id') = '12'", $sql);
+        $this->assertStringContainsString("::jsonb ->> 'user_id') = '34'", $sql);
+        $this->assertStringContainsString("::jsonb ->> 'actor_name') LIKE '%Audit Owner%'", $sql);
+        $this->assertContains('12', $queries[0]['bindings']);
+        $this->assertContains('34', $queries[0]['bindings']);
+        $this->assertContains('%Audit Owner%', $queries[0]['bindings']);
+    }
+
     public function test_voting_automatic_membership_and_manual_close(): void
     {
         $this->freezeSecond();

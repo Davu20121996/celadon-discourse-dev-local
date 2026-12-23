@@ -569,9 +569,26 @@ final class AdminController
         if (($d['category'] ?? null) === 'classification') {
             $q->where(fn ($q) => $q->whereIn('entity',['membership','household_member','invitation','verification'])->orWhereIn('action',['staff.updated','group.user.PUT','group.user.DELETE','apartment.owner_transferred']));
         }
-        if (isset($d['user_id'])) $q->where(fn ($q) => $q->where('context->user_id',(int) $d['user_id'])->orWhere(fn ($q) => $q->where('entity','user')->where('entity_id',$d['user_id'])));
-        if (isset($d['apartment_id'])) $q->where(fn ($q) => $q->where('context->apartment_id',(int) $d['apartment_id'])->orWhere(fn ($q) => $q->where('entity','apartment')->where('entity_id',$d['apartment_id'])));
-        if (!empty($d['actor'])) $q->where(fn ($q) => $q->where('actor','like','%'.$d['actor'].'%')->orWhere('context->actor_name','like','%'.$d['actor'].'%'));
+        // Audit context is stored as JSON-encoded TEXT, not a native JSON
+        // column. PostgreSQL requires an explicit cast; ->> returns text.
+        // SQLite's JSON extraction works directly on the existing column.
+        $postgres = $q->getConnection()->getDriverName() === 'pgsql';
+        if (isset($d['user_id'])) $q->where(function ($q) use ($d, $postgres) {
+            if ($postgres) $q->whereRaw("(NULLIF(btrim(context), '')::jsonb ->> 'user_id') = ?", [(string) (int) $d['user_id']]);
+            else $q->where('context->user_id', (int) $d['user_id']);
+            $q->orWhere(fn ($q) => $q->where('entity','user')->where('entity_id',$d['user_id']));
+        });
+        if (isset($d['apartment_id'])) $q->where(function ($q) use ($d, $postgres) {
+            if ($postgres) $q->whereRaw("(NULLIF(btrim(context), '')::jsonb ->> 'apartment_id') = ?", [(string) (int) $d['apartment_id']]);
+            else $q->where('context->apartment_id', (int) $d['apartment_id']);
+            $q->orWhere(fn ($q) => $q->where('entity','apartment')->where('entity_id',$d['apartment_id']));
+        });
+        if (!empty($d['actor'])) $q->where(function ($q) use ($d, $postgres) {
+            $term = '%'.$d['actor'].'%';
+            $q->where('actor','like',$term);
+            if ($postgres) $q->orWhereRaw("(NULLIF(btrim(context), '')::jsonb ->> 'actor_name') LIKE ?", [$term]);
+            else $q->orWhere('context->actor_name','like',$term);
+        });
         return $this->page($r, $q);
     }
 }
