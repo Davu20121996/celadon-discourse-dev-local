@@ -219,6 +219,12 @@ export async function syncForumProfile(signal, { sharePhone = false } = {}) {
   }
 }
 
+// Explicit resident consent; phone-only API does not provision a forum account.
+export async function verifyCrmPhone(signal) {
+  const accessToken = await getMiniAppAccessToken(signal);
+  return shareZaloPhone(signal, accessToken);
+}
+
 async function shareZaloPhone(signal, accessToken) {
   let phoneToken;
   try {

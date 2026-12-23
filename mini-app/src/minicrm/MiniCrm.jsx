@@ -3,6 +3,7 @@ import { ROLE_LABELS, RELATIONSHIP_LABELS, CARD_TYPE_LABELS, CARD_STATUS_LABELS,
 import { apartmentRoute, crmEntry } from './client.mjs';
 import { useCrmResource, useCrmAction } from './hooks';
 import { Icon } from '../icons';
+import { verifyCrmPhone } from '../miniapp-api';
 import './minicrm.css';
 
 const managers = ['owner', 'co_owner', 'tenant_representative'];
@@ -92,6 +93,65 @@ function AcceptInvitation({ reload }) {
     </form>
   </Panel>;
 }
+function PhoneInvitation({ reload }) {
+  const [phone,setPhone] = useState('');
+  const [matches,setMatches] = useState(null);
+  const [sharing,setSharing] = useState(false);
+  const [shareNotice,setShareNotice] = useState('');
+  const shareController = useRef(null);
+  const action = useCrmAction();
+  const valid = /^(?:0|84)[0-9]{9}$/.test(phone);
+  const busy = action.busy || sharing;
+  useEffect(()=>{
+    const clearOnHide = () => {
+      if (document.visibilityState==='hidden' && !shareController.current) {
+        setMatches(null);setPhone('');setShareNotice('');
+      }
+    };
+    document.addEventListener('visibilitychange',clearOnHide);
+    return ()=>{document.removeEventListener('visibilitychange',clearOnHide);shareController.current?.abort();};
+  },[]);
+  const lookup = () => {
+    if (!valid) return;
+    setMatches(null);
+    action.run('invitations/phone-lookup','POST',{phone},data=>setMatches(Array.isArray(data)?data:[]));
+  };
+  const share = async () => {
+    if (busy || !valid) return;
+    const controller = new AbortController();
+    shareController.current = controller;
+    setSharing(true);
+    setShareNotice('');
+    const timeout = setTimeout(()=>controller.abort(),60000);
+    try {
+      const result = await verifyCrmPhone(controller.signal);
+      if (controller.signal.aborted) return;
+      if (result?.member?.phone_verified) lookup();
+      else setShareNotice(result?.phoneNotice ?? 'Chưa xác minh được số điện thoại Zalo.');
+    } catch {
+      if (!controller.signal.aborted) setShareNotice('Chưa mở được yêu cầu xác minh số điện thoại. Vui lòng thử lại.');
+    } finally {
+      clearTimeout(timeout);
+      if (shareController.current===controller) {shareController.current=null;setSharing(false);}
+    }
+  };
+  return <Panel title="Nhận lời mời bằng số điện thoại">
+    <form className="mc-form" onSubmit={e=>{e.preventDefault();setShareNotice('');lookup();}}>
+      <label>Số điện thoại chủ hộ đã thêm<input type="tel" inputMode="numeric" maxLength={11} pattern="(?:0|84)[0-9]{9}" required value={phone} disabled={busy} onChange={e=>{setPhone(e.target.value);setMatches(null);setShareNotice('');}} placeholder="0912345678" autoComplete="off"/></label>
+      <p className="mc-muted">Nhập số đã đăng ký với chủ hộ. Nếu chưa xác minh số Zalo, hãy cấp quyền chia sẻ số điện thoại để bảo vệ căn hộ.</p>
+      <Button type="submit" disabled={!valid||busy}>Xác minh lời mời</Button>
+      <Button secondary disabled={!valid||busy} onClick={share}>{sharing?'Đang xác minh…':'Xác minh số điện thoại Zalo'}</Button>
+      <Feedback error={shareNotice||action.error}/>
+    </form>
+    {matches?.length===0 && <p role="status">Chưa có căn hộ chờ liên kết với số điện thoại này.</p>}
+    {matches?.map(m=><div className="mc-card" key={m.id}>
+      <ApartmentCode code={m.apartment_code}/>
+      <p>Vai trò: Cư dân · {RELATIONSHIP_LABELS[m.relationship]}</p>
+      <Button disabled={busy} onClick={()=>action.run('invitations/phone-claim','POST',{phone,household_member_id:m.id},()=>{setMatches(null);setPhone('');reload();})}>Xác nhận tham gia</Button>
+    </div>)}
+    <p className="mc-muted">Nếu số đã cung cấp không phải số Zalo của bạn, hãy xin chủ hộ mã liên kết và dùng mục nhập mã bên dưới.</p>
+  </Panel>;
+}
 function Apartments({ navigate, resource }) {
   return <State resource={resource}>{profile => profile.system_active !== true ? <InactiveNotice reload={resource.reload}/> : <>
     <Panel title="Căn hộ của tôi" action={<Button secondary onClick={resource.reload}>Làm mới</Button>}>
@@ -109,7 +169,6 @@ function Apartments({ navigate, resource }) {
       })}
     </Panel>
     <IncomingInvitations reload={resource.reload}/>
-    <AcceptInvitation reload={resource.reload}/>
   </>}</State>;
 }
 function InvitationPanel({ apartment, full }) {
@@ -182,7 +241,7 @@ function HouseholdMembers({ apartment, members, canManage, full, onChanged, onIn
     <Feedback error={action.error}/>
     {members.map(m => <div key={m.id} className="mc-card">
       <div className="mc-row">
-        <div><strong>{m.name}</strong><small><span className="mc-tag mc-tag--resident">{RELATIONSHIP_LABELS[m.relationship]}</span> <span className="mc-tag mc-tag--visitor">Chưa có Zalo</span></small></div>
+        <div><strong>{m.name}</strong><small><span className="mc-tag mc-tag--resident">{RELATIONSHIP_LABELS[m.relationship]}</span> <span className="mc-tag mc-tag--visitor">{m.phone_pending ? 'Chờ xác minh SĐT' : 'Chưa có Zalo'}</span></small></div>
         {canManage && m.can_remove && <div className="mc-actions">
           <Button secondary disabled={action.busy} onClick={() => {setLink(null);action.run(`apartments/${apartment}/invitations`,'POST',{household_member_id:m.id},data=>{setLink({id:m.id,token:data.token});setCopied(false);onInvitationCreated();});}}>Liên kết Zalo</Button>
           <ConfirmAction label="Trả căn" message="Gỡ hồ sơ này khỏi căn hộ, lưu lịch sử và hủy mã liên kết chưa dùng?" busy={action.busy} onConfirm={() => action.run(`apartments/${apartment}/household-members/${m.id}`,'DELETE',undefined,onChanged)}/>
@@ -365,6 +424,7 @@ function MemberSlots({ id, navigate }) {
   const [inviteVersion,setInviteVersion] = useState(0);
   const [offline,setOffline] = useState(false);
   const [notice,setNotice] = useState('');
+  const [phoneError,setPhoneError] = useState('');
   return <State resource={resource}>{a => {
     if (!a.can_manage_members) return <Panel><p>Bạn không có quyền quản lý thành viên căn hộ này.</p></Panel>;
     const free = Math.max(0,a.capacity-a.member_count);
@@ -373,22 +433,31 @@ function MemberSlots({ id, navigate }) {
         <Capacity count={a.member_count} capacity={a.capacity} total={a.total_member_count} totalCapacity={a.total_member_capacity}/>
         <p><strong>{free} slot còn trống</strong></p>
         <div className="mc-slots">
-          {Array.from({length:free},(_,i)=><button className="mc-slot" key={i} type="button" onClick={()=>{setSlot(i);setOffline(false);setNotice('');}}><span aria-hidden="true">+</span>Thêm thành viên {i+1}</button>)}
+          {Array.from({length:free},(_,i)=><button className="mc-slot" key={i} type="button" onClick={()=>{setSlot(i);setOffline(false);setNotice('');setPhoneError('');}}><span aria-hidden="true">+</span>Thêm thành viên {i+1}</button>)}
         </div>
         {notice && <p role="status">{notice}</p>}
         {slot !== null && free > 0 && <form className="mc-form mc-card" onSubmit={e=>{
           e.preventDefault(); const data=Object.fromEntries(new FormData(e.currentTarget));
-          action.run('apartments/'+id+(offline?'/household-members':'/phone-invitations'),'POST',offline?{name:data.name.trim(),relationship:data.relationship}:{phone:data.phone.trim(),relationship:data.relationship},()=>{
-            setSlot(null);setNotice(offline?'Đã thêm hồ sơ chưa có Zalo.':'Đã gửi lời mời trong Mini App. Người nhận cần xác nhận trong mục Căn hộ.');resource.reload();
+          if (!offline && !/^(?:0|84)[0-9]{9}$/.test(data.phone)) {setPhoneError('Nhập 10 số bắt đầu bằng 0 hoặc 11 số bắt đầu bằng 84.');return;}
+          if (!offline && data.phone !== data.phone_confirmation) {setPhoneError('Số điện thoại xác nhận không trùng khớp.');return;}
+          setPhoneError('');
+          action.run('apartments/'+id+(offline?'/household-members':'/phone-invitations'),'POST',offline?{name:data.name.trim(),relationship:data.relationship}:{name:data.name.trim(),phone:data.phone,phone_confirmation:data.phone_confirmation,relationship:data.relationship},()=>{
+            setSlot(null);setNotice(offline?'Đã thêm hồ sơ cư dân. Có thể liên kết Zalo bằng mã sau.':'Đã giữ chỗ. Người được thêm vào Mini App → Căn hộ → Nhận lời mời bằng số điện thoại để xác minh và tham gia.');resource.reload();
           });
         }}>
           <h3>Thêm cư dân</h3>
-          <div className="mc-actions"><Button secondary onClick={()=>setOffline(false)} disabled={action.busy}>Có Zalo</Button><Button secondary onClick={()=>setOffline(true)} disabled={action.busy}>Chưa có Zalo</Button></div>
-          {offline ? <label>Họ và tên<input name="name" required maxLength={200}/></label> : <label>Số điện thoại Zalo<input name="phone" type="tel" required maxLength={32} placeholder="09xxxxxxxx" autoComplete="off"/></label>}
+          <div className="mc-heading"><span className="mc-muted">Vai trò được cấp</span><Role value="resident"/></div>
+          <div className="mc-actions"><Button secondary onClick={()=>{setOffline(false);setPhoneError('');}} disabled={action.busy}>Có SĐT</Button><Button secondary onClick={()=>{setOffline(true);setPhoneError('');}} disabled={action.busy}>Chưa có SĐT</Button></div>
+          <label>Họ và tên<input name="name" required maxLength={200}/></label>
+          {!offline && <>
+            <label>Số điện thoại<input name="phone" type="tel" inputMode="numeric" required maxLength={11} pattern="(?:0|84)[0-9]{9}" placeholder="0912345678" autoComplete="off" onChange={()=>setPhoneError('')}/></label>
+            <label>Nhập lại số điện thoại<input name="phone_confirmation" type="tel" inputMode="numeric" required maxLength={11} pattern="(?:0|84)[0-9]{9}" placeholder="Nhập lại số điện thoại" autoComplete="off" onChange={()=>setPhoneError('')}/></label>
+            <p className="mc-muted">Tối đa 11 số, bắt đầu bằng 0 hoặc 84. Không bắt buộc có Zalo.</p>
+          </>}
           <label>Quan hệ với chủ hộ<select name="relationship" required defaultValue=""><option value="" disabled>Chọn quan hệ</option>{Object.entries(RELATIONSHIP_LABELS).filter(([v])=>v!=='self').map(([v,label])=><option key={v} value={v}>{label}</option>)}</select></label>
-          <Feedback error={action.error}/>
-          {!offline && <p className="mc-muted">Lời mời có hiệu lực 24 giờ. Slot được tính khi người nhận xác nhận.</p>}
-          <div className="mc-actions"><Button secondary disabled={action.busy} onClick={()=>setSlot(null)}>Hủy</Button><Button type="submit" disabled={action.busy}>{offline?'Lưu hồ sơ':'Gửi lời mời'}</Button></div>
+          <Feedback error={phoneError || action.error}/>
+          {!offline && <p className="mc-muted">Người được thêm tự nhập số này tại mục Căn hộ để xác minh và liên kết.</p>}
+          <div className="mc-actions"><Button secondary disabled={action.busy} onClick={()=>setSlot(null)}>Hủy</Button><Button type="submit" disabled={action.busy}>Thêm thành viên</Button></div>
         </form>}
       </Panel>
       <Panel title={'Thành viên trong căn hộ ('+a.total_member_count+')'}>
@@ -426,5 +495,10 @@ export function MiniCrmPage({ route, navigate, session }) {
     {route.section === 'cards' && <PersonalCards navigate={navigate}/>}
     {route.section === 'verifications' && <Verifications/>}
     {route.section === 'voting' && <Voting profile={profile} refreshProfile={status.reload}/>}
-  </>}</State></div>;
+  </>}</State>
+    {route.section === 'apartments' && session.status === 'verified' && <div hidden={status.payload?.data?.system_active !== true || status.loading}>
+      <PhoneInvitation reload={status.reload}/>
+    </div>}
+    {route.section === 'apartments' && status.payload?.data?.system_active === true && !status.loading && <AcceptInvitation reload={status.reload}/>}
+  </div>;
 }

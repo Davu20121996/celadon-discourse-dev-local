@@ -264,12 +264,20 @@ final class Crm
         ] + $extra);
     }
 
+    public static function householdView(?object $row): ?object
+    {
+        if ($row === null) return null;
+        $copy = clone $row;
+        unset($copy->phone_lookup_hash);
+        return $copy;
+    }
+
     public static function auditHousehold(Request $r, string $action, int $id, int $apartment, ?object $before, array $extra = []): void
     {
         $after = self::table('household_members')->find($id);
         self::audit($r, $action, 'household_member', $id, [
             'member_name'=>$after->name ?? $before?->name, 'apartment_id'=>$apartment,
-            'apartment_code'=>self::table('apartments')->where('id',$apartment)->value('code'), 'before'=>$before, 'after'=>$after,
+            'apartment_code'=>self::table('apartments')->where('id',$apartment)->value('code'), 'before'=>self::householdView($before), 'after'=>self::householdView($after),
         ] + $extra);
     }
 

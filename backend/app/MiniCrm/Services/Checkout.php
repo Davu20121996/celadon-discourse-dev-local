@@ -38,7 +38,7 @@ final class Checkout
         $cards = Crm::table('cards')->where('household_member_id',$id)->get();
         $history = self::record($r,$a,'household',$m,$m->name,$cards,$reason);
         Crm::table('cards')->where('household_member_id',$id)->delete();
-        Crm::table('household_members')->where('id',$id)->update(['status'=>'revoked','updated_at'=>now()]);
+        Crm::table('household_members')->where('id',$id)->update(['status'=>'revoked','phone_lookup_hash'=>null,'updated_at'=>now()]);
         Crm::table('invitations')->where('apartment_id',$apartment)->where('household_member_id',$id)->whereNull('accepted_by')->whereNull('revoked_at')->update(['revoked_at'=>now(),'updated_at'=>now()]);
         Crm::auditHousehold($r,'household.checked_out',$id,$apartment,$m,['history_id'=>$history,'reason'=>$reason]);
         return $history;

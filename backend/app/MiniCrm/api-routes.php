@@ -13,6 +13,8 @@ Route::prefix('v1/minicrm')->middleware([AuthenticateCrm::class.':resident', 'th
     Route::post('apartments/{apartment}/invitations', [R::class, 'invite'])->whereNumber('apartment');
     Route::delete('apartments/{apartment}/invitations/{invitation}', [R::class, 'cancelInvite'])->whereNumber(['apartment', 'invitation']);
     Route::post('apartments/{apartment}/phone-invitations', [R::class, 'phoneInvite'])->whereNumber('apartment')->middleware('throttle:10,1');
+    Route::post('invitations/phone-lookup', [R::class, 'phoneLookup'])->middleware('throttle:10,1');
+    Route::post('invitations/phone-claim', [R::class, 'phoneClaim'])->middleware('throttle:10,1');
     Route::get('invitations/incoming', [R::class, 'incoming']);
     Route::post('invitations/{invitation}/accept', [R::class, 'acceptPhone'])->whereNumber('invitation');
     Route::post('invitations/accept', [R::class, 'accept']);

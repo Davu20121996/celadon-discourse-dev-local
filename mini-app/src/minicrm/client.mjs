@@ -7,7 +7,11 @@ const errors = {
   429: 'Bạn thao tác quá nhanh. Vui lòng thử lại sau.',
 };
 const codes = {
-  invalid_phone: 'Số điện thoại di động Việt Nam không hợp lệ.',
+  phone_verification_required: 'Chưa xác minh được số điện thoại này thuộc tài khoản Zalo của bạn. Hãy xác minh số Zalo hoặc xin chủ hộ mã liên kết.',
+  member_role_not_allowed: 'Chỉ được thêm thành viên với vai trò Cư dân.',
+  invalid_phone: 'Số điện thoại phải có 10 số bắt đầu bằng 0 hoặc 11 số bắt đầu bằng 84.',
+  phone_confirmation_mismatch: 'Số điện thoại xác nhận không trùng khớp.',
+  phone_profile_exists: 'Căn hộ đã có hồ sơ sử dụng số điện thoại này. Hãy liên kết hồ sơ hiện có bằng mã.',
   phone_not_found: 'Không tìm thấy duy nhất một tài khoản Zalo đã xác minh số này. Có thể thêm hồ sơ chưa có Zalo rồi liên kết bằng mã.',
   invitation_pending: 'Đã có lời mời đang chờ cho tài khoản này.',
 
@@ -65,7 +69,7 @@ export function createCrmClient({ urlFor, getToken, invalidateToken = () => {}, 
     }
     // Older iOS WebViews may not implement Object.hasOwn. Validate list shape
     // before handing it to React, so an unexpected response shows retry UI.
-    const list = /^(cards|verifications|voting-sessions|invitations\/incoming|apartments\/\d+\/invitations)(?:\?|$)/.test(path) && method === 'GET';
+    const list = (path === 'invitations/phone-lookup' && method === 'POST') || /^(cards|verifications|voting-sessions|invitations\/incoming|apartments\/\d+\/invitations)(?:\?|$)/.test(path) && method === 'GET';
     if (!payload || !Object.prototype.hasOwnProperty.call(payload, 'data') || payload.data == null || (list && !Array.isArray(payload.data))) {
       throw new CrmApiError(502, 'Máy chủ Mini CRM trả dữ liệu không hợp lệ.');
     }

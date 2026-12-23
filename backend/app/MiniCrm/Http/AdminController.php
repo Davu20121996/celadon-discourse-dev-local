@@ -145,7 +145,7 @@ final class AdminController
         $active = Crm::active(Crm::table('memberships'))->where('apartment_id', $apartment)->pluck('id');
         $operational = Crm::systemActive() && (bool) $a->is_active;
 
-        $household = Crm::householdMembers($apartment)->orderBy('id')->get();
+        $household = Crm::householdMembers($apartment)->orderBy('id')->get()->map([Crm::class,'householdView']);
         return $this->ok((array) $a + Crm::capacityStats($a, Crm::occupancy($apartment), Crm::nonResidentOwners()->where('apartment_id', $apartment)->count()) + ['owner_count' => Crm::owners($apartment)->count(), 'owner_ready' => Crm::ownerReady(Crm::owners($apartment)->get()), 'household_members' => $household,
             'members' => $members->map(fn ($m) => (array) $m + ['name' => $names[$m->user_id], 'record_active' => $active->contains($m->id), 'effective' => $operational && $active->contains($m->id)]),
             'cards' => array_intersect(['super_admin', 'bql'], $r->attributes->get('crm_roles')) ? Crm::cardRows()->where('apartment.id',$apartment)->where(fn ($q) => $q->whereIn('minicrm_cards.membership_id',$members->pluck('id'))->orWhere('household.status','active'))->get()->map([Crm::class, 'cardView']) : []]);
@@ -274,7 +274,7 @@ final class AdminController
             Crm::auditHousehold($r,'household.saved',$id,$apartment,$row);
             return $id;
         },3);
-        return $this->ok(Crm::table('household_members')->find($id),$household ? 200 : 201);
+        return $this->ok(Crm::householdView(Crm::table('household_members')->find($id)),$household ? 200 : 201);
     }
 
     public function revokeHouseholdMember(Request $r, int $apartment, int $household)
