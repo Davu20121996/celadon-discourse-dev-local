@@ -99,7 +99,8 @@ Artisan::command('minicrm:reconcile-glpi {reference} {--ticket=} {--approval=} {
     if ($this->option('approval')) {
         $id = (int) $this->option('approval');
         $approval = $client->getItem('TicketValidation',$id);
-        if ((int)($approval['tickets_id'] ?? 0) !== (int)($changes['ticket_id'] ?? $row->ticket_id) || (int)($approval['items_id_target'] ?? $approval['users_id_validate'] ?? 0) !== (int) config('minicrm.glpi_approver_id')) {
+        $approver = (int) config('minicrm.glpi_approver_id') ?: $client->authenticatedUserId();
+        if ((int)($approval['tickets_id'] ?? 0) !== (int)($changes['ticket_id'] ?? $row->ticket_id) || (int)($approval['items_id_target'] ?? $approval['users_id_validate'] ?? 0) !== $approver) {
             $this->error('Approval does not match ticket and approver.');
             return 1;
         }

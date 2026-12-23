@@ -1148,7 +1148,7 @@ async function renderVerifications() {
   contentEl.innerHTML = `
     <div class="panel">
       <div class="panel__head"><h2>Yêu cầu xác minh</h2></div>
-      <p class="small muted">Duyệt yêu cầu sẽ tạo/cập nhật liên kết thành viên cho người dùng tại căn hộ.</p>
+      <p class="small muted" data-glpi-workflow>Đang tải trạng thái GLPI...</p>
       <div class="table-wrap" data-ver-table></div>
       <div class="pager" data-ver-pager></div>
     </div>`;
@@ -1161,7 +1161,13 @@ async function loadVerifications() {
   if (!table) return;
   showLoading(table);
   try {
-    const meta = pageOf(await api.get('/verifications', { page: verState.page, per_page: 25 }));
+    const result = await api.get('/verifications', {page:verState.page,per_page:25});
+    const meta = pageOf(result);
+    const glpiEnabled = result.glpi_enabled === true;
+    const info = contentEl.querySelector('[data-glpi-workflow]');
+    if (info) info.textContent = glpiEnabled
+      ? 'GLPI đang bật. Yêu cầu mới tự tạo ticket; bấm Tạo ticket GLPI nếu chưa có. Duyệt hoặc từ chối ngay tại đây.'
+      : 'GLPI chưa bật. Đang xử lý nội bộ; bật MINICRM_GLPI_ENABLED trong Dockhand để tạo ticket GLPI.';
     if (!meta.items.length) { showEmpty(table, 'Chưa có yêu cầu xác minh nào.'); pager.innerHTML = ''; return; }
     
     table.innerHTML = `
@@ -1178,8 +1184,9 @@ async function loadVerifications() {
               ${v.glpi_ticket_id ? `<div class="small muted">GLPI #${esc(v.glpi_ticket_id)} · ${v.glpi_approval_id ? "Có Approval" : "Chờ Approval"}</div>` : v.glpi_sync_status ? `<div class="small muted">Chờ đồng bộ GLPI (${esc(v.glpi_sync_status)})</div>` : ""} ${v.decision_note ? `<div class="small muted">${esc(v.decision_note)}</div>` : ''}</td>
             <td>${esc(v.note ?? '—')}</td>
             <td>${v.status === 'pending' ? `<div class="row-actions">
-              <button type="button" class="btn btn--sm" data-action="ver-decide" data-id="${v.id}" data-decision="approved" data-role="${esc(v.role)}">Duyệt</button>
-              <button type="button" class="btn btn--danger-ghost btn--sm" data-action="ver-decide" data-id="${v.id}" data-decision="rejected">Từ chối</button>
+              ${glpiEnabled && (!v.glpi_ticket_id || !v.glpi_approval_id) ? `<button type="button" class="btn btn--secondary btn--sm" data-action="ver-ticket" data-id="${v.id}">${v.glpi_ticket_id?'Tạo approval GLPI':'Tạo ticket GLPI'}</button>` : ''}
+              <button type="button" class="btn btn--sm" ${glpiEnabled && !v.glpi_approval_id?'disabled':''} data-action="ver-decide" data-id="${v.id}" data-decision="approved" data-role="${esc(v.role)}">Duyệt</button>
+              <button type="button" class="btn btn--danger-ghost btn--sm" ${glpiEnabled && !v.glpi_approval_id?'disabled':''} data-action="ver-decide" data-id="${v.id}" data-decision="rejected">Từ chối</button>
             </div>` : ''}</td>
           </tr>`).join('')}</tbody>
       </table>`;
@@ -1605,6 +1612,14 @@ contentEl.addEventListener('click', async (event) => {
       if (group) await groupForm(group); else toast('Không tìm thấy nhóm.', 'error');
     } else if (action === 'group-members') {
       openGroupMembers(Number(target.dataset.id), target.dataset.name);
+    } else if (action === 'ver-ticket') {
+      target.disabled = true;
+      try {
+        const result = await api.post(`/verifications/${Number(target.dataset.id)}/glpi-ticket`,{});
+        toast('Đã tạo ticket GLPI #' + (result.data?.ticket_id ?? result.ticket_id));
+      } finally {
+        await loadVerifications();
+      }
     } else if (action === 'ver-decide') {
       await decideVerification(Number(target.dataset.id), target.dataset.decision, target.dataset.role);
     } else if (action === 'voting-create') {

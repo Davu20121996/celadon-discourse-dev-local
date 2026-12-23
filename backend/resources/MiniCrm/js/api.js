@@ -30,6 +30,12 @@ const ERROR_MESSAGES = {
 
 // Server abort() codes with user-facing Vietnamese text (see Crm service).
 const CODE_MESSAGES = {
+  glpi_workflow_disabled: 'GLPI chưa bật. Hãy cấu hình MINICRM_GLPI_ENABLED=true.',
+  glpi_ticket_not_ready: 'Chưa tạo được ticket/approval GLPI. Kiểm tra kết nối và quyền ghi API rồi thử lại.',
+  glpi_sync_review: 'GLPI đang xử lý hoặc cần đối chiếu ticket đã tạo. Không tạo trùng; kiểm tra trạng thái đồng bộ.',
+  glpi_approval_pending: 'Cần tạo ticket và approval GLPI trước khi duyệt.',
+  glpi_decision_failed: 'GLPI chưa xác nhận quyết định. Kiểm tra quyền phê duyệt của User Token hoặc quyết định đã có trên GLPI.',
+  verification_not_pending: 'Yêu cầu đã được xử lý.',
   minicrm_inactive: 'Mini CRM đang Inactive. Vui lòng liên hệ Ban Quản lý.',
   apartment_inactive: 'Căn hộ đang Inactive, chưa có quyền quản lý.',
   apartment_owner_required: 'Căn hộ Active phải có đúng một chủ hộ chính. Khi đổi vai trò chủ hộ, hãy chọn chủ hộ mới; khi trả căn, cần chuyển Inactive trước.',

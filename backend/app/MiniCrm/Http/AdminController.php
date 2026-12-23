@@ -368,7 +368,16 @@ final class AdminController
     {
         Crm::allow($r, 'bql');
 
-        return $this->page($r, Crm::verificationRows()->orderByDesc('minicrm_verifications.id'));
+        return $this->page($r, Crm::verificationRows()->orderByDesc('minicrm_verifications.id'))->toArray() + ['glpi_enabled'=>\App\MiniCrm\Services\ServiceRequests::enabled()];
+    }
+
+    public function createVerificationTicket(Request $r, int $verification)
+    {
+        Crm::allow($r,'bql');
+        $row = \App\MiniCrm\Services\ServiceRequests::ensureVerificationTicket($verification);
+        abort_unless($row->ticket_id && $row->approval_id,409,
+            str_starts_with($row->sync_status,'uncertain_') || $row->sync_status === 'working' ? 'glpi_sync_review' : 'glpi_ticket_not_ready');
+        return $this->ok(['ticket_id'=>$row->ticket_id,'approval_id'=>$row->approval_id,'sync_status'=>$row->sync_status]);
     }
 
     public function decideVerification(Request $r, int $verification)
@@ -379,7 +388,9 @@ final class AdminController
             $v = Crm::table('verifications')->where('id', $verification)->lockForUpdate()->first();
             abort_unless($v, 404);
             abort_unless($v->status === 'pending', 409);
-            \App\MiniCrm\Services\ServiceRequests::requireVerificationDecision($verification,$d['status']);
+            if (\App\MiniCrm\Services\ServiceRequests::enabled()) {
+                Crm::requireOperationalApartment($v->apartment_id);
+            }
             if ($d['status'] === 'approved') {
                 abort_if($v->valid_until && now()->gte($v->valid_until), 409, 'verification_expired');
                 Crm::apartment($v->apartment_id,true);
@@ -388,6 +399,7 @@ final class AdminController
                 if (array_key_exists('relationship',$d)) Crm::table('memberships')->where('id',$id)->update(['relationship'=>$d['relationship']]);
                 Crm::auditMembership($r,'membership.verified',$id,$v->apartment_id,$v->user_id,$before,['verification_id'=>$verification]);
             }
+            \App\MiniCrm\Services\ServiceRequests::decideVerification($r,$verification,$d['status'],$d['decision_note']);
             Crm::table('verifications')->where('id', $verification)->update(['status'=>$d['status'],'decision_note'=>$d['decision_note'],'updated_at' => now()]);
             Crm::audit($r, 'verification.'.$d['status'], 'verification', $verification, ['user_id'=>$v->user_id,'user_name'=>User::where('id',$v->user_id)->value('name'),'apartment_id'=>$v->apartment_id,'apartment_code'=>Crm::table('apartments')->where('id',$v->apartment_id)->value('code'),'before'=>['status'=>$v->status],'after'=>['status'=>$d['status'],'role'=>$v->role],'decision_note'=>$d['decision_note']]);
         }, 3);

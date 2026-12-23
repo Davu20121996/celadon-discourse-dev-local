@@ -401,33 +401,56 @@ final class MiniCrmTest extends TestCase
         $this->assertSame(0,\App\MiniCrm\Services\ServiceRequests::sync());
     }
 
-    public function test_glpi_verification_requires_remote_approval(): void
+    public function test_glpi_verification_can_create_and_approve_directly_from_admin(): void
     {
         $this->admin();
         $a = $this->apartment('GLPI-VERIFY');
         $guest = User::factory()->create();
-        config(['minicrm.glpi_enabled'=>true,'minicrm.glpi_approver_id'=>7,'services.glpi.base_url'=>'https://glpi.example.test','services.glpi.user_token'=>'test-user-token']);
+        config(['minicrm.glpi_enabled'=>true,'minicrm.glpi_approver_id'=>0,'services.glpi.base_url'=>'https://glpi.example.test','services.glpi.user_token'=>'test-user-token']);
         $this->asResident($guest);
         $id = $this->postJson(self::API.'/verifications',['apartment_code'=>'GLPI-VERIFY','role'=>'owner'])->assertCreated()->json('data.id');
-        $decision = ['status'=>'approved','decision_note'=>'Approved in GLPI'];
+        $decision = ['status'=>'approved','decision_note'=>'Checked by BQL'];
         $this->patchJson(self::ADMIN."/verifications/$id",$decision)->assertConflict()->assertJsonPath('message','glpi_approval_pending');
         $status = 2;
-        \Illuminate\Support\Facades\Http::fake(function ($req) use (&$status) {
+        $apiUser = 7;
+        $creates = 0;
+        $updates = 0;
+        \Illuminate\Support\Facades\Http::fake(function ($req) use (&$status,&$apiUser,&$creates,&$updates) {
             $endpoint = basename($req->url());
+            if ($endpoint === 'Ticket' && $req->method() === 'POST') $creates++;
+            if ($endpoint === 'TicketValidation' && $req->method() === 'POST') {
+                $this->assertSame(7,$req['input']['items_id_target']);
+            }
+            if ($endpoint === '207' && $req->method() === 'PUT') {
+                $updates++;
+                $status = $req['input']['status'];
+                $this->assertStringContainsString('admin:', $req['input']['comment_validation']);
+                $this->assertStringContainsString('Checked by BQL', $req['input']['comment_validation']);
+                return \Illuminate\Support\Facades\Http::response([['207'=>true]]);
+            }
             return match ($endpoint) {
                 'initSession'=>\Illuminate\Support\Facades\Http::response(['session_token'=>'test-session']),
                 'killSession'=>\Illuminate\Support\Facades\Http::response([]),
+                'getFullSession'=>\Illuminate\Support\Facades\Http::response(['session'=>['glpiID'=>$apiUser]]),
                 'Ticket'=>\Illuminate\Support\Facades\Http::response(['id'=>107],201),
                 'TicketValidation'=>\Illuminate\Support\Facades\Http::response(['id'=>207],201),
-                '207'=>\Illuminate\Support\Facades\Http::response(['tickets_id'=>107,'items_id_target'=>7,'status'=>$status]),
+                '207'=>\Illuminate\Support\Facades\Http::response(['tickets_id'=>107,'itemtype_target'=>'User','items_id_target'=>7,'status'=>$status]),
                 '107'=>\Illuminate\Support\Facades\Http::response([['107'=>true]]),
                 default=>\Illuminate\Support\Facades\Http::response([],404),
             };
         });
-        $this->assertSame(1,\App\MiniCrm\Services\ServiceRequests::sync());
-        $this->patchJson(self::ADMIN."/verifications/$id",$decision)->assertConflict();
-        $status = 3;
+        $ticketPath = self::ADMIN."/verifications/$id/glpi-ticket";
+        $this->postJson($ticketPath)->assertOk()->assertJsonPath('data.ticket_id',107)->assertJsonPath('data.approval_id',207);
+        $this->postJson($ticketPath)->assertOk();
+        $this->assertSame(1,$creates);
+        $apiUser = 8;
+        $this->patchJson(self::ADMIN."/verifications/$id",$decision)->assertConflict()->assertJsonPath('message','glpi_decision_failed');
+        $this->assertDatabaseMissing('minicrm_memberships',['apartment_id'=>$a,'user_id'=>$guest->id,'role'=>'owner']);
+        $this->assertSame(0,$updates);
+        $apiUser = 7;
         $this->patchJson(self::ADMIN."/verifications/$id",$decision)->assertOk();
+        $this->assertSame(1,$updates);
+        $this->assertSame(3,$status);
         $this->assertDatabaseHas('minicrm_memberships',['apartment_id'=>$a,'user_id'=>$guest->id,'role'=>'owner']);
         $this->assertDatabaseHas('minicrm_service_requests',['reference'=>'verification:'.$id,'ticket_id'=>107,'approval_id'=>207,'status'=>'approved']);
     }

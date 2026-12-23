@@ -31,19 +31,35 @@ final class ServiceRequests
         abort_unless(Crm::table('service_requests')->where('reference',$reference)->whereNotNull('ticket_id')->exists(), 409, 'glpi_request_pending');
     }
 
-    public static function requireVerificationDecision(int $id, string $decision): void
+    public static function decideVerification(Request $r, int $id, string $decision, string $note): void
     {
         if (!self::enabled()) return;
         $row = Crm::table('service_requests')->where('reference','verification:'.$id)->first();
         abort_unless($row?->ticket_id && $row?->approval_id,409,'glpi_approval_pending');
+        $comment = 'MiniCRM | '.$r->attributes->get('crm_actor').' | '.$r->attributes->get('crm_actor_name')."\n".$note;
         try {
-            $approval = GlpiClient::configured()->getItem('TicketValidation',$row->approval_id);
-        } catch (Throwable) {
-            abort(503,'glpi_unavailable');
+            GlpiClient::configured()->decideTicketValidation((int)$row->approval_id,(int)$row->ticket_id,(int)config('minicrm.glpi_approver_id'),$decision === 'approved' ? 3 : 4,$comment);
+        } catch (Throwable $e) {
+            report($e);
+            abort(409,'glpi_decision_failed');
         }
-        abort_unless((int)($approval['tickets_id'] ?? 0) === (int)$row->ticket_id
-            && (int)($approval['items_id_target'] ?? $approval['users_id_validate'] ?? 0) === (int) config('minicrm.glpi_approver_id')
-            && (int)($approval['status'] ?? 0) === ($decision === 'approved' ? 3 : 4),409,'glpi_approval_pending');
+    }
+
+    public static function ensureVerificationTicket(int $id): object
+    {
+        abort_unless(self::enabled(),409,'glpi_workflow_disabled');
+        DB::transaction(function () use ($id) {
+            $v = Crm::table('verifications')->where('id',$id)->lockForUpdate()->first();
+            abort_unless($v,404);
+            abort_unless($v->status === 'pending',409,'verification_not_pending');
+            Crm::requireOperationalApartment($v->apartment_id);
+            if (Crm::table('service_requests')->where('reference','verification:'.$id)->exists()) return;
+            $r = Request::create('/');
+            $r->attributes->set('crm_actor','user:'.$v->user_id);
+            self::record($r,'verification:'.$id,'verification',$v->apartment_id,['user_id'=>$v->user_id,'role'=>$v->role,'note'=>$v->note,'valid_until'=>$v->valid_until]);
+        },3);
+        self::sync('verification:'.$id);
+        return Crm::table('service_requests')->where('reference','verification:'.$id)->first();
     }
 
     public static function title(object $row): string
@@ -93,15 +109,16 @@ final class ServiceRequests
         }
     }
 
-    public static function sync(): int
+    public static function sync(?string $reference = null): int
     {
         if (!self::enabled()) return 0;
-        self::backfillPending();
+        if ($reference === null) self::backfillPending();
         $client = GlpiClient::configured();
-        if (!Crm::table('service_requests')->whereIn('sync_status',['queued','synced','retry_update'])->whereColumn('revision','>','synced_revision')->exists()) return 0;
+        $pending = Crm::table('service_requests')->whereIn('sync_status',['queued','synced','retry_update'])->when($reference !== null,fn ($q)=>$q->where('reference',$reference));
+        if (!(clone $pending)->where(fn ($q)=>$q->whereColumn('revision','>','synced_revision')->orWhere('sync_status','retry_update'))->exists()) return 0;
         try { $client->check(); } catch (Throwable $e) { report($e); return 0; }
         $count = 0;
-        foreach (Crm::table('service_requests')->whereIn('sync_status',['queued','synced','retry_update'])
+        foreach ($pending
             ->where(fn ($q)=>$q->whereColumn('revision','>','synced_revision')->orWhere('sync_status','retry_update'))
             ->orderBy('id')->limit(30)->get() as $row) {
             $q = Crm::table('service_requests')->where('id',$row->id);
@@ -119,7 +136,11 @@ final class ServiceRequests
                 if ($row->kind === 'verification' && !$row->approval_id) {
                     $stage = 'create_approval';
                     $approver = (int) config('minicrm.glpi_approver_id');
-                    if ($approver < 1) { $q->update(['sync_status'=>'retry_update']); continue; }
+                    if ($approver < 1) {
+                        $stage = 'update'; // read-only discovery, safe to retry
+                        $approver = $client->authenticatedUserId();
+                        $stage = 'create_approval';
+                    }
                     $row->approval_id = $client->createItem('TicketValidation',['tickets_id'=>$row->ticket_id,'itemtype_target'=>'User','items_id_target'=>$approver,'comment_submission'=>'MiniCRM '.$row->reference]);
                     $q->update(['approval_id'=>$row->approval_id]);
                 }

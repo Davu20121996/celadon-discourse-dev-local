@@ -65,6 +65,45 @@ final class GlpiClient
         });
     }
 
+    public function authenticatedUserId(): int
+    {
+        return $this->withSession(fn (PendingRequest $client) => $this->sessionUserId($client));
+    }
+
+    private function sessionUserId(PendingRequest $client): int
+    {
+        $session = $this->read($client,'getFullSession');
+        $id = (int) ($session['session']['glpiID'] ?? 0);
+        if ($id < 1) throw new GlpiApiException('GLPI did not identify the API user.');
+        return $id;
+    }
+
+    /** Only the actual authenticated GLPI approver may answer a pending validation. */
+    public function decideTicketValidation(int $approvalId, int $ticketId, int $configuredApprover, int $decision, string $comment): void
+    {
+        $this->withSession(function (PendingRequest $client) use ($approvalId,$ticketId,$configuredApprover,$decision,$comment) {
+            $path = 'TicketValidation/'.$approvalId;
+            $approval = $this->read($client,$path);
+            $target = (int) ($approval['items_id_target'] ?? $approval['users_id_validate'] ?? 0);
+            if ((int) ($approval['tickets_id'] ?? 0) !== $ticketId || $target < 1 ||
+                (isset($approval['itemtype_target']) && $approval['itemtype_target'] !== 'User') ||
+                ($configuredApprover > 0 && $target !== $configuredApprover)) {
+                throw new GlpiApiException('GLPI approval target mismatch.');
+            }
+            // Never overwrite an existing opposite decision. A prior same decision
+            // can be reapplied locally after a lost response or database rollback.
+            if ((int) ($approval['status'] ?? 0) === $decision) return;
+            if ((int) ($approval['status'] ?? 0) !== 2) throw new GlpiApiException('GLPI approval already decided.');
+            if ($this->sessionUserId($client) !== $target) throw new GlpiApiException('GLPI API user is not the assigned approver.');
+            $this->ensureSuccess($client->put($this->url($path),['input'=>[
+                'id'=>$approvalId,'status'=>$decision,
+                'comment_validation'=>htmlspecialchars($comment,ENT_QUOTES | ENT_SUBSTITUTE,'UTF-8'),
+            ]]),'GLPI decide approval');
+            $confirmed = $this->read($client,$path);
+            if ((int) ($confirmed['status'] ?? 0) !== $decision) throw new GlpiApiException('GLPI decision was not confirmed.');
+        });
+    }
+
     private function validateType(string $type): void
     {
         // Accept GLPI item type names, never a caller-supplied URL or path.
