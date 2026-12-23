@@ -81,7 +81,7 @@ Schedule::command('minicrm:sync-glpi')->everyMinute()->withoutOverlapping(10);
 Artisan::command('minicrm:reconcile-glpi {reference} {--ticket=} {--approval=} {--retry : Confirm manually no remote item was created}', function (): int {
     $q = \App\MiniCrm\Services\Crm::table('service_requests')->where('reference',$this->argument('reference'));
     $row = $q->first();
-    if (!$row || !in_array($row->sync_status,['working','uncertain_create_ticket','uncertain_create_approval'],true)) {
+    if (!$row || !in_array($row->sync_status,['working','uncertain_create_ticket','uncertain_create_approval','failed_create_ticket','failed_create_approval'],true)) {
         $this->error('Request is not awaiting reconciliation.');
         return 1;
     }
@@ -106,11 +106,15 @@ Artisan::command('minicrm:reconcile-glpi {reference} {--ticket=} {--approval=} {
         }
         $changes['approval_id'] = $id;
     }
+    if ($row->sync_status === 'uncertain_create_approval' && !isset($changes['approval_id']) && !$this->option('retry')) {
+        $this->error('Specify the existing approval ID or confirm manually that GLPI did not create it.');
+        return 1;
+    }
     if (!$changes && !$this->option('retry')) {
         $this->error('Specify existing remote IDs or --retry only after checking GLPI manually.');
         return 1;
     }
-    $q->where('sync_status',$row->sync_status)->update($changes + ['sync_status'=>'queued','updated_at'=>now()]);
+    $q->where('sync_status',$row->sync_status)->update($changes + ['sync_status'=>'queued','sync_error'=>null,'updated_at'=>now()]);
     $this->info('Request queued for synchronization.');
     return 0;
 })->purpose('Reconcile a GLPI request after an ambiguous remote POST');

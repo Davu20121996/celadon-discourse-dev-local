@@ -433,6 +433,52 @@ final class MiniCrmTest extends TestCase
         $this->assertSame(0,\App\MiniCrm\Services\ServiceRequests::sync());
     }
 
+    public function test_glpi_uncertain_ticket_is_reconciled_without_reposting_and_rejections_can_retry(): void
+    {
+        $this->admin();
+        $this->apartment('GLPI-RECOVER');
+        $this->asResident(User::factory()->create());
+        config(['minicrm.glpi_enabled'=>true,'minicrm.glpi_approver_id'=>7,'minicrm.glpi_entity_id'=>0,
+            'services.glpi.base_url'=>'https://glpi.example.test','services.glpi.user_token'=>'test-user-token']);
+        $id = $this->postJson(self::API.'/verifications',['apartment_code'=>'GLPI-RECOVER','role'=>'owner'])->assertCreated()->json('data.id');
+        $reference = 'verification:'.$id;
+        $title = '[MiniCRM '.$reference.'] verification';
+        $mode = 'reject';
+        $creates = 0;
+        \Illuminate\Support\Facades\Http::fake(function ($req) use (&$mode,&$creates,$title) {
+            $path = parse_url($req->url(),PHP_URL_PATH);
+            if (str_ends_with($path,'/Ticket') && $req->method() === 'POST') {
+                $creates++;
+                return $mode === 'reject'
+                    ? \Illuminate\Support\Facades\Http::response(['ERROR_RIGHT_MISSING','private error detail'],403)
+                    : \Illuminate\Support\Facades\Http::response([],500);
+            }
+            return match (basename($path)) {
+                'initSession'=>\Illuminate\Support\Facades\Http::response(['session_token'=>'test-session']),
+                'killSession'=>\Illuminate\Support\Facades\Http::response([]),
+                'Ticket'=>\Illuminate\Support\Facades\Http::response($mode === 'found' ? ['totalcount'=>1,'data'=>[['1'=>$title,'2'=>107]]] : ['totalcount'=>0,'data'=>[]]),
+                'TicketValidation'=>\Illuminate\Support\Facades\Http::response(['id'=>207],201),
+                '107'=>\Illuminate\Support\Facades\Http::response(['id'=>107,'name'=>$title,'entities_id'=>0]),
+                default=>\Illuminate\Support\Facades\Http::response([],404),
+            };
+        });
+        $path = self::ADMIN."/verifications/$id/glpi-ticket";
+        $this->postJson($path)->assertConflict();
+        $row = Crm::table('service_requests')->where('reference',$reference);
+        $this->assertSame('failed_create_ticket',$row->first()->sync_status);
+        $this->assertStringContainsString('403',$row->first()->sync_error);
+        $this->assertStringNotContainsString('private error detail',$row->first()->sync_error);
+        $mode = 'uncertain';
+        $this->postJson($path)->assertConflict();
+        $this->assertSame('uncertain_create_ticket',$row->first()->sync_status);
+        $this->postJson($path)->assertConflict();
+        $this->assertSame(2,$creates);
+        $mode = 'found';
+        $this->postJson($path)->assertOk()->assertJsonPath('data.ticket_id',107)->assertJsonPath('data.approval_id',207);
+        $this->assertSame(2,$creates);
+        $this->assertNull($row->first()->sync_error);
+    }
+
     public function test_glpi_verification_can_create_and_approve_directly_from_admin(): void
     {
         $this->admin();

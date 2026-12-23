@@ -361,7 +361,7 @@ final class AdminController
         Crm::allow($r,'bql');
         Crm::apartment($apartment);
         return $this->page($r,Crm::table('service_requests')->where('apartment_id',$apartment)->orderByDesc('id')
-            ->select('id','kind','reference','status','ticket_id','approval_id','sync_status','created_at','updated_at'));
+            ->select('id','kind','reference','status','ticket_id','approval_id','sync_status','sync_error','created_at','updated_at'));
     }
 
     public function verifications(Request $r)

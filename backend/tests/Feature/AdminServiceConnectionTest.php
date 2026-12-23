@@ -124,6 +124,19 @@ class AdminServiceConnectionTest extends TestCase
         Http::assertSentCount(2);
     }
 
+    public function test_glpi_create_preserves_returned_id_even_if_session_cleanup_fails(): void
+    {
+        config(['services.glpi.base_url'=>'http://glpi_web','services.glpi.user_token'=>'user-glpi']);
+        Http::preventStrayRequests();
+        Http::fake([
+            '*/initSession'=>Http::response(['session_token'=>'session-glpi']),
+            '*/Ticket'=>Http::response(['id'=>101],201),
+            '*/killSession'=>Http::response([],500),
+        ]);
+        $this->assertSame(101,\App\Services\GlpiClient::configured()->createItem('Ticket',['name'=>'Test']));
+        Http::assertSentCount(3);
+    }
+
     public function test_glpi_client_reads_items_using_env_credentials_and_closes_sessions_on_errors(): void
     {
         config(['services.glpi.base_url'=>'http://glpi_web','services.glpi.user_token'=>'user-glpi','services.glpi.app_token'=>'app-glpi']);

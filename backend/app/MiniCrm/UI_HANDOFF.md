@@ -276,3 +276,8 @@ Admin verification page: POST admin/verifications/{id}/glpi-ticket creates/retri
 
 ### Tenant representative verification (updated)
 Resident verification POST accepts apartment_code, role, optional note; the Mini App does not send valid_until. Server saves created_at automatically and includes requested_at in the GLPI request details. Legacy clients may still provide a future expiry. BQL sets a future contract expiry in Admin verification approval (valid_until); no representative rights are granted without a valid expiry. Existing approved records are unchanged, and activation occurs on approval. If apartment code is not found, API returns apartment_code_not_found (404), with specific Vietnamese UI message; exact code lookup is attempted first, followed by unique case-insensitive lookup. No fuzzy cross-apartment linking.
+
+### GLPI synchronization diagnostics
+- Run the new migration before this code. Admin-only service-request and verification APIs expose sanitized `sync_error` / `glpi_sync_error`, never tokens or raw upstream response bodies.
+- Explicit GLPI create rejection becomes `failed_create_ticket` / `failed_create_approval`. BQL may click retry on the verification screen after correcting the API configuration; other request types can be requeued with the reconcile command.
+- For `uncertain_create_ticket`, the verification action searches GLPI for the exact title and configured entity, and attaches a single confirmed existing Ticket without another Ticket POST. Empty/ambiguous results remain uncertain; inspect GLPI manually before using the reconcile command. Uncertain Approval still requires manual reconciliation. No previously uncertain row is automatically reset.

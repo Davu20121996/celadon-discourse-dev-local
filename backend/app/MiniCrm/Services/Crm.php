@@ -78,7 +78,7 @@ final class Crm
             ->leftJoin('minicrm_service_requests as service_request', function ($join) {
                 $join->on('service_request.reference','=',\Illuminate\Support\Facades\DB::raw("'verification:' || minicrm_verifications.id"));
             })
-            ->select('minicrm_verifications.*', 'apartment.code as apartment_code', 'applicant.name as user_name','service_request.ticket_id as glpi_ticket_id','service_request.approval_id as glpi_approval_id','service_request.sync_status as glpi_sync_status');
+            ->select('minicrm_verifications.*', 'apartment.code as apartment_code', 'applicant.name as user_name','service_request.ticket_id as glpi_ticket_id','service_request.approval_id as glpi_approval_id','service_request.sync_status as glpi_sync_status','service_request.sync_error as glpi_sync_error');
     }
 
     public static function eligibilityRows(): Builder

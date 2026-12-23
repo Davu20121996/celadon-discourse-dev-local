@@ -16,6 +16,15 @@ import {
 } from './ui.js';
 
 const api = adminClient();
+const glpiSyncLabels = {
+  queued: 'Chờ đồng bộ', working: 'Đang đồng bộ', synced: 'Đã đồng bộ',
+  retry_update: 'Chờ cập nhật lại', failed_create_ticket: 'GLPI từ chối tạo Ticket',
+  failed_create_approval: 'GLPI từ chối tạo Approval',
+  uncertain_create_ticket: 'Chưa xác định Ticket — cần đối chiếu GLPI',
+  uncertain_create_approval: 'Chưa xác định Approval — cần đối chiếu GLPI',
+};
+const glpiSyncLabel = (status) => glpiSyncLabels[status] ?? status ?? '—';
+
 const contentEl = document.querySelector('[data-crm-content]');
 const titleEl = document.querySelector('[data-crm-title]');
 const navEl = document.querySelector('[data-crm-nav]');
@@ -1181,10 +1190,10 @@ async function loadVerifications() {
             <td>${roleBadge(v.role)}</td>
             <td>${v.valid_until ? fmtDate(v.valid_until) : '<span class="muted">'+(v.role==='tenant_representative' && v.status==='pending'?'BQL xác định khi duyệt':'Không hạn')+'</span>'}</td>
             <td><span class="badge ${v.status === 'approved' ? 'badge--approved' : v.status === 'rejected' ? 'badge--rejected' : 'badge--pending'}">${esc(VERIFICATION_STATUS_LABELS[v.status] ?? v.status)}</span>
-              ${v.glpi_ticket_id ? `<div class="small muted">GLPI #${esc(v.glpi_ticket_id)} · ${v.glpi_approval_id ? "Có Approval" : "Chờ Approval"}</div>` : v.glpi_sync_status ? `<div class="small muted">Chờ đồng bộ GLPI (${esc(v.glpi_sync_status)})</div>` : ""} ${v.decision_note ? `<div class="small muted">${esc(v.decision_note)}</div>` : ''}</td>
+              ${v.glpi_ticket_id ? `<div class="small muted">GLPI #${esc(v.glpi_ticket_id)} · ${v.glpi_approval_id ? "Có Approval" : "Chờ Approval"}</div>` : ""} ${v.glpi_sync_status ? `<div class="small muted">${esc(glpiSyncLabel(v.glpi_sync_status))}</div>` : ""} ${v.glpi_sync_error ? `<div class="small muted">${esc(v.glpi_sync_error)}</div>` : ''} ${v.decision_note ? `<div class="small muted">${esc(v.decision_note)}</div>` : ''}</td>
             <td>${esc(v.note ?? '—')}</td>
             <td>${v.status === 'pending' ? `<div class="row-actions">
-              ${glpiEnabled && (!v.glpi_ticket_id || !v.glpi_approval_id) ? `<button type="button" class="btn btn--secondary btn--sm" data-action="ver-ticket" data-id="${v.id}">${v.glpi_ticket_id?'Tạo approval GLPI':'Tạo ticket GLPI'}</button>` : ''}
+              ${glpiEnabled && (!v.glpi_ticket_id || !v.glpi_approval_id) ? `<button type="button" class="btn btn--secondary btn--sm" data-action="ver-ticket" data-id="${v.id}">${v.glpi_sync_status?.startsWith('uncertain_') ? 'Đối chiếu GLPI' : v.glpi_sync_status?.startsWith('failed_') ? 'Thử lại GLPI' : v.glpi_ticket_id?'Tạo approval GLPI':'Tạo ticket GLPI'}</button>` : ''}
               <button type="button" class="btn btn--sm" ${glpiEnabled && !v.glpi_approval_id?'disabled':''} data-action="ver-decide" data-id="${v.id}" data-decision="approved" data-role="${esc(v.role)}" data-until="${esc(toLocalInput(v.valid_until))}">Duyệt</button>
               <button type="button" class="btn btn--danger-ghost btn--sm" ${glpiEnabled && !v.glpi_approval_id?'disabled':''} data-action="ver-decide" data-id="${v.id}" data-decision="rejected">Từ chối</button>
             </div>` : ''}</td>
@@ -1416,7 +1425,7 @@ function initApartmentHistory(host, apartmentId) {
           if (!panel.isConnected) return;
           if (!meta.items.length) {showEmpty(table,'Chưa có yêu cầu GLPI.'); return;}
           const kinds={member_invitation:'Mời cư dân',member_removal:'Trả căn / xóa thành viên',verification:'Xác minh',member_change:'Phân loại cư dân'};
-          table.innerHTML=`<table class="data-table"><thead><tr><th>Yêu cầu</th><th>Ticket GLPI</th><th>Approval</th><th>Trạng thái</th><th>Đồng bộ</th><th>Ngày tạo</th></tr></thead><tbody>${meta.items.map(r=>`<tr><td>${esc(kinds[r.kind]??r.kind)}</td><td>${r.ticket_id?'#'+esc(r.ticket_id):'Chưa cấp'}</td><td>${r.approval_id?'#'+esc(r.approval_id):'—'}</td><td>${esc(({pending:'Đang chờ',approved:'Đã duyệt',rejected:'Đã hủy / từ chối'})[r.status]??r.status)}</td><td>${esc(r.sync_status)}</td><td>${fmtDateTime(r.created_at)}</td></tr>`).join('')}</tbody></table>`;
+          table.innerHTML=`<table class="data-table"><thead><tr><th>Yêu cầu</th><th>Ticket GLPI</th><th>Approval</th><th>Trạng thái</th><th>Đồng bộ</th><th>Ngày tạo</th></tr></thead><tbody>${meta.items.map(r=>`<tr><td>${esc(kinds[r.kind]??r.kind)}</td><td>${r.ticket_id?'#'+esc(r.ticket_id):'Chưa cấp'}</td><td>${r.approval_id?'#'+esc(r.approval_id):'—'}</td><td>${esc(({pending:'Đang chờ',approved:'Đã duyệt',rejected:'Đã hủy / từ chối'})[r.status]??r.status)}</td><td>${esc(glpiSyncLabel(r.sync_status))}${r.sync_error?`<div class="small muted">${esc(r.sync_error)}</div>`:''}${r.reference?`<div class="small muted">${esc(r.reference)}</div>`:''}</td><td>${fmtDateTime(r.created_at)}</td></tr>`).join('')}</tbody></table>`;
           renderPagination(pager,meta,load);
         } catch(error) {if (panel.isConnected && !handleAuthError(error)) showError(table,error,()=>load(page));}
       }
@@ -1617,7 +1626,7 @@ contentEl.addEventListener('click', async (event) => {
       target.disabled = true;
       try {
         const result = await api.post(`/verifications/${Number(target.dataset.id)}/glpi-ticket`,{});
-        toast('Đã tạo ticket GLPI #' + (result.data?.ticket_id ?? result.ticket_id));
+        toast('Đã liên kết ticket GLPI #' + (result.data?.ticket_id ?? result.ticket_id));
       } finally {
         await loadVerifications();
       }

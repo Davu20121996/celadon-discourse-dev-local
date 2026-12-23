@@ -3,6 +3,7 @@
 namespace App\MiniCrm\Services;
 
 use App\Services\GlpiClient;
+use App\Services\GlpiApiException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Throwable;
@@ -58,6 +59,21 @@ final class ServiceRequests
             $r->attributes->set('crm_actor','user:'.$v->user_id);
             self::record($r,'verification:'.$id,'verification',$v->apartment_id,['user_id'=>$v->user_id,'role'=>$v->role,'note'=>$v->note,'valid_until'=>$v->valid_until]);
         },3);
+        $request = Crm::table('service_requests')->where('reference','verification:'.$id);
+        $row = $request->first();
+        if ($row->sync_status === 'uncertain_create_ticket' && !$row->ticket_id) {
+            try {
+                $ticket = GlpiClient::configured()->findTicketByTitle(self::title($row), (int)config('minicrm.glpi_entity_id'));
+                if ($ticket) $request->where('sync_status','uncertain_create_ticket')->whereNull('ticket_id')
+                    ->update(['ticket_id'=>$ticket,'sync_status'=>'queued','sync_error'=>null,'updated_at'=>now()]);
+            } catch (Throwable $e) {
+                report($e);
+            }
+        }
+        // Explicit rejections are safe to retry after the operator fixes GLPI permissions/config.
+        Crm::table('service_requests')->where('reference','verification:'.$id)
+            ->whereIn('sync_status',['failed_create_ticket','failed_create_approval'])
+            ->update(['sync_status'=>'queued','updated_at'=>now()]);
         self::sync('verification:'.$id);
         return Crm::table('service_requests')->where('reference','verification:'.$id)->first();
     }
@@ -109,6 +125,12 @@ final class ServiceRequests
         }
     }
 
+    private static function diagnostic(Throwable $error): string
+    {
+        // Only GlpiClient's sanitized diagnostics are safe to expose in Admin.
+        return $error instanceof GlpiApiException ? $error->getMessage() : 'Internal synchronization error. Check backend logs.';
+    }
+
     public static function sync(?string $reference = null): int
     {
         if (!self::enabled()) return 0;
@@ -116,7 +138,12 @@ final class ServiceRequests
         $client = GlpiClient::configured();
         $pending = Crm::table('service_requests')->whereIn('sync_status',['queued','synced','retry_update'])->when($reference !== null,fn ($q)=>$q->where('reference',$reference));
         if (!(clone $pending)->where(fn ($q)=>$q->whereColumn('revision','>','synced_revision')->orWhere('sync_status','retry_update'))->exists()) return 0;
-        try { $client->check(); } catch (Throwable $e) { report($e); return 0; }
+        try { $client->check(); } catch (Throwable $e) {
+            (clone $pending)->where(fn ($q)=>$q->whereColumn('revision','>','synced_revision')->orWhere('sync_status','retry_update'))
+                ->update(['sync_error'=>self::diagnostic($e)]);
+            report($e);
+            return 0;
+        }
         $count = 0;
         foreach ($pending
             ->where(fn ($q)=>$q->whereColumn('revision','>','synced_revision')->orWhere('sync_status','retry_update'))
@@ -148,11 +175,13 @@ final class ServiceRequests
                 $input = ['content'=>self::content($row)];
                 if ($row->status !== 'pending') $input['status'] = 5;
                 $client->updateItem('Ticket',$row->ticket_id,$input);
-                $q->update(['sync_status'=>'synced','synced_revision'=>$row->revision,'updated_at'=>now()]);
+                $q->update(['sync_status'=>'synced','sync_error'=>null,'synced_revision'=>$row->revision,'updated_at'=>now()]);
                 $count++;
             } catch (Throwable $e) {
-                // A lost POST response may already have created a GLPI record. Reconcile manually.
-                $q->update(['sync_status'=>$stage === 'update' ? 'retry_update' : 'uncertain_'.$stage,'updated_at'=>now()]);
+                // An explicit rejection is distinct from a lost response. Never blindly replay an uncertain POST.
+                $state = $stage === 'update' ? 'retry_update' :
+                    (($e instanceof GlpiApiException && $e->createRejected) ? 'failed_' : 'uncertain_').$stage;
+                $q->update(['sync_status'=>$state,'sync_error'=>self::diagnostic($e),'updated_at'=>now()]);
                 report($e);
             }
         }

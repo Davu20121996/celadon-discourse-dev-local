@@ -47,12 +47,40 @@ final class GlpiClient
     public function createItem(string $type, array $input): int
     {
         $this->validateType($type);
-        return $this->withSession(function (PendingRequest $client) use ($type, $input) {
-            $response = $client->post($this->url($type), ['input'=>$input]);
-            $this->ensureSuccess($response, 'GLPI create '.$type);
-            $id = (int) $response->json('id');
-            if ($id < 1) throw new GlpiApiException('GLPI did not return an item ID.');
-            return $id;
+        $attempted = false;
+        try {
+            return $this->withSession(function (PendingRequest $client) use ($type, $input, &$attempted) {
+                $attempted = true;
+                $response = $client->post($this->url($type), ['input'=>$input]);
+                $this->ensureSuccess($response, 'GLPI create '.$type);
+                $id = (int) $response->json('id');
+                if ($id < 1) throw new GlpiApiException('GLPI did not return an item ID.');
+                return $id;
+            }, true);
+        } catch (GlpiApiException $error) {
+            if (!$attempted) throw new GlpiApiException($error->getMessage(), true);
+            throw $error;
+        }
+    }
+
+    /** Read-only recovery: an empty result never proves a ticket was not created. */
+    public function findTicketByTitle(string $title, int $entityId): ?int
+    {
+        return $this->withSession(function (PendingRequest $client) use ($title, $entityId) {
+            $result = $this->read($client, 'search/Ticket', [
+                'criteria'=>[['field'=>1,'searchtype'=>'contains','value'=>$title]],
+                'forcedisplay'=>[1,2], 'range'=>'0-49',
+            ]);
+            $data = $result['data'] ?? [];
+            if (!is_array($data) || !isset($result['totalcount']) || (int)$result['totalcount'] > count($data)) return null;
+            $matches = [];
+            foreach ($data as $candidate) {
+                $id = (int)($candidate[2] ?? 0);
+                if ($id < 1) return null;
+                $ticket = $this->read($client, 'Ticket/'.$id);
+                if (($ticket['name'] ?? '') === $title && isset($ticket['entities_id']) && (int)$ticket['entities_id'] === $entityId) $matches[$id] = $id;
+            }
+            return count($matches) === 1 ? reset($matches) : null;
         });
     }
 
@@ -117,7 +145,7 @@ final class GlpiClient
         return rtrim($this->baseUrl, '/').'/apirest.php/'.$endpoint;
     }
 
-    private function withSession(callable $operation): mixed
+    private function withSession(callable $operation, bool $preserveWriteResult = false): mixed
     {
         if (! ServiceConnection::validBaseUrl($this->baseUrl, 'glpi')) {
             throw new GlpiApiException('URL API GLPI không hợp lệ hoặc chưa được cấu hình.');
@@ -152,7 +180,8 @@ final class GlpiClient
                     $this->ensureSuccess($sessionClient->get($this->url('killSession')), 'GLPI đã mở phiên nhưng chưa đóng được phiên');
                 } catch (GlpiApiException|ConnectionException $error) {
                     // Do not hide the original operation failure.
-                    if ($completed) throw $error;
+                    if ($completed && !$preserveWriteResult) throw $error;
+                    if ($completed) report(new GlpiApiException('GLPI session cleanup failed after successful create.'));
                 }
             }
         } catch (ConnectionException) {
@@ -187,6 +216,9 @@ final class GlpiClient
             ? 'Dịch vụ trả chuyển hướng. Kiểm tra URL API và lớp proxy.'
             : ($hint === null ? 'Dịch vụ trả HTTP '.$response->status().'. Kiểm tra token, quyền API và URL.'
                 : 'GLPI trả HTTP '.$response->status().' ('.$code.'). '.$hint);
-        throw new GlpiApiException($operation.' · '.$error);
+        // Only explicit GLPI client-error responses are definite rejections.
+        $rejected = in_array($response->status(), [400,401,403,404,405,422,429], true)
+            && is_string($code) && preg_match('/\AERROR_[A-Z0-9_]+\z/', $code);
+        throw new GlpiApiException($operation.' · '.$error, (bool)$rejected);
     }
 }
