@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ROLE_LABELS, RELATIONSHIP_LABELS, CARD_TYPE_LABELS, CARD_STATUS_LABELS, VERIFICATION_STATUS_LABELS, fmtDateTime, fmtDate, nextLocalMinute, verificationExpiry } from '../../../backend/resources/MiniCrm/js/format.js';
+import { ROLE_LABELS, RELATIONSHIP_LABELS, CARD_TYPE_LABELS, CARD_STATUS_LABELS, VERIFICATION_STATUS_LABELS, fmtDateTime, fmtDate } from '../../../backend/resources/MiniCrm/js/format.js';
 import { apartmentRoute, crmEntry, buildMemberSlots, memberInvitationStatus, apartmentCardGroups } from './client.mjs';
 import { useCrmResource, useCrmAction } from './hooks';
 import { Icon } from '../icons';
@@ -325,8 +325,6 @@ function Verifications() {
   const [page,setPage] = useState(1);
   const [role,setRole] = useState('owner');
   const [notice,setNotice] = useState('');
-  const [expiry,setExpiry] = useState('');
-  const [minimum,setMinimum] = useState(nextLocalMinute);
   const [formError,setFormError] = useState('');
   const resource = useCrmResource(`verifications?page=${page}`);
   const action = useCrmAction();
@@ -339,17 +337,11 @@ function Verifications() {
         setNotice('');
         setFormError('');
         if (!fields.apartment_code.trim()) {setFormError('Vui lòng nhập mã căn hộ.');return;}
-        const validUntil = role === 'tenant_representative' ? verificationExpiry(expiry) : null;
-        if (role === 'tenant_representative' && !validUntil) {
-          setMinimum(nextLocalMinute());
-          setFormError(expiry ? 'Hạn đại diện phải sau thời điểm hiện tại. Vui lòng chọn lại ngày và giờ.' : 'Vui lòng chọn ngày và giờ hết hạn đại diện.');
-          return;
-        }
-        action.run('verifications','POST',{apartment_code:fields.apartment_code.trim(),role, ...(validUntil ? {valid_until:validUntil} : {}),note:fields.note.trim() || undefined}, () => {setNotice('Đã gửi yêu cầu xác minh đến BQL.');form.reset();setRole('owner');setExpiry('');setPage(1);resource.reload();});
+        action.run('verifications','POST',{apartment_code:fields.apartment_code.trim(),role,note:fields.note.trim() || undefined}, () => {setNotice('Đã gửi yêu cầu xác minh đến BQL.');form.reset();setRole('owner');setPage(1);resource.reload();});
       }}>
-        <label>Mã căn hộ<input name="apartment_code" required maxLength={64} placeholder="VD: A6-1501" onChange={()=>setFormError('')}/></label>
-        <label>Vai trò<select value={role} onChange={e => {setRole(e.target.value);setExpiry('');setMinimum(nextLocalMinute());setFormError('');}}>{managers.map(r => <option value={r} key={r}>{ROLE_LABELS[r]}</option>)}</select></label>
-        {role === 'tenant_representative' && <label>Hạn đại diện (giờ Việt Nam)<input type="datetime-local" name="valid_until" value={expiry} min={minimum} required onFocus={()=>setMinimum(nextLocalMinute())} onChange={e=>{setExpiry(e.target.value);setFormError('');}}/><small className="mc-muted">Chọn ngày và giờ hết hạn theo hợp đồng, sau thời điểm hiện tại.</small></label>}
+        <label>Mã căn hộ<input name="apartment_code" required maxLength={64} placeholder="Nhập đúng mã căn hộ" onChange={()=>setFormError('')}/></label>
+        <label>Vai trò<select value={role} onChange={e => {setRole(e.target.value);setFormError('');}}>{managers.map(r => <option value={r} key={r}>{ROLE_LABELS[r]}</option>)}</select></label>
+        {role === 'tenant_representative' && <p className="mc-muted">Thời điểm gửi yêu cầu được ghi tự động.</p>}
         <label>Ghi chú cho BQL<textarea name="note" maxLength={1000} rows={3} placeholder="Không nhập số giấy tờ nhạy cảm."/></label>
         <Feedback error={formError || action.error}/>{notice && <p role="status">{notice}</p>}<Button type="submit" disabled={action.busy}>Gửi xác minh</Button>
       </form>

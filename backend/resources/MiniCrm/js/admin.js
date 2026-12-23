@@ -1179,13 +1179,13 @@ async function loadVerifications() {
               <div class="small muted">Tạo ${fmtDateTime(v.created_at)}</div></td>
             <td>${v.apartment_id ? `<a href="#/apartments/${v.apartment_id}">${esc(v.apartment_code ?? `#${v.apartment_id}`)}</a>` : '—'}</td>
             <td>${roleBadge(v.role)}</td>
-            <td>${v.valid_until ? fmtDate(v.valid_until) : '<span class="muted">Không hạn</span>'}</td>
+            <td>${v.valid_until ? fmtDate(v.valid_until) : '<span class="muted">'+(v.role==='tenant_representative' && v.status==='pending'?'BQL xác định khi duyệt':'Không hạn')+'</span>'}</td>
             <td><span class="badge ${v.status === 'approved' ? 'badge--approved' : v.status === 'rejected' ? 'badge--rejected' : 'badge--pending'}">${esc(VERIFICATION_STATUS_LABELS[v.status] ?? v.status)}</span>
               ${v.glpi_ticket_id ? `<div class="small muted">GLPI #${esc(v.glpi_ticket_id)} · ${v.glpi_approval_id ? "Có Approval" : "Chờ Approval"}</div>` : v.glpi_sync_status ? `<div class="small muted">Chờ đồng bộ GLPI (${esc(v.glpi_sync_status)})</div>` : ""} ${v.decision_note ? `<div class="small muted">${esc(v.decision_note)}</div>` : ''}</td>
             <td>${esc(v.note ?? '—')}</td>
             <td>${v.status === 'pending' ? `<div class="row-actions">
               ${glpiEnabled && (!v.glpi_ticket_id || !v.glpi_approval_id) ? `<button type="button" class="btn btn--secondary btn--sm" data-action="ver-ticket" data-id="${v.id}">${v.glpi_ticket_id?'Tạo approval GLPI':'Tạo ticket GLPI'}</button>` : ''}
-              <button type="button" class="btn btn--sm" ${glpiEnabled && !v.glpi_approval_id?'disabled':''} data-action="ver-decide" data-id="${v.id}" data-decision="approved" data-role="${esc(v.role)}">Duyệt</button>
+              <button type="button" class="btn btn--sm" ${glpiEnabled && !v.glpi_approval_id?'disabled':''} data-action="ver-decide" data-id="${v.id}" data-decision="approved" data-role="${esc(v.role)}" data-until="${esc(toLocalInput(v.valid_until))}">Duyệt</button>
               <button type="button" class="btn btn--danger-ghost btn--sm" ${glpiEnabled && !v.glpi_approval_id?'disabled':''} data-action="ver-decide" data-id="${v.id}" data-decision="rejected">Từ chối</button>
             </div>` : ''}</td>
           </tr>`).join('')}</tbody>
@@ -1197,18 +1197,19 @@ async function loadVerifications() {
   }
 }
 
-async function decideVerification(id, decision, role) {
+async function decideVerification(id, decision, role, until) {
   const values = await formDialog({
     title: decision === 'approved' ? 'Duyệt yêu cầu xác minh' : 'Từ chối yêu cầu xác minh',
     submitLabel: decision === 'approved' ? 'Duyệt và liên kết' : 'Từ chối',
     fields: [
       ...(decision === 'approved' ? [{name:'relationship',label:'Quan hệ với chủ hộ',type:'select',required:true,options:[{value:'',label:'Chọn quan hệ'},...Object.entries(RELATIONSHIP_LABELS).map(([value,label])=>({value,label}))]}] : []),
       ...(decision === 'approved' && role === 'owner' ? [{ name: 'is_residing', label: 'Tình trạng cư trú của chủ hộ', type: 'checkboxes', value: ['yes'], options: [{value:'yes',label:'Chủ hộ đang ở tại căn hộ'}], hint: 'Bỏ tích nếu chủ hộ không ở. Vẫn giữ quyền quản lý và biểu quyết, không tính vào sức chứa.' }] : []),
+      ...(decision === 'approved' && role === 'tenant_representative' ? [{name:'valid_until',label:'Hạn đại diện theo hợp đồng (giờ Việt Nam)',type:'datetime-local',required:true,value:until || '',hint:'BQL xác định thời hạn trước khi cấp quyền.'}] : []),
       { name: 'decision_note', label: 'Ghi chú quyết định', type: 'textarea', required: true,
         hint: 'VD: Đã đối chiếu hồ sơ sở hữu/thuê tại văn phòng BQL.' },
     ],
     onSubmit: async (v) => {
-      await api.patch(`/verifications/${id}`, { status: decision, decision_note: v.decision_note.trim(), ...(decision==='approved' ? {relationship:v.relationship, ...(role === 'owner' ? {is_residing:v.is_residing.includes('yes')} : {})} : {}) });
+      await api.patch(`/verifications/${id}`, { status: decision, decision_note: v.decision_note.trim(), ...(decision==='approved' ? {relationship:v.relationship, ...(role === 'tenant_representative' ? {valid_until:fromLocalInput(v.valid_until)} : {}), ...(role === 'owner' ? {is_residing:v.is_residing.includes('yes')} : {})} : {}) });
     },
   });
   if (values) { toast(decision === 'approved' ? 'Đã duyệt — người dùng đã được liên kết vào căn hộ.' : 'Đã từ chối yêu cầu.'); loadVerifications(); }
@@ -1621,7 +1622,7 @@ contentEl.addEventListener('click', async (event) => {
         await loadVerifications();
       }
     } else if (action === 'ver-decide') {
-      await decideVerification(Number(target.dataset.id), target.dataset.decision, target.dataset.role);
+      await decideVerification(Number(target.dataset.id), target.dataset.decision, target.dataset.role,target.dataset.until);
     } else if (action === 'voting-create') {
       await createVotingSession();
     } else if (action === 'voting-open') {

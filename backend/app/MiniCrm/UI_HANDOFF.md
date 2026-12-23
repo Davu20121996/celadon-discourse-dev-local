@@ -272,3 +272,7 @@ GET apartments/{apartment}/service-requests exposes paginated workflow metadata 
 
 
 Admin verification page: POST admin/verifications/{id}/glpi-ticket creates/retries the single associated ticket and approval (same reference; no duplicate), and scheduler still auto-creates. When enabled Approve/Reject require an existing approval ID. Token must be from a GLPI account permitted to create Request tickets, create approvals and answer assigned approvals. With MINICRM_GLPI_APPROVER_ID=0, backend discovers GLPI API session user via getFullSession; if explicitly configured, it must match that account for direct approval. No actual staging write was performed locally.
+
+
+### Tenant representative verification (updated)
+Resident verification POST accepts apartment_code, role, optional note; the Mini App does not send valid_until. Server saves created_at automatically and includes requested_at in the GLPI request details. Legacy clients may still provide a future expiry. BQL sets a future contract expiry in Admin verification approval (valid_until); no representative rights are granted without a valid expiry. Existing approved records are unchanged, and activation occurs on approval. If apartment code is not found, API returns apartment_code_not_found (404), with specific Vietnamese UI message; exact code lookup is attempted first, followed by unique case-insensitive lookup. No fuzzy cross-apartment linking.

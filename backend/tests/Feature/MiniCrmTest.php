@@ -26,6 +26,27 @@ final class MiniCrmTest extends TestCase
         $this->postJson(self::API.'/verifications',$data+['valid_until'=>now()->addDay()->toISOString()])->assertCreated();
     }
 
+    public function test_tenant_request_uses_server_creation_time_and_admin_sets_expiry(): void
+    {
+        $this->admin();
+        $a = $this->apartment('A6dev-1501');
+        $guest = User::factory()->create();
+        $this->asResident($guest);
+        $data = ['apartment_code'=>'A6-1501','role'=>'tenant_representative'];
+        $this->postJson(self::API.'/verifications',$data)->assertNotFound()->assertJsonPath('message','apartment_code_not_found');
+        $data['apartment_code'] = ' a6DEV-1501 ';
+        $id = $this->postJson(self::API.'/verifications',$data)->assertCreated()->assertJsonPath('data.valid_until',null)->json('data.id');
+        $v = Crm::table('verifications')->find($id);
+        $this->assertNotNull($v->created_at);
+        $path = self::ADMIN."/verifications/$id";
+        $decision = ['status'=>'approved','decision_note'=>'Checked contract'];
+        $this->patchJson($path,$decision)->assertUnprocessable()->assertJsonPath('message','verification_expiry_required');
+        $this->assertDatabaseMissing('minicrm_memberships',['apartment_id'=>$a,'user_id'=>$guest->id,'role'=>'tenant_representative']);
+        $date = now()->addMonth()->utc()->startOfSecond();
+        $this->patchJson($path,$decision+['valid_until'=>$date->toISOString()])->assertOk();
+        $this->assertDatabaseHas('minicrm_memberships',['apartment_id'=>$a,'user_id'=>$guest->id,'role'=>'tenant_representative','valid_until'=>$date->toDateTimeString()]);
+    }
+
     public function test_group_verification_and_voting_eligibility(): void
     {
         $this->admin();

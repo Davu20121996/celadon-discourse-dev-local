@@ -30,6 +30,7 @@ const ERROR_MESSAGES = {
 
 // Server abort() codes with user-facing Vietnamese text (see Crm service).
 const CODE_MESSAGES = {
+  verification_expiry_required: 'BQL cần chọn hạn đại diện theo hợp đồng trước khi duyệt.',
   glpi_workflow_disabled: 'GLPI chưa bật. Hãy cấu hình MINICRM_GLPI_ENABLED=true.',
   glpi_ticket_not_ready: 'Chưa tạo được ticket/approval GLPI. Kiểm tra kết nối và quyền ghi API rồi thử lại.',
   glpi_sync_review: 'GLPI đang xử lý hoặc cần đối chiếu ticket đã tạo. Không tạo trùng; kiểm tra trạng thái đồng bộ.',

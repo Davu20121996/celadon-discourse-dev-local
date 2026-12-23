@@ -383,7 +383,10 @@ final class AdminController
     public function decideVerification(Request $r, int $verification)
     {
         Crm::allow($r, 'bql');
-        $d = $r->validate(['status' => 'required|in:approved,rejected', 'decision_note' => 'required|string|max:1000','is_residing'=>'sometimes|boolean','relationship'=>'nullable|in:'.implode(',',Crm::RELATIONSHIPS)]);
+        $d = $r->validate(['status' => 'required|in:approved,rejected', 'decision_note' => 'required|string|max:1000','is_residing'=>'sometimes|boolean','relationship'=>'nullable|in:'.implode(',',Crm::RELATIONSHIPS),'valid_until'=>'nullable|date|after:now'],[
+            'valid_until.after'=>'Hạn đại diện phải sau thời điểm hiện tại.',
+            'valid_until.date'=>'Hạn đại diện không hợp lệ.',
+        ]);
         DB::transaction(function () use ($r, $d, $verification) {
             $v = Crm::table('verifications')->where('id', $verification)->lockForUpdate()->first();
             abort_unless($v, 404);
@@ -391,16 +394,21 @@ final class AdminController
             if (\App\MiniCrm\Services\ServiceRequests::enabled()) {
                 Crm::requireOperationalApartment($v->apartment_id);
             }
+            $until = $v->valid_until;
             if ($d['status'] === 'approved') {
-                abort_if($v->valid_until && now()->gte($v->valid_until), 409, 'verification_expired');
+                if ($v->role === 'tenant_representative') {
+                    $until = isset($d['valid_until']) ? Carbon::parse($d['valid_until'])->utc()->toDateTimeString() : $v->valid_until;
+                    abort_unless($until,422,'verification_expiry_required');
+                }
+                abort_if($until && now()->gte($until), 409, 'verification_expired');
                 Crm::apartment($v->apartment_id,true);
                 $before = Crm::membershipSnapshot($v->apartment_id,$v->user_id);
-                $id = Crm::assign($v->apartment_id, $v->user_id, $v->role, $v->valid_until, null, isset($d['is_residing']) ? (bool) $d['is_residing'] : null);
+                $id = Crm::assign($v->apartment_id, $v->user_id, $v->role, $until, null, isset($d['is_residing']) ? (bool) $d['is_residing'] : null);
                 if (array_key_exists('relationship',$d)) Crm::table('memberships')->where('id',$id)->update(['relationship'=>$d['relationship']]);
                 Crm::auditMembership($r,'membership.verified',$id,$v->apartment_id,$v->user_id,$before,['verification_id'=>$verification]);
             }
             \App\MiniCrm\Services\ServiceRequests::decideVerification($r,$verification,$d['status'],$d['decision_note']);
-            Crm::table('verifications')->where('id', $verification)->update(['status'=>$d['status'],'decision_note'=>$d['decision_note'],'updated_at' => now()]);
+            Crm::table('verifications')->where('id', $verification)->update(['status'=>$d['status'],'decision_note'=>$d['decision_note'],'valid_until'=>$until,'updated_at' => now()]);
             Crm::audit($r, 'verification.'.$d['status'], 'verification', $verification, ['user_id'=>$v->user_id,'user_name'=>User::where('id',$v->user_id)->value('name'),'apartment_id'=>$v->apartment_id,'apartment_code'=>Crm::table('apartments')->where('id',$v->apartment_id)->value('code'),'before'=>['status'=>$v->status],'after'=>['status'=>$d['status'],'role'=>$v->role],'decision_note'=>$d['decision_note']]);
         }, 3);
 

@@ -536,21 +536,26 @@ final class ResidentController
 
     public function verify(Request $r)
     {
-        $d = $r->validate(['apartment_code' => 'required|string|max:64', 'role' => 'required|in:'.implode(',', Crm::MANAGERS), 'valid_until' => 'nullable|required_if:role,tenant_representative|prohibited_if:role,owner|date|after:now', 'note' => 'nullable|string|max:1000'], [
-            'valid_until.required_if'=>'Vui lòng chọn hạn đại diện theo hợp đồng.',
+        $d = $r->validate(['apartment_code' => 'required|string|max:64', 'role' => 'required|in:'.implode(',', Crm::MANAGERS), 'valid_until' => 'nullable|prohibited_if:role,owner|date|after:now', 'note' => 'nullable|string|max:1000'], [
             'valid_until.date'=>'Ngày và giờ hết hạn đại diện không hợp lệ.',
             'valid_until.after'=>'Hạn đại diện phải sau thời điểm hiện tại. Vui lòng chọn lại ngày và giờ.',
             'valid_until.prohibited_if'=>'Chủ hộ không cần nhập hạn đại diện.',
         ]);
         $uid = $this->uid($r);
-        $apt = Crm::table('apartments')->where('code', $d['apartment_code'])->first();
-        abort_unless($apt, 404);
+        $code = trim($d['apartment_code']);
+        $apt = Crm::table('apartments')->where('code',$code)->first();
+        if (!$apt) {
+            $matches = Crm::table('apartments')->whereRaw('LOWER(code) = ?', [mb_strtolower($code)])->limit(2)->get();
+            abort_if($matches->count() > 1,409,'apartment_code_ambiguous');
+            $apt = $matches->first();
+        }
+        abort_unless($apt, 404, 'apartment_code_not_found');
         $id = DB::transaction(function () use ($r, $d, $uid, $apt) {
             Crm::apartment($apt->id, true);
             Crm::requireOperationalApartment($apt->id);
             abort_if(Crm::table('verifications')->where('apartment_id', $apt->id)->where('user_id', $uid)->where('status', 'pending')->exists(), 409, 'verification_pending');
             $id = Crm::table('verifications')->insertGetId(['apartment_id' => $apt->id, 'user_id' => $uid, 'role' => $d['role'], 'valid_until' => isset($d['valid_until']) ? Carbon::parse($d['valid_until'])->utc()->toDateTimeString() : null, 'note' => $d['note'] ?? null, 'created_at' => now(), 'updated_at' => now()]);
-            Crm::audit($r, 'verification.requested', 'verification', $id, ['user_id'=>$uid,'user_name'=>$r->attributes->get('crm_actor_name'),'apartment_id'=>$apt->id,'apartment_code'=>$apt->code,'before'=>null,'after'=>['status'=>'pending','role'=>$d['role']]]);
+            Crm::audit($r, 'verification.requested', 'verification', $id, ['user_id'=>$uid,'user_name'=>$r->attributes->get('crm_actor_name'),'apartment_id'=>$apt->id,'apartment_code'=>$apt->code,'before'=>null,'after'=>['status'=>'pending','role'=>$d['role']],'requested_at'=>Crm::table('verifications')->where('id',$id)->value('created_at'),'valid_until'=>$d['valid_until'] ?? null,'note'=>$d['note'] ?? null]);
 
             return $id;
         }, 3);
