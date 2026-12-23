@@ -34,7 +34,7 @@ final class ResidentController
         $nonResidentOwners = Crm::nonResidentOwners()->whereIn('apartment_id', $apts->keys())->selectRaw('apartment_id, count(*) as total')->groupBy('apartment_id')->pluck('total', 'apartment_id');
 
         return $this->ok(['id' => $u->id, 'name' => $u->name, 'system_active' => true, 'tags' => $members->pluck('role')->unique()->values()->all() ?: ['visitor'],
-            'apartments' => $members->map(fn ($m) => ['membership' => $m, 'apartment' => $apts->get($m->apartment_id), 'can_manage_members' => in_array($m->role, Crm::MANAGERS, true)] + Crm::capacityStats($apts->get($m->apartment_id), (int) ($counts[$m->apartment_id] ?? 0) + (int) ($localCounts[$m->apartment_id] ?? 0), (int) ($nonResidentOwners[$m->apartment_id] ?? 0))),
+            'apartments' => $members->map(fn ($m) => ['membership' => $m, 'apartment' => $apts->get($m->apartment_id), 'can_manage_members' => in_array($m->role, Crm::MEMBER_MANAGERS, true), 'can_manage_cards' => in_array($m->role, Crm::MANAGERS, true)] + Crm::capacityStats($apts->get($m->apartment_id), (int) ($counts[$m->apartment_id] ?? 0) + (int) ($localCounts[$m->apartment_id] ?? 0), (int) ($nonResidentOwners[$m->apartment_id] ?? 0))),
             'groups' => Crm::table('groups')->whereIn('id', Crm::table('group_users')->where('user_id', $u->id)->select('group_id'))->get()]);
     }
 
@@ -42,15 +42,16 @@ final class ResidentController
     {
         $m = Crm::member($apartment, $this->uid($r));
         $a = Crm::apartment($apartment);
-        $manager = in_array($m->role, Crm::MANAGERS, true);
+        $manager = in_array($m->role, Crm::MEMBER_MANAGERS, true);
+        $cardManager = in_array($m->role, Crm::MANAGERS, true);
         $members = Crm::active(Crm::table('memberships'))->where('apartment_id', $apartment)->orderBy('id')->get();
         $names = DB::table('users')->whereIn('id', $members->pluck('user_id'))->pluck('name', 'id');
         // Viewing the household roster does not grant access to other members' cards or link history.
-        $cardMembershipIds = $manager ? $members->pluck('id') : [$m->id];
+        $cardMembershipIds = $cardManager ? $members->pluck('id') : [$m->id];
 
         $household = Crm::householdMembers($apartment)->get(['id','name','relationship']);
-        return $this->ok((array) $a + Crm::capacityStats($a, Crm::occupancy($apartment), Crm::nonResidentOwners()->where('apartment_id', $apartment)->count()) + ['membership' => $m, 'can_manage_members' => $manager, 'household_members'=>$household,
-            'members' => $members->map(fn ($member) => ($manager || $member->id === $m->id
+        return $this->ok((array) $a + Crm::capacityStats($a, Crm::occupancy($apartment), Crm::nonResidentOwners()->where('apartment_id', $apartment)->count()) + ['membership' => $m, 'can_manage_members' => $manager, 'can_manage_cards'=>$cardManager, 'household_members'=>$household,
+            'members' => $members->map(fn ($member) => ($cardManager || $member->id === $m->id
                 ? (array) $member : ['id' => $member->id, 'user_id' => $member->user_id, 'role' => $member->role, 'relationship'=>$member->relationship, 'is_residing'=>(bool) $member->is_residing]) + ['name' => $names[$member->user_id]]),
             'cards' => Crm::cardRows()->whereIn('membership_id', $cardMembershipIds)->get()->map([Crm::class, 'cardView'])]);
     }
@@ -60,10 +61,10 @@ final class ResidentController
         $d = $r->validate(['name'=>'required|string|max:200', 'relationship'=>'required|in:parent,child,spouse,tenant,other']);
         $id = DB::transaction(function () use ($r, $apartment, $d) {
             $a = Crm::apartment($apartment, true);
-            Crm::member($apartment, $this->uid($r), true);
+            $actor = Crm::member($apartment, $this->uid($r), true);
             abort_if(Crm::occupancy($apartment) >= Crm::limit($a), 409, 'apartment_capacity_reached');
             $id = Crm::table('household_members')->insertGetId($d + ['apartment_id'=>$apartment, 'status'=>'active', 'created_at'=>now(), 'updated_at'=>now()]);
-            Crm::audit($r, 'household.saved', 'household_member', $id, ['source'=>'resident_manager']);
+            Crm::auditHousehold($r, 'household.saved', $id, $apartment, null, ['source'=>'resident_manager','actor_apartment_role'=>$actor->role]);
             return $id;
         }, 3);
         return $this->ok(Crm::table('household_members')->find($id), 201);
@@ -74,7 +75,8 @@ final class ResidentController
         $d = $r->validate(['reason'=>'nullable|string|max:1000']);
         $history = DB::transaction(function () use ($r, $apartment, $household, $d) {
             Crm::apartment($apartment, true);
-            Crm::member($apartment, $this->uid($r), true);
+            $actor = Crm::member($apartment, $this->uid($r), true);
+            $r->attributes->set('crm_actor_apartment_role', $actor->role);
             return Checkout::household($r, $apartment, $household, $d['reason'] ?? null);
         }, 3);
         return $this->ok(['id'=>$household, 'status'=>'revoked', 'history_id'=>$history]);
@@ -88,7 +90,7 @@ final class ResidentController
         $token = Str::random(64);
         $id = DB::transaction(function () use ($r, $apartment, $uid, $token, $householdId) {
             $a = Crm::apartment($apartment, true);
-            Crm::member($apartment, $uid, true);
+            $actor = Crm::member($apartment, $uid, true);
             if ($householdId !== null) {
                 abort_unless(Crm::householdMembers($apartment)->where('id', $householdId)->exists(), 404);
                 // A replacement invitation invalidates all previous unused codes for this profile.
@@ -97,7 +99,7 @@ final class ResidentController
                 abort_if(Crm::occupancy($apartment) >= Crm::limit($a), 409, 'apartment_capacity_reached');
             }
             $id = Crm::table('invitations')->insertGetId(['household_member_id'=>$householdId, 'apartment_id' => $apartment, 'inviter_id' => $uid, 'token_hash' => hash('sha256', $token), 'expires_at' => now()->addDay(), 'created_at' => now(), 'updated_at' => now()]);
-            Crm::audit($r, 'invitation.created', 'invitation', $id, ['household_member_id'=>$householdId]);
+            Crm::audit($r, 'invitation.created', 'invitation', $id, ['apartment_id'=>$apartment,'apartment_code'=>$a->code,'household_member_id'=>$householdId,'actor_apartment_role'=>$actor->role,'member_name'=>$householdId ? Crm::table('household_members')->where('id',$householdId)->value('name') : null]);
 
             return $id;
         }, 3);
@@ -124,7 +126,7 @@ final class ResidentController
             ->orderByDesc('minicrm_invitations.id')->paginate(25)->through(function ($invitation) {
                 $invitation->status = $invitation->revoked_at ? 'revoked' : ($invitation->accepted_by ? 'accepted' : (now()->gte($invitation->expires_at) ? 'expired' : 'pending'));
                 if ($invitation->status === 'pending' && ($invitation->inviter_status !== 'active'
-                    || ! in_array($invitation->inviter_role, Crm::MANAGERS, true)
+                    || ! in_array($invitation->inviter_role, Crm::MEMBER_MANAGERS, true)
                     || ($invitation->inviter_valid_until && now()->gte($invitation->inviter_valid_until)))) {
                     $invitation->status = 'expired';
                 }
@@ -146,7 +148,8 @@ final class ResidentController
             $v = Crm::table('invitations')->where('id', $v->id)->lockForUpdate()->first();
             abort_unless($v, 409, 'invitation_unavailable');
             abort_if($v->revoked_at || $v->accepted_by || now()->gte($v->expires_at), 409, 'invitation_unavailable');
-            Crm::member($v->apartment_id, $v->inviter_id, true);
+            $inviter = Crm::member($v->apartment_id, $v->inviter_id, true);
+            $before = Crm::membershipSnapshot($v->apartment_id, $uid);
             abort_if(Crm::active(Crm::table('memberships'))->where('apartment_id', $v->apartment_id)->where('user_id', $uid)->exists(), 409, 'already_member');
             $household = null;
             if ($v->household_member_id !== null) {
@@ -159,10 +162,10 @@ final class ResidentController
             if ($household) {
                 Crm::table('memberships')->where('id', $id)->update(['relationship'=>$household->relationship, 'starts_at'=>$household->created_at, 'updated_at'=>now()]);
                 Crm::table('household_members')->where('id', $household->id)->update(['linked_membership_id'=>$id, 'updated_at'=>now()]);
-                Crm::audit($r, 'household.linked', 'household_member', $household->id, ['membership_id'=>$id]);
+                Crm::auditHousehold($r, 'household.linked', $household->id, $v->apartment_id, $household, ['membership_id'=>$id,'user_id'=>$uid,'inviter_id'=>$v->inviter_id]);
             }
             Crm::table('invitations')->where('id', $v->id)->update(['accepted_by' => $uid, 'updated_at' => now()]);
-            Crm::audit($r, 'invitation.accepted', 'membership', $id);
+            Crm::auditMembership($r, 'invitation.accepted', $id, $v->apartment_id, $uid, $before, ['invitation_id'=>$v->id,'inviter_id'=>$v->inviter_id,'inviter_name'=>DB::table('users')->where('id',$v->inviter_id)->value('name'),'inviter_role'=>$inviter->role]);
 
             return $id;
         }, 3);
@@ -174,10 +177,11 @@ final class ResidentController
     {
         DB::transaction(function () use ($r, $apartment, $invitation) {
             Crm::apartment($apartment, true);
-            Crm::member($apartment, $this->uid($r), true);
+            $actor = Crm::member($apartment, $this->uid($r), true);
+            $r->attributes->set('crm_actor_apartment_role', $actor->role);
             $q = Crm::table('invitations')->where('id', $invitation)->where('apartment_id', $apartment)->whereNull('accepted_by')->whereNull('revoked_at');
             abort_unless($q->update(['revoked_at' => now(), 'updated_at' => now()]), 404);
-            Crm::audit($r, 'invitation.revoked', 'invitation', $invitation);
+            Crm::audit($r, 'invitation.revoked', 'invitation', $invitation, ['apartment_id'=>$apartment,'apartment_code'=>Crm::table('apartments')->where('id',$apartment)->value('code')]);
         });
 
         return $this->ok(['id' => $invitation, 'status' => 'revoked']);
@@ -188,7 +192,8 @@ final class ResidentController
         $d = $r->validate(['reason'=>'nullable|string|max:1000']);
         $history = DB::transaction(function () use ($r, $apartment, $membership,$d) {
             Crm::apartment($apartment, true);
-            Crm::member($apartment, $this->uid($r), true);
+            $actor = Crm::member($apartment, $this->uid($r), true);
+            $r->attributes->set('crm_actor_apartment_role', $actor->role);
             return Checkout::membership($r,$apartment,$membership,true,$d['reason'] ?? null);
         }, 3);
 
@@ -206,7 +211,7 @@ final class ResidentController
             Crm::requireOperationalApartment($apt->id);
             abort_if(Crm::table('verifications')->where('apartment_id', $apt->id)->where('user_id', $uid)->where('status', 'pending')->exists(), 409, 'verification_pending');
             $id = Crm::table('verifications')->insertGetId(['apartment_id' => $apt->id, 'user_id' => $uid, 'role' => $d['role'], 'valid_until' => isset($d['valid_until']) ? Carbon::parse($d['valid_until'])->utc()->toDateTimeString() : null, 'note' => $d['note'] ?? null, 'created_at' => now(), 'updated_at' => now()]);
-            Crm::audit($r, 'verification.requested', 'verification', $id);
+            Crm::audit($r, 'verification.requested', 'verification', $id, ['user_id'=>$uid,'user_name'=>$r->attributes->get('crm_actor_name'),'apartment_id'=>$apt->id,'apartment_code'=>$apt->code,'before'=>null,'after'=>['status'=>'pending','role'=>$d['role']]]);
 
             return $id;
         }, 3);

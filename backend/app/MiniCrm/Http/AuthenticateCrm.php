@@ -19,6 +19,7 @@ final class AuthenticateCrm
         if ($mode === 'staff') {
             if (config('auth.backend_admin.enabled') && ($admin = Auth::guard('backend_admin')->user())) {
                 $request->attributes->set('crm_actor', 'admin:'.$admin->id);
+                $request->attributes->set('crm_actor_name', $admin->name ?? $admin->email);
                 $request->attributes->set('crm_roles', ['super_admin']);
             } else {
                 $user = app(MiniAppSso::class)->currentUser($request);
@@ -26,6 +27,7 @@ final class AuthenticateCrm
                 $roles = DB::table('minicrm_staff')->where('user_id', $user->id)->pluck('role')->all();
                 abort_unless($roles, 403);
                 $request->attributes->set('crm_actor', 'user:'.$user->id);
+                $request->attributes->set('crm_actor_name', $user->name);
                 $request->attributes->set('crm_roles', $roles);
             }
         } else {
@@ -39,6 +41,7 @@ final class AuthenticateCrm
             }
             $request->attributes->set('crm_user', $user);
             $request->attributes->set('crm_actor', 'user:'.$user->id);
+            $request->attributes->set('crm_actor_name', $user->name);
             $request->attributes->set('crm_roles', []);
             // Serialize resident operations with the global switch, without holding
             // a database lock during Zalo token verification.

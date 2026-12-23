@@ -26,7 +26,7 @@ final class Checkout
         Crm::table('invitations')->where('apartment_id',$apartment)->where(fn ($q) => $q->where('inviter_id',$m->user_id)->orWhere('accepted_by',$m->user_id))->delete();
         Crm::table('verifications')->where('apartment_id',$apartment)->where('user_id',$m->user_id)->delete();
         // Do not touch voting participation, ballots, or old voting eligibility records.
-        Crm::audit($r,'membership.checked_out','membership',$membership,['history_id'=>$history,'cards_removed'=>$cards->count()]);
+        Crm::auditMembership($r,'membership.checked_out',$membership,$apartment,$m->user_id,(object) array_intersect_key((array) $m,array_flip(['id','role','status','relationship','is_residing','starts_at','valid_until'])),['history_id'=>$history,'cards_removed'=>$cards->count(),'reason'=>$reason]);
         return $history;
     }
 
@@ -38,7 +38,7 @@ final class Checkout
         $history = self::record($r,$a,'household',$m,$m->name,[],$reason);
         Crm::table('household_members')->where('id',$id)->update(['status'=>'revoked','updated_at'=>now()]);
         Crm::table('invitations')->where('apartment_id',$apartment)->where('household_member_id',$id)->whereNull('accepted_by')->whereNull('revoked_at')->update(['revoked_at'=>now(),'updated_at'=>now()]);
-        Crm::audit($r,'household.checked_out','household_member',$id,['history_id'=>$history]);
+        Crm::auditHousehold($r,'household.checked_out',$id,$apartment,$m,['history_id'=>$history,'reason'=>$reason]);
         return $history;
     }
 

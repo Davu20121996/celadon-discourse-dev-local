@@ -254,11 +254,11 @@ function Apartment({ id, navigate }) {
         {a.can_manage_members && m.role === 'resident' && <ConfirmAction busy={action.busy} label="Trả căn" message="Lưu lịch sử rời căn và xóa thẻ, mã mời, yêu cầu xác minh tại căn này? Phiếu đã gửi và tài khoản Zalo vẫn được giữ." onConfirm={() => action.run(`apartments/${id}/members/${m.id}`,'DELETE',undefined,resource.reload)}/>}
       </div>)}
       <HouseholdMembers apartment={id} members={a.household_members ?? []} canManage={a.can_manage_members} full={a.member_count >= a.capacity} onChanged={resource.reload} onInvitationCreated={() => setInvitationVersion(v => v + 1)}/>
-      {!a.can_manage_members && <p className="mc-muted">Bạn có thể xem danh sách thành viên. Người quản lý căn hộ mới có quyền thêm hoặc gỡ thành viên.</p>}
+      {!a.can_manage_members && <p className="mc-muted">Bạn có thể xem danh sách thành viên. Chỉ chủ hộ và đồng sở hữu được thêm, liên kết hoặc gỡ thành viên.</p>}
     </Panel>
     {a.can_manage_members && <InvitationPanel key={invitationVersion} apartment={id} full={a.member_count >= a.capacity}/>}
-    <Panel title={a.can_manage_members ? 'Thẻ của căn hộ' : 'Thẻ của tôi tại căn hộ'} action={<Button secondary onClick={() => setRequestCard(v => !v)}>{requestCard ? 'Đóng' : 'Yêu cầu cấp thẻ'}</Button>}>
-      {requestCard && <RequestCard apartment={id} membership={a.membership} members={a.can_manage_members ? a.members : a.members.filter(m => m.id === a.membership.id)} onDone={() => {setRequestCard(false);setNotice('Đã gửi yêu cầu cấp thẻ đến BQL.');resource.reload();}}/>}
+    <Panel title={(a.can_manage_cards ?? a.can_manage_members) ? 'Thẻ của căn hộ' : 'Thẻ của tôi tại căn hộ'} action={<Button secondary onClick={() => setRequestCard(v => !v)}>{requestCard ? 'Đóng' : 'Yêu cầu cấp thẻ'}</Button>}>
+      {requestCard && <RequestCard apartment={id} membership={a.membership} members={(a.can_manage_cards ?? a.can_manage_members) ? a.members : a.members.filter(m => m.id === a.membership.id)} onDone={() => {setRequestCard(false);setNotice('Đã gửi yêu cầu cấp thẻ đến BQL.');resource.reload();}}/>}
       {notice && <p role="status">{notice}</p>}
       <CardList cards={a.cards ?? []} ownMembership={a.membership.id} onChanged={resource.reload}/>
     </Panel>

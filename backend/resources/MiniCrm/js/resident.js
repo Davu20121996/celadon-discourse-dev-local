@@ -212,6 +212,7 @@ async function renderApartment(apartmentId) {
   try {
     const a = dataOf(await api.get(`/apartments/${apartmentId}`));
     const canManage = Boolean(a.can_manage_members);
+    const canManageCards = Boolean(a.can_manage_cards ?? a.can_manage_members);
     contentEl.innerHTML = `
       <section class="surface">
         <div class="surface__head">
@@ -240,7 +241,7 @@ async function renderApartment(apartmentId) {
           : '<p class="muted">Chưa có thành viên đang hiệu lực.</p>'}
         ${(a.household_members ?? []).map(m=>`<div class="member-row"><div><strong>${esc(m.name)}</strong><p class="small muted">${esc(RELATIONSHIP_LABELS[m.relationship])} · Chưa có Zalo</p></div></div>`).join('')}
         ${canManage ? '<p class="small muted" style="margin-top:.5rem">Bạn chỉ gỡ được thành viên có vai trò Cư dân. Muốn thay đổi chủ hộ/đồng sở hữu, hãy liên hệ Ban Quản lý.</p>'
-          : '<p class="small muted" style="margin-top:.5rem">Bạn có thể xem danh sách thành viên. Người quản lý căn hộ mới được thêm hoặc gỡ thành viên.</p>'}
+          : '<p class="small muted" style="margin-top:.5rem">Bạn có thể xem danh sách thành viên. Chỉ chủ hộ và đồng sở hữu được thêm hoặc gỡ thành viên.</p>'}
       </section>
 
       ${canManage ? `<section class="surface" aria-labelledby="invitation-heading">
@@ -248,11 +249,11 @@ async function renderApartment(apartmentId) {
         <div data-invitations></div><div class="pager" data-invitations-pager></div>
       </section>` : ''}
       <section aria-labelledby="apt-cards-heading">
-        <h2 id="apt-cards-heading">${canManage ? 'Thẻ trong căn hộ' : 'Thẻ của tôi trong căn hộ'}</h2>
+        <h2 id="apt-cards-heading">${canManageCards ? 'Thẻ trong căn hộ' : 'Thẻ của tôi trong căn hộ'}</h2>
         ${a.cards?.length ? `<div class="list">${a.cards.map((c) => cardItemHtml(c, { showReportLost: c.membership_id === a.membership.id })).join('')}</div>`
           : '<div class="surface"><p class="muted" style="margin:0">Chưa có thẻ nào trong căn hộ này.</p></div>'}
       </section>`;
-    contentEl.dataset.apartmentMembers = JSON.stringify(canManage ? (a.members ?? []) : (a.members ?? []).filter(m => m.id === a.membership.id));
+    contentEl.dataset.apartmentMembers = JSON.stringify(canManageCards ? (a.members ?? []) : (a.members ?? []).filter(m => m.id === a.membership.id));
     if (canManage) await loadInvitations(apartmentId);
   } catch (error) {
     if (error?.status === 401) renderGate();

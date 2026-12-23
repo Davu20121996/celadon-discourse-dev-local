@@ -250,6 +250,59 @@ final class MiniCrmTest extends TestCase
         $this->assertDatabaseHas('minicrm_memberships',['id'=>$ownerId,'relationship'=>'self']);
     }
 
+    public function test_only_owner_and_co_owner_manage_members_and_classification_audit(): void
+    {
+        $this->admin();
+        $a = $this->apartment('AUDIT-MEMBERS',2,false);
+        $owner = User::factory()->create(['name'=>'Primary owner']);
+        $co = User::factory()->create(['name'=>'Co owner']);
+        $tenant = User::factory()->create(['name'=>'Tenant']);
+        $guest = User::factory()->create(['name'=>'Guest']);
+        $this->member($a,$owner,'owner');
+        $this->member($a,$co,'co_owner');
+        $tenantId = $this->member($a,$tenant,'tenant_representative',now()->addDay()->toISOString());
+        $this->patchJson(self::ADMIN."/apartments/$a/activation",['is_active'=>true])->assertOk();
+        $path = self::API."/apartments/$a";
+        $this->asResident($tenant);
+        $this->getJson($path)->assertOk()->assertJsonPath('data.can_manage_members',false)->assertJsonPath('data.can_manage_cards',true);
+        $this->postJson("$path/invitations",[])->assertForbidden();
+        $this->postJson("$path/household-members",['name'=>'Child','relationship'=>'child'])->assertForbidden();
+        $this->getJson("$path/invitations")->assertForbidden();
+        $this->asResident($co);
+        $child = $this->postJson("$path/household-members",['name'=>'Child','relationship'=>'child'])->assertCreated()->json('data.id');
+        $token = $this->postJson("$path/invitations",['household_member_id'=>$child])->assertCreated()->json('data.token');
+        $this->asResident($tenant);
+        $this->postJson("$path/invitations",['household_member_id'=>$child])->assertForbidden();
+        $this->deleteJson("$path/household-members/$child")->assertForbidden();
+        $this->asResident($guest);
+        $membership = $this->postJson(self::API.'/invitations/accept',['token'=>$token])->assertCreated()->json('data.id');
+        $this->asResident($tenant);
+        $this->deleteJson("$path/members/$membership")->assertForbidden();
+        $this->patchJson(self::ADMIN."/apartments/$a/members/$tenantId",['role'=>'resident','valid_until'=>null])->assertOk();
+        $log = Crm::table('audit_logs')->where('action','membership.updated')->where('entity_id',$tenantId)->first();
+        $c = json_decode($log->context,true);
+        $this->assertSame('admin:1',$log->actor);
+        $this->assertSame('crm@example.test',$c['actor_name']);
+        $this->assertSame('tenant_representative',$c['before']['role']);
+        $this->assertSame('resident',$c['after']['role']);
+        $this->assertSame($tenant->id,$c['user_id']);
+        $this->assertSame('AUDIT-MEMBERS',$c['apartment_code']);
+        $inviteLog = Crm::table('audit_logs')->where('action','invitation.accepted')->where('entity_id',$membership)->first();
+        $c = json_decode($inviteLog->context,true);
+        $this->assertSame('user:'.$guest->id,$inviteLog->actor);
+        $this->assertSame($co->id,$c['inviter_id']);
+        $this->assertSame('Co owner',$c['inviter_name']);
+        $this->assertSame('co_owner',$c['inviter_role']);
+        $this->assertNull($c['before']);
+        $this->assertSame('resident',$c['after']['role']);
+        $this->getJson(self::ADMIN.'/audit-logs?category=classification&user_id='.$tenant->id.'&apartment_id='.$a.'&actor=crm@example.test')->assertOk()->assertJsonPath('data.0.action','membership.updated');
+        $this->asResident($owner);
+        $this->deleteJson("$path/members/$membership")->assertOk();
+        $c = json_decode(Crm::table('audit_logs')->where('action','membership.checked_out')->where('entity_id',$membership)->value('context'),true);
+        $this->assertSame('owner',$c['actor_apartment_role']);
+        $this->assertSame('revoked',$c['after']['status']);
+    }
+
     public function test_manager_adds_and_links_household_member_at_full_capacity(): void
     {
         $this->admin();

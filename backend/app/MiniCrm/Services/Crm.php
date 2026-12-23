@@ -13,6 +13,8 @@ final class Crm
 
     public const MANAGERS = ['owner', 'co_owner', 'tenant_representative'];
 
+    public const MEMBER_MANAGERS = ['owner', 'co_owner'];
+
     public const CARD_TYPES = ['resident', 'motorcycle', 'car'];
     public const RELATIONSHIPS = ['self', 'parent', 'child', 'spouse', 'tenant', 'other'];
 
@@ -194,7 +196,7 @@ final class Crm
     {
         if ($operational) self::requireOperationalApartment($apt);
         $m = self::active(self::table('memberships'))->where('apartment_id', $apt)->where('user_id', $user)->first();
-        abort_unless($m && (! $manager || in_array($m->role, self::MANAGERS, true)), 403);
+        abort_unless($m && (! $manager || in_array($m->role, self::MEMBER_MANAGERS, true)), 403);
 
         return $m;
     }
@@ -242,8 +244,33 @@ final class Crm
         abort_unless(array_intersect(['super_admin', ...$roles], $r->attributes->get('crm_roles', [])), 403);
     }
 
+    public static function membershipSnapshot(int $apartment, int $user): ?object
+    {
+        return self::table('memberships')->where('apartment_id', $apartment)->where('user_id', $user)
+            ->first(['id','role','status','relationship','is_residing','starts_at','valid_until']);
+    }
+
+    public static function auditMembership(Request $r, string $action, int $id, int $apartment, int $user, ?object $before, array $extra = []): void
+    {
+        self::audit($r, $action, 'membership', $id, [
+            'user_id'=>$user, 'user_name'=>DB::table('users')->where('id',$user)->value('name'),
+            'apartment_id'=>$apartment, 'apartment_code'=>self::table('apartments')->where('id',$apartment)->value('code'),
+            'before'=>$before, 'after'=>self::membershipSnapshot($apartment,$user),
+        ] + $extra);
+    }
+
+    public static function auditHousehold(Request $r, string $action, int $id, int $apartment, ?object $before, array $extra = []): void
+    {
+        $after = self::table('household_members')->find($id);
+        self::audit($r, $action, 'household_member', $id, [
+            'member_name'=>$after->name ?? $before?->name, 'apartment_id'=>$apartment,
+            'apartment_code'=>self::table('apartments')->where('id',$apartment)->value('code'), 'before'=>$before, 'after'=>$after,
+        ] + $extra);
+    }
+
     public static function audit(Request $r, string $action, string $entity, int $id, array $context = []): void
     {
+        $context += ['actor_name'=>$r->attributes->get('crm_actor_name'), 'actor_roles'=>$r->attributes->get('crm_roles', []), 'actor_apartment_role'=>$r->attributes->get('crm_actor_apartment_role')];
         self::table('audit_logs')->insert(['actor' => $r->attributes->get('crm_actor'), 'action' => $action, 'entity' => $entity, 'entity_id' => $id, 'context' => json_encode($context, JSON_THROW_ON_ERROR), 'created_at' => now()]);
     }
 

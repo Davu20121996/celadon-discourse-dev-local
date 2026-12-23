@@ -511,7 +511,7 @@ async function renderUserDetail(userId) {
       <div class="panel">
         <div class="panel__head">
           <div class="crm-user-name crm-user-profile">${userAvatarHtml(u)}<div><h2>${esc(u.name)}</h2><p class="muted">#${u.id} · ${tagsHtml(u.tags)}</p></div></div>
-          <a class="btn btn--secondary" href="#/users">← Danh sách người dùng</a>
+          <div class="row-actions">${canSuper() ? `<a class="btn btn--secondary" href="#/audit-logs?user_id=${u.id}">Lịch sử phân loại</a>` : ''}<a class="btn btn--secondary" href="#/users">← Danh sách người dùng</a></div>
         </div>
         ${u.staff_roles?.length ? `<p class="small">Staff: ${(u.staff_roles).map((r) => `<span class="badge badge--neutral">${esc(STAFF_LABELS[r] ?? r)}</span>`).join(' ')}</p>` : ''}
         <h3>Căn hộ liên kết</h3>
@@ -656,6 +656,7 @@ async function renderApartmentDetail(apartmentId) {
           <div><h2>Căn hộ ${esc(a.code)}</h2><p class="muted">${esc(a.building)} · Tầng ${esc(a.floor)} · ${esc(a.bedrooms)} phòng ngủ</p></div>
           <div class="row-actions">
             <a class="btn btn--secondary" href="#/apartments">← Danh sách căn hộ</a>
+            ${canSuper() ? `<a class="btn btn--secondary" href="#/audit-logs?apartment_id=${a.id}">Nhật ký phân loại</a>` : ''}
             ${isBql() ? `<button type="button" class="btn btn--secondary" data-action="apt-edit" data-id="${a.id}">Sửa căn hộ</button>` : ''}
           </div>
         </div>
@@ -1346,47 +1347,70 @@ async function deleteVotingSession(sessionId, name, button) {
 
 /* ---------------- Audit logs ---------------- */
 
-const auditState = { page: 1 };
-
+const auditState = { page: 1, category: 'classification', actor: '', user_id: '', apartment_id: '' };
+const auditLabels = {'membership.assigned':'Gán vai trò cư dân','membership.updated':'Đổi vai trò / liên kết','membership.verified':'Xác minh và gán vai trò','membership.checked_out':'Trả căn','household.saved':'Thêm/sửa hồ sơ chưa Zalo','household.linked':'Liên kết Zalo','household.checked_out':'Trả căn hồ sơ','invitation.created':'Tạo mã mời','invitation.accepted':'Nhận mã và phân loại cư dân','invitation.revoked':'Hủy mã mời','verification.approved':'Duyệt xác minh','verification.rejected':'Từ chối xác minh','verification.requested':'Yêu cầu xác minh','apartment.owner_transferred':'Chuyển chủ hộ','staff.updated':'Đổi quyền nhân viên','group.user.PUT':'Thêm vào nhóm','group.user.DELETE':'Gỡ khỏi nhóm'};
+function auditSnapshot(value) {
+  if (value == null) return '—';
+  if (typeof value !== 'object') return String(value);
+  const parts = [];
+  if (value.role) parts.push(ROLE_LABELS[value.role] ?? value.role);
+  if (value.status) parts.push(({active:'Hiệu lực',revoked:'Đã gỡ',linked:'Đã liên kết',pending:'Chờ duyệt',approved:'Đã duyệt',rejected:'Từ chối'})[value.status] ?? value.status);
+  if (value.relationship) parts.push(RELATIONSHIP_LABELS[value.relationship] ?? value.relationship);
+  if (value.name) parts.push(value.name);
+  if (value.role === 'owner' && value.is_residing != null) parts.push(Number(value.is_residing) ? 'Đang ở' : 'Không ở');
+  if (value.valid_until) parts.push('Hạn: '+fmtDateTime(value.valid_until));
+  if (Array.isArray(value.roles)) parts.push(value.roles.map(r=>STAFF_LABELS[r] ?? r).join(', ') || 'Không có quyền nhân viên');
+  if ('assigned' in value) parts.push(value.assigned ? 'Có trong nhóm' : 'Không trong nhóm');
+  return parts.join(' · ') || JSON.stringify(value);
+}
 async function renderAudit() {
+  const params = new URLSearchParams(window.location.hash.split('?')[1] ?? '');
+  if (params.has('user_id') || params.has('apartment_id')) Object.assign(auditState,{page:1,category:'classification',actor:'',user_id:params.get('user_id') ?? '',apartment_id:params.get('apartment_id') ?? ''});
   setTitle('Nhật ký hoạt động');
   setNavActive('audit');
   contentEl.innerHTML = `
     <div class="panel">
-      <div class="panel__head"><h2>Nhật ký thao tác quản trị</h2></div>
+      <div class="panel__head"><h2>Nhật ký phân loại người dùng và thao tác</h2></div>
+      <form class="toolbar" data-audit-filter>
+        <label class="field">Loại nhật ký<select name="category"><option value="classification">Phân loại người dùng</option><option value="">Tất cả thao tác</option></select></label>
+        <label class="field">Người thao tác<input name="actor" placeholder="Tên hoặc admin:ID"></label>
+        <label class="field">ID người dùng<input name="user_id" type="number" min="1" placeholder="ID"></label>
+        <label class="field">ID căn hộ<input name="apartment_id" type="number" min="1" placeholder="ID"></label>
+        <div class="toolbar-actions"><button type="submit" class="btn btn--primary">Lọc</button><button type="button" class="btn btn--secondary" data-audit-reset>Xóa lọc</button></div>
+      </form>
       <div class="table-wrap" data-audit-table></div>
       <div class="pager" data-audit-pager></div>
     </div>`;
+  const form = contentEl.querySelector('[data-audit-filter]');
+  const sync = () => {for (const key of ['category','actor','user_id','apartment_id']) form.elements[key].value = auditState[key];};
+  sync();
+  form.onsubmit = e => {e.preventDefault();Object.assign(auditState,Object.fromEntries(new FormData(form)),{page:1});loadAudit();};
+  form.querySelector('[data-audit-reset]').onclick = () => {Object.assign(auditState,{page:1,category:'classification',actor:'',user_id:'',apartment_id:''});sync();loadAudit();};
   await loadAudit();
 }
-
 async function loadAudit() {
   const table = contentEl.querySelector('[data-audit-table]');
   const pager = contentEl.querySelector('[data-audit-pager]');
   if (!table) return;
   showLoading(table);
   try {
-    const meta = pageOf(await api.get('/audit-logs', { page: auditState.page, per_page: 25 }));
-    if (!meta.items.length) { showEmpty(table, 'Chưa có nhật ký nào.'); pager.innerHTML = ''; return; }
-    table.innerHTML = `
-      <table class="data-table">
-        <thead><tr><th>Thời gian</th><th>Người thao tác</th><th>Thao tác</th><th>Đối tượng</th><th>Ngữ cảnh</th></tr></thead>
-        <tbody>${meta.items.map((log) => {
-          let context = log.context ?? '';
-          try { context = JSON.stringify(JSON.parse(context), null, 2); } catch { /* keep raw */ }
-          return `<tr>
-            <td>${fmtDateTime(log.created_at)}</td>
-            <td><code>${esc(log.actor ?? '')}</code></td>
-            <td><code>${esc(log.action ?? '')}</code></td>
-            <td>${esc(log.entity ?? '')} #${esc(log.entity_id ?? '')}</td>
-            <td><pre class="audit-context">${esc(context || '—')}</pre></td>
-          </tr>`;
-        }).join('')}</tbody>
-      </table>`;
-    renderPagination(pager, meta, (page) => { auditState.page = page; loadAudit(); });
-  } catch (error) {
-    if (!handleAuthError(error)) showError(table, error, loadAudit);
-  }
+    const meta = pageOf(await api.get('/audit-logs', clean({...auditState, per_page:25})));
+    if (!meta.items.length) { showEmpty(table, 'Chưa có nhật ký phù hợp.'); pager.innerHTML = ''; return; }
+    table.innerHTML = `<table class="data-table">
+      <thead><tr><th>Thời gian</th><th>Người thao tác</th><th>Thao tác</th><th>Người dùng / Căn hộ</th><th>Trước</th><th>Sau</th><th>Chi tiết</th></tr></thead>
+      <tbody>${meta.items.map(log => {
+        let c = {}; let raw = log.context ?? '';
+        try {c = typeof raw === 'string' ? JSON.parse(raw) ?? {} : raw; raw = JSON.stringify(c,null,2);} catch { /* legacy raw */ }
+        const actorRole = c.actor_apartment_role ? ROLE_LABELS[c.actor_apartment_role] : (c.actor_roles ?? []).map(r=>STAFF_LABELS[r] ?? r).join(', ');
+        return `<tr><td>${fmtDateTime(log.created_at)}</td>
+          <td><strong>${esc(c.actor_name ?? log.actor ?? '')}</strong><div class="small muted">${esc(log.actor ?? '')}${actorRole?' · '+esc(actorRole):''}</div>${c.inviter_name ? `<div class="small muted">Người mời: ${esc(c.inviter_name)} (#${esc(c.inviter_id)}) · ${esc(ROLE_LABELS[c.inviter_role] ?? '')}</div>`:''}</td>
+          <td>${esc(auditLabels[log.action] ?? log.action)}</td>
+          <td>${c.user_id ? `<a href="#/users/${Number(c.user_id)}">${esc(c.user_name ?? '#'+c.user_id)}</a> <small>#${esc(c.user_id)}</small>` : esc(c.member_name ?? `${log.entity ?? ''} #${log.entity_id ?? ''}`)}${c.apartment_id ? `<div><a href="#/apartments/${Number(c.apartment_id)}">${esc(c.apartment_code ?? '#'+c.apartment_id)}</a></div>`:''}</td>
+          <td>${esc(auditSnapshot(c.before))}</td><td>${esc(auditSnapshot(c.after))}</td>
+          <td><details><summary>Xem</summary><pre class="audit-context">${esc(raw || '—')}</pre></details></td></tr>`;
+      }).join('')}</tbody></table>`;
+    renderPagination(pager, meta, page => {auditState.page=page;loadAudit();});
+  } catch(error) {if (!handleAuthError(error)) showError(table,error,loadAudit);}
 }
 
 /* ---------------- Routing ---------------- */

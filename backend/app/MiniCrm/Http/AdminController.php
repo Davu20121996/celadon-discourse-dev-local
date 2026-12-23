@@ -177,9 +177,11 @@ final class AdminController
         Crm::allow($r, 'bql');
         $d = $r->validate(['user_id' => 'required|integer|exists:users,id', 'role' => 'required|in:'.implode(',', Crm::ROLES), 'is_residing' => 'sometimes|boolean', 'relationship' => 'nullable|in:'.implode(',', Crm::RELATIONSHIPS), 'starts_at' => 'nullable|date|before_or_equal:now', 'valid_until' => 'nullable|required_if:role,tenant_representative|date|after:now']);
         $id = DB::transaction(function () use ($r, $d, $apartment) {
+            Crm::apartment($apartment, true);
+            $before = Crm::membershipSnapshot($apartment, $d['user_id']);
             $id = Crm::assign($apartment, $d['user_id'], $d['role'], isset($d['valid_until']) ? Carbon::parse($d['valid_until'])->utc()->toDateTimeString() : null, isset($d['starts_at']) ? Carbon::parse($d['starts_at'])->utc()->toDateTimeString() : null, isset($d['is_residing']) ? (bool) $d['is_residing'] : null);
             if (array_key_exists('relationship',$d)) Crm::table('memberships')->where('id',$id)->update(['relationship'=>$d['relationship']]);
-            Crm::audit($r, 'membership.assigned', 'membership', $id, ['role' => $d['role'], 'is_residing' => (bool) Crm::table('memberships')->where('id', $id)->value('is_residing')]);
+            Crm::auditMembership($r, 'membership.assigned', $id, $apartment, $d['user_id'], $before);
 
             return $id;
         }, 3);
@@ -228,6 +230,7 @@ final class AdminController
             $old = Crm::table('memberships')->where('apartment_id', $apartment)->where('id', $membership)->first();
             abort_unless($old, 404);
             abort_unless($old->status === 'active', 409, 'membership_revoked');
+            $before = Crm::membershipSnapshot($apartment, $old->user_id);
             $replacement = $d['replacement_owner_user_id'] ?? null;
             $isOwnerChange = $old->role === 'owner' && $d['role'] !== 'owner';
             abort_if($replacement !== null && ! $isOwnerChange, 422, 'owner_transfer_invalid');
@@ -236,13 +239,15 @@ final class AdminController
             $id = Crm::assign($apartment, $old->user_id, $d['role'], isset($d['valid_until']) ? Carbon::parse($d['valid_until'])->utc()->toDateTimeString() : null, isset($d['starts_at']) ? Carbon::parse($d['starts_at'])->utc()->toDateTimeString() : ($old->starts_at ?? $old->created_at), isset($d['is_residing']) ? (bool) $d['is_residing'] : null, $replacement !== null);
             if (array_key_exists('relationship',$d)) Crm::table('memberships')->where('id',$id)->update(['relationship'=>$d['relationship']]);
             if ($replacement !== null) {
+                $replacementBefore = Crm::membershipSnapshot($apartment, (int) $replacement);
                 $newId = Crm::assign($apartment, (int) $replacement, 'owner', null, null, (bool) $d['replacement_owner_is_residing'], true);
                 Crm::table('memberships')->where('id', $newId)->update(['relationship'=>'self', 'updated_at'=>now()]);
                 Crm::requirePrimaryOwner($apartment);
                 abort_if(Crm::occupancy($apartment) > Crm::limit($a), 409, 'apartment_capacity_reached');
-                Crm::audit($r, 'apartment.owner_transferred', 'apartment', $apartment, ['previous_membership_id'=>$id,'new_membership_id'=>$newId,'new_owner_is_residing'=>(bool) $d['replacement_owner_is_residing']]);
+                Crm::auditMembership($r, 'membership.updated', $newId, $apartment, (int) $replacement, $replacementBefore, ['source'=>'owner_transfer','previous_owner_user_id'=>$old->user_id]);
+                Crm::audit($r, 'apartment.owner_transferred', 'apartment', $apartment, ['apartment_id'=>$apartment,'apartment_code'=>$a->code,'previous_membership_id'=>$id,'new_membership_id'=>$newId,'previous_owner_user_id'=>$old->user_id,'new_owner_user_id'=>(int) $replacement,'new_owner_is_residing'=>(bool) $d['replacement_owner_is_residing']]);
             }
-            Crm::audit($r, 'membership.updated', 'membership', $id, ['role' => $d['role'], 'is_residing' => (bool) Crm::table('memberships')->where('id', $id)->value('is_residing')]);
+            Crm::auditMembership($r, 'membership.updated', $id, $apartment, $old->user_id, $before, $replacement ? ['source'=>'owner_transfer','new_owner_user_id'=>(int) $replacement] : []);
             return $id;
         }, 3);
         $row = Crm::table('memberships')->find($id);
@@ -256,6 +261,7 @@ final class AdminController
         $d = $r->validate(['name'=>'required|string|max:200', 'relationship'=>'required|in:parent,child,spouse,tenant,other']);
         $id = DB::transaction(function () use ($r,$apartment,$household,$d) {
             $a = Crm::apartment($apartment,true);
+            $row = null;
             if ($household) {
                 $row = Crm::householdMembers($apartment)->where('id',$household)->first();
                 abort_unless($row,404);
@@ -265,7 +271,7 @@ final class AdminController
                 abort_if(Crm::occupancy($apartment) >= Crm::limit($a),409,'apartment_capacity_reached');
                 $id = Crm::table('household_members')->insertGetId($d + ['apartment_id'=>$apartment,'status'=>'active','created_at'=>now(),'updated_at'=>now()]);
             }
-            Crm::audit($r,'household.saved','household_member',$id);
+            Crm::auditHousehold($r,'household.saved',$id,$apartment,$row);
             return $id;
         },3);
         return $this->ok(Crm::table('household_members')->find($id),$household ? 200 : 201);
@@ -285,11 +291,13 @@ final class AdminController
         User::findOrFail($user);
         $d = $r->validate(['roles' => 'present|array', 'roles.*' => 'distinct|in:bql,bqt']);
         DB::transaction(function () use ($r, $user, $d) {
+            User::where('id',$user)->lockForUpdate()->firstOrFail();
+            $before = Crm::table('staff')->where('user_id',$user)->orderBy('role')->pluck('role')->all();
             Crm::table('staff')->where('user_id', $user)->delete();
             foreach ($d['roles'] as $role) {
                 Crm::table('staff')->insert(['user_id' => $user, 'role' => $role, 'created_at' => now(), 'updated_at' => now()]);
             }
-            Crm::audit($r, 'staff.updated', 'user', $user, ['roles' => $d['roles']]);
+            Crm::audit($r, 'staff.updated', 'user', $user, ['user_id'=>$user,'user_name'=>User::where('id',$user)->value('name'),'before'=>['roles'=>$before],'after'=>['roles'=>$d['roles']]]);
         });
 
         return $this->ok($d);
@@ -334,13 +342,15 @@ final class AdminController
         User::findOrFail($user);
         abort_unless(Crm::table('groups')->find($group), 404);
         DB::transaction(function () use ($r, $group, $user) {
+            Crm::table('groups')->where('id',$group)->lockForUpdate()->first();
             $q = Crm::table('group_users')->where('group_id', $group)->where('user_id', $user);
+            $before = (clone $q)->exists();
             if ($r->isMethod('DELETE')) {
                 $q->delete();
             } else {
                 Crm::table('group_users')->insertOrIgnore(['group_id' => $group, 'user_id' => $user]);
             }
-            Crm::audit($r, 'group.user.'.$r->method(), 'group', $group, ['user_id' => $user]);
+            Crm::audit($r, 'group.user.'.$r->method(), 'group', $group, ['user_id'=>$user,'user_name'=>User::where('id',$user)->value('name'),'group_name'=>Crm::table('groups')->where('id',$group)->value('name'),'before'=>['assigned'=>$before],'after'=>['assigned'=>! $r->isMethod('DELETE')]]);
         });
 
         return $this->ok(['group_id' => $group, 'user_id' => $user, 'assigned' => ! $r->isMethod('DELETE')]);
@@ -363,11 +373,14 @@ final class AdminController
             abort_unless($v->status === 'pending', 409);
             if ($d['status'] === 'approved') {
                 abort_if($v->valid_until && now()->gte($v->valid_until), 409, 'verification_expired');
+                Crm::apartment($v->apartment_id,true);
+                $before = Crm::membershipSnapshot($v->apartment_id,$v->user_id);
                 $id = Crm::assign($v->apartment_id, $v->user_id, $v->role, $v->valid_until, null, isset($d['is_residing']) ? (bool) $d['is_residing'] : null);
                 if (array_key_exists('relationship',$d)) Crm::table('memberships')->where('id',$id)->update(['relationship'=>$d['relationship']]);
+                Crm::auditMembership($r,'membership.verified',$id,$v->apartment_id,$v->user_id,$before,['verification_id'=>$verification]);
             }
             Crm::table('verifications')->where('id', $verification)->update(['status'=>$d['status'],'decision_note'=>$d['decision_note'],'updated_at' => now()]);
-            Crm::audit($r, 'verification.'.$d['status'], 'verification', $verification);
+            Crm::audit($r, 'verification.'.$d['status'], 'verification', $verification, ['user_id'=>$v->user_id,'user_name'=>User::where('id',$v->user_id)->value('name'),'apartment_id'=>$v->apartment_id,'apartment_code'=>Crm::table('apartments')->where('id',$v->apartment_id)->value('code'),'before'=>['status'=>$v->status],'after'=>['status'=>$d['status'],'role'=>$v->role],'decision_note'=>$d['decision_note']]);
         }, 3);
 
         return $this->ok(Crm::table('verifications')->find($verification));
@@ -541,6 +554,14 @@ final class AdminController
     {
         Crm::allow($r);
 
-        return $this->page($r, Crm::table('audit_logs')->orderByDesc('id'));
+        $d = $r->validate(['category'=>'nullable|in:classification', 'user_id'=>'nullable|integer|min:1','apartment_id'=>'nullable|integer|min:1','actor'=>'nullable|string|max:100']);
+        $q = Crm::table('audit_logs')->orderByDesc('id');
+        if (($d['category'] ?? null) === 'classification') {
+            $q->where(fn ($q) => $q->whereIn('entity',['membership','household_member','invitation','verification'])->orWhereIn('action',['staff.updated','group.user.PUT','group.user.DELETE','apartment.owner_transferred']));
+        }
+        if (isset($d['user_id'])) $q->where(fn ($q) => $q->where('context->user_id',(int) $d['user_id'])->orWhere(fn ($q) => $q->where('entity','user')->where('entity_id',$d['user_id'])));
+        if (isset($d['apartment_id'])) $q->where(fn ($q) => $q->where('context->apartment_id',(int) $d['apartment_id'])->orWhere(fn ($q) => $q->where('entity','apartment')->where('entity_id',$d['apartment_id'])));
+        if (!empty($d['actor'])) $q->where(fn ($q) => $q->where('actor','like','%'.$d['actor'].'%')->orWhere('context->actor_name','like','%'.$d['actor'].'%'));
+        return $this->page($r, $q);
     }
 }
