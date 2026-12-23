@@ -7,6 +7,10 @@ const errors = {
   429: 'Bạn thao tác quá nhanh. Vui lòng thử lại sau.',
 };
 const codes = {
+  invalid_phone: 'Số điện thoại di động Việt Nam không hợp lệ.',
+  phone_not_found: 'Không tìm thấy duy nhất một tài khoản Zalo đã xác minh số này. Có thể thêm hồ sơ chưa có Zalo rồi liên kết bằng mã.',
+  invitation_pending: 'Đã có lời mời đang chờ cho tài khoản này.',
+
   minicrm_inactive: 'Mini CRM đang tạm ngưng. Vui lòng liên hệ Ban Quản lý.',
   apartment_inactive: 'Căn hộ đang Inactive, chưa có quyền sử dụng chức năng quản lý.',
   apartment_capacity_reached: 'Căn hộ đã đủ số thành viên tối đa.',
@@ -61,7 +65,7 @@ export function createCrmClient({ urlFor, getToken, invalidateToken = () => {}, 
     }
     // Older iOS WebViews may not implement Object.hasOwn. Validate list shape
     // before handing it to React, so an unexpected response shows retry UI.
-    const list = /^(cards|verifications|voting-sessions|apartments\/\d+\/invitations)(?:\?|$)/.test(path) && method === 'GET';
+    const list = /^(cards|verifications|voting-sessions|invitations\/incoming|apartments\/\d+\/invitations)(?:\?|$)/.test(path) && method === 'GET';
     if (!payload || !Object.prototype.hasOwnProperty.call(payload, 'data') || payload.data == null || (list && !Array.isArray(payload.data))) {
       throw new CrmApiError(502, 'Máy chủ Mini CRM trả dữ liệu không hợp lệ.');
     }
@@ -79,7 +83,7 @@ export function parseCrmRoute(path) {
   if (path === 'minicrm') return { section: 'apartments' };
   const apt = /^minicrm\/apartments\/([1-9][0-9]{0,18})$/.exec(path);
   if (apt) return { section: 'apartment', id: apt[1] };
-  const tab = /^minicrm\/(cards|verifications|voting)$/.exec(path);
+  const tab = /^minicrm\/(cards|verifications|voting|members)$/.exec(path);
   return tab ? { section: tab[1] } : null;
 }
 

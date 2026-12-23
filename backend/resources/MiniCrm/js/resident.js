@@ -230,18 +230,19 @@ async function renderApartment(apartmentId) {
       </section>
 
       <section class="surface" aria-labelledby="members-heading">
-        <h2 id="members-heading">Thành viên trong căn hộ (${(a.members?.length ?? 0) + (a.household_members?.length ?? 0)})</h2>
+        <h2 id="members-heading">Thành viên trong căn hộ (${a.total_member_count})</h2>
         ${a.members?.length ? a.members.map((m) => `
           <div class="member-row">
             <div><strong>${esc(m.name ?? `Người dùng #${m.user_id}`)}</strong>
               <div>${roleBadge(m.role)}${m.role === 'owner' ? ` · ${Number(m.is_residing ?? 1) ? 'Đang ở' : 'Không ở tại căn'}` : ''}${m.user_id === a.membership.user_id ? ' <span class="small muted">(bạn)</span>' : ''}${m.relationship ? ` · ${esc(RELATIONSHIP_LABELS[m.relationship])}` : ''}</div></div>
-            ${canManage && m.role === 'resident'
+            ${canManage && m.can_remove
               ? `<button type="button" class="btn btn--danger-ghost btn--sm" data-action="member-remove" data-apt="${a.id}" data-membership="${m.id}" data-name="${esc(m.name ?? '')}">Gỡ</button>` : ''}
           </div>`).join('')
           : '<p class="muted">Chưa có thành viên đang hiệu lực.</p>'}
+        ${Object.entries(a.hidden_role_counts ?? {}).map(([role,count])=>`<div class="member-row"><div>${roleBadge(role)}<p class="small muted">${Number(count)} thành viên · thông tin riêng tư</p></div></div>`).join('')}
         ${(a.household_members ?? []).map(m=>`<div class="member-row"><div><strong>${esc(m.name)}</strong><p class="small muted">${esc(RELATIONSHIP_LABELS[m.relationship])} · Chưa có Zalo</p></div></div>`).join('')}
         ${canManage ? '<p class="small muted" style="margin-top:.5rem">Bạn chỉ gỡ được thành viên có vai trò Cư dân. Muốn thay đổi chủ hộ/đồng sở hữu, hãy liên hệ Ban Quản lý.</p>'
-          : '<p class="small muted" style="margin-top:.5rem">Bạn có thể xem danh sách thành viên. Chỉ chủ hộ và đồng sở hữu được thêm hoặc gỡ thành viên.</p>'}
+          : '<p class="small muted" style="margin-top:.5rem">Bạn có thể xem danh sách thành viên. Chỉ người quản lý căn hộ được thêm thành viên.</p>'}
       </section>
 
       ${canManage ? `<section class="surface" aria-labelledby="invitation-heading">

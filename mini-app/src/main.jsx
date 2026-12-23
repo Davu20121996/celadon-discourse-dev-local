@@ -8,6 +8,7 @@ import { Icon } from './icons';
 import { isZaloWebView, scanMiniAppQr } from './miniapp-api';
 import { Profile } from './Profile';
 import { MiniCrmPage } from './minicrm/MiniCrm';
+import { useCrmResource } from './minicrm/hooks';
 import { parseCrmRoute } from './minicrm/client.mjs';
 import { useResidentSession } from './useResidentSession';
 import diamondLogo from './assets/Diamond-Alnata-Plus.png';
@@ -111,6 +112,9 @@ function App() {
   const crmRoute = parseCrmRoute(path);
   const page = crmRoute ? 'minicrm' : category ? 'category' : selector ? 'topic' : path !== 'topic' && Object.hasOwn(titles, path) ? path : 'home';
   const session = useResidentSession();
+  const crmHome = useCrmResource('me', page === 'home' && !['preview','loading'].includes(session.status));
+  const showMembers = crmHome.payload?.data?.system_active === true && crmHome.payload.data.apartments?.some(a => a.can_manage_members);
+  const shortcuts = showMembers ? [{page:'minicrm/members',icon:'user',label:'Thành viên'}, ...homeShortcuts.slice(1)] : homeShortcuts;
   const isFeed = ['forum', 'category', 'notifications', 'privacy'].includes(page);
   const feedCategory = ['notifications', 'privacy'].includes(page) ? page : category?.key;
   const hasCategory = Boolean(category || page === 'privacy');
@@ -122,7 +126,7 @@ function App() {
   const feedPage = Number.isInteger(requestedPage) && requestedPage > 0 && requestedPage <= 1000 ? requestedPage : 1;
   const from = params.get('from') ?? '';
   const fromFeed = /^(forum|notifications|privacy|category\/[a-z0-9-]{1,60})(\?(sort=top&)?(subcategory=[1-9][0-9]{0,18}(&page=[1-9][0-9]*)?|page=[1-9][0-9]*|sort=top))?$/.test(from);
-  const back = page === 'minicrm' ? (crmRoute.section === 'apartment' ? 'minicrm' : 'profile')
+  const back = page === 'minicrm' ? (crmRoute.section === 'apartment' ? 'minicrm' : crmRoute.section === 'members' ? 'home' : 'profile')
     : page === 'topic' ? (fromFeed ? from : 'forum')
     : page === 'profile' && /^topic\/[a-z0-9-]{1,60}(\?.*)?$/.test(from) ? from
       : subcategory ? feedPath : category && category.key !== 'management' ? 'forum' : 'home';
@@ -210,13 +214,13 @@ function App() {
       {page !== 'home' && <div className="app-status-bar" aria-hidden="true" />}
       {page === 'home' ? (
         <CommunityHome member={session.member} navigate={navigate} onProfile={() => navigate('profile')} onTopic={showTopic}
-          onCategory={showCategory} shortcuts={homeShortcuts} />
+          onCategory={showCategory} shortcuts={shortcuts} />
       ) : (
         <>
           <header className="inner-header">
             <button className="icon-button" aria-label={backLabel}
               onClick={() => navigate(back)}><Icon name="back" /></button>
-            <h1>{crmRoute ? (crmRoute.section === 'cards' ? 'Thẻ của tôi' : crmRoute.section === 'verifications' ? 'Xác minh căn hộ' : crmRoute.section === 'voting' ? 'Biểu quyết' : 'Căn hộ của tôi') : category?.label ?? titles[page]}</h1>
+            <h1>{crmRoute ? (crmRoute.section === 'members' ? 'Thành viên' : crmRoute.section === 'cards' ? 'Thẻ của tôi' : crmRoute.section === 'verifications' ? 'Xác minh căn hộ' : crmRoute.section === 'voting' ? 'Biểu quyết' : 'Căn hộ của tôi') : category?.label ?? titles[page]}</h1>
           </header>
           <main className="inner-content" id="main-content">
             {page === 'profile' && <Profile session={session} navigate={navigate} />}

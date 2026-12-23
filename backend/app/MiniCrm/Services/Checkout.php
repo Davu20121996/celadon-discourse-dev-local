@@ -23,7 +23,7 @@ final class Checkout
         // Retain only a revoked membership tombstone for compatibility/legacy voting FK.
         $query->update(['status'=>'revoked','updated_at'=>now()]);
         Crm::table('cards')->where('membership_id',$membership)->delete();
-        Crm::table('invitations')->where('apartment_id',$apartment)->where(fn ($q) => $q->where('inviter_id',$m->user_id)->orWhere('accepted_by',$m->user_id))->delete();
+        Crm::table('invitations')->where('apartment_id',$apartment)->where(fn ($q) => $q->where('inviter_id',$m->user_id)->orWhere('accepted_by',$m->user_id)->orWhere('target_user_id',$m->user_id))->delete();
         Crm::table('verifications')->where('apartment_id',$apartment)->where('user_id',$m->user_id)->delete();
         // Do not touch voting participation, ballots, or old voting eligibility records.
         Crm::auditMembership($r,'membership.checked_out',$membership,$apartment,$m->user_id,(object) array_intersect_key((array) $m,array_flip(['id','role','status','relationship','is_residing','starts_at','valid_until'])),['history_id'=>$history,'cards_removed'=>$cards->count(),'reason'=>$reason]);

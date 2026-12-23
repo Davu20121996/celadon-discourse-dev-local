@@ -13,7 +13,7 @@ final class Crm
 
     public const MANAGERS = ['owner', 'co_owner', 'tenant_representative'];
 
-    public const MEMBER_MANAGERS = ['owner', 'co_owner'];
+    public const MEMBER_MANAGERS = self::MANAGERS;
 
     public const CARD_TYPES = ['resident', 'motorcycle', 'car'];
     public const RELATIONSHIPS = ['self', 'parent', 'child', 'spouse', 'tenant', 'other'];
@@ -223,12 +223,15 @@ final class Crm
                 // Legacy revoked cards were archived by checkout migration; do not revive them on re-entry.
                 self::table('cards')->where('membership_id',$old->id)->delete();
                 $values['relationship'] = null;
+                $values['added_by'] = null;
             }
             if ($old->status !== 'active' || ($old->valid_until && now()->gte($old->valid_until))) {
+                $values['added_by'] = null;
                 self::table('cards')->where('membership_id', $old->id)->whereIn('status', ['pending', 'active', 'locked', 'lost'])->update(['status' => 'revoked', 'updated_at' => now()]);
                 self::table('voting_eligibilities')->where('membership_id', $old->id)->delete();
             }
             if ($old->role !== $role || $old->valid_until !== $until) {
+                if ($old->role !== $role) $values['added_by'] = null;
                 self::table('voting_eligibilities')->where('membership_id', $old->id)->delete();
                 self::table('invitations')->where('apartment_id', $apt)->where('inviter_id', $user)
                     ->whereNull('accepted_by')->whereNull('revoked_at')->update(['revoked_at' => now(), 'updated_at' => now()]);
@@ -249,7 +252,7 @@ final class Crm
     public static function membershipSnapshot(int $apartment, int $user): ?object
     {
         return self::table('memberships')->where('apartment_id', $apartment)->where('user_id', $user)
-            ->first(['id','role','status','relationship','is_residing','starts_at','valid_until']);
+            ->first(['id','role','status','relationship','is_residing','starts_at','valid_until','added_by']);
     }
 
     public static function auditMembership(Request $r, string $action, int $id, int $apartment, int $user, ?object $before, array $extra = []): void

@@ -250,7 +250,33 @@ final class MiniCrmTest extends TestCase
         $this->assertDatabaseHas('minicrm_memberships',['id'=>$ownerId,'relationship'=>'self']);
     }
 
-    public function test_only_owner_and_co_owner_manage_members_and_classification_audit(): void
+    public function test_phone_invitation_requires_verified_target_and_acceptance(): void
+    {
+        $this->admin();
+        $a = $this->apartment('PHONE-1');
+        $owner = User::factory()->create();
+        $guest = User::factory()->create();
+        $stranger = User::factory()->create();
+        $this->member($a,$owner,'owner');
+        ExternalIdentity::forceCreate(['user_id'=>$guest->id,'provider'=>'zalo','app_scope'=>config('bridge.zalo.miniapp_app_scope'),'external_subject'=>'phone-invite-guest','phone_lookup_hash'=>hash_hmac('sha256','84912345678',(string)config('app.key')),'phone_verified_at'=>now()]);
+        $this->asResident($owner);
+        $path = self::API."/apartments/$a/phone-invitations";
+        $this->postJson($path,['phone'=>'0900000000','relationship'=>'child'])->assertUnprocessable();
+        $invite = $this->postJson($path,['phone'=>'0912345678','relationship'=>'child','role'=>'owner'])->assertCreated()->assertJsonMissingPath('data.token')->json('data.id');
+        $this->assertDatabaseMissing('minicrm_memberships',['user_id'=>$guest->id]);
+        $this->postJson($path,['phone'=>'+84912345678','relationship'=>'child'])->assertConflict();
+        $this->asResident($stranger);
+        $this->getJson(self::API.'/invitations/incoming')->assertJsonCount(0,'data');
+        $this->postJson(self::API."/invitations/$invite/accept")->assertNotFound();
+        $this->asResident($guest);
+        $this->getJson(self::API.'/invitations/incoming')->assertJsonPath('data.0.id',$invite);
+        $this->postJson(self::API."/invitations/$invite/accept")->assertCreated()->assertJsonPath('data.role','resident')->assertJsonPath('data.relationship','child')->assertJsonPath('data.added_by',$owner->id);
+        $this->postJson(self::API."/invitations/$invite/accept")->assertConflict();
+        $this->getJson(self::API.'/invitations/incoming')->assertJsonCount(0,'data');
+        $this->assertDatabaseHas('minicrm_audit_logs',['action'=>'invitation.accepted']);
+    }
+
+    public function test_three_managers_add_members_tenant_scope_and_classification_audit(): void
     {
         $this->admin();
         $a = $this->apartment('AUDIT-MEMBERS',2,false);
@@ -258,16 +284,23 @@ final class MiniCrmTest extends TestCase
         $co = User::factory()->create(['name'=>'Co owner']);
         $tenant = User::factory()->create(['name'=>'Tenant']);
         $guest = User::factory()->create(['name'=>'Guest']);
-        $this->member($a,$owner,'owner');
+        $ownerMembership = $this->member($a,$owner,'owner');
         $this->member($a,$co,'co_owner');
         $tenantId = $this->member($a,$tenant,'tenant_representative',now()->addDay()->toISOString());
         $this->patchJson(self::ADMIN."/apartments/$a/activation",['is_active'=>true])->assertOk();
         $path = self::API."/apartments/$a";
         $this->asResident($tenant);
-        $this->getJson($path)->assertOk()->assertJsonPath('data.can_manage_members',false)->assertJsonPath('data.can_manage_cards',true);
-        $this->postJson("$path/invitations",[])->assertForbidden();
-        $this->postJson("$path/household-members",['name'=>'Child','relationship'=>'child'])->assertForbidden();
-        $this->getJson("$path/invitations")->assertForbidden();
+        $this->getJson($path)->assertOk()->assertJsonPath('data.can_manage_members',true)->assertJsonPath('data.can_manage_cards',true)->assertJsonCount(1,'data.members')->assertJsonPath('data.hidden_role_counts.owner',1)->assertJsonPath('data.hidden_role_counts.co_owner',1)->assertJsonMissing(['name'=>'Primary owner'])->assertJsonMissing(['name'=>'Co owner']);
+        $this->postJson("$path/cards",['membership_id'=>$ownerMembership,'type'=>'resident'])->assertForbidden();
+        $ownToken = $this->postJson("$path/invitations",[])->assertCreated()->json('data.token');
+        $tenantGuest = User::factory()->create();
+        $this->asResident($tenantGuest);
+        $ownMember = $this->postJson(self::API.'/invitations/accept',['token'=>$ownToken])->assertCreated()->json('data.id');
+        $this->asResident($tenant);
+        $this->deleteJson("$path/members/$ownMember")->assertOk();
+        $local = $this->postJson("$path/household-members",['name'=>'Child of tenant','relationship'=>'child'])->assertCreated()->json('data.id');
+        $this->deleteJson("$path/household-members/$local")->assertOk();
+        $this->getJson("$path/invitations")->assertOk();
         $this->asResident($co);
         $child = $this->postJson("$path/household-members",['name'=>'Child','relationship'=>'child'])->assertCreated()->json('data.id');
         $token = $this->postJson("$path/invitations",['household_member_id'=>$child])->assertCreated()->json('data.token');

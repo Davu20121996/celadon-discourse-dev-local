@@ -24,6 +24,7 @@ test('Mini CRM route is internal to the Zalo Mini App', () => {
   assert.deepEqual(parseCrmRoute('minicrm'), { section: 'apartments' });
   assert.deepEqual(parseCrmRoute(apartmentRoute(42)), { section: 'apartment', id: '42' });
   assert.deepEqual(parseCrmRoute('minicrm/cards'), { section: 'cards' });
+  assert.deepEqual(parseCrmRoute('minicrm/members'), { section: 'members' });
   assert.equal(parseCrmRoute('minicrm/apartments/0'), null);
   assert.equal(parseCrmRoute('minicrm/apartments/abc'), null);
   assert.equal(parseCrmRoute('forum'), null);
@@ -99,4 +100,12 @@ test('client cannot fall back to demo content when token or API unavailable', as
   await assert.rejects(request('me'));
   const missing = createCrmClient({ urlFor: p => 'https://backend.test/' + p, getToken: async () => '', fetchImpl: () => assert.fail('No request expected') });
   await assert.rejects(missing('me'), e => e.status === 401);
+});
+
+test('incoming phone invitations must be a list', async () => {
+  let data = [];
+  const request = createCrmClient({urlFor:p=>'https://backend.test/'+p,getToken:async()=>'token',fetchImpl:async()=>new Response(JSON.stringify({data}))});
+  assert.deepEqual((await request('invitations/incoming')).data,[]);
+  data={};
+  await assert.rejects(request('invitations/incoming'),e=>e.status===502);
 });
