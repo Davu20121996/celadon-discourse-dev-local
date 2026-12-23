@@ -1,0 +1,140 @@
+<?php
+
+namespace App\MiniCrm\Services;
+
+use App\Services\GlpiClient;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Throwable;
+
+/** Transactional request state, not a second audit trail. GLPI receives the request and decision. */
+final class ServiceRequests
+{
+    public static function enabled(): bool { return (bool) config('minicrm.glpi_enabled'); }
+
+    public static function record(Request $r, string $reference, string $kind, int $apartment, array $details, string $status = 'pending'): void
+    {
+        if (!self::enabled()) return;
+        $q = Crm::table('service_requests')->where('reference',$reference);
+        $existing = $q->lockForUpdate()->first();
+        $payload = json_encode(['actor'=>$r->attributes->get('crm_actor'), 'actor_name'=>$r->attributes->get('crm_actor_name')] + $details, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
+        if (!$existing) {
+            Crm::table('service_requests')->insert(['reference'=>$reference,'kind'=>$kind,'apartment_id'=>$apartment,'details'=>$payload,'status'=>$status,'created_at'=>now(),'updated_at'=>now()]);
+        } else {
+            $q->update(['decision'=>$payload,'status'=>$status,'revision'=>$existing->revision+1,'updated_at'=>now()]);
+        }
+    }
+
+    public static function requireTicket(string $reference): void
+    {
+        if (!self::enabled()) return;
+        abort_unless(Crm::table('service_requests')->where('reference',$reference)->whereNotNull('ticket_id')->exists(), 409, 'glpi_request_pending');
+    }
+
+    public static function requireVerificationDecision(int $id, string $decision): void
+    {
+        if (!self::enabled()) return;
+        $row = Crm::table('service_requests')->where('reference','verification:'.$id)->first();
+        abort_unless($row?->ticket_id && $row?->approval_id,409,'glpi_approval_pending');
+        try {
+            $approval = GlpiClient::configured()->getItem('TicketValidation',$row->approval_id);
+        } catch (Throwable) {
+            abort(503,'glpi_unavailable');
+        }
+        abort_unless((int)($approval['tickets_id'] ?? 0) === (int)$row->ticket_id
+            && (int)($approval['items_id_target'] ?? $approval['users_id_validate'] ?? 0) === (int) config('minicrm.glpi_approver_id')
+            && (int)($approval['status'] ?? 0) === ($decision === 'approved' ? 3 : 4),409,'glpi_approval_pending');
+    }
+
+    public static function title(object $row): string
+    {
+        return '[MiniCRM '.$row->reference.'] '.$row->kind;
+    }
+
+    private static function content(object $row): string
+    {
+        return '<pre>'.htmlspecialchars($row->details.($row->decision ? "\nDecision: ".$row->decision : ''), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8').'</pre>';
+    }
+
+    public static function expireInvitations(): void
+    {
+        foreach (Crm::table('household_members')->where('status','active')->where('invitation_expires_at','<=',now())->limit(100)->get() as $row) {
+            DB::transaction(function () use ($row) {
+                Crm::apartment($row->apartment_id,true);
+                $q = Crm::table('household_members')->where('id',$row->id)->where('status','active')->where('invitation_expires_at','<=',now());
+                if (!$q->update(['status'=>'revoked','phone_lookup_hash'=>null,'updated_at'=>now()])) return;
+                Crm::table('invitations')->where('household_member_id',$row->id)->whereNull('accepted_by')->update(['revoked_at'=>now(),'updated_at'=>now()]);
+                $r = Request::create('/');
+                $r->attributes->set('crm_actor','system');
+                self::record($r,'household:'.$row->id,'member_invitation',$row->apartment_id,['decision'=>'expired'],'rejected');
+            },3);
+        }
+    }
+
+    private static function backfillPending(): void
+    {
+        foreach (Crm::table('verifications as v')->where('v.status','pending')->whereNotExists(fn ($q)=>$q->selectRaw('1')->from('minicrm_service_requests as sr')->whereRaw("sr.reference = 'verification:' || v.id"))->limit(100)->get(['v.*']) as $v) {
+            DB::transaction(function () use ($v) {
+                $pending = Crm::table('verifications')->where('id',$v->id)->where('status','pending')->lockForUpdate()->first();
+                if (!$pending || Crm::table('service_requests')->where('reference','verification:'.$v->id)->exists()) return;
+                $r = Request::create('/');
+                $r->attributes->set('crm_actor','user:'.$v->user_id);
+                self::record($r,'verification:'.$v->id,'verification',$v->apartment_id,['user_id'=>$v->user_id,'role'=>$v->role,'note'=>$v->note,'valid_until'=>$v->valid_until]);
+            },3);
+        }
+        foreach (Crm::table('household_members as h')->where('h.status','active')->where('h.invitation_expires_at','>',now())->whereNotExists(fn ($q)=>$q->selectRaw('1')->from('minicrm_service_requests as sr')->whereRaw("sr.reference = 'household:' || h.id"))->limit(100)->get(['h.*']) as $h) {
+            DB::transaction(function () use ($h) {
+                Crm::apartment($h->apartment_id,true);
+                if (!Crm::householdMembers($h->apartment_id)->where('id',$h->id)->exists() || Crm::table('service_requests')->where('reference','household:'.$h->id)->exists()) return;
+                $r = Request::create('/');
+                $r->attributes->set('crm_actor','user:'.$h->added_by);
+                self::record($r,'household:'.$h->id,'member_invitation',$h->apartment_id,['household_id'=>$h->id,'role'=>'resident','message'=>$h->invitation_message]);
+            },3);
+        }
+    }
+
+    public static function sync(): int
+    {
+        if (!self::enabled()) return 0;
+        self::backfillPending();
+        $client = GlpiClient::configured();
+        if (!Crm::table('service_requests')->whereIn('sync_status',['queued','synced','retry_update'])->whereColumn('revision','>','synced_revision')->exists()) return 0;
+        try { $client->check(); } catch (Throwable $e) { report($e); return 0; }
+        $count = 0;
+        foreach (Crm::table('service_requests')->whereIn('sync_status',['queued','synced','retry_update'])
+            ->where(fn ($q)=>$q->whereColumn('revision','>','synced_revision')->orWhere('sync_status','retry_update'))
+            ->orderBy('id')->limit(30)->get() as $row) {
+            $q = Crm::table('service_requests')->where('id',$row->id);
+            $stage = 'create_ticket';
+            // Claim before a remote POST. An interrupted write is deliberately not retried blindly.
+            if (!$q->where('sync_status',$row->sync_status)->where('revision',$row->revision)
+                ->where('synced_revision',$row->synced_revision)->update(['sync_status'=>'working','updated_at'=>now()])) continue;
+            $q = Crm::table('service_requests')->where('id',$row->id);
+            $row = $q->first();
+            try {
+                if (!$row->ticket_id) {
+                    $row->ticket_id = $client->createItem('Ticket',['name'=>self::title($row),'type'=>2,'entities_id'=>config('minicrm.glpi_entity_id'),'content'=>self::content($row)]);
+                    $q->update(['ticket_id'=>$row->ticket_id]);
+                }
+                if ($row->kind === 'verification' && !$row->approval_id) {
+                    $stage = 'create_approval';
+                    $approver = (int) config('minicrm.glpi_approver_id');
+                    if ($approver < 1) { $q->update(['sync_status'=>'retry_update']); continue; }
+                    $row->approval_id = $client->createItem('TicketValidation',['tickets_id'=>$row->ticket_id,'itemtype_target'=>'User','items_id_target'=>$approver,'comment_submission'=>'MiniCRM '.$row->reference]);
+                    $q->update(['approval_id'=>$row->approval_id]);
+                }
+                $stage = 'update';
+                $input = ['content'=>self::content($row)];
+                if ($row->status !== 'pending') $input['status'] = 5;
+                $client->updateItem('Ticket',$row->ticket_id,$input);
+                $q->update(['sync_status'=>'synced','synced_revision'=>$row->revision,'updated_at'=>now()]);
+                $count++;
+            } catch (Throwable $e) {
+                // A lost POST response may already have created a GLPI record. Reconcile manually.
+                $q->update(['sync_status'=>$stage === 'update' ? 'retry_update' : 'uncertain_'.$stage,'updated_at'=>now()]);
+                report($e);
+            }
+        }
+        return $count;
+    }
+}

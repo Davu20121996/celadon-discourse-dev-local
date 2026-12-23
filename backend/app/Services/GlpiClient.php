@@ -44,6 +44,27 @@ final class GlpiClient
         return $this->withSession(fn (PendingRequest $client) => $this->read($client, $type, ['range'=>$start.'-'.($start+$limit-1)]));
     }
 
+    public function createItem(string $type, array $input): int
+    {
+        $this->validateType($type);
+        return $this->withSession(function (PendingRequest $client) use ($type, $input) {
+            $response = $client->post($this->url($type), ['input'=>$input]);
+            $this->ensureSuccess($response, 'GLPI create '.$type);
+            $id = (int) $response->json('id');
+            if ($id < 1) throw new GlpiApiException('GLPI did not return an item ID.');
+            return $id;
+        });
+    }
+
+    public function updateItem(string $type, int $id, array $input): void
+    {
+        $this->validateType($type);
+        if ($id < 1) throw new GlpiApiException('Invalid GLPI item ID.');
+        $this->withSession(function (PendingRequest $client) use ($type, $id, $input) {
+            $this->ensureSuccess($client->put($this->url($type.'/'.$id), ['input'=>['id'=>$id]+$input]), 'GLPI update '.$type);
+        });
+    }
+
     private function validateType(string $type): void
     {
         // Accept GLPI item type names, never a caller-supplied URL or path.

@@ -21,6 +21,9 @@ const codes = {
   apartment_inactive: 'Căn hộ đang Inactive, chưa có quyền sử dụng chức năng quản lý.',
   apartment_capacity_reached: 'Căn hộ đã đủ số thành viên tối đa.',
   already_member: 'Bạn đã là thành viên của căn hộ này.',
+  glpi_request_pending: 'Yêu cầu đang chờ đồng bộ GLPI. Vui lòng làm mới và thử lại.',
+  glpi_approval_pending: 'Yêu cầu đang chờ phê duyệt trên GLPI.',
+  invitation_pending: 'Thành viên chưa xác nhận lời mời.',
   invitation_unavailable: 'Lời mời đã hết hạn, đã hủy hoặc đã được sử dụng.',
   verification_pending: 'Bạn đã có yêu cầu xác minh đang chờ đối với căn hộ này.',
   voting_already_cast: 'Phiếu đã được gửi. Hãy làm mới danh sách để kiểm tra.',
@@ -71,7 +74,7 @@ export function createCrmClient({ urlFor, getToken, invalidateToken = () => {}, 
     }
     // Older iOS WebViews may not implement Object.hasOwn. Validate list shape
     // before handing it to React, so an unexpected response shows retry UI.
-    const list = (path === 'invitations/phone-lookup' && method === 'POST') || /^(cards|verifications|voting-sessions|invitations\/incoming|invitations\/my-phone-requests|apartments\/\d+\/phone-requests|apartments\/\d+\/invitations)(?:\?|$)/.test(path) && method === 'GET';
+    const list = (path === 'invitations/phone-lookup' && method === 'POST') || /^(cards|verifications|voting-sessions|invitations\/incoming|invitations\/my-phone-requests|apartments\/\d+\/phone-requests|apartments\/\d+\/invitations|apartments\/\d+\/service-requests)(?:\?|$)/.test(path) && method === 'GET';
     if (!payload || !Object.prototype.hasOwnProperty.call(payload, 'data') || payload.data == null || (list && !Array.isArray(payload.data))) {
       throw new CrmApiError(502, 'Máy chủ Mini CRM trả dữ liệu không hợp lệ.');
     }
@@ -121,6 +124,7 @@ export function buildMemberSlots(apartment) {
 
 export function memberInvitationStatus(member) {
   const labels = {
+    waiting_confirmation:'Chờ xác nhận',
     waiting_phone:'Chờ người nhận nhập SĐT',
     waiting_approval:'Chờ chủ hộ duyệt',
     code_pending:'Đã mời bằng mã',

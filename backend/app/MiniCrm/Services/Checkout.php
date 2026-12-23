@@ -35,6 +35,9 @@ final class Checkout
         $a = Crm::apartment($apartment,true);
         $m = Crm::householdMembers($apartment)->where('id',$id)->first();
         abort_unless($m,404);
+        if ($m->invitation_expires_at) {
+            ServiceRequests::record($r,'household:'.$id,'member_invitation',$apartment,['decision'=>'cancelled','reason'=>$reason],'rejected');
+        }
         $cards = Crm::table('cards')->where('household_member_id',$id)->get();
         $history = self::record($r,$a,'household',$m,$m->name,$cards,$reason);
         Crm::table('cards')->where('household_member_id',$id)->delete();

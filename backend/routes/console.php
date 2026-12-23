@@ -71,3 +71,45 @@ Artisan::command('backend:sync-admin', function (): int {
 
     return 0;
 })->purpose('Create or synchronize the backend administrator from environment configuration');
+
+Artisan::command('minicrm:sync-glpi', function (): void {
+    \App\MiniCrm\Services\ServiceRequests::expireInvitations();
+    $this->info('Synced '.\App\MiniCrm\Services\ServiceRequests::sync().' MiniCRM requests.');
+})->purpose('Sync MiniCRM service requests to GLPI');
+Schedule::command('minicrm:sync-glpi')->everyMinute()->withoutOverlapping(10);
+
+Artisan::command('minicrm:reconcile-glpi {reference} {--ticket=} {--approval=} {--retry : Confirm manually no remote item was created}', function (): int {
+    $q = \App\MiniCrm\Services\Crm::table('service_requests')->where('reference',$this->argument('reference'));
+    $row = $q->first();
+    if (!$row || !in_array($row->sync_status,['working','uncertain_create_ticket','uncertain_create_approval'],true)) {
+        $this->error('Request is not awaiting reconciliation.');
+        return 1;
+    }
+    $client = \App\Services\GlpiClient::configured();
+    $changes = [];
+    if ($this->option('ticket')) {
+        $id = (int) $this->option('ticket');
+        $ticket = $client->getItem('Ticket',$id);
+        if (($ticket['name'] ?? '') !== \App\MiniCrm\Services\ServiceRequests::title($row) || ($row->ticket_id && $row->ticket_id != $id)) {
+            $this->error('Ticket does not match request reference.');
+            return 1;
+        }
+        $changes['ticket_id'] = $id;
+    }
+    if ($this->option('approval')) {
+        $id = (int) $this->option('approval');
+        $approval = $client->getItem('TicketValidation',$id);
+        if ((int)($approval['tickets_id'] ?? 0) !== (int)($changes['ticket_id'] ?? $row->ticket_id) || (int)($approval['items_id_target'] ?? $approval['users_id_validate'] ?? 0) !== (int) config('minicrm.glpi_approver_id')) {
+            $this->error('Approval does not match ticket and approver.');
+            return 1;
+        }
+        $changes['approval_id'] = $id;
+    }
+    if (!$changes && !$this->option('retry')) {
+        $this->error('Specify existing remote IDs or --retry only after checking GLPI manually.');
+        return 1;
+    }
+    $q->where('sync_status',$row->sync_status)->update($changes + ['sync_status'=>'queued','updated_at'=>now()]);
+    $this->info('Request queued for synchronization.');
+    return 0;
+})->purpose('Reconcile a GLPI request after an ambiguous remote POST');

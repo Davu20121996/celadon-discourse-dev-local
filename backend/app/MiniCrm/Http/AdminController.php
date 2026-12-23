@@ -356,6 +356,14 @@ final class AdminController
         return $this->ok(['group_id' => $group, 'user_id' => $user, 'assigned' => ! $r->isMethod('DELETE')]);
     }
 
+    public function serviceRequests(Request $r, int $apartment)
+    {
+        Crm::allow($r,'bql');
+        Crm::apartment($apartment);
+        return $this->page($r,Crm::table('service_requests')->where('apartment_id',$apartment)->orderByDesc('id')
+            ->select('id','kind','reference','status','ticket_id','approval_id','sync_status','created_at','updated_at'));
+    }
+
     public function verifications(Request $r)
     {
         Crm::allow($r, 'bql');
@@ -371,6 +379,7 @@ final class AdminController
             $v = Crm::table('verifications')->where('id', $verification)->lockForUpdate()->first();
             abort_unless($v, 404);
             abort_unless($v->status === 'pending', 409);
+            \App\MiniCrm\Services\ServiceRequests::requireVerificationDecision($verification,$d['status']);
             if ($d['status'] === 'approved') {
                 abort_if($v->valid_until && now()->gte($v->valid_until), 409, 'verification_expired');
                 Crm::apartment($v->apartment_id,true);

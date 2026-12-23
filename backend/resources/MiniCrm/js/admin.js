@@ -1175,7 +1175,7 @@ async function loadVerifications() {
             <td>${roleBadge(v.role)}</td>
             <td>${v.valid_until ? fmtDate(v.valid_until) : '<span class="muted">Không hạn</span>'}</td>
             <td><span class="badge ${v.status === 'approved' ? 'badge--approved' : v.status === 'rejected' ? 'badge--rejected' : 'badge--pending'}">${esc(VERIFICATION_STATUS_LABELS[v.status] ?? v.status)}</span>
-              ${v.decision_note ? `<div class="small muted">${esc(v.decision_note)}</div>` : ''}</td>
+              ${v.glpi_ticket_id ? `<div class="small muted">GLPI #${esc(v.glpi_ticket_id)} · ${v.glpi_approval_id ? "Có Approval" : "Chờ Approval"}</div>` : v.glpi_sync_status ? `<div class="small muted">Chờ đồng bộ GLPI (${esc(v.glpi_sync_status)})</div>` : ""} ${v.decision_note ? `<div class="small muted">${esc(v.decision_note)}</div>` : ''}</td>
             <td>${esc(v.note ?? '—')}</td>
             <td>${v.status === 'pending' ? `<div class="row-actions">
               <button type="button" class="btn btn--sm" data-action="ver-decide" data-id="${v.id}" data-decision="approved" data-role="${esc(v.role)}">Duyệt</button>
@@ -1385,7 +1385,7 @@ function auditTableHtml(items) {
       }).join('')}</tbody></table>`;
 }
 function initApartmentHistory(host, apartmentId) {
-  const tabs = canSuper() ? [['audit','Nhật ký hoạt động'],['checkout','Lịch sử trả căn']] : [['checkout','Lịch sử trả căn']];
+  const tabs = [['requests','Yêu cầu GLPI'],...(canSuper() ? [['audit','Nhật ký hoạt động']] : []),['checkout','Lịch sử trả căn']];
   host.innerHTML = `<div class="panel__head"><h2>Lịch sử căn hộ</h2></div>
     <div class="tabs apt-history-tabs" aria-label="Loại lịch sử">${tabs.map(([key,label])=>`<button type="button" data-history-tab="${key}" aria-pressed="false">${label}</button>`).join('')}</div>
     <div data-apt-history-content></div>`;
@@ -1398,7 +1398,22 @@ function initApartmentHistory(host, apartmentId) {
     });
     const panel=document.createElement('div');
     content.replaceChildren(panel);
-    if (key==='checkout') {
+    if (key==='requests') {
+      panel.innerHTML='<div class="table-wrap"></div><div class="pager"></div>';
+      const table=panel.querySelector('.table-wrap'), pager=panel.querySelector('.pager');
+      async function load(page=1) {
+        showLoading(table);
+        try {
+          const meta=pageOf(await api.get('/apartments/'+apartmentId+'/service-requests',{page,per_page:20}));
+          if (!panel.isConnected) return;
+          if (!meta.items.length) {showEmpty(table,'Chưa có yêu cầu GLPI.'); return;}
+          const kinds={member_invitation:'Mời cư dân',member_removal:'Trả căn / xóa thành viên',verification:'Xác minh',member_change:'Phân loại cư dân'};
+          table.innerHTML=`<table class="data-table"><thead><tr><th>Yêu cầu</th><th>Ticket GLPI</th><th>Approval</th><th>Trạng thái</th><th>Đồng bộ</th><th>Ngày tạo</th></tr></thead><tbody>${meta.items.map(r=>`<tr><td>${esc(kinds[r.kind]??r.kind)}</td><td>${r.ticket_id?'#'+esc(r.ticket_id):'Chưa cấp'}</td><td>${r.approval_id?'#'+esc(r.approval_id):'—'}</td><td>${esc(({pending:'Đang chờ',approved:'Đã duyệt',rejected:'Đã hủy / từ chối'})[r.status]??r.status)}</td><td>${esc(r.sync_status)}</td><td>${fmtDateTime(r.created_at)}</td></tr>`).join('')}</tbody></table>`;
+          renderPagination(pager,meta,load);
+        } catch(error) {if (panel.isConnected && !handleAuthError(error)) showError(table,error,()=>load(page));}
+      }
+      load();
+    } else if (key==='checkout') {
       initCheckoutHistory(panel,`/apartments/${apartmentId}/checkout-history`,{embedded:true});
     } else if (canSuper()) {
       panel.innerHTML = `<form class="toolbar" data-apt-audit-filter>

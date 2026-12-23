@@ -30,6 +30,7 @@ Route::prefix('api/v1/minicrm/admin')->middleware([AuthenticateCrm::class.':staf
     Route::post('groups', [A::class, 'saveGroup']);
     Route::put('groups/{group}', [A::class, 'saveGroup'])->whereNumber('group');
     Route::match(['put', 'delete'], 'groups/{group}/users/{user}', [A::class, 'groupUser'])->whereNumber(['group', 'user']);
+    Route::get('apartments/{apartment}/service-requests',[A::class,'serviceRequests'])->whereNumber('apartment');
     Route::get('verifications', [A::class, 'verifications']);
     Route::patch('verifications/{verification}', [A::class, 'decideVerification'])->whereNumber('verification');
     Route::get('cards', [A::class, 'cards']);

@@ -75,7 +75,10 @@ final class Crm
         return self::table('verifications')
             ->join('minicrm_apartments as apartment', 'apartment.id', '=', 'minicrm_verifications.apartment_id')
             ->join('users as applicant', 'applicant.id', '=', 'minicrm_verifications.user_id')
-            ->select('minicrm_verifications.*', 'apartment.code as apartment_code', 'applicant.name as user_name');
+            ->leftJoin('minicrm_service_requests as service_request', function ($join) {
+                $join->on('service_request.reference','=',\Illuminate\Support\Facades\DB::raw("'verification:' || minicrm_verifications.id"));
+            })
+            ->select('minicrm_verifications.*', 'apartment.code as apartment_code', 'applicant.name as user_name','service_request.ticket_id as glpi_ticket_id','service_request.approval_id as glpi_approval_id','service_request.sync_status as glpi_sync_status');
     }
 
     public static function eligibilityRows(): Builder
@@ -283,6 +286,39 @@ final class Crm
 
     public static function audit(Request $r, string $action, string $entity, int $id, array $context = []): void
     {
+        if (ServiceRequests::enabled()) {
+            $apartment = (int) ($context['apartment_id'] ?? 0);
+            if ($apartment && $entity === 'verification' && str_starts_with($action,'verification.')) {
+                ServiceRequests::record($r,'verification:'.$id,'verification',$apartment,$context + ['action'=>$action],match ($action) {
+                    'verification.approved'=>'approved','verification.rejected'=>'rejected',default=>'pending',
+                });
+                return;
+            }
+            if ($apartment && in_array($action,['membership.assigned','membership.updated','household.saved'],true)
+                && self::systemActive() && self::table('apartments')->where('id',$apartment)->where('is_active',true)->exists()) {
+                ServiceRequests::record($r,'change:'.\Illuminate\Support\Str::uuid(),'member_change',$apartment,$context + ['action'=>$action,'entity_id'=>$id], 'approved');
+                return;
+            }
+            if ($apartment && $action === 'membership.verified' && isset($context['verification_id'])) {
+                // The verification request owns the decision; avoid a duplicate audit entry.
+                return;
+            }
+            if ($apartment && in_array($action,['membership.checked_out','household.checked_out'],true)) {
+                $history = (int) ($context['history_id'] ?? 0);
+                ServiceRequests::record($r,'checkout:'.$history,'member_removal',$apartment,$context + ['action'=>$action], 'approved');
+                return;
+            }
+            if ($apartment && in_array($action,['phone_request.created','phone_request.approved','phone_request.rejected','invitation.accepted','household.linked'],true)) {
+                $household = (int) ($context['household_member_id'] ?? ($entity === 'household_member' ? $id : 0));
+                if (!$household && isset($context['invitation_id'])) $household = (int) self::table('invitations')->where('id',$context['invitation_id'])->value('household_member_id');
+                if ($household && self::table('service_requests')->where('reference','household:'.$household)->exists()) {
+                    // Pending recipient claim is a state on the same request; final acceptance
+                    // is recorded by the controller with the actual recipient and manager.
+                    if ($action === 'phone_request.created') ServiceRequests::record($r,'household:'.$household,'member_invitation',$apartment,$context + ['action'=>$action]);
+                    return;
+                }
+            }
+        }
         $context += ['actor_name'=>$r->attributes->get('crm_actor_name'), 'actor_roles'=>$r->attributes->get('crm_roles', []), 'actor_apartment_role'=>$r->attributes->get('crm_actor_apartment_role')];
         self::table('audit_logs')->insert(['actor' => $r->attributes->get('crm_actor'), 'action' => $action, 'entity' => $entity, 'entity_id' => $id, 'context' => json_encode($context, JSON_THROW_ON_ERROR), 'created_at' => now()]);
     }

@@ -307,6 +307,131 @@ final class MiniCrmTest extends TestCase
         $this->assertDatabaseHas('minicrm_memberships',['id'=>$ownerId,'relationship'=>'self']);
     }
 
+    public function test_phone_only_offer_requires_recipient_and_releases_slot_on_reject(): void
+    {
+        $this->admin();
+        $a = $this->apartment('INV-NEW');
+        $owner = User::factory()->create();
+        $guest = User::factory()->create();
+        $stranger = User::factory()->create();
+        $this->member($a,$owner,'owner');
+        ExternalIdentity::forceCreate(['user_id'=>$guest->id,'provider'=>'zalo','app_scope'=>config('bridge.zalo.miniapp_app_scope'),'external_subject'=>'phone-offer-guest','phone_encrypted'=>'0912345678','phone_verified_at'=>now(),'phone_lookup_hash'=>hash_hmac('sha256','0912345678',(string) config('app.key'))]);
+        $this->asResident($owner);
+        $path = self::API."/apartments/$a/phone-invitations";
+        $id = $this->postJson($path,['phone'=>'84912345678','message'=>'Welcome'])->assertCreated()->assertJsonPath('data.status','pending')->json('data.id');
+        $this->getJson(self::API."/apartments/$a")->assertJsonPath('data.member_count',2)->assertJsonPath('data.household_members.0.invitation_status','waiting_confirmation');
+        $this->postJson($path,['phone'=>'0912345678'])->assertConflict();
+        $this->asResident($stranger);
+        $this->getJson(self::API.'/invitations/incoming')->assertJsonCount(0,'data');
+        $this->postJson(self::API."/phone-offers/$id/decision",['decision'=>'accept'])->assertNotFound();
+        $this->asResident($guest);
+        $this->getJson(self::API.'/invitations/incoming')->assertJsonPath('data.0.offer_id',$id)->assertJsonPath('data.0.message','Welcome');
+        $this->postJson(self::API."/phone-offers/$id/decision",['decision'=>'reject'])->assertOk();
+        $this->asResident($owner);
+        $this->getJson(self::API."/apartments/$a")->assertJsonPath('data.member_count',1);
+        $id = $this->postJson($path,['phone'=>'0912345678'])->assertCreated()->json('data.id');
+        $this->asResident($guest);
+        $this->postJson(self::API."/phone-offers/$id/decision",['decision'=>'accept'])->assertCreated()->assertJsonPath('data.role','resident');
+        $this->postJson(self::API."/phone-offers/$id/decision",['decision'=>'accept'])->assertNotFound();
+        $this->assertDatabaseHas('minicrm_memberships',['apartment_id'=>$a,'user_id'=>$guest->id,'role'=>'resident']);
+    }
+
+    public function test_miniapp_service_request_visibility_for_three_manager_roles(): void
+    {
+        $this->withoutMiddleware(\Illuminate\Routing\Middleware\ThrottleRequests::class);
+        $this->admin();
+        $a = $this->apartment('GLPI-VISIBILITY');
+        $b = $this->apartment('GLPI-OTHER');
+        $owner = User::factory()->create();
+        $co = User::factory()->create();
+        $tenant = User::factory()->create();
+        $resident = User::factory()->create();
+        $other = User::factory()->create();
+        $this->member($a,$owner,'owner');
+        $this->member($a,$co,'co_owner');
+        $this->member($a,$tenant,'tenant_representative',now()->addDays(10)->toDateTimeString());
+        $this->member($a,$resident,'resident');
+        $this->member($b,$other,'owner');
+        config(['minicrm.glpi_enabled'=>true]);
+        foreach ([[$owner,'0912345671'],[$co,'0912345672'],[$tenant,'0912345673']] as [$actor,$phone]) {
+            $this->asResident($actor);
+            $this->getJson(self::API.'/me')->assertOk()->assertJsonPath('data.apartments.0.can_manage_members',true);
+            $this->postJson(self::API."/apartments/$a/phone-invitations",['phone'=>$phone])->assertCreated();
+        }
+        $path = self::API."/apartments/$a/service-requests";
+        foreach ([$owner,$co] as $actor) {
+            $this->asResident($actor);
+            $this->getJson($path)->assertOk()->assertJsonCount(3,'data')->assertJsonMissingPath('data.0.details');
+            $this->getJson(self::API."/apartments/$b/service-requests")->assertForbidden();
+        }
+        $this->asResident($tenant);
+        $this->getJson($path)->assertOk()->assertJsonCount(1,'data')->assertJsonPath('data.0.kind','member_invitation')->assertJsonMissingPath('data.0.details');
+        $this->getJson(self::API."/apartments/$a")->assertOk()->assertJsonPath('data.household_members.0.glpi_request',null)->assertJsonPath('data.household_members.2.glpi_request.sync_status','queued');
+        foreach ([$resident,$other] as $actor) {
+            $this->asResident($actor);
+            $this->getJson($path)->assertForbidden();
+        }
+    }
+
+    public function test_glpi_invite_is_queued_and_cannot_grant_access_before_ticket(): void
+    {
+        config(['services.glpi.base_url'=>'https://glpi.example.test','services.glpi.user_token'=>'test-user-token']);
+        $this->admin();
+        $a = $this->apartment('INV-GLPI');
+        $owner = User::factory()->create();
+        $guest = User::factory()->create();
+        $this->member($a,$owner,'owner');
+        config(['minicrm.glpi_enabled'=>true]);
+        ExternalIdentity::forceCreate(['user_id'=>$guest->id,'provider'=>'zalo','app_scope'=>config('bridge.zalo.miniapp_app_scope'),'external_subject'=>'phone-glpi-guest','phone_encrypted'=>'84912345678','phone_verified_at'=>now(),'phone_lookup_hash'=>hash_hmac('sha256','84912345678',(string) config('app.key'))]);
+        $this->asResident($owner);
+        $id = $this->postJson(self::API."/apartments/$a/phone-invitations",['phone'=>'0912345678'])->assertCreated()->json('data.id');
+        $this->assertDatabaseHas('minicrm_service_requests',['reference'=>'household:'.$id,'sync_status'=>'queued']);
+        $this->asResident($guest);
+        $this->postJson(self::API."/phone-offers/$id/decision",['decision'=>'accept'])->assertConflict()->assertJsonPath('message','glpi_request_pending');
+        \Illuminate\Support\Facades\Http::fake([
+            '*/initSession'=>\Illuminate\Support\Facades\Http::response(['session_token'=>'test-session']),
+            '*/killSession'=>\Illuminate\Support\Facades\Http::response([]),
+            '*/Ticket'=>\Illuminate\Support\Facades\Http::response(['id'=>101],201),
+            '*/Ticket/101'=>\Illuminate\Support\Facades\Http::response([['101'=>true]]),
+        ]);
+        $this->assertSame(1,\App\MiniCrm\Services\ServiceRequests::sync());
+        $this->postJson(self::API."/phone-offers/$id/decision",['decision'=>'accept'])->assertCreated();
+        $this->assertDatabaseHas('minicrm_service_requests',['reference'=>'household:'.$id,'ticket_id'=>101,'status'=>'approved']);
+        $this->assertSame(1,\App\MiniCrm\Services\ServiceRequests::sync());
+        $this->assertSame(0,\App\MiniCrm\Services\ServiceRequests::sync());
+    }
+
+    public function test_glpi_verification_requires_remote_approval(): void
+    {
+        $this->admin();
+        $a = $this->apartment('GLPI-VERIFY');
+        $guest = User::factory()->create();
+        config(['minicrm.glpi_enabled'=>true,'minicrm.glpi_approver_id'=>7,'services.glpi.base_url'=>'https://glpi.example.test','services.glpi.user_token'=>'test-user-token']);
+        $this->asResident($guest);
+        $id = $this->postJson(self::API.'/verifications',['apartment_code'=>'GLPI-VERIFY','role'=>'owner'])->assertCreated()->json('data.id');
+        $decision = ['status'=>'approved','decision_note'=>'Approved in GLPI'];
+        $this->patchJson(self::ADMIN."/verifications/$id",$decision)->assertConflict()->assertJsonPath('message','glpi_approval_pending');
+        $status = 2;
+        \Illuminate\Support\Facades\Http::fake(function ($req) use (&$status) {
+            $endpoint = basename($req->url());
+            return match ($endpoint) {
+                'initSession'=>\Illuminate\Support\Facades\Http::response(['session_token'=>'test-session']),
+                'killSession'=>\Illuminate\Support\Facades\Http::response([]),
+                'Ticket'=>\Illuminate\Support\Facades\Http::response(['id'=>107],201),
+                'TicketValidation'=>\Illuminate\Support\Facades\Http::response(['id'=>207],201),
+                '207'=>\Illuminate\Support\Facades\Http::response(['tickets_id'=>107,'items_id_target'=>7,'status'=>$status]),
+                '107'=>\Illuminate\Support\Facades\Http::response([['107'=>true]]),
+                default=>\Illuminate\Support\Facades\Http::response([],404),
+            };
+        });
+        $this->assertSame(1,\App\MiniCrm\Services\ServiceRequests::sync());
+        $this->patchJson(self::ADMIN."/verifications/$id",$decision)->assertConflict();
+        $status = 3;
+        $this->patchJson(self::ADMIN."/verifications/$id",$decision)->assertOk();
+        $this->assertDatabaseHas('minicrm_memberships',['apartment_id'=>$a,'user_id'=>$guest->id,'role'=>'owner']);
+        $this->assertDatabaseHas('minicrm_service_requests',['reference'=>'verification:'.$id,'ticket_id'=>107,'approval_id'=>207,'status'=>'approved']);
+    }
+
     public function test_phone_request_requires_owner_approval_and_is_bound_to_one_profile(): void
     {
         $this->withoutMiddleware(\Illuminate\Routing\Middleware\ThrottleRequests::class);
