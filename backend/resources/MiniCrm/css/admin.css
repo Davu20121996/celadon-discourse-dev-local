@@ -182,6 +182,12 @@ table.data-table { width: 100%; border-collapse: collapse; font-size: .94rem; }
 .tabs button.is-active { background: var(--brand); border-color: var(--brand); color: #fff; }
 .login-gate { max-width: 520px; margin: 8vh auto; }
 pre.audit-context { white-space: pre-wrap; font: .8rem ui-monospace, Consolas, monospace; margin: 0; max-width: 320px; }
+[data-apartment-history] { scroll-margin-top: 20px; }
+.apt-history-tabs { margin-bottom: var(--section-gap); }
+.apt-history-tabs button { min-height: var(--control-height); }
+[data-apt-history-content] { min-width: 0; }
+[data-apt-audit-table] td { overflow-wrap: anywhere; }
+[data-apt-audit-pager]:empty { display: none; }
 
 /* ---------- Operations guide ---------- */
 .crm-help-button { color: var(--brand-dark); }

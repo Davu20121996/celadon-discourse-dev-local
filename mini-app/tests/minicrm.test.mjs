@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createCrmClient, parseCrmRoute, apartmentRoute, crmEntry } from '../src/minicrm/client.mjs';
+import { createCrmClient, parseCrmRoute, apartmentRoute, crmEntry, buildMemberSlots, memberInvitationStatus, apartmentCardGroups } from '../src/minicrm/client.mjs';
 import { toLocalInput, fromLocalInput, fmtDate } from '../../backend/resources/MiniCrm/js/format.js';
 
 
@@ -108,4 +108,44 @@ test('incoming phone invitations must be a list', async () => {
   assert.deepEqual((await request('invitations/incoming')).data,[]);
   data={};
   await assert.rejects(request('invitations/incoming'),e=>e.status===502);
+});
+
+
+test('member slots include linked residents, offline profiles and available capacity', () => {
+  const slots = buildMemberSlots({
+    capacity:7,member_count:3,total_member_count:3,
+    members:[{id:1,name:'Owner',role:'owner',is_residing:true},{id:2,name:'Resident',role:'resident'}],
+    household_members:[{id:2,name:'Offline',phone_pending:true}],hidden_role_counts:{}
+  });
+  assert.equal(slots.length,7);
+  assert.deepEqual(slots.map(s=>s.key),['member:1','member:2','household:2','empty:0','empty:1','empty:2','empty:3']);
+  assert.equal(slots[2].member.phone_pending,true);
+});
+
+test('hidden roles occupy slots without disclosing identities; non-resident owner is extra', () => {
+  const tenantSlots=buildMemberSlots({capacity:7,member_count:3,total_member_count:4,
+    members:[{id:10,name:'Tenant',role:'tenant_representative'}],
+    household_members:[{id:20,name:'Child'}],hidden_role_counts:{owner:1,co_owner:1}});
+  assert.equal(tenantSlots.length,8);
+  assert.equal(tenantSlots.filter(s=>s.kind==='empty').length,4);
+  assert.deepEqual(tenantSlots.filter(s=>s.kind==='hidden'),[
+    {key:'hidden:owner:0',kind:'hidden',role:'owner'},{key:'hidden:co_owner:0',kind:'hidden',role:'co_owner'}]);
+  const full=buildMemberSlots({capacity:10,member_count:10,total_member_count:11,
+    members:[{id:1,role:'owner',is_residing:false},...Array.from({length:10},(_,i)=>({id:i+2,role:'resident'}))]});
+  assert.equal(full.length,11);
+  assert.equal(full.some(s=>s.kind==='empty'),false);
+});
+
+test('member slot statuses reflect invitations and offline profiles', () => {
+  assert.equal(memberInvitationStatus({phone_pending:true}).status,'waiting_phone');
+  assert.equal(memberInvitationStatus({}).status,'offline');
+  for (const status of ['waiting_approval','code_pending','expired','revoked']) {
+    assert.equal(memberInvitationStatus({invitation_status:status,phone_pending:true}).status,status);
+    assert.notEqual(memberInvitationStatus({invitation_status:status}).label,memberInvitationStatus({}).label);
+  }
+});
+test('apartment card tabs keep resident, motorcycle and car records separate', () => {
+  const resident={id:1,type:'resident'}, motorcycle={id:2,type:'motorcycle'}, car={id:3,type:'car',parking_position:'B1-03'};
+  assert.deepEqual(apartmentCardGroups([resident,motorcycle,car]),{resident:[resident],motorcycle:[motorcycle],car:[car]});
+  assert.deepEqual(apartmentCardGroups(null),{resident:[],motorcycle:[],car:[]});
 });

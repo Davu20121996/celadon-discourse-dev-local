@@ -37,6 +37,33 @@ final class MiniCrmTest extends TestCase
         $this->getJson(self::API.'/cards')->assertOk()->assertJsonPath('data.0.effective_status', 'expired');
     }
 
+    public function test_apartment_audit_history_is_scoped_and_includes_resident_card_loss(): void
+    {
+        $this->admin();
+        $a = $this->apartment('AUDIT-A');
+        $b = $this->apartment('AUDIT-B');
+        $owner = User::factory()->create(['name'=>'Audit Owner']);
+        $other = User::factory()->create();
+        $m = $this->member($a,$owner,'owner');
+        $this->member($b,$other,'owner');
+        $card = $this->postJson(self::ADMIN."/apartments/$a/cards", ['membership_id'=>$m,'type'=>'resident'])->assertCreated()->json('data.id');
+        $this->patchJson(self::ADMIN."/cards/$card", ['status'=>'active','code'=>'AUDIT-1'])->assertOk();
+        $this->asResident($owner);
+        $this->postJson(self::API."/cards/$card/report-lost")->assertOk();
+        $logs = $this->getJson(self::ADMIN."/audit-logs?apartment_id=$a&per_page=20")->assertOk()->assertJsonPath('data.0.action','card.lost')->json('data');
+        $context = json_decode($logs[0]['context'],true);
+        $this->assertSame($a,$context['apartment_id']);
+        $this->assertSame('Audit Owner',$context['member_name']);
+        $this->assertSame(['status'=>'active'],$context['before']);
+        $this->assertSame(['status'=>'lost'],$context['after']);
+        foreach ($logs as $log) {
+            $context = json_decode($log['context'],true);
+            $this->assertTrue(($context['apartment_id'] ?? null) === $a || ($log['entity']==='apartment' && $log['entity_id']===$a));
+        }
+        $otherLogs = $this->getJson(self::ADMIN."/audit-logs?apartment_id=$b")->assertOk()->json('data');
+        $this->assertNotContains('card.lost',array_column($otherLogs,'action'));
+    }
+
     public function test_voting_automatic_membership_and_manual_close(): void
     {
         $this->freezeSecond();
@@ -271,6 +298,7 @@ final class MiniCrmTest extends TestCase
             $this->postJson($path,$data+['role'=>$role])->assertUnprocessable()->assertJsonPath('message','member_role_not_allowed');
         }
         $row = $this->postJson($path,$data+['role'=>'resident'])->assertCreated()->assertJsonPath('data.status','offline')->assertJsonMissingPath('data.token')->json('data.id');
+        $this->getJson(self::API."/apartments/$a")->assertJsonPath('data.household_members.0.invitation_status','waiting_phone');
         $this->asResident($otherOwner);
         $this->postJson(self::API."/apartments/$b/phone-invitations",$data)->assertConflict();
         $otherRow = $this->postJson(self::API."/apartments/$b/phone-invitations",array_replace($data,['phone'=>'0900000000']))->assertCreated()->json('data.id');
@@ -297,7 +325,8 @@ final class MiniCrmTest extends TestCase
         $this->postJson($decide,['decision'=>'approve'])->assertForbidden();
         $this->getJson(self::API."/apartments/$a/phone-requests")->assertForbidden();
         $this->asResident($owner);
-        $this->getJson(self::API."/apartments/$a/phone-requests")->assertJsonCount(1,'data')->assertJsonPath('data.0.id',$id);
+        $this->getJson(self::API."/apartments/$a/phone-requests")->assertJsonCount(1,'data')->assertJsonPath('data.0.id',$id)->assertJsonPath('data.0.household_member_id',$row);
+        $this->getJson(self::API."/apartments/$a")->assertJsonPath('data.household_members.0.invitation_status','waiting_approval');
         $this->postJson($decide,['decision'=>'approve'])->assertCreated()->assertJsonPath('data.role','resident')->assertJsonPath('data.user_id',$guest->id)->assertJsonPath('data.added_by',$owner->id);
         $this->postJson($decide,['decision'=>'approve'])->assertConflict();
         $this->assertDatabaseHas('minicrm_household_members',['id'=>$row,'status'=>'linked','phone_lookup_hash'=>null]);
@@ -327,6 +356,7 @@ final class MiniCrmTest extends TestCase
         $id = $this->postJson(self::API.'/invitations/phone-request',['phone'=>'0912345678'])->assertStatus(202)->json('data.id');
         $this->asResident($owner);
         $this->postJson(self::API."/apartments/$a/phone-requests/$id",['decision'=>'reject'])->assertOk();
+        $this->getJson(self::API."/apartments/$a")->assertJsonPath('data.household_members.0.invitation_status','revoked');
         $this->asResident($correct);
         $newId = $this->postJson(self::API.'/invitations/phone-request',['phone'=>'0912345678'])->assertStatus(202)->json('data.id');
         $this->assertNotSame($id,$newId);
@@ -482,6 +512,7 @@ final class MiniCrmTest extends TestCase
         $this->postJson("$path/household-members", ['name'=>'Child','relationship'=>'owner'])->assertUnprocessable();
         $child = $this->postJson("$path/household-members", ['name'=>'Child','relationship'=>'child'])->assertCreated()->json('data.id');
         $first = $this->postJson("$path/invitations", ['household_member_id'=>$child])->assertCreated()->json('data.token');
+        $this->getJson($path)->assertJsonPath('data.household_members.0.invitation_status','code_pending');
         foreach (range(1,5) as $i) $this->postJson("$path/household-members", ['name'=>'Relative '.$i,'relationship'=>'parent'])->assertCreated();
         $this->postJson("$path/household-members", ['name'=>'Overflow','relationship'=>'child'])->assertConflict();
         $this->postJson("$path/invitations", [])->assertConflict();
@@ -503,6 +534,7 @@ final class MiniCrmTest extends TestCase
         $relative = Crm::householdMembers($a)->first()->id;
         $expired = $this->postJson("$path/invitations", ['household_member_id'=>$relative])->assertCreated()->json('data');
         Crm::table('invitations')->where('id', $expired['id'])->update(['expires_at'=>now()->subMinute()]);
+        $this->assertSame('expired',collect($this->getJson($path)->json('data.household_members'))->firstWhere('id',$relative)['invitation_status']);
         $this->asResident($outsider);
         $this->postJson(self::API.'/invitations/accept', ['token'=>$expired['token']])->assertConflict();
         $this->asResident($owner);
@@ -832,6 +864,8 @@ final class MiniCrmTest extends TestCase
         config(['auth.backend_admin.enabled' => false]);
         $this->actingAs($staff, 'web')->withSession(['bridge.live_zalo_user' => $staff->bridge_subject]);
         $this->getJson(self::ADMIN.'/me')->assertOk()->assertJsonPath('data.system_active', false);
+        $this->getJson(self::ADMIN."/audit-logs?apartment_id=$a")->assertForbidden();
+        $this->getJson(self::ADMIN."/apartments/$a/checkout-history")->assertOk();
         $this->patchJson(self::ADMIN.'/settings/activation', ['is_active' => true])->assertForbidden();
         $this->patchJson(self::ADMIN."/apartments/$a/activation", ['is_active' => true])->assertForbidden();
         $this->apartment('A6-1502', 2, false);

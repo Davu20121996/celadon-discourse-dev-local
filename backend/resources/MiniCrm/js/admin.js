@@ -656,7 +656,7 @@ async function renderApartmentDetail(apartmentId) {
           <div><h2>Căn hộ ${esc(a.code)}</h2><p class="muted">${esc(a.building)} · Tầng ${esc(a.floor)} · ${esc(a.bedrooms)} phòng ngủ</p></div>
           <div class="row-actions">
             <a class="btn btn--secondary" href="#/apartments">← Danh sách căn hộ</a>
-            ${canSuper() ? `<a class="btn btn--secondary" href="#/audit-logs?apartment_id=${a.id}">Nhật ký phân loại</a>` : ''}
+            ${isBql() ? '<button type="button" class="btn btn--secondary" data-open-apt-history>Lịch sử căn hộ</button>' : ''}
             ${isBql() ? `<button type="button" class="btn btn--secondary" data-action="apt-edit" data-id="${a.id}">Sửa căn hộ</button>` : ''}
           </div>
         </div>
@@ -713,8 +713,12 @@ async function renderApartmentDetail(apartmentId) {
                 </tr>`).join('')}</tbody>
             </table></div>` : '<p class="muted">Căn hộ chưa có thẻ nào.</p>')
           : '<p class="muted">Danh sách thẻ chỉ hiển thị cho BQL/Super Admin theo phân quyền máy chủ.</p>'}
-      </div>${isBql() ? '<section class="panel" data-checkout-history></section>' : ''}`;
-    if (isBql()) initCheckoutHistory(host.querySelector('[data-checkout-history]'),`/apartments/${apartmentId}/checkout-history`);
+      </div>${isBql() ? '<section class="panel" data-apartment-history></section>' : ''}`;
+    if (isBql()) {
+      const history = host.querySelector('[data-apartment-history]');
+      initApartmentHistory(history, a.id);
+      host.querySelector('[data-open-apt-history]').onclick = () => history.scrollIntoView({behavior:'smooth',block:'start'});
+    }
 
   } catch (error) {
     if (!handleAuthError(error)) showError(contentEl, error, () => renderApartmentDetail(apartmentId));
@@ -766,9 +770,9 @@ async function confirmCheckout(apartmentId, path, name) {
   if(result){toast('Đã trả căn và lưu lịch sử.');await renderApartmentDetail(apartmentId);}
 }
 
-function initCheckoutHistory(host,path) {
+function initCheckoutHistory(host,path,{embedded=false}={}) {
   if(!host) return;
-  host.innerHTML = `<div class="panel__head"><h2>Lịch sử trả căn</h2><button type="button" class="btn btn--secondary btn--sm" data-history-toggle>Xem lịch sử</button></div><div data-history-body hidden><div class="row-actions"><label>Tìm theo tên, căn hộ, biển số xe <input type="search" data-history-search placeholder="Nhập từ khóa"></label><button type="button" class="btn btn--sm" data-history-filter>Lọc</button></div><div class="table-wrap" data-history-table></div><div class="pager" data-history-pager></div></div>`;
+  host.innerHTML = `${embedded ? '' : '<div class="panel__head"><h2>Lịch sử trả căn</h2><button type="button" class="btn btn--secondary btn--sm" data-history-toggle>Xem lịch sử</button></div>'}<div data-history-body ${embedded ? '' : 'hidden'}><div class="row-actions"><label>Tìm theo tên, căn hộ, biển số xe <input type="search" data-history-search placeholder="Nhập từ khóa"></label><button type="button" class="btn btn--sm" data-history-filter>Lọc</button></div><div class="table-wrap" data-history-table></div><div class="pager" data-history-pager></div></div>`;
   const body=host.querySelector('[data-history-body]'), toggle=host.querySelector('[data-history-toggle]'), table=host.querySelector('[data-history-table]'), pager=host.querySelector('[data-history-pager]'), search=host.querySelector('[data-history-search]');
   let version=0;
   async function load(page=1){const request=++version;showLoading(table);pager.innerHTML='';try{
@@ -777,7 +781,8 @@ function initCheckoutHistory(host,path) {
     table.innerHTML=`<table class="data-table"><thead><tr><th>Người rời căn</th><th>Căn hộ</th><th>Thời gian ở</th><th>Thẻ và phương tiện lúc trả</th><th>Người thực hiện / Lý do</th></tr></thead><tbody>${meta.items.map(h=>`<tr><td><strong>${esc(h.member_name)}</strong><div class="small muted">${esc(ROLE_LABELS[h.role] ?? 'Chưa có Zalo')} · ${esc(RELATIONSHIP_LABELS[h.relationship] ?? 'Chưa xác nhận')}</div></td><td><a href="#/apartments/${h.apartment_id}">${esc(h.apartment_code)}</a></td><td>${fmtDateTime(h.starts_at)}<div>Đến: ${fmtDateTime(h.checked_out_at)}</div>${h.legacy?'<small class="muted">Dữ liệu cũ: ngày cập nhật gần nhất</small>':''}</td><td>${h.cards?.length?h.cards.map(c=>`<div><strong>${esc(CARD_TYPE_LABELS[c.type]??c.type)}</strong> · ${esc(c.code??'Chưa cấp')}<div class="small">${vehicleText(c)}${c.parking_position?' · '+esc(c.parking_position):''}</div><div class="small muted">${esc(CARD_STATUS_LABELS[c.status]??c.status)} · Cấp ${fmtDateTime(c.issued_at)}</div></div>`).join('<hr>'):'Không có thẻ'}</td><td>${esc(h.actor)}${h.reason?`<div class="small">${esc(h.reason)}</div>`:''}</td></tr>`).join('')}</tbody></table>`;
     renderPagination(pager,meta,load);
   }catch(error){if(request===version && host.isConnected && !handleAuthError(error))showError(table,error,()=>load(page));}}
-  toggle.onclick=()=>{body.hidden=!body.hidden;toggle.textContent=body.hidden?'Xem lịch sử':'Ẩn lịch sử';if(!body.hidden)load();};
+  if (toggle) toggle.onclick=()=>{body.hidden=!body.hidden;toggle.textContent=body.hidden?'Xem lịch sử':'Ẩn lịch sử';if(!body.hidden)load();};
+  if (embedded) load();
   host.querySelector('[data-history-filter]').onclick=()=>load();search.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();load();}});
 }
 
@@ -1348,21 +1353,84 @@ async function deleteVotingSession(sessionId, name, button) {
 /* ---------------- Audit logs ---------------- */
 
 const auditState = { page: 1, category: 'classification', actor: '', user_id: '', apartment_id: '' };
-const auditLabels = {'phone_request.created':'Gửi yêu cầu nhận căn bằng SĐT','phone_request.approved':'Chủ hộ duyệt yêu cầu SĐT','phone_request.rejected':'Chủ hộ từ chối yêu cầu SĐT','phone_request.denied':'Chặn yêu cầu SĐT','membership.assigned':'Gán vai trò cư dân','membership.updated':'Đổi vai trò / liên kết','membership.verified':'Xác minh và gán vai trò','membership.checked_out':'Trả căn','household.saved':'Thêm/sửa hồ sơ chưa Zalo','household.linked':'Liên kết Zalo','household.checked_out':'Trả căn hồ sơ','invitation.created':'Tạo lời mời','invitation.accepted':'Xác nhận lời mời và phân loại cư dân','invitation.revoked':'Hủy lời mời','verification.approved':'Duyệt xác minh','verification.rejected':'Từ chối xác minh','verification.requested':'Yêu cầu xác minh','apartment.owner_transferred':'Chuyển chủ hộ','staff.updated':'Đổi quyền nhân viên','group.user.PUT':'Thêm vào nhóm','group.user.DELETE':'Gỡ khỏi nhóm'};
+const auditLabels = {'apartment.saved':'Thêm/sửa căn hộ','apartment.activation':'Đổi trạng thái căn hộ','card.requested':'Yêu cầu cấp thẻ','card.active':'Kích hoạt thẻ','card.locked':'Khóa thẻ','card.lost':'Báo mất thẻ','card.revoked':'Thu hồi thẻ','card.rejected':'Từ chối cấp thẻ','phone_request.created':'Gửi yêu cầu nhận căn bằng SĐT','phone_request.approved':'Chủ hộ duyệt yêu cầu SĐT','phone_request.rejected':'Chủ hộ từ chối yêu cầu SĐT','phone_request.denied':'Chặn yêu cầu SĐT','membership.assigned':'Gán vai trò cư dân','membership.updated':'Đổi vai trò / liên kết','membership.verified':'Xác minh và gán vai trò','membership.checked_out':'Trả căn','household.saved':'Thêm/sửa hồ sơ chưa Zalo','household.linked':'Liên kết Zalo','household.checked_out':'Trả căn hồ sơ','invitation.created':'Tạo lời mời','invitation.accepted':'Xác nhận lời mời và phân loại cư dân','invitation.revoked':'Hủy lời mời','verification.approved':'Duyệt xác minh','verification.rejected':'Từ chối xác minh','verification.requested':'Yêu cầu xác minh','apartment.owner_transferred':'Chuyển chủ hộ','staff.updated':'Đổi quyền nhân viên','group.user.PUT':'Thêm vào nhóm','group.user.DELETE':'Gỡ khỏi nhóm'};
 function auditSnapshot(value) {
   if (value == null) return '—';
   if (typeof value !== 'object') return String(value);
   const parts = [];
   if (value.role) parts.push(ROLE_LABELS[value.role] ?? value.role);
-  if (value.status) parts.push(({active:'Hiệu lực',revoked:'Đã gỡ',linked:'Đã liên kết',pending:'Chờ duyệt',approved:'Đã duyệt',rejected:'Từ chối'})[value.status] ?? value.status);
+  if (value.status) parts.push(({active:'Hiệu lực',revoked:'Đã gỡ',linked:'Đã liên kết',pending:'Chờ duyệt',approved:'Đã duyệt',rejected:'Từ chối',accepted:'Đã chấp nhận',locked:'Đã khóa',lost:'Báo mất'})[value.status] ?? value.status);
   if (value.relationship) parts.push(RELATIONSHIP_LABELS[value.relationship] ?? value.relationship);
   if (value.name) parts.push(value.name);
   if (value.role === 'owner' && value.is_residing != null) parts.push(Number(value.is_residing) ? 'Đang ở' : 'Không ở');
   if (value.valid_until) parts.push('Hạn: '+fmtDateTime(value.valid_until));
   if (Array.isArray(value.roles)) parts.push(value.roles.map(r=>STAFF_LABELS[r] ?? r).join(', ') || 'Không có quyền nhân viên');
+  if ('is_active' in value) parts.push(value.is_active ? 'Active' : 'Inactive');
   if ('assigned' in value) parts.push(value.assigned ? 'Có trong nhóm' : 'Không trong nhóm');
   return parts.join(' · ') || JSON.stringify(value);
 }
+function auditTableHtml(items) {
+    return `<table class="data-table">
+      <thead><tr><th>Thời gian</th><th>Người thao tác</th><th>Thao tác</th><th>Người dùng / Căn hộ</th><th>Trước</th><th>Sau</th><th>Chi tiết</th></tr></thead>
+      <tbody>${items.map(log => {
+        let c = {}; let raw = log.context ?? '';
+        try {c = typeof raw === 'string' ? JSON.parse(raw) ?? {} : raw; raw = JSON.stringify(c,null,2);} catch { /* legacy raw */ }
+        const actorRole = c.actor_apartment_role ? ROLE_LABELS[c.actor_apartment_role] : (c.actor_roles ?? []).map(r=>STAFF_LABELS[r] ?? r).join(', ');
+        return `<tr><td>${fmtDateTime(log.created_at)}</td>
+          <td><strong>${esc(c.actor_name ?? log.actor ?? '')}</strong><div class="small muted">${esc(log.actor ?? '')}${actorRole?' · '+esc(actorRole):''}</div>${c.inviter_name ? `<div class="small muted">Người mời: ${esc(c.inviter_name)} (#${esc(c.inviter_id)}) · ${esc(ROLE_LABELS[c.inviter_role] ?? '')}</div>`:''}</td>
+          <td>${esc(auditLabels[log.action] ?? log.action)}</td>
+          <td>${c.user_id ? `<a href="#/users/${Number(c.user_id)}">${esc(c.user_name ?? c.member_name ?? '#'+c.user_id)}</a> <small>#${esc(c.user_id)}</small>` : esc(c.member_name ?? `${log.entity ?? ''} #${log.entity_id ?? ''}`)}${c.apartment_id ? `<div><a href="#/apartments/${Number(c.apartment_id)}">${esc(c.apartment_code ?? '#'+c.apartment_id)}</a></div>`:''}</td>
+          <td>${esc(auditSnapshot(c.before))}</td><td>${esc(auditSnapshot(c.after))}</td>
+          <td><details><summary>Xem</summary><pre class="audit-context">${esc(raw || '—')}</pre></details></td></tr>`;
+      }).join('')}</tbody></table>`;
+}
+function initApartmentHistory(host, apartmentId) {
+  const tabs = canSuper() ? [['audit','Nhật ký hoạt động'],['checkout','Lịch sử trả căn']] : [['checkout','Lịch sử trả căn']];
+  host.innerHTML = `<div class="panel__head"><h2>Lịch sử căn hộ</h2></div>
+    <div class="tabs apt-history-tabs" aria-label="Loại lịch sử">${tabs.map(([key,label])=>`<button type="button" data-history-tab="${key}" aria-pressed="false">${label}</button>`).join('')}</div>
+    <div data-apt-history-content></div>`;
+  const content = host.querySelector('[data-apt-history-content]');
+  function select(key) {
+    host.querySelectorAll('[data-history-tab]').forEach(button=>{
+      const active=button.dataset.historyTab===key;
+      button.classList.toggle('is-active',active);
+      button.setAttribute('aria-pressed',String(active));
+    });
+    const panel=document.createElement('div');
+    content.replaceChildren(panel);
+    if (key==='checkout') {
+      initCheckoutHistory(panel,`/apartments/${apartmentId}/checkout-history`,{embedded:true});
+    } else if (canSuper()) {
+      panel.innerHTML = `<form class="toolbar" data-apt-audit-filter>
+        <label class="field">Loại nhật ký<select name="category"><option value="">Tất cả thao tác</option><option value="classification">Phân loại người dùng</option></select></label>
+        <label class="field">Người thao tác<input name="actor" placeholder="Tên hoặc ID"></label>
+        <label class="field">ID người dùng<input name="user_id" type="number" min="1" placeholder="ID"></label>
+        <div class="toolbar-actions"><button type="submit" class="btn btn--primary">Lọc</button><button type="reset" class="btn btn--secondary">Xóa lọc</button></div>
+      </form><div class="table-wrap" data-apt-audit-table></div><div class="pager" data-apt-audit-pager></div>`;
+      const form=panel.querySelector('form'), table=panel.querySelector('[data-apt-audit-table]'), pager=panel.querySelector('[data-apt-audit-pager]');
+      let filters={}, version=0;
+      async function load(page=1) {
+        const request=++version;
+        showLoading(table); pager.innerHTML='';
+        try {
+          const meta=pageOf(await api.get('/audit-logs',clean({...filters,apartment_id:apartmentId,page,per_page:20})));
+          if (request!==version || !panel.isConnected) return;
+          if (!meta.items.length) {showEmpty(table,'Chưa có nhật ký phù hợp tại căn hộ này.');return;}
+          table.innerHTML=auditTableHtml(meta.items);
+          renderPagination(pager,meta,load);
+        } catch(error) {
+          if (request===version && panel.isConnected && !handleAuthError(error)) showError(table,error,()=>load(page));
+        }
+      }
+      form.onsubmit=e=>{e.preventDefault();filters=Object.fromEntries(new FormData(form));load();};
+      form.onreset=()=>{filters={};load();};
+      load();
+    }
+  }
+  host.querySelectorAll('[data-history-tab]').forEach(button=>{button.onclick=()=>select(button.dataset.historyTab);});
+  select(tabs[0][0]);
+}
+
 async function renderAudit() {
   const params = new URLSearchParams(window.location.hash.split('?')[1] ?? '');
   if (params.has('user_id') || params.has('apartment_id')) Object.assign(auditState,{page:1,category:'classification',actor:'',user_id:params.get('user_id') ?? '',apartment_id:params.get('apartment_id') ?? ''});
@@ -1396,19 +1464,7 @@ async function loadAudit() {
   try {
     const meta = pageOf(await api.get('/audit-logs', clean({...auditState, per_page:25})));
     if (!meta.items.length) { showEmpty(table, 'Chưa có nhật ký phù hợp.'); pager.innerHTML = ''; return; }
-    table.innerHTML = `<table class="data-table">
-      <thead><tr><th>Thời gian</th><th>Người thao tác</th><th>Thao tác</th><th>Người dùng / Căn hộ</th><th>Trước</th><th>Sau</th><th>Chi tiết</th></tr></thead>
-      <tbody>${meta.items.map(log => {
-        let c = {}; let raw = log.context ?? '';
-        try {c = typeof raw === 'string' ? JSON.parse(raw) ?? {} : raw; raw = JSON.stringify(c,null,2);} catch { /* legacy raw */ }
-        const actorRole = c.actor_apartment_role ? ROLE_LABELS[c.actor_apartment_role] : (c.actor_roles ?? []).map(r=>STAFF_LABELS[r] ?? r).join(', ');
-        return `<tr><td>${fmtDateTime(log.created_at)}</td>
-          <td><strong>${esc(c.actor_name ?? log.actor ?? '')}</strong><div class="small muted">${esc(log.actor ?? '')}${actorRole?' · '+esc(actorRole):''}</div>${c.inviter_name ? `<div class="small muted">Người mời: ${esc(c.inviter_name)} (#${esc(c.inviter_id)}) · ${esc(ROLE_LABELS[c.inviter_role] ?? '')}</div>`:''}</td>
-          <td>${esc(auditLabels[log.action] ?? log.action)}</td>
-          <td>${c.user_id ? `<a href="#/users/${Number(c.user_id)}">${esc(c.user_name ?? '#'+c.user_id)}</a> <small>#${esc(c.user_id)}</small>` : esc(c.member_name ?? `${log.entity ?? ''} #${log.entity_id ?? ''}`)}${c.apartment_id ? `<div><a href="#/apartments/${Number(c.apartment_id)}">${esc(c.apartment_code ?? '#'+c.apartment_id)}</a></div>`:''}</td>
-          <td>${esc(auditSnapshot(c.before))}</td><td>${esc(auditSnapshot(c.after))}</td>
-          <td><details><summary>Xem</summary><pre class="audit-context">${esc(raw || '—')}</pre></details></td></tr>`;
-      }).join('')}</tbody></table>`;
+    table.innerHTML = auditTableHtml(meta.items);
     renderPagination(pager, meta, page => {auditState.page=page;loadAudit();});
   } catch(error) {if (!handleAuthError(error)) showError(table,error,loadAudit);}
 }

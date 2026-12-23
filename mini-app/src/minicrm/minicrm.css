@@ -79,3 +79,34 @@
   outline: 2px solid var(--brand-purple);
   outline-offset: 2px;
 }
+
+
+/* All occupied and vacant places share a stable, responsive grid. */
+.mc .mc-apartment-tabs { display:flex; flex-wrap:wrap; gap:8px; min-width:0; }
+.mc .mc-apartment-tab { border:1px solid #ddd0e5; border-radius:12px; padding:8px 12px; min-height:48px; max-width:100%; background:#fff; color:var(--plum); text-align:left; display:grid; gap:3px; font:inherit; overflow-wrap:anywhere; }
+.mc .mc-apartment-tab strong { font-size:14px; }
+.mc .mc-apartment-tab small { color:#6f5f7a; font-size:12px; }
+.mc .mc-apartment-tab[aria-pressed="true"] { border-color:var(--brand-purple); background:var(--brand-purple); color:#fff; }
+.mc .mc-apartment-tab[aria-pressed="true"] small { color:#f4eaf8; }
+.mc .mc-slots { grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; margin:4px 0; }
+.mc .mc-slot { min-width:0; min-height:124px; padding:10px 7px; text-align:center; align-items:center; justify-content:center; }
+.mc .mc-slot--occupied { background:#fff; border:1px solid #ded3e5; color:var(--plum); }
+.mc .mc-slot--empty { background:#faf6fc; border-style:dashed; }
+.mc .mc-slot[aria-pressed="true"] { outline:2px solid var(--brand-purple); outline-offset:1px; background:#f4eaf7; }
+.mc .mc-slot .mc-slot-icon { display:flex; justify-content:center; align-items:center; width:32px; height:32px; border-radius:50%; background:#f2e8f5; color:var(--plum); font-size:inherit; }
+.mc .mc-slot .mc-slot-icon svg { width:19px; height:19px; }
+.mc .mc-slot strong { font-size:14px; overflow-wrap:anywhere; max-width:100%; line-height:1.35; }
+.mc .mc-slot small { font-size:11px; color:#6f5f7a; line-height:1.3; }
+.mc .mc-slot .mc-tag { font-size:11px; line-height:1.3; max-width:100%; white-space:normal; }
+.mc .mc-member-detail { scroll-margin-top:12px; border-color:#d8c8e1; }
+.mc .mc-apartment-tab:focus-visible { outline:2px solid var(--brand-purple); outline-offset:2px; }
+@media (min-width:560px) { .mc .mc-slots { grid-template-columns:repeat(3,minmax(0,1fr)); } }
+
+/* Resident apartment management */
+.mc .mc-management-tabs { grid-template-columns:repeat(3,minmax(0,1fr)); }
+.mc .mc-management-tabs button { min-width:0; min-height:46px; padding:5px 3px; line-height:1.3; overflow-wrap:anywhere; }
+.mc .mc-slot .mc-status { max-width:100%; font-size:11px; line-height:1.35; white-space:normal; overflow-wrap:anywhere; text-align:center; }
+.mc .mc-invitation-status { white-space:normal; overflow-wrap:anywhere; }
+.mc .mc-status--waiting_phone, .mc .mc-status--waiting_approval { background:#fffaeb; color:#92400e; }
+.mc .mc-status--code_pending { background:#e8efff; color:#244a91; }
+.mc .mc-status--offline { background:#e5e7eb; color:#4b5563; }

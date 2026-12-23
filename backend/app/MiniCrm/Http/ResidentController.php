@@ -63,7 +63,27 @@ final class ResidentController
         // Viewing the household roster does not grant access to other members' cards or link history.
         $cardMembershipIds = $cardManager ? $members->pluck('id') : [$m->id];
 
-        $household = Crm::householdMembers($apartment)->get(['id','name','relationship','added_by','phone_lookup_hash'])->map(fn ($row) => ['id'=>$row->id,'name'=>$row->name,'relationship'=>$row->relationship,'phone_pending'=>$row->phone_lookup_hash !== null,'can_remove'=>$manager && $this->mayManage($m,$row)]);
+        $households = Crm::householdMembers($apartment)->get(['id','name','relationship','added_by','phone_lookup_hash']);
+        $invites = $manager ? Crm::table('invitations as i')
+            ->leftJoin('minicrm_memberships as im',function ($join) {
+                $join->on('im.apartment_id','=','i.apartment_id')->on('im.user_id','=','i.inviter_id');
+            })->where('i.apartment_id',$apartment)->whereIn('i.household_member_id',$households->pluck('id'))
+            ->whereNull('i.accepted_by')->orderByDesc('i.id')
+            ->get(['i.household_member_id','i.requires_owner_approval','i.revoked_at','i.expires_at','im.role','im.status','im.starts_at','im.valid_until'])->groupBy('household_member_id') : collect();
+        $household = $households->map(function ($row) use ($manager,$m,$invites) {
+            $canManage = $manager && $this->mayManage($m,$row);
+            $status = $row->phone_lookup_hash !== null ? 'waiting_phone' : 'offline';
+            if ($canManage) {
+                $history = $invites->get($row->id,collect());
+                $pending = $history->filter(fn ($v) => !$v->revoked_at && now()->lt($v->expires_at)
+                    && $v->status === 'active' && in_array($v->role,Crm::MEMBER_MANAGERS,true)
+                    && (!$v->starts_at || now()->gte($v->starts_at)) && (!$v->valid_until || now()->lt($v->valid_until)));
+                if ($pending->contains(fn ($v) => (bool)$v->requires_owner_approval)) $status = 'waiting_approval';
+                elseif ($pending->isNotEmpty()) $status = 'code_pending';
+                elseif ($history->isNotEmpty()) $status = $history->first()->revoked_at ? 'revoked' : 'expired';
+            }
+            return ['id'=>$row->id,'name'=>$row->name,'relationship'=>$row->relationship,'phone_pending'=>$row->phone_lookup_hash !== null,'invitation_status'=>$status,'can_remove'=>$canManage];
+        });
         return $this->ok((array) $a + Crm::capacityStats($a, Crm::occupancy($apartment), Crm::nonResidentOwners()->where('apartment_id', $apartment)->count()) + ['membership' => array_diff_key((array) $m,['added_by'=>true]), 'can_manage_members' => $manager, 'can_manage_cards'=>$cardManager, 'household_members'=>$household, 'hidden_role_counts'=>$hidden->groupBy('role')->map(fn ($rows) => $rows->count()),
             'members' => $members->map(fn ($member) => ($cardManager || $member->id === $m->id
                 ? array_diff_key((array) $member, ['added_by'=>true]) : ['id' => $member->id, 'user_id' => $member->user_id, 'role' => $member->role, 'relationship'=>$member->relationship, 'is_residing'=>(bool) $member->is_residing]) + ['name' => $names[$member->user_id], 'can_remove'=>$manager && $member->role === 'resident' && $this->mayManage($m,$member)]),
@@ -247,7 +267,7 @@ final class ResidentController
             ->join('minicrm_household_members as h','h.id','=','minicrm_invitations.household_member_id')
             ->where('minicrm_invitations.apartment_id',$apartment)->where('requires_owner_approval',true)
             ->where('h.status','active')->whereNull('accepted_by')->whereNull('revoked_at')->where('expires_at','>',now())
-            ->orderByDesc('minicrm_invitations.id')->get(['minicrm_invitations.id','h.name as household_name','u.name as requester_name','minicrm_invitations.target_user_id','minicrm_invitations.created_at','minicrm_invitations.expires_at']);
+            ->orderByDesc('minicrm_invitations.id')->get(['minicrm_invitations.id','minicrm_invitations.household_member_id','h.name as household_name','u.name as requester_name','minicrm_invitations.target_user_id','minicrm_invitations.created_at','minicrm_invitations.expires_at']);
         return $this->ok($rows);
     }
 
@@ -474,7 +494,14 @@ final class ResidentController
             $actor = Crm::member($apartment, $this->uid($r));
             abort_unless(($m && $m->user_id === $this->uid($r)) || ($h && $h->status==='active' && in_array($actor->role,Crm::MANAGERS,true)),403);
             abort_unless(Crm::table('cards')->where('id', $card)->whereIn('status', ['active', 'locked'])->update(['status' => 'lost', 'updated_at' => now()]), 409);
-            Crm::audit($r, 'card.lost', 'card', $card);
+            Crm::audit($r, 'card.lost', 'card', $card, [
+                'apartment_id'=>$apartment,
+                'apartment_code'=>Crm::table('apartments')->where('id',$apartment)->value('code'),
+                'user_id'=>$m->user_id ?? null, 'household_member_id'=>$h->id ?? null,
+                'member_name'=>$h->name ?? ($m ? DB::table('users')->where('id',$m->user_id)->value('name') : null),
+                'actor_apartment_role'=>$actor->role,
+                'before'=>['status'=>$c->status], 'after'=>['status'=>'lost'],
+            ]);
         });
 
         return $this->ok(Crm::table('cards')->find($card));

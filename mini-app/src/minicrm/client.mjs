@@ -101,3 +101,42 @@ export function crmEntry(profile) {
     label: apartments.length ? (apartments.some(entry => entry.can_manage_members === true) ? 'Quản lý căn hộ' : 'Căn hộ của tôi') : 'Liên kết căn hộ',
   };
 }
+
+
+// Slots are a view of the current roster; never invent member identifiers for hidden roles.
+export function buildMemberSlots(apartment) {
+  const members = Array.isArray(apartment.members) ? apartment.members : [];
+  const household = Array.isArray(apartment.household_members) ? apartment.household_members : [];
+  const slots = [
+    ...members.map(member => ({ key:'member:'+member.id, kind:'member', role:member.role, member })),
+    ...Object.entries(apartment.hidden_role_counts ?? {}).flatMap(([role,count]) =>
+      Array.from({length:Math.max(0,Number(count)||0)},(_,index)=>({key:'hidden:'+role+':'+index,kind:'hidden',role}))),
+    ...household.map(member => ({key:'household:'+member.id,kind:'household',role:'resident',member})),
+  ];
+  const free = Math.max(0, Number(apartment.capacity || 0) - Number(apartment.member_count || 0));
+  for (let i=0;i<free;i++) slots.push({key:'empty:'+i,kind:'empty'});
+  return slots;
+}
+
+
+export function memberInvitationStatus(member) {
+  const labels = {
+    waiting_phone:'Chờ người nhận nhập SĐT',
+    waiting_approval:'Chờ chủ hộ duyệt',
+    code_pending:'Đã mời bằng mã',
+    expired:'Lời mời hết hạn',
+    revoked:'Lời mời đã hủy / từ chối',
+    offline:'Chưa liên kết Zalo',
+  };
+  const status = member.invitation_status ?? (member.phone_pending ? 'waiting_phone' : 'offline');
+  return {status,label:labels[status] ?? labels.offline};
+}
+
+export function apartmentCardGroups(cards) {
+  const list = Array.isArray(cards) ? cards : [];
+  return {
+    resident: list.filter(c=>c.type==='resident'),
+    motorcycle: list.filter(c=>c.type==='motorcycle'),
+    car: list.filter(c=>c.type==='car'),
+  };
+}
