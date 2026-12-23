@@ -407,7 +407,7 @@ function MembersPage({ profile, navigate }) {
   const [selected,setSelected] = useState('');
   const id = managed.some(a=>String(a.apartment.id)===selected) ? selected : String(managed[0]?.apartment.id ?? '');
   if (!id) return <Panel><p>Bạn chưa có căn hộ được cấp quyền quản lý thành viên.</p></Panel>;
-  return <><Panel title="Chọn căn hộ"><select aria-label="Chọn căn hộ" value={id} onChange={e=>setSelected(e.target.value)}>{managed.map(a=><option key={a.apartment.id} value={a.apartment.id}>{a.apartment.code} · {ROLE_LABELS[a.membership.role]}</option>)}</select></Panel><MemberSlots key={id} id={id} navigate={navigate}/></>;
+  return <><Panel title="Chọn căn hộ"><select className="mc-apartment-select" aria-label="Chọn căn hộ" value={id} onChange={e=>setSelected(e.target.value)}>{managed.map(a=><option key={a.apartment.id} value={a.apartment.id}>{a.apartment.code} · {ROLE_LABELS[a.membership.role]}</option>)}</select></Panel><MemberSlots key={id} id={id} navigate={navigate}/></>;
 }
 
 export function MiniCrmPage({ route, navigate, session }) {
