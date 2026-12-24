@@ -423,6 +423,7 @@ final class MiniCrmTest extends TestCase
         \Illuminate\Support\Facades\Http::fake([
             '*/initSession'=>\Illuminate\Support\Facades\Http::response(['session_token'=>'test-session']),
             '*/killSession'=>\Illuminate\Support\Facades\Http::response([]),
+            '*/getFullSession'=>\Illuminate\Support\Facades\Http::response(['session'=>['glpiID'=>11]]),
             '*/Ticket'=>\Illuminate\Support\Facades\Http::response(['id'=>101],201),
             '*/Ticket/101'=>\Illuminate\Support\Facades\Http::response([['101'=>true]]),
         ]);
@@ -438,16 +439,22 @@ final class MiniCrmTest extends TestCase
         $this->admin();
         $this->apartment('GLPI-RECOVER');
         $this->asResident(User::factory()->create());
-        config(['minicrm.glpi_enabled'=>true,'minicrm.glpi_approver_id'=>7,'minicrm.glpi_entity_id'=>0,
-            'services.glpi.base_url'=>'https://glpi.example.test','services.glpi.user_token'=>'test-user-token']);
+        config(['minicrm.glpi_enabled'=>true,'minicrm.glpi_approver_id'=>11,'minicrm.glpi_entity_id'=>0,
+            'services.glpi.base_url'=>'https://glpi.example.test','services.glpi.user_token'=>'test-new-token','services.glpi.app_token'=>'test-app-token']);
         $id = $this->postJson(self::API.'/verifications',['apartment_code'=>'GLPI-RECOVER','role'=>'owner'])->assertCreated()->json('data.id');
         $reference = 'verification:'.$id;
         $title = '[MiniCRM '.$reference.'] verification';
         $mode = 'reject';
         $creates = 0;
-        \Illuminate\Support\Facades\Http::fake(function ($req) use (&$mode,&$creates,$title) {
+        $apiUser = 10;
+        \Illuminate\Support\Facades\Http::fake(function ($req) use (&$mode,&$creates,$title,&$apiUser) {
             $path = parse_url($req->url(),PHP_URL_PATH);
+            if (str_ends_with($path,'/initSession')) {
+                $this->assertTrue($req->hasHeader('Authorization','user_token test-new-token'));
+                $this->assertTrue($req->hasHeader('App-Token','test-app-token'));
+            }
             if (str_ends_with($path,'/Ticket') && $req->method() === 'POST') {
+                $this->assertSame(11,$req['input']['_users_id_requester']);
                 $creates++;
                 return $mode === 'reject'
                     ? \Illuminate\Support\Facades\Http::response(['ERROR_RIGHT_MISSING','private error detail'],403)
@@ -456,6 +463,7 @@ final class MiniCrmTest extends TestCase
             return match (basename($path)) {
                 'initSession'=>\Illuminate\Support\Facades\Http::response(['session_token'=>'test-session']),
                 'killSession'=>\Illuminate\Support\Facades\Http::response([]),
+                'getFullSession'=>\Illuminate\Support\Facades\Http::response(['session'=>['glpiID'=>$apiUser]]),
                 'Ticket'=>\Illuminate\Support\Facades\Http::response($mode === 'found' ? ['totalcount'=>1,'data'=>[['1'=>$title,'2'=>107]]] : ['totalcount'=>0,'data'=>[]]),
                 'TicketValidation'=>\Illuminate\Support\Facades\Http::response(['id'=>207],201),
                 '107'=>\Illuminate\Support\Facades\Http::response(['id'=>107,'name'=>$title,'entities_id'=>0]),
@@ -465,6 +473,12 @@ final class MiniCrmTest extends TestCase
         $path = self::ADMIN."/verifications/$id/glpi-ticket";
         $this->postJson($path)->assertConflict();
         $row = Crm::table('service_requests')->where('reference',$reference);
+        $this->assertSame('queued',$row->first()->sync_status);
+        $this->assertStringContainsString('expected MiniCRM approver ID 11',$row->first()->sync_error);
+        $this->assertStringNotContainsString('test-new-token',$row->first()->sync_error);
+        $this->assertSame(0,$creates);
+        $apiUser = 11;
+        $this->postJson($path)->assertConflict();
         $this->assertSame('failed_create_ticket',$row->first()->sync_status);
         $this->assertStringContainsString('403',$row->first()->sync_error);
         $this->assertStringNotContainsString('private error detail',$row->first()->sync_error);

@@ -78,6 +78,25 @@ Artisan::command('minicrm:sync-glpi', function (): void {
 })->purpose('Sync MiniCRM service requests to GLPI');
 Schedule::command('minicrm:sync-glpi')->everyMinute()->withoutOverlapping(10);
 
+Artisan::command('minicrm:check-glpi', function (): int {
+    try {
+        $client = \App\Services\GlpiClient::configured();
+        $user = $client->authenticatedUserId((int) config('minicrm.glpi_approver_id'));
+        $client->getItems('Ticket', 0, 1);
+        $this->info('GLPI REST login and Ticket read OK. API user ID: '.$user);
+        $this->line('Configured entity ID: '.(int) config('minicrm.glpi_entity_id'));
+        $this->line('MiniCRM GLPI enabled: '.(config('minicrm.glpi_enabled') ? 'yes' : 'no'));
+        $this->line('No ticket or approval was created.');
+        return 0;
+    } catch (\App\Services\GlpiApiException $error) {
+        $this->error($error->getMessage());
+        return 1;
+    } catch (Throwable $error) {
+        $this->error('GLPI check failed. Check backend configuration.');
+        return 1;
+    }
+})->purpose('Check the configured GLPI token identity and Ticket read access without creating data');
+
 Artisan::command('minicrm:reconcile-glpi {reference} {--ticket=} {--approval=} {--retry : Confirm manually no remote item was created}', function (): int {
     $q = \App\MiniCrm\Services\Crm::table('service_requests')->where('reference',$this->argument('reference'));
     $row = $q->first();

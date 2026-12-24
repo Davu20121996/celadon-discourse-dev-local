@@ -93,9 +93,15 @@ final class GlpiClient
         });
     }
 
-    public function authenticatedUserId(): int
+    public function authenticatedUserId(int $expectedUserId = 0): int
     {
-        return $this->withSession(fn (PendingRequest $client) => $this->sessionUserId($client));
+        return $this->withSession(function (PendingRequest $client) use ($expectedUserId) {
+            $id = $this->sessionUserId($client);
+            if ($expectedUserId > 0 && $id !== $expectedUserId) {
+                throw new GlpiApiException("GLPI token belongs to user ID {$id}; expected MiniCRM approver ID {$expectedUserId}. Check GLPI_USER_TOKEN and MINICRM_GLPI_APPROVER_ID.");
+            }
+            return $id;
+        });
     }
 
     private function sessionUserId(PendingRequest $client): int
@@ -210,6 +216,7 @@ final class GlpiClient
             'ERROR_GLPI_LOGIN_USER_TOKEN' => 'User Token không hợp lệ. Sao chép lại API token trong tùy chọn tài khoản GLPI.',
             'ERROR_LOGIN_PARAMETERS_MISSING' => 'GLPI chưa nhận được User Token.',
             'ERROR_LOGIN_WITH_TOKEN_DISABLED' => 'Bật đăng nhập bằng External token trong cấu hình REST API V1 của GLPI.',
+            'ERROR_GLPI_ADD', 'ERROR_RIGHT_MISSING' => 'GLPI rejected creation or access. Check the API user profile and entity permissions.',
             default => null,
         };
         $error = $response->redirect()

@@ -138,7 +138,9 @@ final class ServiceRequests
         $client = GlpiClient::configured();
         $pending = Crm::table('service_requests')->whereIn('sync_status',['queued','synced','retry_update'])->when($reference !== null,fn ($q)=>$q->where('reference',$reference));
         if (!(clone $pending)->where(fn ($q)=>$q->whereColumn('revision','>','synced_revision')->orWhere('sync_status','retry_update'))->exists()) return 0;
-        try { $client->check(); } catch (Throwable $e) {
+        // Resolve the actual ENV token before any write. A stale Read-Only token
+        // must not create a ticket or target an unrelated account for approval.
+        try { $apiUser = $client->authenticatedUserId((int) config('minicrm.glpi_approver_id')); } catch (Throwable $e) {
             (clone $pending)->where(fn ($q)=>$q->whereColumn('revision','>','synced_revision')->orWhere('sync_status','retry_update'))
                 ->update(['sync_error'=>self::diagnostic($e)]);
             report($e);
@@ -157,18 +159,12 @@ final class ServiceRequests
             $row = $q->first();
             try {
                 if (!$row->ticket_id) {
-                    $row->ticket_id = $client->createItem('Ticket',['name'=>self::title($row),'type'=>2,'entities_id'=>config('minicrm.glpi_entity_id'),'content'=>self::content($row)]);
+                    $row->ticket_id = $client->createItem('Ticket',['name'=>self::title($row),'type'=>2,'entities_id'=>config('minicrm.glpi_entity_id'),'content'=>self::content($row),'_users_id_requester'=>$apiUser]);
                     $q->update(['ticket_id'=>$row->ticket_id]);
                 }
                 if ($row->kind === 'verification' && !$row->approval_id) {
                     $stage = 'create_approval';
-                    $approver = (int) config('minicrm.glpi_approver_id');
-                    if ($approver < 1) {
-                        $stage = 'update'; // read-only discovery, safe to retry
-                        $approver = $client->authenticatedUserId();
-                        $stage = 'create_approval';
-                    }
-                    $row->approval_id = $client->createItem('TicketValidation',['tickets_id'=>$row->ticket_id,'itemtype_target'=>'User','items_id_target'=>$approver,'comment_submission'=>'MiniCRM '.$row->reference]);
+                    $row->approval_id = $client->createItem('TicketValidation',['tickets_id'=>$row->ticket_id,'itemtype_target'=>'User','items_id_target'=>$apiUser,'comment_submission'=>'MiniCRM '.$row->reference]);
                     $q->update(['approval_id'=>$row->approval_id]);
                 }
                 $stage = 'update';
