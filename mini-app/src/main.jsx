@@ -7,6 +7,9 @@ import { CategoryGrid, CommunityHome } from './CommunityHome';
 import { Icon } from './icons';
 import { isZaloWebView, scanMiniAppQr } from './miniapp-api';
 import { Profile } from './Profile';
+import { HelpdeskPage } from './helpdesk/Helpdesk';
+import { CampaignPopup } from './campaigns/Campaigns';
+import { helpdeskRequest, campaignRequest } from './miniapp-api';
 import { MiniCrmPage } from './minicrm/MiniCrm';
 import { useCrmResource } from './minicrm/hooks';
 import { parseCrmRoute } from './minicrm/client.mjs';
@@ -17,15 +20,9 @@ import '@fontsource/great-vibes/400.css';
 import './style.css';
 
 const myRequestsTitle = 'Yêu cầu của tôi';
-const openRequestExamples = [
-  { title: 'Kiểm tra đèn hành lang tầng 5', status: 'Đang xử lý' },
-  { title: 'Vệ sinh khu vực hồ bơi', status: 'Đã tiếp nhận' },
-  { title: 'Kiểm tra cửa ra vào sảnh', status: 'Chờ tiếp nhận' },
-];
-
 const forumTitle = 'Diễn Đàn Diamond Alnata Plus';
 const tabs = [
-  { page: 'requests', label: myRequestsTitle, icon: 'eventTicket', count: openRequestExamples.length },
+  { page: 'requests', label: myRequestsTitle, icon: 'eventTicket' },
   { page: 'forum', label: 'Diễn đàn', icon: 'message' },
   { page: 'home', label: 'Trang chủ', icon: 'home' },
   { page: 'notifications', label: 'Thông báo', icon: 'bell' },
@@ -58,10 +55,10 @@ function currentRoute() {
   return window.location.hash.slice(1);
 }
 
-function AppNavigation({ page, navigate }) {
+function AppNavigation({ page, navigate, requestCount }) {
   return (
     <nav className="tab-bar" aria-label="Điều hướng chính">
-      {tabs.map(({ page: tab, label, icon, count }) => tab === 'home' ? (
+      {tabs.map(({ page: tab, label, icon }) => { const count = tab === "requests" ? requestCount : 0; return tab === 'home' ? (
         <button key={tab} className="home-toggle" aria-label={label}
           aria-current={page === 'home' ? 'page' : undefined} onClick={() => navigate('home')}>
           <span className="tab-diamond" aria-hidden="true">
@@ -77,25 +74,8 @@ function AppNavigation({ page, navigate }) {
           </span>
           <span className="tab-label">{label}</span>
         </button>
-      ))}
+      ); })}
     </nav>
-  );
-}
-
-function MyRequests() {
-  return (
-    <section className="surface flow-card" aria-labelledby="open-requests-title">
-      <h2 id="open-requests-title">{openRequestExamples.length} yêu cầu chưa xử lý xong</h2>
-      <p>Dữ liệu mẫu</p>
-      <ul className="request-list">
-        {openRequestExamples.map(({ title, status }) => (
-          <li key={title}>
-            <strong>{title}</strong>
-            <span>{status}</span>
-          </li>
-        ))}
-      </ul>
-    </section>
   );
 }
 
@@ -110,8 +90,11 @@ function App() {
   const selector = path.match(/^topic\/([a-z0-9-]{1,60})$/)?.[1];
   const category = categoryByKey.get(path.match(/^category\/([a-z0-9-]{1,60})$/)?.[1] ?? selector);
   const crmRoute = parseCrmRoute(path);
-  const page = crmRoute ? 'minicrm' : category ? 'category' : selector ? 'topic' : path !== 'topic' && Object.hasOwn(titles, path) ? path : 'home';
+  const helpdeskTicket = /^requests\/([a-f0-9-]{36})$/.exec(path)?.[1];
+  const page = helpdeskTicket ? 'requests' : crmRoute ? 'minicrm' : category ? 'category' : selector ? 'topic' : path !== 'topic' && Object.prototype.hasOwnProperty.call(titles, path) ? path : 'home';
   const session = useResidentSession();
+  const campaignBanners = useCrmResource('banners', page === 'home' && session.status === 'verified', campaignRequest);
+  const helpdeskSummary = useCrmResource('summary', session.status === 'verified', helpdeskRequest);
   const crmHome = useCrmResource('me', page === 'home' && !['preview','loading'].includes(session.status));
   const showMembers = crmHome.payload?.data?.system_active === true && crmHome.payload.data.apartments?.some(a => a.can_manage_members);
   const shortcuts = showMembers ? [{page:'minicrm/members',icon:'user',label:'Thành viên'}, ...homeShortcuts.slice(1)] : homeShortcuts;
@@ -126,11 +109,11 @@ function App() {
   const feedPage = Number.isInteger(requestedPage) && requestedPage > 0 && requestedPage <= 1000 ? requestedPage : 1;
   const from = params.get('from') ?? '';
   const fromFeed = /^(forum|notifications|privacy|category\/[a-z0-9-]{1,60})(\?(sort=top&)?(subcategory=[1-9][0-9]{0,18}(&page=[1-9][0-9]*)?|page=[1-9][0-9]*|sort=top))?$/.test(from);
-  const back = page === 'minicrm' ? (crmRoute.section === 'apartment' ? 'minicrm' : crmRoute.section === 'members' ? 'home' : 'profile')
+  const back = helpdeskTicket ? 'requests' : page === 'minicrm' ? (crmRoute.section === 'apartment' ? 'minicrm' : crmRoute.section === 'members' ? 'home' : 'profile')
     : page === 'topic' ? (fromFeed ? from : 'forum')
     : page === 'profile' && /^topic\/[a-z0-9-]{1,60}(\?.*)?$/.test(from) ? from
       : subcategory ? feedPath : category && category.key !== 'management' ? 'forum' : 'home';
-  const backLabel = back === 'minicrm' ? 'Về căn hộ của tôi' : back === 'profile' ? 'Về hồ sơ' : back.startsWith('category/') ? 'Về chuyên mục'
+  const backLabel = back === 'requests' ? 'Về yêu cầu của tôi' : back === 'minicrm' ? 'Về căn hộ của tôi' : back === 'profile' ? 'Về hồ sơ' : back.startsWith('category/') ? 'Về chuyên mục'
     : back.startsWith('forum') ? 'Về diễn đàn'
       : back.startsWith('notifications') ? 'Về thông báo'
         : back.startsWith('privacy') ? 'Về quyền riêng tư'
@@ -214,7 +197,7 @@ function App() {
       {page !== 'home' && <div className="app-status-bar" aria-hidden="true" />}
       {page === 'home' ? (
         <CommunityHome member={session.member} navigate={navigate} onProfile={() => navigate('profile')} onTopic={showTopic}
-          onCategory={showCategory} shortcuts={shortcuts} />
+          onCategory={showCategory} shortcuts={shortcuts} campaigns={campaignBanners.payload?.data} />
       ) : (
         <>
           <header className="inner-header">
@@ -225,13 +208,7 @@ function App() {
           <main className="inner-content" id="main-content">
             {page === 'profile' && <Profile session={session} navigate={navigate} />}
             {page === 'minicrm' && <MiniCrmPage route={crmRoute} navigate={navigate} session={session} />}
-            {page === 'service-requests' && (
-              <section className="surface flow-card">
-                <h2>Coming soon</h2>
-                <p>Tính năng gửi yêu cầu dịch vụ sẽ sớm ra mắt.</p>
-              </section>
-            )}
-            {page === 'requests' && <MyRequests />}
+            {['service-requests','requests'].includes(page) && <HelpdeskPage key={path} page={page} ticket={helpdeskTicket} navigate={navigate} session={session} refreshSummary={helpdeskSummary.reload} />}
             {page === 'qr' && (
               <section className="surface flow-card">
                 {qrContent && <p className="qr-content">{qrContent}</p>}
@@ -278,7 +255,8 @@ function App() {
         <span className="forum-sync-toast__icon" aria-hidden="true"><Icon name="check" /></span>
         <div><strong>Đã cập nhật thông tin</strong><p>Hồ sơ của bạn đã đồng bộ với diễn đàn.</p></div>
       </div>}
-      <AppNavigation page={activeTab} navigate={navigate} />
+      <CampaignPopup enabled={session.status==='verified'} navigate={navigate} onTopic={showTopic}/>
+      <AppNavigation page={activeTab} navigate={navigate} requestCount={helpdeskSummary.payload?.data?.open_count ?? 0} />
     </div>
   );
 }

@@ -188,6 +188,7 @@ export function formDialog({ title, fields, submitLabel = 'Lưu', onSubmit, rend
       if (field.type !== 'checkboxes') {
         input.name = field.name;
         input.id = id;
+        if (field.accept) input.accept = field.accept;
         if (field.value !== undefined && field.value !== null) input.value = field.value;
         if (field.disabled) input.disabled = true;
         if (field.required && field.type !== 'checkboxes') input.required = true;
@@ -235,6 +236,8 @@ export function formDialog({ title, fields, submitLabel = 'Lưu', onSubmit, rend
       for (const field of fields) {
         if (field.type === 'checkboxes') {
           values[field.name] = [...form.querySelectorAll(`input[name="${field.name}"]:checked`)].map((b) => b.value);
+        } else if (field.type === 'file') {
+          values[field.name] = form.elements.namedItem(field.name)?.files?.[0] ?? null;
         } else {
           values[field.name] = form.elements.namedItem(field.name)?.value ?? '';
         }

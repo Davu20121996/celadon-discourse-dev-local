@@ -75,3 +75,11 @@ Route::prefix('v1/discourse/zalo')->middleware('throttle:90,1')->group(function 
 });
 
 require app_path('MiniCrm/api-routes.php');
+
+require app_path('Helpdesk/api-routes.php');
+
+Route::prefix('v1/miniapp/campaigns')->middleware('throttle:miniapp')->group(function(){
+    Route::get('banners',[\App\MiniAppContent\CampaignController::class,'banners']);
+    Route::post('popup/claim',[\App\MiniAppContent\CampaignController::class,'claim']);
+    Route::post('impressions/{impression}',[\App\MiniAppContent\CampaignController::class,'event'])->whereNumber('impression');
+});

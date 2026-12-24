@@ -4,6 +4,7 @@ namespace App\MiniCrm\Http;
 
 use App\MiniCrm\Services\AdminUserDirectory;
 use App\MiniCrm\Services\Crm;
+use App\MiniCrm\Services\CardPolicy;
 use App\MiniCrm\Services\Checkout;
 use App\MiniCrm\Services\Voting;
 use App\Models\User;
@@ -147,7 +148,7 @@ final class AdminController
         $operational = Crm::systemActive() && (bool) $a->is_active;
 
         $household = Crm::householdMembers($apartment)->orderBy('id')->get()->map([Crm::class,'householdView']);
-        return $this->ok((array) $a + Crm::capacityStats($a, Crm::occupancy($apartment), Crm::nonResidentOwners()->where('apartment_id', $apartment)->count()) + ['owner_count' => Crm::owners($apartment)->count(), 'owner_ready' => Crm::ownerReady(Crm::owners($apartment)->get()), 'household_members' => $household,
+        return $this->ok((array) $a + Crm::capacityStats($a, Crm::occupancy($apartment), Crm::nonResidentOwners()->where('apartment_id', $apartment)->count()) + ['owner_count' => Crm::owners($apartment)->count(), 'owner_ready' => Crm::ownerReady(Crm::owners($apartment)->get()), 'household_members' => $household,'card_quota'=>CardPolicy::counts($apartment),'parking_spaces'=>CardPolicy::parking($apartment),
             'members' => $members->map(fn ($m) => (array) $m + ['name' => $names[$m->user_id], 'record_active' => $active->contains($m->id), 'effective' => $operational && $active->contains($m->id)]),
             'cards' => array_intersect(['super_admin', 'bql'], $r->attributes->get('crm_roles')) ? Crm::cardRows()->where('apartment.id',$apartment)->where(fn ($q) => $q->whereIn('minicrm_cards.membership_id',$members->pluck('id'))->orWhere('household.status','active'))->get()->map([Crm::class, 'cardView']) : []]);
     }
@@ -362,7 +363,15 @@ final class AdminController
         Crm::allow($r,'bql');
         Crm::apartment($apartment);
         return $this->page($r,Crm::table('service_requests')->where('apartment_id',$apartment)->orderByDesc('id')
-            ->select('id','kind','reference','status','ticket_id','approval_id','sync_status','sync_error','created_at','updated_at'));
+            ->select('id','kind','reference','status','ticket_id','approval_id','sync_status','sync_error','created_at','updated_at','details'))
+            ->through(function ($row) {
+                if (\App\MiniCrm\Services\ServiceRequests::isLocalMembershipRequest($row)) {
+                    $row->sync_status = 'local_only';
+                    $row->sync_error = null;
+                }
+                unset($row->details);
+                return $row;
+            });
     }
 
     public function verifications(Request $r)
@@ -509,6 +518,7 @@ final class AdminController
             abort_unless($m || $c->household_member_id,404);
             abort_if(in_array($c->status, ['revoked', 'rejected'], true), 409);
             if ($d['status'] === 'active') {
+                abort_if($c->status==='pending' && $c->type==='car' && !$c->parking_space_id,422,'parking_space_required');
                 if ($m) Crm::member($m->apartment_id, $m->user_id, operational: false);
                 else abort_unless(Crm::householdMembers($apartment)->where('id',$c->household_member_id)->exists(),403);
                 abort_unless(($d['code'] ?? $c->code), 422, 'card_code_required');
@@ -530,6 +540,7 @@ final class AdminController
                 abort_unless(in_array($d['status'],['active','revoked','rejected'],true),409,'card_not_pending');
                 \App\MiniCrm\Services\ServiceRequests::decideApproval($r,'card:'.$card,$d['status']==='active'?'approved':'rejected',$note ?? ($d['status']==='active'?'Card issued':'Card request rejected'));
             }
+            if (in_array($d['status'],['lost','revoked','rejected'],true)) Crm::table('card_faces')->where('card_id',$card)->delete();
             Crm::table('cards')->where('id', $card)->update($d + ['updated_at' => now()]);
             Crm::audit($r, 'card.'.$d['status'], 'card', $card, ['apartment_id'=>$apartment,'user_id'=>$m->user_id ?? null,'household_member_id'=>$c->household_member_id,'before'=>['status'=>$c->status],'after'=>['status'=>$d['status']],'decision_note'=>$note]);
         }, 3);

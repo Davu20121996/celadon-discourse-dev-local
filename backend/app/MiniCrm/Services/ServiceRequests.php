@@ -15,10 +15,12 @@ final class ServiceRequests
 
     public static function record(Request $r, string $reference, string $kind, int $apartment, array $details, string $status = 'pending'): void
     {
+        // Membership invitations and adding members are local MiniCRM workflows.
+        if ($kind === 'member_invitation' || ($kind === 'member_change' && in_array($details['action'] ?? null,['membership.assigned','household.saved'],true))) return;
         $q = Crm::table('service_requests')->where('reference',$reference);
         // A checkout must retain cancellation of an existing card workflow even
         // if the GLPI integration is temporarily disabled. No new workflow then.
-        if (!self::enabled() && ($kind!=='card_request' || !(clone $q)->exists())) return;
+        if (!self::enabled() && $kind!=='member_unlink' && ($kind!=='card_request' || !(clone $q)->exists())) return;
         $existing = $q->lockForUpdate()->first();
         $payload = json_encode(['actor'=>$r->attributes->get('crm_actor'), 'actor_name'=>$r->attributes->get('crm_actor_name')] + $details, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
         if (!$existing) {
@@ -30,7 +32,7 @@ final class ServiceRequests
 
     public static function requireTicket(string $reference): void
     {
-        if (!self::enabled()) return;
+        if (!self::enabled() || str_starts_with($reference,'household:')) return;
         abort_unless(Crm::table('service_requests')->where('reference',$reference)->whereNotNull('ticket_id')->exists(), 409, 'glpi_request_pending');
     }
 
@@ -74,7 +76,7 @@ final class ServiceRequests
         self::record($r,'card:'.$card->id,'card_request',(int)$card->apartment_id,[
             'card_id'=>$card->id,'apartment_code'=>$card->apartment_code,'user_id'=>$card->user_id,
             'membership_id'=>$card->membership_id,'household_member_id'=>$card->household_member_id,'member_name'=>$card->user_name,
-            'type'=>$card->type,'plate'=>$card->plate,'brand'=>$card->brand,'model'=>$card->model,'color'=>$card->color,'parking_position'=>$card->parking_position,
+            'type'=>$card->type,'motorcycle_integrated'=>(bool)$card->motorcycle_integrated,'motorcycle_type'=>$card->motorcycle_type,'parking_space_id'=>$card->parking_space_id,'plate'=>$card->plate,'brand'=>$card->brand,'model'=>$card->model,'color'=>$card->color,'parking_position'=>$card->parking_position,
         ]);
     }
 
@@ -117,7 +119,7 @@ final class ServiceRequests
 
     public static function title(object $row): string
     {
-        return '[MiniCRM '.$row->reference.'] '.$row->kind;
+        return '[MiniCRM '.$row->reference.'] '.($row->kind==='member_unlink'?'Hủy liên kết căn hộ':$row->kind);
     }
 
     private static function content(object $row): string
@@ -135,7 +137,7 @@ final class ServiceRequests
                 Crm::table('invitations')->where('household_member_id',$row->id)->whereNull('accepted_by')->update(['revoked_at'=>now(),'updated_at'=>now()]);
                 $r = Request::create('/');
                 $r->attributes->set('crm_actor','system');
-                self::record($r,'household:'.$row->id,'member_invitation',$row->apartment_id,['decision'=>'expired'],'rejected');
+                Crm::auditHousehold($r,'invitation.revoked',$row->id,$row->apartment_id,$row,['decision'=>'expired']);
             },3);
         }
     }
@@ -151,15 +153,23 @@ final class ServiceRequests
                 self::record($r,'verification:'.$v->id,'verification',$v->apartment_id,['user_id'=>$v->user_id,'role'=>$v->role,'note'=>$v->note,'valid_until'=>$v->valid_until]);
             },3);
         }
-        foreach (Crm::table('household_members as h')->where('h.status','active')->where('h.invitation_expires_at','>',now())->whereNotExists(fn ($q)=>$q->selectRaw('1')->from('minicrm_service_requests as sr')->whereRaw("sr.reference = 'household:' || h.id"))->limit(100)->get(['h.*']) as $h) {
-            DB::transaction(function () use ($h) {
-                Crm::apartment($h->apartment_id,true);
-                if (!Crm::householdMembers($h->apartment_id)->where('id',$h->id)->exists() || Crm::table('service_requests')->where('reference','household:'.$h->id)->exists()) return;
-                $r = Request::create('/');
-                $r->attributes->set('crm_actor','user:'.$h->added_by);
-                self::record($r,'household:'.$h->id,'member_invitation',$h->apartment_id,['household_id'=>$h->id,'role'=>'resident','message'=>$h->invitation_message]);
-            },3);
-        }
+    }
+
+    // Legacy unsynchronized invitations/additions must not create GLPI tickets
+    // after the policy change. Existing remote tickets remain historical.
+    public static function isLocalMembershipRequest(object $row): bool
+    {
+        if ($row->kind === 'member_invitation') return true;
+        $details = json_decode($row->details ?? '{}',true);
+        return $row->kind === 'member_change' && in_array($details['action'] ?? null,['membership.assigned','household.saved'],true);
+    }
+
+    private static function eligibleForGlpi($query)
+    {
+        return $query->where('kind','!=','member_invitation')
+            ->where(fn ($q) => $q->where('kind','!=','member_change')
+                ->orWhere(fn ($q) => $q->where('details','not like','%"action":"membership.assigned"%')
+                    ->where('details','not like','%"action":"household.saved"%')));
     }
 
     private static function diagnostic(Throwable $error): string
@@ -173,8 +183,14 @@ final class ServiceRequests
         if (!self::enabled()) return 0;
         if ($reference === null) self::backfillPending();
         $client = GlpiClient::configured();
-        $pending = Crm::table('service_requests')->whereIn('sync_status',['queued','synced','retry_update'])->when($reference !== null,fn ($q)=>$q->where('reference',$reference));
+        $pending = self::eligibleForGlpi(Crm::table('service_requests'))->whereIn('sync_status',['queued','synced','retry_update'])->when($reference !== null,fn ($q)=>$q->where('reference',$reference));
         $pending->where(fn ($q)=>$q->where('kind','!=','card_request')->orWhere(fn ($q)=>$q->where('kind','card_request')->whereIn('apartment_id',Crm::table('apartments')->where('is_active',true)->whereRaw(Crm::systemActive()?'1 = 1':'1 = 0')->select('id'))));
+        // A valid dedicated GLPI category must be configured before remote creation;
+        // unlink itself commits locally regardless of GLPI availability.
+        if ((int)config('minicrm.glpi_unlink_category_id')<1) {
+            (clone $pending)->where('kind','member_unlink')->whereNull('ticket_id')->update(['sync_error'=>'Missing MINICRM_GLPI_UNLINK_CATEGORY_ID']);
+            $pending->where(fn($q)=>$q->where('kind','!=','member_unlink')->orWhereNotNull('ticket_id'));
+        }
         if (!(clone $pending)->where(fn ($q)=>$q->whereColumn('revision','>','synced_revision')->orWhere('sync_status','retry_update'))->exists()) return 0;
         // Resolve the actual ENV token before any write. A stale Read-Only token
         // must not create a ticket or target an unrelated account for approval.
@@ -197,7 +213,7 @@ final class ServiceRequests
             $row = $q->first();
             try {
                 if (!$row->ticket_id) {
-                    $row->ticket_id = $client->createItem('Ticket',['name'=>self::title($row),'type'=>2,'entities_id'=>config('minicrm.glpi_entity_id'),'content'=>self::content($row),'_users_id_requester'=>$apiUser]);
+                    $row->ticket_id = $client->createItem('Ticket',['name'=>self::title($row),'type'=>2,'entities_id'=>config('minicrm.glpi_entity_id'),'content'=>self::content($row),'_users_id_requester'=>$apiUser]+($row->kind==='member_unlink'?['itilcategories_id'=>(int)config('minicrm.glpi_unlink_category_id')]:[]));
                     $q->update(['ticket_id'=>$row->ticket_id]);
                 }
                 if (in_array($row->kind,['verification','card_request'],true) && !$row->approval_id) {
@@ -211,7 +227,7 @@ final class ServiceRequests
                 if ($row->kind==='card_request' && ($decision['decision'] ?? null)==='checkout_cancelled') {
                     $client->decideTicketValidation((int)$row->approval_id,(int)$row->ticket_id,(int)config('minicrm.glpi_approver_id'),4,'MiniCRM | '.($decision['actor'] ?? 'system').' | Card request cancelled on checkout');
                 }
-                if ($row->status !== 'pending' && ($decision['link_status'] ?? null) !== 'blocked') $input['status'] = 5;
+                if ($row->kind!=='member_unlink' && $row->status !== 'pending' && ($decision['link_status'] ?? null) !== 'blocked') $input['status'] = 5;
                 $client->updateItem('Ticket',$row->ticket_id,$input);
                 $q->update(['sync_status'=>'synced','sync_error'=>null,'synced_revision'=>$row->revision,'updated_at'=>now()]);
                 $count++;

@@ -1,0 +1,134 @@
+import { useState, useRef, useEffect } from 'react';
+import { helpdeskRequest } from '../miniapp-api';
+import { useCrmResource, useCrmAction } from '../minicrm/hooks';
+import './helpdesk.css';
+
+const status = {1:'Mới',2:'Đang xử lý',3:'Đã lên kế hoạch',4:'Đang chờ',5:'Đã giải quyết',6:'Đã đóng'};
+const sync = {queued:'Chờ gửi GLPI',working:'Đang gửi',uncertain:'Chờ đối chiếu GLPI',checking:'Chờ xác nhận ticket',blocked:'BQL cần kiểm tra quyền liên kết'};
+const kinds = {incident:'Báo sự cố', request:'Yêu cầu dịch vụ'};
+const urgencies = ['','Rất thấp','Thấp','Bình thường','Cao','Rất cao'];
+function key() {
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  bytes[6] = (bytes[6]&15)|64; bytes[8] = (bytes[8]&63)|128;
+  const hex = Array.from(bytes,v=>v.toString(16).padStart(2,'0')).join('');
+  return [hex.slice(0,8),hex.slice(8,12),hex.slice(12,16),hex.slice(16,20),hex.slice(20)].join('-');
+}
+function date(value) {
+  if (!value) return '';
+  const d = new Date(value);
+  return Number.isNaN(d.getTime()) ? value : d.toLocaleString('vi-VN',{timeZone:'Asia/Ho_Chi_Minh'});
+}
+const label = t => t.sync_state === 'synced' ? status[t.status] || 'Chưa rõ trạng thái' : sync[t.sync_state] || 'Chờ đồng bộ';
+function State({resource,children}) {
+  if (resource.loading) return <section className="surface flow-card" role="status">Đang tải dữ liệu…</section>;
+  if (resource.error) return <section className="surface flow-card" role="alert"><p>{resource.error}</p><button className="secondary-button" onClick={resource.reload}>Thử lại</button></section>;
+  return children;
+}
+function Catalog({navigate,refreshSummary}) {
+  const resource = useCrmResource('catalog',true,helpdeskRequest);
+  const [kind,setKind] = useState('');
+  const [form,setForm] = useState({category_id:'',urgency:'3',apartment_id:'',title:'',description:''});
+  const [notice,setNotice] = useState('');
+  const attempt = useRef(null);
+  const action = useCrmAction(helpdeskRequest);
+  const catalog = resource.payload?.data;
+  const type = catalog?.types?.find(x=>x.id===kind);
+  function change(k,v) { setForm(f=>({...f,[k]:v})); }
+  function submit(e) {
+    e.preventDefault();
+    if (!attempt.current) attempt.current = key();
+    setNotice('');
+    action.run('tickets','POST',{...form,category_id:Number(form.category_id),urgency:Number(form.urgency),apartment_id:form.apartment_id ? Number(form.apartment_id) : null,kind,request_key:attempt.current},t=>{
+      refreshSummary();
+      if(t.sync_state==='queued') { setNotice('Yêu cầu đã lưu nhưng GLPI chưa nhận. Bấm Gửi lại để dùng chính yêu cầu này.'); return; }
+      navigate('requests/'+t.id);
+    });
+  }
+  return <div className="hd">
+    <State resource={resource}>
+      {catalog && <section className="surface flow-card hd-card">
+        <div className="hd-heading"><h2>Chọn dịch vụ</h2><button className="secondary-button" onClick={()=>navigate('requests')}>Yêu cầu của tôi</button></div>
+        <div className="hd-types">{catalog.types.map(t=><button type="button" key={t.id} className={kind===t.id?'hd-type selected':'hd-type'} disabled={!!attempt.current||action.busy} onClick={()=>{setKind(t.id);change('category_id','');}}><strong>{t.label}</strong><span>{t.id==='incident'?'Báo hỏng, sự cố cần xử lý':'Đăng ký hỗ trợ hoặc dịch vụ'}</span></button>)}</div>
+      </section>}
+      {type && <section className="surface flow-card hd-card">
+        <h2>{type.label}</h2>
+        {!type.categories.length ? <p>Chưa có danh mục được BQL cấu hình.</p> : <form className="hd-form" onSubmit={submit}>
+          <fieldset disabled={!!attempt.current || action.busy}>
+          <label>Danh mục<select required value={form.category_id} onChange={e=>change('category_id',e.target.value)}><option value="">Chọn danh mục</option>{type.categories.map(c=><option key={c.id} value={c.id}>{c.label}</option>)}</select></label>
+          <label>Mức độ khẩn<select value={form.urgency} onChange={e=>change('urgency',e.target.value)}>{catalog.urgencies.map(u=><option key={u} value={u}>{urgencies[u]}</option>)}</select></label>
+          <label>Vị trí<select value={form.apartment_id} onChange={e=>change('apartment_id',e.target.value)}><option value="">Khu vực chung</option>{catalog.apartments.map(a=><option key={a.id} value={a.id}>Căn hộ {a.code}</option>)}</select></label>
+          <label>Tiêu đề<input required maxLength={140} value={form.title} onChange={e=>change('title',e.target.value)} /></label>
+          <label>Mô tả<textarea required maxLength={5000} rows={5} value={form.description} onChange={e=>change('description',e.target.value)} /></label>
+          </fieldset>
+          {(notice||action.error)&&<p className="hd-error" role="alert">{notice||action.error}</p>}
+          <button className="hd-primary" disabled={action.busy}>{action.busy?'Đang gửi…':attempt.current?'Gửi lại yêu cầu này':'Gửi yêu cầu'}</button>
+        </form>}
+      </section>}
+    </State>
+  </div>;
+}
+function Tickets({navigate}) {
+  const [page,setPage] = useState(1);
+  const [filter,setFilter] = useState('all');
+  const [search,setSearch] = useState('');
+  const [query,setQuery] = useState('');
+  const resource = useCrmResource('tickets?'+new URLSearchParams({page:String(page),status:filter,q:query}),true,helpdeskRequest);
+  const visible = resource.payload?.data || [];
+  return <div className="hd"><section className="surface flow-card hd-card">
+    <div className="hd-heading"><h2>Yêu cầu của tôi</h2><button className="hd-primary" onClick={()=>navigate('service-requests')}>+ Tạo yêu cầu</button></div>
+    <form className="hd-heading" onSubmit={e=>{e.preventDefault();setPage(1);setQuery(search.trim());}}><input className="hd-search" aria-label="Tìm yêu cầu" placeholder="Tìm mã hoặc tiêu đề" maxLength={140} value={search} onChange={e=>setSearch(e.target.value)}/><button className="secondary-button">Tìm</button></form>
+    <div className="hd-filters">{[['all','Tất cả'],['open','Chưa xong'],['closed','Đã xong']].map(([id,name])=><button key={id} className={filter===id?'selected':''} onClick={()=>{setFilter(id);setPage(1);}}>{name}</button>)}</div>
+    <State resource={resource}>
+      <div className="hd-list">{visible.length===0&&<p>Không có yêu cầu phù hợp.</p>}{visible.map(t=><button className="hd-ticket" key={t.id} onClick={()=>navigate('requests/'+t.id)}><span className="hd-heading"><small>{t.ticket_number?'#'+t.ticket_number:'Chưa có mã GLPI'} · {kinds[t.kind]}</small><span className="hd-tag">{label(t)}</span></span><strong>{t.title}</strong><small>{date(t.created_at)}</small></button>)}</div>
+      {resource.payload?.meta?.last_page>1&&<div className="hd-heading"><button className="secondary-button" disabled={page<=1} onClick={()=>setPage(p=>p-1)}>Trước</button><span>{page}/{resource.payload.meta.last_page}</span><button className="secondary-button" disabled={page>=resource.payload.meta.last_page} onClick={()=>setPage(p=>p+1)}>Sau</button></div>}
+      <button className="secondary-button" onClick={resource.reload}>Làm mới</button>
+    </State>
+  </section></div>;
+}
+function Detail({id,refreshSummary}) {
+  const resource = useCrmResource('tickets/'+id,true,helpdeskRequest);
+  const action = useCrmAction(helpdeskRequest);
+  const [body,setBody] = useState('');
+  const [notice,setNotice] = useState('');
+  const attempt = useRef(null);
+  const t = resource.payload?.data;
+  function send(e) {
+    e.preventDefault();
+    if(!attempt.current) attempt.current=key();
+    action.run('tickets/'+id+'/replies','POST',{request_key:attempt.current,body},result=>{
+      if(result.sync_state==='queued') {setNotice('Chưa gửi được phản hồi. Có thể gửi lại chính nội dung này.'); return;}
+      setNotice(result.sync_state==='synced'?'Đã gửi phản hồi.':'Phản hồi đang chờ đối chiếu, không gửi lại.');
+      attempt.current=null;setBody('');resource.reload();refreshSummary();
+    });
+  }
+  return <div className="hd"><State resource={resource}>{t&&<>
+    <section className="surface flow-card hd-card">
+      <div className="hd-heading"><small>{t.ticket_number?'Ticket #'+t.ticket_number:'Chưa có mã GLPI'}</small><span className="hd-tag">{label(t)}</span></div>
+      <h2>{t.title}</h2><small>{kinds[t.kind]} · {t.location} · {urgencies[t.urgency]}</small>
+      <p className="hd-description">{t.description}</p><small>Ngày gửi: {date(t.created_at)}</small>
+      {!t.live&&<p role="status">Chưa thể tải dữ liệu trực tiếp từ GLPI. Vui lòng làm mới hoặc liên hệ BQL. Không tạo lại yêu cầu này.</p>}
+      {t.sync_state==='queued'&&<button className="hd-primary" disabled={action.busy} onClick={()=>action.run('tickets/'+id+'/retry','POST',{},()=>{resource.reload();refreshSummary();})}>Gửi lại yêu cầu đã lưu</button>}
+      {action.error&&<p className="hd-error" role="alert">{action.error}</p>}
+      <button className="secondary-button" onClick={()=>{resource.reload();refreshSummary();}}>Làm mới</button>
+    </section>
+    <section className="surface flow-card hd-card"><h2>Trao đổi công khai</h2>
+      {t.timeline?.length ? t.timeline.map(f=><article className="hd-message" key={f.id}><small>{date(f.created_at)}</small><p>{f.body}</p></article>):<p>Chưa có phản hồi công khai.</p>}
+      {t.pending_replies?.map(p=><div key={p.id} className="hd-error">Phản hồi: {sync[p.sync_state]||p.sync_state}{p.sync_state==='queued'&&t.can_reply&&<button className="secondary-button" disabled={action.busy} onClick={()=>action.run('tickets/'+id+'/replies/'+p.id+'/retry','POST',{},resource.reload)}>Gửi lại</button>}</div>)}
+      {(notice||action.error)&&<p role="status">{notice||action.error}</p>}
+      {t.can_reply&&<form className="hd-form" onSubmit={send}><label>Phản hồi<textarea required maxLength={4000} rows={4} value={body} disabled={!!attempt.current||action.busy} onChange={e=>setBody(e.target.value)}/></label><button className="hd-primary" disabled={action.busy}>{action.busy?'Đang gửi…':attempt.current?'Gửi lại phản hồi':'Gửi phản hồi'}</button></form>}
+    </section>
+  </>}</State></div>;
+}
+export function HelpdeskPage({page,ticket,navigate,session,refreshSummary}) {
+  // Zalo may resume the WebView under another account. Discard drafts and
+  // cancel UI waits on backgrounding; server idempotency remains in force.
+  const [epoch,setEpoch] = useState(0);
+  useEffect(()=>{
+    const changed=()=>{if(document.visibilityState==='hidden') setEpoch(x=>x+1);};
+    document.addEventListener('visibilitychange',changed);
+    return ()=>document.removeEventListener('visibilitychange',changed);
+  },[]);
+  if(session.status!=='verified') return <section className="surface flow-card"><h2>Yêu cầu hỗ trợ</h2><p>{session.status==='loading'?'Đang xác thực Zalo…':'Vui lòng mở Mini App trong Zalo và xác thực tài khoản.'}</p></section>;
+  if(ticket) return <Detail key={epoch} id={ticket} refreshSummary={refreshSummary}/>;
+  return page==='service-requests'?<Catalog key={epoch} navigate={navigate} refreshSummary={refreshSummary}/>:<Tickets key={epoch} navigate={navigate}/>;
+}

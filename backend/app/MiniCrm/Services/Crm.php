@@ -66,11 +66,12 @@ final class Crm
             ->leftJoin('minicrm_household_members as household', 'household.id', '=', 'minicrm_cards.household_member_id')
             ->join('minicrm_apartments as apartment', 'apartment.id', '=', DB::raw('COALESCE(membership.apartment_id, household.apartment_id)'))
             ->leftJoin('users as card_user', 'card_user.id', '=', 'membership.user_id')
+            ->leftJoin('minicrm_card_faces as face','face.card_id','=','minicrm_cards.id')
             ->join('minicrm_settings as settings', 'settings.id', '=', DB::raw('1'))
             ->leftJoin('minicrm_service_requests as card_request', function ($join) {
                 $join->on('card_request.reference','=',DB::raw("'card:' || minicrm_cards.id"));
             })
-            ->select('minicrm_cards.*', 'membership.user_id', 'apartment.id as apartment_id', 'apartment.code as apartment_code',
+            ->select('minicrm_cards.*','face.status as face_status','face.revision as face_revision', 'membership.user_id', 'apartment.id as apartment_id', 'apartment.code as apartment_code',
                 'membership.starts_at as membership_starts_at', 'membership.valid_until as membership_valid_until', 'apartment.is_active as apartment_active', 'settings.is_active as system_active',
                 'card_request.ticket_id as glpi_ticket_id','card_request.approval_id as glpi_approval_id','card_request.sync_status as glpi_sync_status')
             ->selectRaw('COALESCE(membership.status, household.status) as membership_status, COALESCE(card_user.name, household.name) as user_name');
@@ -98,6 +99,7 @@ final class Crm
 
     public static function cardView(object $card): object
     {
+        $card->has_face_image = $card->face_status !== null;
         $card->effective_status = $card->status;
         if ($card->status === 'active' && ($card->membership_status !== 'active'
             || ($card->membership_valid_until && now()->gte($card->membership_valid_until))
@@ -110,6 +112,13 @@ final class Crm
         $card->effective_active = $card->effective_status === 'active';
         $card->glpi_required = $card->glpi_sync_status !== null || (ServiceRequests::enabled() && $card->status==='pending' && $card->system_active && $card->apartment_active);
 
+        return $card;
+    }
+
+    public static function residentCardView(object $card): object
+    {
+        $card=self::cardView($card);
+        unset($card->face_revision);
         return $card;
     }
 
@@ -317,7 +326,7 @@ final class Crm
                 });
                 return;
             }
-            if ($apartment && in_array($action,['membership.assigned','membership.updated','household.saved'],true)
+            if ($apartment && $action === 'membership.updated'
                 && self::systemActive() && self::table('apartments')->where('id',$apartment)->where('is_active',true)->exists()) {
                 ServiceRequests::record($r,'change:'.\Illuminate\Support\Str::uuid(),'member_change',$apartment,$context + ['action'=>$action,'entity_id'=>$id], 'approved');
                 return;
@@ -330,16 +339,6 @@ final class Crm
                 $history = (int) ($context['history_id'] ?? 0);
                 ServiceRequests::record($r,'checkout:'.$history,'member_removal',$apartment,$context + ['action'=>$action], 'approved');
                 return;
-            }
-            if ($apartment && in_array($action,['phone_request.created','phone_request.approved','phone_request.rejected','invitation.accepted','household.linked'],true)) {
-                $household = (int) ($context['household_member_id'] ?? ($entity === 'household_member' ? $id : 0));
-                if (!$household && isset($context['invitation_id'])) $household = (int) self::table('invitations')->where('id',$context['invitation_id'])->value('household_member_id');
-                if ($household && self::table('service_requests')->where('reference','household:'.$household)->exists()) {
-                    // Pending recipient claim is a state on the same request; final acceptance
-                    // is recorded by the controller with the actual recipient and manager.
-                    if ($action === 'phone_request.created') ServiceRequests::record($r,'household:'.$household,'member_invitation',$apartment,$context + ['action'=>$action]);
-                    return;
-                }
             }
         }
         $context += ['actor_name'=>$r->attributes->get('crm_actor_name'), 'actor_roles'=>$r->attributes->get('crm_roles', []), 'actor_apartment_role'=>$r->attributes->get('crm_actor_apartment_role')];

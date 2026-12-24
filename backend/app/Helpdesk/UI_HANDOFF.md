@@ -1,0 +1,66 @@
+# Helpdesk - UI handoff và vận hành (24/12/2026)
+
+Module riêng cho Zalo Mini App, dùng DB Laravel hiện có. GLPI REST API V1 là nguồn chính của ticket, xử lý và trao đổi. Không sửa workflow hay bảng nghiệp vụ MiniCRM. Giao diện mobile mang style Mini App, không nhúng GLPI.
+
+## Trạng thái
+
+- Đã có catalog hai loại (Incident / Service Request), form danh mục, mức khẩn, vị trí chung hoặc căn hộ được cấp quyền, tiêu đề và mô tả.
+- Đã có danh sách ticket do chính tài khoản tạo qua module, tìm kiếm/lọc/phân trang, số yêu cầu chưa xong (cache), chi tiết và phản hồi công khai. Tab tổng yêu cầu không dùng số hoặc dữ liệu demo.
+- Backend kiểm tra Zalo Bearer, quyền sở hữu bản ghi, GLPI requester + entity trước khi đọc nội dung/ghi phản hồi; không nhận requester/GLPI ticket ID tùy ý từ client. Không trả về ghi chú riêng.
+- Idempotency key UUID bắt buộc; chống tạo lại nếu timeout. Trạng thái uncertain/working được đối chiếu chỉ đọc qua tiêu đề có UUID. Không tự POST lại kết quả bất định. Nếu chắc chắn bị GLPI từ chối, trạng thái queued cho phép gửi lại cùng key và cùng payload. Phản hồi bất định đối chiếu bằng marker trong timeline công khai khi mở chi tiết.
+- Tài khoản GLPI phải là tài khoản đã provision, username chính xác `zalo-<bridge_subject>`, duy nhất, active. Không tự tạo GLPI user/chọn profile, và không fallback sang API user làm requester. Môi trường Authentik đặt username khác phải chuẩn hóa liên kết trước khi bật.
+- Lưu ý GLPI ghi tác giả phản hồi bằng API user; phần nội dung thêm marker MiniApp và requester ID để truy vết, không giả mạo tên tác giả.
+- Chưa triển khai upload/download tệp, thiết bị, observer, GLPI native Forms/ServiceCatalog động, giải pháp chấp nhận/từ chối, notification, import ticket tạo trực tiếp từ portal, hoặc tổng hợp ticket MiniCRM vào Helpdesk. Không hiển thị nút giả cho các chức năng này. Cần kiểm tra quyền và API thực tế trên staging trước khi mở rộng.
+- Timeline tối đa 100 phản hồi GLPI trong lần đọc; danh sách theo trạng thái cache được scheduler làm mới, không phải dữ liệu realtime. Chưa triển khai giao diện quản trị Helpdesk riêng; BQL xử lý trong GLPI, cấu hình qua ENV.
+- API mapping hiện dùng Ticket type 1 (incident) / 2 (request) và category ID được BQL chỉ định; không gọi native Form submit, chưa xác nhận routing/approval/SLA riêng của GLPI 11 Forms. Kiểm tra business rules GLPI staging.
+- Kiểm thử bằng GLPI giả lập, chưa tạo ticket thật / deploy.
+
+## ENV (backend + scheduler dùng cùng config)
+
+```env
+HELPDESK_ENABLED=false
+HELPDESK_GLPI_ENTITY_ID=0
+HELPDESK_INCIDENT_CATEGORIES='{}'
+HELPDESK_REQUEST_CATEGORIES='{}'
+GLPI_BASE_URL=http://glpi_web
+GLPI_PUBLIC_BASE_URL=https://help.alnataplus.com
+GLPI_USER_TOKEN=
+GLPI_APP_TOKEN=
+```
+
+Hai biến category là JSON object: key = **ID GLPI thật**, value = tên hiển thị tiếng Việt được duyệt. Không tự gán ID. Entity 0 là Root Entity nếu đúng cấu hình thực tế. Token lấy từ ENV hiện hữu, không nhập trên Mini App. Cần quyền API tối thiểu đọc User/ITILCategory/Ticket/Ticket_User/ITILFollowup, tạo Ticket và phản hồi công khai trong entity được phép. Whitelist client phải tiếp tục cho phép IP backend/scheduler; code không bypass whitelist.
+
+## API
+
+Base: `/api/v1/helpdesk`. Header Authorization: Bearer Zalo access token; Accept: application/json. Tất cả response thành công bọc `data`; list có `meta.page, meta.last_page`.
+
+| Method | Path | Ý nghĩa |
+|---|---|---|
+| GET | /catalog | types[{id,label,categories[{id,label}]}], apartments[{id,code}], urgencies[1..5] |
+| GET | /tickets?q=&status=all&page=1 | 20 dòng/tối đa 1 trang; status = all, open, closed |
+| GET | /summary | open_count (cache, bao gồm đang chờ tạo) |
+| POST | /tickets | {request_key: UUID, kind: incident/request, category_id: int, urgency: 1..5, apartment_id: int/null, title: string <=140, description: string <=5000} |
+| POST | /tickets/{id}/retry | Gửi lại chính yêu cầu queued, xác thực lại căn hộ |
+| POST | /tickets/{id}/replies/{replyId}/retry | Gửi lại phản hồi queued |
+| GET | /tickets/{id} | Ticket UUID local, chi tiết, timeline công khai, can_reply, live, pending_replies |
+| POST | /tickets/{id}/replies | {request_key: UUID, body: string <=4000}; trả id và sync_state |
+
+Ticket fields: id, ticket_number (chỉ trả khi requester verified), title, kind, location, urgency, status (GLPI 1..6), sync_state, checked_at, created_at ISO. Detail bổ sung description (text), timeline[{id,body,created_at}], can_reply, live, pending_replies.
+
+Trạng thái sync: queued = bị từ chối chắc chắn, dùng cùng key để thử lại; working = đang tạo; uncertain = không rõ đã tạo hay chưa; checking = có ID nhưng đang xác nhận; blocked = requester/entity sai; synced = xác nhận có quyền. HTTP 201 đồng bộ thành công, 202 đã nhận nhưng cần kiểm tra, 200 đối với thao tác cùng key đã xử lý. Không tạo key mới khi network timeout; kiểm tra danh sách trước. 409 key conflict/identity chưa cấp/ticket đóng; 403 không có quyền căn hộ; 404 ticket không thuộc user; 503 module tắt/GLPI lỗi; 422 validation/danh mục sai.
+
+## Chạy thử staging (chỉ sau khi được phép)
+
+1. Deploy source vào staging, chạy `php artisan migrate --force` trên staging (không rollback/xóa dữ liệu MiniCRM).
+2. Cấu hình category thật, GLPI entity, ENV hiện hữu; xác nhận cả backend và scheduler có whitelist.
+3. `php artisan helpdesk:check-glpi --subject=<bridge_subject>` (chỉ đọc; account/cấu hình GLPI phải tồn tại). Kiểm tra ở cả backend và scheduler; không cung cấp token trong log/ticket.
+4. Bật HELPDESK_ENABLED=true ở staging, refresh config/cache container theo quy trình dự án. Chạy cùng lệnh check lại.
+5. Dùng hai tài khoản thử riêng biệt, tạo đúng 1 incident và 1 request có ghi TEST, xác nhận requester/entity/category/type/GLPI routing và public followup. Thử đổi ID local, private note, ticket closed và mô phỏng mất kết nối. Không test bằng dữ liệu cư dân thật.
+6. Scheduler tự chạy `helpdesk:sync-glpi` mỗi 5 phút; có thể chạy tay. Lệnh này chỉ đọc, không sinh ticket mới. Nếu ticket chưa được tìm thấy, Helpdesk giữ uncertain; BQL đối chiếu UUID trong GLPI; không tự reset trạng thái hoặc tạo lại không kiểm tra. Nếu queued, dùng nút gửi lại cùng key trong form/chi tiết. Không có nút gửi lại khi uncertain.
+7. Kiểm tra Zalo trên thiết bị thật trước khi public. Nếu cần tắt khẩn cấp, HELPDESK_ENABLED=false (không xóa dữ liệu).
+
+## Test local đã chạy
+
+- `php -d extension=pdo_sqlite vendor/bin/phpunit --filter 'HelpdeskTest|MiniCrmTest'`
+- `node --test mini-app/tests/*.test.mjs`
+- `npm --prefix mini-app run build:testing`

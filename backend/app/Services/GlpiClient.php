@@ -84,6 +84,46 @@ final class GlpiClient
         });
     }
 
+    /** Resolve only an exact, active, provisioned SSO username. */
+    public function helpdeskRequester(string $username): int
+    {
+        return $this->withSession(function (PendingRequest $client) use ($username) {
+            $result = $this->read($client, 'search/User', [
+                'criteria'=>[['field'=>1,'searchtype'=>'equals','value'=>$username]],
+                'forcedisplay'=>[1,2], 'range'=>'0-49',
+            ]);
+            $data = $result['data'] ?? [];
+            if (!is_array($data) || !isset($result['totalcount']) || (int)$result['totalcount'] !== count($data)) return 0;
+            $matches = [];
+            foreach ($data as $candidate) {
+                $id = (int)($candidate[2] ?? 0);
+                if ($id < 1) continue;
+                $user = $this->read($client, 'User/'.$id);
+                if (($user['name'] ?? '') === $username && (int)($user['is_active'] ?? 0) === 1 && (int)($user['is_deleted'] ?? 0) === 0) $matches[$id] = $id;
+            }
+            return count($matches) === 1 ? reset($matches) : 0;
+        });
+    }
+
+    /** Never return a ticket before checking its remote requester and entity. */
+    public function helpdeskSnapshot(int $id, int $requester, int $entity, bool $timeline = false): ?array
+    {
+        return $this->withSession(function (PendingRequest $client) use ($id,$requester,$entity,$timeline) {
+            $ticket = $this->read($client, 'Ticket/'.$id);
+            if (!isset($ticket['entities_id']) || (int)$ticket['entities_id'] !== $entity || (int)($ticket['is_deleted'] ?? 0) !== 0) return null;
+            $actors = $this->read($client, 'Ticket/'.$id.'/Ticket_User', ['range'=>'0-99']);
+            $allowed = false;
+            foreach ($actors as $actor) {
+                if (is_array($actor) && (int)($actor['tickets_id'] ?? 0) === $id && (int)($actor['users_id'] ?? 0) === $requester && (int)($actor['type'] ?? 0) === 1) $allowed = true;
+            }
+            if (!$allowed) return null;
+            $followups = $timeline ? $this->read($client, 'Ticket/'.$id.'/ITILFollowup', ['range'=>'0-99','sort'=>'date','order'=>'DESC']) : [];
+            return ['ticket'=>$ticket,'followups'=>array_values(array_filter($followups, fn($f) => is_array($f)
+                && ($f['itemtype'] ?? null) === 'Ticket' && (int)($f['items_id'] ?? 0) === $id
+                && array_key_exists('is_private',$f) && in_array($f['is_private'],[0,'0',false],true)))];
+        });
+    }
+
     public function updateItem(string $type, int $id, array $input): void
     {
         $this->validateType($type);

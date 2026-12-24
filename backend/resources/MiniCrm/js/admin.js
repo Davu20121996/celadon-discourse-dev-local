@@ -17,6 +17,7 @@ import {
 
 const api = adminClient();
 const glpiSyncLabels = {
+  local_only: "Không đồng bộ GLPI nữa",
   queued: 'Chờ đồng bộ', working: 'Đang đồng bộ', synced: 'Đã đồng bộ',
   retry_update: 'Chờ cập nhật lại', failed_create_ticket: 'GLPI từ chối tạo Ticket',
   failed_create_approval: 'GLPI từ chối tạo Approval',
@@ -296,19 +297,20 @@ function memberStatusHtml(member) {
 }
 
 function vehicleText(card) {
-  if (card.type === 'resident') return '<span class="muted">Thẻ cư dân</span>';
-  const parts = [card.plate, [card.brand, card.model].filter(Boolean).join(' '), card.color]
+  if (card.type === 'resident' && !card.motorcycle_integrated) return '<span class="muted">Thẻ cư dân</span>';
+  const parts = [card.motorcycle_type, card.plate, [card.brand, card.model].filter(Boolean).join(' '), card.color]
     .filter(Boolean).map(esc);
   return parts.length ? parts.join(' · ') : '<span class="muted">—</span>';
 }
 
 function cardStatusHtml(card) {
+  const face=card.type==='resident' ? `<div class="small muted">FaceID: ${esc(({pending:'Chờ duyệt',approved:'Đã duyệt',rejected:'Từ chối'})[card.face_status]??'Chưa có ảnh')}</div>` : '';
   const status = card.effective_status ?? card.status;
   const label = CARD_STATUS_LABELS[status] ?? status;
-  return `<span class="${CARD_STATUS_BADGE[status] ?? 'badge badge--neutral'}">${esc(label)}</span>${card.glpi_ticket_id ? `<div class="small muted">GLPI #${esc(card.glpi_ticket_id)}${card.glpi_approval_id?` · Approval #${esc(card.glpi_approval_id)}`:''}</div>` : card.glpi_required ? '<div class="small muted">Chờ Ticket GLPI</div>' : ''}${card.glpi_sync_status ? `<div class="small muted">${esc(glpiSyncLabel(card.glpi_sync_status))}</div>`:''}`;
+  return `${face}<span class="${CARD_STATUS_BADGE[status] ?? 'badge badge--neutral'}">${esc(label)}</span>${card.glpi_ticket_id ? `<div class="small muted">GLPI #${esc(card.glpi_ticket_id)}${card.glpi_approval_id?` · Approval #${esc(card.glpi_approval_id)}`:''}</div>` : card.glpi_required ? '<div class="small muted">Chờ Ticket GLPI</div>' : ''}${card.glpi_sync_status ? `<div class="small muted">${esc(glpiSyncLabel(card.glpi_sync_status))}</div>`:''}`;
 }
 
-function cardActionsHtml(card, { allowManage = true } = {}) {
+function basicCardActionsHtml(card, { allowManage = true } = {}) {
   if (!allowManage || !isBql()) return '';
   const id = card.id;
   const btn = (kind, label, cls = 'btn--secondary') =>
@@ -322,6 +324,13 @@ function cardActionsHtml(card, { allowManage = true } = {}) {
     case 'lost': return btn('revoke', 'Thu hồi', 'btn--danger-ghost');
     default: return '';
   }
+}
+
+function cardActionsHtml(card, opts = {}) {
+  const base=basicCardActionsHtml(card,opts);
+  if (!isBql() || opts.allowManage===false || !['pending','active','locked'].includes(card.status)) return base;
+  const btn=(kind,label)=>`<button type="button" class="btn btn--secondary btn--sm" data-action="card-action" data-kind="${kind}" data-card-id="${card.id}">${label}</button>`;
+  return base+(card.type==='resident' ? btn('face-upload','Tải ảnh FaceID')+(card.has_face_image?btn('face-review','Xem / duyệt ảnh'):'') : card.type==='car' && !card.parking_space_id ? btn('parking-assign','Gán ô xe'):'');
 }
 
 function capacityHtml(apartment) {
@@ -563,7 +572,7 @@ async function renderUserDetail(userId) {
         ${isBql()
           ? (u.cards?.length ? `<div class="table-wrap"><table class="data-table">
               <thead><tr><th>Mã thẻ</th><th>Loại</th><th>Phương tiện</th><th>Trạng thái</th><th>Hạn thẻ</th></tr></thead>
-              <tbody>${u.cards.map((c) => `<tr><td><code>${esc(c.code ?? 'Chưa cấp mã')}</code></td><td>${esc(CARD_TYPE_LABELS[c.type] ?? c.type)}</td><td>${vehicleText(c)}</td><td>${cardStatusHtml(c)}</td><td>${fmtDate(c.valid_until)}</td></tr>`).join('')}</tbody>
+              <tbody>${u.cards.map((c) => `<tr><td><code>${esc(c.code ?? 'Chưa cấp mã')}</code></td><td>${esc(CARD_TYPE_LABELS[c.type] ?? c.type)}</td><td>${vehicleText(c)}${c.parking_position? `<div class="small muted">Ô xe: ${esc(c.parking_position)}</div>`: ''}</td><td>${cardStatusHtml(c)}</td><td>${fmtDate(c.valid_until)}</td></tr>`).join('')}</tbody>
             </table></div>` : '<p class="muted">Người dùng chưa có thẻ nào.</p>')
           : '<p class="muted">BQT chỉ xem được danh mục người dùng/căn hộ — danh sách thẻ không hiển thị theo phân quyền máy chủ.</p>'}
       </div>${isBql() ? '<section class="panel" data-checkout-history></section>' : ''}`;
@@ -705,6 +714,8 @@ async function renderApartmentDetail(apartmentId) {
         <p class="small muted">Hồ sơ không có tài khoản vẫn tính vào sức chứa nhưng không có quyền đăng nhập hay bỏ phiếu.</p>
       </div>
 
+      ${isBql()? `<div class="panel" style="margin-bottom:20px"><div class="panel__head"><h2>Ô xe ô tô</h2><button class="btn btn--sm" data-parking-add>Thêm ô xe</button></div><p class="muted">Mỗi ô xe tối đa 2 thẻ.</p>${(a.parking_spaces??[]).map(space=>`<div class="row-actions" style="margin:10px 0"><strong>${esc(space.code)}</strong><span>${space.used}/2 thẻ</span><button class="btn btn--secondary btn--sm" data-parking-edit="${space.id}">Sửa</button></div>`).join('')||'<p>Chưa có ô xe.</p>'}</div>`:''}
+      <div class="panel" style="margin-bottom:20px"><p>Thẻ cư dân / xe máy: <strong>${a.card_quota?.used??0}/${a.card_quota?.limit??0}</strong> · Tích hợp xe máy tính 1 thẻ.</p></div>
       <div class="panel">
         <div class="panel__head">
           <h2>Thẻ của căn hộ</h2>
@@ -728,7 +739,16 @@ async function renderApartmentDetail(apartmentId) {
     if (isBql()) {
       const history = host.querySelector('[data-apartment-history]');
       initApartmentHistory(history, a.id);
-      host.querySelector('[data-open-apt-history]').onclick = () => history.scrollIntoView({behavior:'smooth',block:'start'});
+      const editParking=async(space=null)=>{
+      const values=await formDialog({title:space?'Sửa ô xe':'Thêm ô xe',submitLabel:'Lưu',fields:[{name:'code',label:'Mã ô xe',type:'text',required:true,value:space?.code??''}],onSubmit:async v=>{
+        const body={code:v.code,apartment_id:a.id};
+        if(space) await api.put('/parking-spaces/'+space.id,body); else await api.post('/parking-spaces',body);
+      }});
+      if(values)renderApartmentDetail(a.id);
+    };
+    host.querySelector('[data-parking-add]')?.addEventListener('click',()=>editParking());
+    host.querySelectorAll('[data-parking-edit]').forEach(b=>b.addEventListener('click',()=>editParking(a.parking_spaces.find(x=>x.id===Number(b.dataset.parkingEdit)))));
+    host.querySelector('[data-open-apt-history]').onclick = () => history.scrollIntoView({behavior:'smooth',block:'start'});
     }
 
   } catch (error) {
@@ -864,7 +884,7 @@ async function createCard(apartment, members = null) {
   const effective = detail.members.filter(m => membershipEffective(m));
   const household = detail.household_members ?? [];
   if (!effective.length && !household.length) { toast('Căn hộ chưa có thành viên đang hiệu lực để cấp thẻ.', 'error'); return; }
-  const isVehicle = (v) => v.type && v.type !== 'resident';
+  const isVehicle = (v) => v.type === 'car' || v.type === 'motorcycle' || v.motorcycle_integrated === '1';
   const values = await formDialog({
     title: 'Yêu cầu cấp thẻ (chờ cấp)',
     submitLabel: 'Tạo yêu cầu thẻ',
@@ -872,13 +892,15 @@ async function createCard(apartment, members = null) {
       { name: 'recipient', label: 'Thành viên được cấp thẻ', type: 'select', required: true, value:'',
         options: [{value:'',label:'Chọn thành viên'}, ...effective.map(m=>({value:`member:${m.id}`,label:`${m.name ?? `User #${m.user_id}`} · ${ROLE_LABELS[m.role] ?? m.role}`})), ...household.map(m=>({value:`household:${m.id}`,label:`${m.name} · ${RELATIONSHIP_LABELS[m.relationship]} · Chưa có Zalo`}))] },
       { name: 'type', label: 'Loại thẻ', type: 'select', required: true, value: 'resident',
-        options: Object.entries(CARD_TYPE_LABELS).map(([value, label]) => ({ value, label })) },
+        options: Object.entries(CARD_TYPE_LABELS).filter(([value])=>value!=='motorcycle').map(([value, label]) => ({ value, label })) },
+      { name:'motorcycle_integrated',label:'Tích hợp xe máy',type:'select',value:'0',options:[{value:'0',label:'Không'},{value:'1',label:'Có'}],showIf:v=>v.type==='resident' },
+      { name:'motorcycle_type',label:'Loại xe máy',type:'text',required:true,showIf:v=>v.type==='resident'&&v.motorcycle_integrated==='1' },
       { name: 'plate', label: 'Biển số xe', type: 'text', required: true, hint: 'Bắt buộc với thẻ xe máy/thẻ ô tô.',
         showIf: isVehicle },
       { name: 'brand', label: 'Hãng xe', type: 'text', showIf: isVehicle },
       { name: 'model', label: 'Mẫu xe', type: 'text', showIf: isVehicle },
       { name: 'color', label: 'Màu xe', type: 'text', showIf: isVehicle },
-      { name: 'parking_position', label: 'Vị trí đỗ', type: 'text', showIf: isVehicle },
+      { name:'parking_space_id',label:'Ô xe ô tô',type:'select',required:true,showIf:v=>v.type==='car',options:[{value:'',label:'Chọn ô xe'},...(detail.parking_spaces??[]).filter(x=>x.available>0).map(x=>({value:String(x.id),label:x.code+' ('+x.used+'/2)'}))] },
     ],
     onSubmit: async (v) => {
       if (!v.recipient) throw new ApiError(422,'Hãy chọn thành viên được cấp thẻ.');
@@ -890,7 +912,7 @@ async function createCard(apartment, members = null) {
         brand: isVehicle(v) ? v.brand : null,
         model: isVehicle(v) ? v.model : null,
         color: isVehicle(v) ? v.color : null,
-        parking_position: isVehicle(v) ? v.parking_position : null,
+        parking_space_id: v.type==='car' ? Number(v.parking_space_id) : null, motorcycle_integrated: v.type==='resident'&&v.motorcycle_integrated==='1', motorcycle_type:v.type==='resident'&&v.motorcycle_integrated==='1'?v.motorcycle_type:null,
       });
       await api.post(`/apartments/${apartment}/cards`, body);
     },
@@ -907,7 +929,20 @@ async function cardAction(kind, cardId, rerender) {
   const card = cardById.get(cardId);
   if (!card) return;
   try {
-    if (kind === 'glpi') {
+    if (kind==='parking-assign') {
+      const detail=dataOf(await api.get('/apartments/'+card.apartment_id));
+      const result=await formDialog({title:'Gán ô xe',submitLabel:'Lưu',fields:[{name:'parking_space_id',label:'Ô xe',type:'select',required:true,options:[{value:'',label:'Chọn ô xe'},...(detail.parking_spaces??[]).filter(x=>x.available>0).map(x=>({value:String(x.id),label:x.code}))]}],onSubmit:v=>api.patch('/cards/'+cardId+'/parking-space',{parking_space_id:Number(v.parking_space_id)})});
+      if(result)rerender?.();return;
+    } else if(kind==='face-upload') {
+      const result=await formDialog({title:'Tải ảnh FaceID',submitLabel:'Tải lên',fields:[{name:'photo',label:'Ảnh JPG, PNG hoặc WebP (tối đa 2 MB)',type:'file',accept:'image/jpeg,image/png,image/webp',required:true},{name:'consent',label:'Đã có sự đồng ý của cư dân',type:'select',required:true,options:[{value:'',label:'Xác nhận'},{value:'1',label:'Đã đồng ý'}]}],onSubmit:v=>{const body=new FormData();body.append('photo',v.photo);body.append('consent',v.consent);return api.post('/cards/'+cardId+'/face',body);}});
+      if(result)rerender?.();return;
+    } else if(kind==='face-review') {
+      const imageUrl='/api/v1/minicrm/admin/cards/'+cardId+'/face/image';
+      const imageLink=document.createElement('a');imageLink.href=imageUrl;imageLink.target='_blank';imageLink.rel='noopener';imageLink.click();
+      const choices=card.face_status==='pending'?[{value:'approved',label:'Duyệt'},{value:'rejected',label:'Từ chối'}]:[];
+      const result=await formDialog({title:'Quyết định ảnh FaceID',submitLabel:'Xác nhận',fields:[{name:'decision',label:'Quyết định',type:'select',required:true,options:[{value:'',label:'Chọn'},...choices,{value:'delete',label:'Xóa ảnh'}]}],onSubmit:v=>api.patch('/cards/'+cardId+'/face',{revision:card.face_revision,decision:v.decision})});
+      if(result)rerender?.();return;
+    } else if (kind === 'glpi') {
       await api.post(`/cards/${cardId}/glpi-ticket`,{});
       toast('Đã đồng bộ Ticket và Approval GLPI.');
       rerender?.();
@@ -1439,7 +1474,7 @@ function initApartmentHistory(host, apartmentId) {
           const meta=pageOf(await api.get('/apartments/'+apartmentId+'/service-requests',{page,per_page:20}));
           if (!panel.isConnected) return;
           if (!meta.items.length) {showEmpty(table,'Chưa có yêu cầu GLPI.'); return;}
-          const kinds={member_invitation:'Mời cư dân',member_removal:'Trả căn / xóa thành viên',verification:'Xác minh',member_change:'Phân loại cư dân',card_request:'Yêu cầu cấp thẻ'};
+          const kinds={member_unlink:'Tự hủy liên kết căn hộ',member_invitation:'Mời cư dân',member_removal:'Trả căn / xóa thành viên',verification:'Xác minh',member_change:'Phân loại cư dân',card_request:'Yêu cầu cấp thẻ'};
           table.innerHTML=`<table class="data-table"><thead><tr><th>Yêu cầu</th><th>Ticket GLPI</th><th>Approval</th><th>Trạng thái</th><th>Đồng bộ</th><th>Ngày tạo</th></tr></thead><tbody>${meta.items.map(r=>`<tr><td>${esc(kinds[r.kind]??r.kind)}</td><td>${r.ticket_id?'#'+esc(r.ticket_id):'Chưa cấp'}</td><td>${r.approval_id?'#'+esc(r.approval_id):'—'}</td><td>${esc(({pending:'Đang chờ',approved:'Đã duyệt',rejected:'Đã hủy / từ chối'})[r.status]??r.status)}</td><td>${esc(glpiSyncLabel(r.sync_status))}${r.sync_error?`<div class="small muted">${esc(r.sync_error)}</div>`:''}${r.reference?`<div class="small muted">${esc(r.reference)}</div>`:''}</td><td>${fmtDateTime(r.created_at)}</td></tr>`).join('')}</tbody></table>`;
           renderPagination(pager,meta,load);
         } catch(error) {if (panel.isConnected && !handleAuthError(error)) showError(table,error,()=>load(page));}

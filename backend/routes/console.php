@@ -104,6 +104,10 @@ Artisan::command('minicrm:reconcile-glpi {reference} {--ticket=} {--approval=} {
         $this->error('Request is not awaiting reconciliation.');
         return 1;
     }
+    if (\App\MiniCrm\Services\ServiceRequests::isLocalMembershipRequest($row)) {
+        $this->error('Membership invitation/addition is now local only. No GLPI reconciliation.');
+        return 1;
+    }
     $client = \App\Services\GlpiClient::configured();
     $changes = [];
     if ($this->option('ticket')) {
@@ -137,3 +141,51 @@ Artisan::command('minicrm:reconcile-glpi {reference} {--ticket=} {--approval=} {
     $this->info('Request queued for synchronization.');
     return 0;
 })->purpose('Reconcile a GLPI request after an ambiguous remote POST');
+
+Artisan::command('helpdesk:sync-glpi {--limit=20}', function (): int {
+    if (!config('helpdesk.enabled')) { $this->warn('Helpdesk disabled.'); return 0; }
+    $client = \App\Services\GlpiClient::configured();
+    try { $client->check(); }
+    catch (\App\Services\GlpiApiException $e) { $this->error($e->getMessage()); return 1; }
+    $rows = \Illuminate\Support\Facades\DB::table('helpdesk_tickets')
+        ->where(function ($q) {
+            $q->whereNotNull('glpi_id')->orWhere(function ($q) {
+                $q->whereIn('sync_state',['working','uncertain'])->where('updated_at','<',now()->subMinutes(2));
+            });
+        })->orderByRaw('CASE WHEN checked_at IS NULL THEN 0 ELSE 1 END')
+        ->orderBy('checked_at')->orderBy('updated_at')->limit(max(1,min(100,(int)$this->option('limit'))))->get();
+    $count = 0;
+    foreach ($rows as $row) {
+        if (\App\Helpdesk\Controller::refresh($row,$client)) $count++;
+        // Rotate failures too; this is a read-only reconciliation, never POST again.
+        \Illuminate\Support\Facades\DB::table('helpdesk_tickets')->where('id',$row->id)->update(['checked_at'=>now()]);
+    }
+    $this->info("Refreshed {$count} Helpdesk tickets.");
+    return 0;
+})->purpose('Read GLPI ticket state and reconcile uncertain creates without issuing new tickets');
+
+\Illuminate\Support\Facades\Schedule::command('helpdesk:sync-glpi')->everyFiveMinutes()->withoutOverlapping();
+
+Artisan::command('helpdesk:check-glpi {--subject= : Exact local bridge_subject for a provisioned resident}', function (): int {
+    $client = \App\Services\GlpiClient::configured();
+    try {
+        $client->check();
+        $this->info('GLPI connection OK.');
+        foreach (['incident','request'] as $kind) {
+            foreach ((array)config('helpdesk.categories.'.$kind) as $id=>$label) {
+                if (!ctype_digit((string)$id) || (int)$id < 1) { $this->error('Invalid category ID.'); return 1; }
+                $category = $client->getItem('ITILCategory',(int)$id);
+                $flag = $kind === 'incident' ? 'is_incident' : 'is_request';
+                if (empty($category[$flag])) { $this->error("Category #$id is not available for $kind."); return 1; }
+                $this->info("$kind category #$id: ".($category['completename'] ?? $label));
+            }
+        }
+        if ($subject = $this->option('subject')) {
+            if (!preg_match('/\A[a-zA-Z0-9_-]{1,100}\z/',$subject) || !$client->helpdeskRequester('zalo-'.$subject)) {
+                $this->error('No unique active GLPI identity.'); return 1;
+            }
+            $this->info('Resident GLPI identity verified.');
+        }
+        return 0;
+    } catch (\App\Services\GlpiApiException $e) { $this->error($e->getMessage()); return 1; }
+})->purpose('Read-only Helpdesk connection, catalog and identity check');

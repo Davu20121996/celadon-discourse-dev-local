@@ -1,4 +1,4 @@
-import { forumInteractionUrl, miniAppProfileUrl, miniAppSessionUrl, miniCrmUrl } from './community';
+import { forumInteractionUrl, miniAppProfileUrl, miniAppSessionUrl, miniCrmUrl, helpdeskUrl, campaignUrl } from './community';
 import { createCrmClient } from './minicrm/client.mjs';
 import { uploadPhotos } from './comment-images.mjs';
 
@@ -69,6 +69,20 @@ export const miniCrmRequest = createCrmClient({
   urlFor: miniCrmUrl,
   getToken: getMiniAppAccessToken,
   invalidateToken: token => { if (cachedToken === token) { cachedToken = null; cachedTokenExpiry = 0; } },
+});
+
+export const campaignRequest = createCrmClient({
+  urlFor: campaignUrl,
+  getToken: getMiniAppAccessToken,
+  invalidateToken: token => { if (cachedToken === token) { cachedToken = null; cachedTokenExpiry = 0; } },
+  moduleName: 'Nội dung Mini App',
+});
+
+export const helpdeskRequest = createCrmClient({
+  urlFor: helpdeskUrl,
+  getToken: getMiniAppAccessToken,
+  invalidateToken: token => { if (cachedToken === token) { cachedToken = null; cachedTokenExpiry = 0; } },
+  moduleName: 'Helpdesk',
 });
 
 async function postZaloAccessToken(url, signal, data = {}, { accessToken, acceptPendingProfile = false } = {}) {

@@ -69,6 +69,10 @@ Route::prefix('admin')->name('admin.')->middleware(EnsureBackendAdminEnabled::cl
             ->where('user', '[1-9][0-9]{0,18}')->middleware('throttle:20,1')->name('discourse-admins.users.phone');
         Route::post('/discourse-admins/users/{user}/sync-profile', [AdminDiscourseRoleController::class, 'syncDirectoryProfile'])
             ->where('user', '[1-9][0-9]{0,18}')->middleware('throttle:20,1')->name('discourse-admins.users.sync-profile');
+        Route::get('/campaigns',[\App\MiniAppContent\CampaignController::class,'index'])->name('campaigns.index');
+        Route::post('/campaigns',[\App\MiniAppContent\CampaignController::class,'save'])->name('campaigns.create');
+        Route::post('/campaigns/{campaign}',[\App\MiniAppContent\CampaignController::class,'save'])->whereNumber('campaign')->name('campaigns.update');
+        Route::get('/campaigns/{campaign}/image',[\App\MiniAppContent\CampaignController::class,'adminImage'])->whereNumber('campaign')->name('campaigns.image');
         Route::get('/miniapp-content', [MiniAppContentController::class, 'edit'])->name('miniapp-content.edit');
         Route::post('/miniapp-content', [MiniAppContentController::class, 'update'])
             ->middleware('throttle:10,1')->name('miniapp-content.update');

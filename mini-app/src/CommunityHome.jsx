@@ -1,3 +1,4 @@
+import { DynamicBanners } from './campaigns/Campaigns';
 import { useEffect, useRef, useState } from 'react';
 
 import { banners, categories, contentImageUrl, heroCopy, miniAppContentUrl } from './community';
@@ -142,7 +143,7 @@ export function CategoryGrid({ onCategory, items = categories }) {
   );
 }
 
-export function CommunityHome({ member, navigate, onProfile, onTopic, onCategory, shortcuts }) {
+export function CommunityHome({ member, navigate, onProfile, onTopic, onCategory, shortcuts, campaigns }) {
   const [content, setContent] = useState(null);
 
   useEffect(() => {
@@ -173,7 +174,7 @@ export function CommunityHome({ member, navigate, onProfile, onTopic, onCategory
           ))}
         </nav>
 
-        <CommunityBanners onTopic={onTopic} slides={content?.slides} />
+        {campaigns?.configured ? <DynamicBanners items={campaigns.items} navigate={navigate} onTopic={onTopic}/> : <CommunityBanners onTopic={onTopic} slides={content?.slides} />}
 
         <section className="categories" aria-labelledby="categories-title">
           <div className="section-heading">

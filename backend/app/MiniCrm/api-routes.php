@@ -28,6 +28,8 @@ Route::prefix('v1/minicrm')->middleware([AuthenticateCrm::class.':resident', 'th
     Route::get('verifications', [R::class, 'verifications']);
     Route::get('verification-apartments', [R::class, 'verificationApartments']);
     Route::post('verifications', [R::class, 'verify']);
+    Route::post('apartments/{apartment}/unlink',[R::class,'unlink'])->whereNumber('apartment')->middleware('throttle:5,1');
+    Route::post('cards/{card}/face',[\App\MiniCrm\Http\CardExtensionsController::class,'upload'])->whereNumber('card')->middleware('throttle:5,1');
     Route::get('cards', [R::class, 'cards']);
     Route::post('apartments/{apartment}/cards', [R::class, 'requestCard'])->whereNumber('apartment');
     Route::post('cards/{card}/report-lost', [R::class, 'reportLost'])->whereNumber('card');

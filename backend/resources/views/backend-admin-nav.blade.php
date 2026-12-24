@@ -44,6 +44,9 @@
                 {!! $icons['image'] !!}
                 <span>Chỉnh giao diện Mini App</span>
             </a>
+            <a class="nav-link {{ request()->routeIs('admin.campaigns.*') ? 'is-active' : '' }}" href="{{ route('admin.campaigns.index', absolute: false) }}">
+                {!! $icons['image'] !!}<span>Banner &amp; Popup</span>
+            </a>
             <a class="nav-link {{ request()->routeIs('admin.documents.*') ? 'is-active' : '' }}"
                 href="{{ route('admin.documents.index', absolute: false) }}" @if (request()->routeIs('admin.documents.*')) aria-current="page" @endif>
                 {!! $icons['link'] !!}

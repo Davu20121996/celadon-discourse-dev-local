@@ -1,0 +1,150 @@
+<?php
+namespace Tests\Feature;
+
+use App\Models\ExternalIdentity;
+use App\Models\User;
+use App\Services\IdentityLinkResult;
+use App\Services\ZaloMiniAppService;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Http\Client\Request;
+use Tests\TestCase;
+
+final class HelpdeskTest extends TestCase
+{
+    use RefreshDatabase;
+    private const API='/api/v1/helpdesk';
+    private int $posts=0;
+    private int $followups=0;
+    private string $title='';
+    private bool $uncertain=false;
+    private bool $reject=false;
+    private int $expectedType=1;
+    private bool $wrongRequester=false;
+    private bool $closed=false;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        config(['helpdesk.enabled'=>true,'bridge.mock_mode'=>false,'helpdesk.entity_id'=>0,
+            'helpdesk.categories'=>['incident'=>[7=>'Electrical'],'request'=>[8=>'Service']],
+            'services.glpi.base_url'=>'http://glpi_web','services.glpi.user_token'=>'fake-user','services.glpi.app_token'=>'fake-app']);
+        Http::preventStrayRequests();
+        Http::fake(function (Request $r) {
+            $path=parse_url($r->url(),PHP_URL_PATH);
+            if(str_ends_with($path,'/initSession')) return Http::response(['session_token'=>'fake-session']);
+            if(str_ends_with($path,'/killSession')) return Http::response([]);
+            if(str_ends_with($path,'/search/User')) return Http::response(['totalcount'=>1,'data'=>[['2'=>31]]]);
+            if(str_ends_with($path,'/User/31')) return Http::response(['name'=>'zalo-test-subject','is_active'=>1,'is_deleted'=>0]);
+            if(str_ends_with($path,'/Ticket') && $r->method()==='POST'){
+                $this->posts++;
+                $this->title=$r['input']['name'];
+                $this->assertSame(31,$r['input']['_users_id_requester']);
+                $this->assertSame($this->expectedType,$r['input']['type']);
+                if ($this->reject) return Http::response(['ERROR_GLPI_ADD','rejected'],400);
+                $this->assertSame(0,$r['input']['entities_id']);
+                return $this->uncertain?Http::response([],502):Http::response(['id'=>41],201);
+            }
+            if(str_ends_with($path,'/search/Ticket')) return Http::response(['totalcount'=>0,'data'=>[]]);
+            if(str_ends_with($path,'/Ticket/41')) return Http::response(['name'=>$this->title,'entities_id'=>0,'status'=>$this->closed?6:2,'content'=>'<p>Leak repaired</p>']);
+            if(str_ends_with($path,'/Ticket/41/Ticket_User')) return Http::response([['type'=>1,'tickets_id'=>41,'users_id'=>$this->wrongRequester?99:31]]);
+            if(str_ends_with($path,'/Ticket/41/ITILFollowup')) return Http::response([
+                ['id'=>3,'itemtype'=>'Ticket','items_id'=>41,'is_private'=>0,'content'=>'Public'],
+                ['id'=>4,'itemtype'=>'Ticket','items_id'=>41,'is_private'=>1,'content'=>'SECRET'],
+                ['id'=>5,'itemtype'=>'Ticket','items_id'=>41,'content'=>'UNKNOWN'],
+            ]);
+            if(str_ends_with($path,'/ITILFollowup') && $r->method()==='POST'){
+                $this->followups++;
+                $this->assertSame(0,$r['input']['is_private']);
+                $this->assertSame(41,$r['input']['items_id']);
+                return Http::response(['id'=>81],201);
+            }
+            $this->fail('Unexpected GLPI path: '.$path);
+        });
+    }
+
+    private function resident(?User $user=null): User
+    {
+        $user ??= User::factory()->create();
+        // Stable identity already linked via the existing Zalo bridge.
+        $user->forceFill(['bridge_subject'=>'test-subject']);
+        $this->mock(ZaloMiniAppService::class,function($m)use($user){
+            $m->shouldReceive('authenticate')->with('test-zalo-token',null,true)->andReturn(new IdentityLinkResult($user,new ExternalIdentity,false));
+        });
+        $this->withToken('test-zalo-token');
+        return $user;
+    }
+
+    private function payload(): array
+    {
+        return ['request_key'=>'b85ca6fa-b113-4a37-a3c0-bb3ffc4a5ea5','kind'=>'incident','category_id'=>7,'urgency'=>3,'title'=>'Leak','description'=>'Water leak'];
+    }
+
+    public function test_feature_gate_and_authentication(): void
+    {
+        $this->getJson(self::API.'/catalog')->assertUnauthorized();
+        config(['helpdesk.enabled'=>false]);
+        $this->resident();
+        $this->getJson(self::API.'/catalog')->assertStatus(503);
+        Http::assertNothingSent();
+    }
+
+    public function test_create_read_reply_isolation_and_idempotency(): void
+    {
+        $user=$this->resident();
+        $this->getJson(self::API.'/catalog')->assertOk()->assertJsonPath('data.types.0.categories.0.id',7);
+        $id=$this->postJson(self::API.'/tickets',$this->payload())->assertCreated()->assertJsonPath('data.ticket_number',41)->json('data.id');
+        $this->postJson(self::API.'/tickets',$this->payload())->assertOk()->assertJsonPath('data.id',$id);
+        $this->postJson(self::API.'/tickets',array_replace($this->payload(),['title'=>'Changed']))->assertConflict();
+        $this->assertSame(1,$this->posts);
+        $this->getJson(self::API.'/summary')->assertOk()->assertJsonPath('data.open_count',1);
+        $this->getJson(self::API.'/tickets/'.$id)->assertOk()->assertJsonCount(1,'data.timeline')->assertJsonPath('data.timeline.0.body','Public');
+        $reply=['request_key'=>'12a3c8d0-ced1-41df-b845-5f6c6abe8d3f','body'=>'Thanks'];
+        $this->postJson(self::API.'/tickets/'.$id.'/replies',$reply)->assertCreated();
+        $this->postJson(self::API.'/tickets/'.$id.'/replies',$reply)->assertOk();
+        $this->assertSame(1,$this->followups);
+        $this->closed=true;
+        $this->postJson(self::API.'/tickets/'.$id.'/replies',array_replace($reply,['request_key'=>'55de8d8c-ed88-4abd-80eb-9ea191090073']))->assertConflict();
+        $this->resident();
+        $this->getJson(self::API.'/tickets/'.$id)->assertNotFound();
+        $this->getJson(self::API.'/tickets')->assertOk()->assertJsonCount(0,'data');
+        $this->postJson(self::API.'/tickets/'.$id.'/replies',$reply)->assertNotFound();
+    }
+
+    public function test_no_duplicate_after_ambiguous_post_and_category_apartment_guard(): void
+    {
+        $this->resident();
+        $this->postJson(self::API.'/tickets',array_replace($this->payload(),['category_id'=>999]))->assertUnprocessable();
+        $this->postJson(self::API.'/tickets',$this->payload()+['apartment_id'=>999])->assertForbidden();
+        $this->uncertain=true;
+        $id=$this->postJson(self::API.'/tickets',$this->payload())->assertAccepted()->assertJsonPath('data.sync_state','uncertain')->json('data.id');
+        $this->postJson(self::API.'/tickets',$this->payload())->assertOk()->assertJsonPath('data.id',$id);
+        $this->getJson(self::API.'/tickets/'.$id)->assertOk()->assertJsonPath('data.live',false);
+        $this->assertSame(1,$this->posts);
+    }
+
+    public function test_service_request_and_definite_rejection_can_retry_same_record(): void
+    {
+        $this->resident();
+        $this->expectedType=2;
+        $this->reject=true;
+        $payload=array_replace($this->payload(),['kind'=>'request','category_id'=>8]);
+        $id=$this->postJson(self::API.'/tickets',$payload)->assertAccepted()->assertJsonPath('data.sync_state','queued')->json('data.id');
+        $this->reject=false;
+        $this->postJson(self::API.'/tickets/'.$id.'/retry')->assertCreated()->assertJsonPath('data.id',$id);
+        $this->postJson(self::API.'/tickets/'.$id.'/retry')->assertConflict();
+        $this->assertDatabaseCount('helpdesk_tickets',1);
+        $this->assertSame(2,$this->posts);
+    }
+
+    public function test_remote_requester_mismatch_blocks_remote_data_and_reply(): void
+    {
+        $this->resident();
+        $this->wrongRequester=true;
+        $id=$this->postJson(self::API.'/tickets',$this->payload())->assertAccepted()->assertJsonPath('data.sync_state','blocked')->json('data.id');
+        $this->getJson(self::API.'/tickets/'.$id)->assertOk()->assertJsonPath('data.description',null)->assertJsonPath('data.can_reply',false)->assertJsonCount(0,'data.timeline');
+        $this->postJson(self::API.'/tickets/'.$id.'/replies',['request_key'=>'12a3c8d0-ced1-41df-b845-5f6c6abe8d3f','body'=>'Thanks'])->assertConflict();
+        $this->assertSame(0,$this->followups);
+    }
+}

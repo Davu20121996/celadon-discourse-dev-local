@@ -35,6 +35,13 @@ Route::prefix('api/v1/minicrm/admin')->middleware([AuthenticateCrm::class.':staf
     Route::post('verifications/{verification}/glpi-ticket',[A::class,'createVerificationTicket'])->whereNumber('verification');
     Route::patch('verifications/{verification}', [A::class, 'decideVerification'])->whereNumber('verification');
     Route::post('verifications/{verification}/link', [A::class, 'retryVerificationLink'])->whereNumber('verification');
+    Route::patch('cards/{card}/parking-space',[\App\MiniCrm\Http\CardExtensionsController::class,'assignSpace'])->whereNumber('card');
+    Route::get('parking-spaces',[\App\MiniCrm\Http\CardExtensionsController::class,'spaces']);
+    Route::post('parking-spaces',[\App\MiniCrm\Http\CardExtensionsController::class,'saveSpace']);
+    Route::put('parking-spaces/{space}',[\App\MiniCrm\Http\CardExtensionsController::class,'saveSpace'])->whereNumber('space');
+    Route::post('cards/{card}/face',[\App\MiniCrm\Http\CardExtensionsController::class,'staffUpload'])->whereNumber('card');
+    Route::get('cards/{card}/face/image',[\App\MiniCrm\Http\CardExtensionsController::class,'image'])->whereNumber('card');
+    Route::patch('cards/{card}/face',[\App\MiniCrm\Http\CardExtensionsController::class,'review'])->whereNumber('card');
     Route::get('cards', [A::class, 'cards']);
     Route::post('apartments/{apartment}/cards', [A::class, 'createCard'])->whereNumber('apartment');
     Route::patch('cards/{card}', [A::class, 'updateCard'])->whereNumber('card');

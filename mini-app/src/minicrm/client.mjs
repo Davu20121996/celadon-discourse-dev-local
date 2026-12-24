@@ -7,6 +7,22 @@ const errors = {
   429: 'Bạn thao tác quá nhanh. Vui lòng thử lại sau.',
 };
 const codes = {
+  card_quota_reached: 'Căn hộ đã sử dụng hết số thẻ cư dân/xe máy được cấp.',
+  parking_space_required: 'Vui lòng chọn ô xe đã được BQL gán cho căn hộ.',
+  parking_card_quota_reached: 'Ô xe đã đủ 2 thẻ ô tô.',
+  motorcycle_details_required: 'Nhập loại xe máy và biển số xe.',
+  apartment_owner_required: 'Chủ hộ chính cần liên hệ BQL để chuyển chủ hộ trước khi hủy liên kết.',
+  face_changed: 'Ảnh đã được cập nhật. Vui lòng tải lại.',
+
+  helpdesk_disabled: 'Dịch vụ Helpdesk chưa được bật.',
+  helpdesk_identity_missing: 'Tài khoản Zalo chưa được liên kết với GLPI. Vui lòng liên hệ BQL.',
+  helpdesk_glpi_unavailable: 'Chưa kết nối được GLPI. Vui lòng thử lại sau.',
+  helpdesk_ticket_unavailable: 'Không thể đọc ticket hoặc quyền truy cập đã thay đổi.',
+  helpdesk_ticket_closed: 'Ticket đã giải quyết hoặc đóng, không thể phản hồi.',
+  helpdesk_category_invalid: 'Danh mục chưa được cấp. Vui lòng làm mới.',
+  helpdesk_apartment_forbidden: 'Bạn không có quyền gửi yêu cầu cho căn hộ này.',
+  helpdesk_key_conflict: 'Nội dung đã thay đổi sau khi gửi. Hãy kiểm tra Yêu cầu của tôi.',
+
   apartment_code_not_found: 'Không tìm thấy mã căn hộ. Vui lòng nhập đúng mã BQL cung cấp.',
   apartment_code_ambiguous: 'Mã căn hộ chưa xác định duy nhất. Vui lòng liên hệ BQL.',
   phone_request_unavailable: 'Không thể gửi yêu cầu với số này. Hãy liên hệ chủ hộ, hoặc dùng mã liên kết.',
@@ -67,10 +83,10 @@ function waitForCrmResult(signal, start) {
   });
 }
 
-export function createCrmClient({ urlFor, getToken, invalidateToken = () => {}, fetchImpl = fetch }) {
+export function createCrmClient({ urlFor, getToken, invalidateToken = () => {}, fetchImpl = fetch, moduleName = "Mini CRM" }) {
   return async function request(path, { method = 'GET', body, signal = new AbortController().signal } = {}) {
     const url = urlFor(path);
-    if (!url) throw new CrmApiError(0, 'Chưa cấu hình máy chủ Mini CRM.');
+    if (!url) throw new CrmApiError(0, `Chưa cấu hình máy chủ ${moduleName}.`);
     let token;
     try {
       token = await waitForCrmResult(signal, () => getToken(signal));
@@ -80,17 +96,18 @@ export function createCrmClient({ urlFor, getToken, invalidateToken = () => {}, 
     }
     if (signal.aborted) throw cancelled();
     if (typeof token !== 'string' || !token) throw new CrmApiError(401, errors[401]);
+    const multipart = typeof FormData !== 'undefined' && body instanceof FormData;
     let response;
     try {
       response = await waitForCrmResult(signal, () => fetchImpl(url, {
         method, credentials: 'omit', cache: 'no-store', redirect: 'error',
-        headers: { Accept: 'application/json', Authorization: 'Bearer ' + token, ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}) },
-        ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+        headers: { Accept: 'application/json', Authorization: 'Bearer ' + token, ...(body !== undefined && !multipart ? { 'Content-Type': 'application/json' } : {}) },
+        ...(body !== undefined ? { body: multipart ? body : JSON.stringify(body) } : {}),
       }));
     } catch (error) {
       if (signal.aborted) throw error;
       if (method !== 'GET') throw new CrmApiError(0, 'Chưa rõ kết quả thao tác. Hãy làm mới và kiểm tra trước khi thử lại.');
-      throw new CrmApiError(0, 'Không kết nối được Mini CRM. Vui lòng thử lại.');
+      throw new CrmApiError(0, `Không kết nối được ${moduleName}. Vui lòng thử lại.`);
     }
     const payload = await waitForCrmResult(signal, () => response.json()).catch(error => {
       if (signal.aborted) throw error;
@@ -100,13 +117,13 @@ export function createCrmClient({ urlFor, getToken, invalidateToken = () => {}, 
     if (response.status === 401) invalidateToken(token);
     if (!response.ok) {
       const details = response.status === 422 && payload?.errors ? Object.values(payload.errors).flat().join(' ') : '';
-      throw new CrmApiError(response.status, codes[payload?.message] ?? (details || errors[response.status] || 'Máy chủ Mini CRM chưa sẵn sàng. Vui lòng thử lại.'));
+      throw new CrmApiError(response.status, codes[payload?.message] ?? (details || (response.status === 404 && moduleName === 'Helpdesk' ? 'Không tìm thấy ticket.' : errors[response.status]) || `Máy chủ ${moduleName} chưa sẵn sàng. Vui lòng thử lại.`));
     }
     // Older iOS WebViews may not implement Object.hasOwn. Validate list shape
     // before handing it to React, so an unexpected response shows retry UI.
     const list = (path === 'invitations/phone-lookup' && method === 'POST') || /^(cards|verifications|verification-apartments|voting-sessions|invitations\/incoming|invitations\/my-phone-requests|apartments\/\d+\/phone-requests|apartments\/\d+\/invitations|apartments\/\d+\/service-requests)(?:\?|$)/.test(path) && method === 'GET';
     if (!payload || !Object.prototype.hasOwnProperty.call(payload, 'data') || payload.data == null || (list && !Array.isArray(payload.data))) {
-      throw new CrmApiError(502, 'Máy chủ Mini CRM trả dữ liệu không hợp lệ.');
+      throw new CrmApiError(502, `Máy chủ ${moduleName} trả dữ liệu không hợp lệ.`);
     }
     if (method === 'GET' && /^verification-apartments(?:\?|$)/.test(path) && payload.data.some(a => !a || !/^[1-9]\d*$/.test(String(a.id)) || typeof a.code !== 'string' || !['available','pending','link_blocked'].includes(a.verification_state))) {
       throw new CrmApiError(502, 'Danh sách căn hộ xác minh không hợp lệ. Vui lòng thử lại.');

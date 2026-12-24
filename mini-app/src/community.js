@@ -29,6 +29,11 @@ export const miniCrmUrl = (path) => {
   if (!/^[a-z0-9/-]+$/.test(resource)) return null;
   return serviceUrl(backendUrl, '/api/v1/minicrm/' + resource, Object.fromEntries(new URLSearchParams(query)));
 };
+export const helpdeskUrl = (path) => {
+  const [resource, query] = path.split('?', 2);
+  if (!/^[a-z0-9/-]+$/.test(resource)) return null;
+  return serviceUrl(backendUrl, '/api/v1/helpdesk/' + resource, Object.fromEntries(new URLSearchParams(query)));
+};
 export const miniAppSessionUrl = serviceUrl(backendUrl, '/api/v1/auth/zalo/miniapp/session');
 export const miniAppProfileUrl = serviceUrl(backendUrl, '/api/v1/auth/zalo/miniapp');
 export const forumInteractionUrl = (path) => serviceUrl(backendUrl, '/api/v1/auth/zalo/miniapp/forum/' + path);
@@ -41,6 +46,10 @@ export const forumTopicUrl = (selector, fallbackId) => serviceUrl(backendUrl,
 export const forumFeedUrl = (page, categoryKey, subcategory, top) => serviceUrl(backendUrl,
   categoryKey ? '/api/v1/forum/categories/' + encodeURIComponent(categoryKey) + '/topics' : '/api/v1/forum/topics',
   { page, ...(categoryKey && subcategory ? { subcategory } : {}), ...(categoryKey && !top ? { sort: 'latest' } : {}) });
+export const campaignUrl = path => {
+  if (!/^[a-z0-9/-]+$/.test(path)) return null;
+  return serviceUrl(backendUrl,'/api/v1/miniapp/campaigns/'+path);
+};
 export const miniAppContentUrl = serviceUrl(backendUrl, '/api/v1/miniapp/content');
 export const heroCopy = topicCatalog.hero;
 

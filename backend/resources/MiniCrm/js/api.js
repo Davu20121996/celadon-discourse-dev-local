@@ -30,6 +30,13 @@ const ERROR_MESSAGES = {
 
 // Server abort() codes with user-facing Vietnamese text (see Crm service).
 const CODE_MESSAGES = {
+  card_quota_reached: 'Căn hộ đã đủ số lượng thẻ cư dân/xe máy.',
+  parking_space_required: 'Cần chọn ô xe thuộc căn hộ.',
+  parking_card_quota_reached: 'Ô xe đã đủ 2 thẻ ô tô.',
+  parking_space_in_use: 'Cần thu hồi các thẻ đang sử dụng trước khi đổi ô xe.',
+  motorcycle_details_required: 'Nhập loại xe và biển số xe máy.',
+  face_changed: 'Ảnh đã thay đổi, hãy làm mới để duyệt đúng ảnh.',
+
   verification_expiry_required: 'BQL cần chọn hạn đại diện theo hợp đồng trước khi duyệt.',
   glpi_workflow_disabled: 'GLPI chưa bật. Hãy cấu hình MINICRM_GLPI_ENABLED=true.',
   glpi_ticket_not_ready: 'Chưa tạo được ticket/approval GLPI. Kiểm tra kết nối và quyền ghi API rồi thử lại.',
@@ -89,14 +96,15 @@ async function request(base, { method = 'GET', path, query, body, token, signal 
   if (isWrite && !token) {
     Object.assign(headers, csrfHeaders());
   }
-  if (body !== undefined) headers['Content-Type'] = 'application/json';
+  const multipart = typeof FormData !== 'undefined' && body instanceof FormData;
+  if (body !== undefined && !multipart) headers['Content-Type'] = 'application/json';
 
   let response;
   try {
     response = await fetch(url, {
       method,
       headers,
-      body: body !== undefined ? JSON.stringify(body) : undefined,
+      body: body !== undefined ? (multipart ? body : JSON.stringify(body)) : undefined,
       credentials: token ? 'omit' : 'same-origin',
       cache: 'no-store',
       redirect: 'error',

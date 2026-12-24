@@ -1,0 +1,267 @@
+<?php
+namespace App\Helpdesk;
+
+use App\MiniCrm\Services\Crm;
+use App\Services\GlpiApiException;
+use App\Services\GlpiClient;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+
+final class Controller
+{
+    private function tickets() { return DB::table('helpdesk_tickets'); }
+    private function replies() { return DB::table('helpdesk_replies'); }
+    private function user(Request $r) { return $r->attributes->get('helpdesk_user'); }
+    private function own(Request $r, string $id): object
+    {
+        $row = $this->tickets()->where('user_id',$this->user($r)->id)->where('id',$id)->first();
+        abort_unless($row,404);
+        return $row;
+    }
+
+    private function categories(string $kind): array
+    {
+        $items = [];
+        foreach ((array)config('helpdesk.categories.'.$kind,[]) as $id=>$label) {
+            if (ctype_digit((string)$id) && (int)$id > 0 && is_string($label) && trim($label) !== '') $items[] = ['id'=>(int)$id,'label'=>$label];
+        }
+        return $items;
+    }
+
+    private function apartments(int $user): array
+    {
+        return Crm::table('apartments')->whereIn('id',Crm::operationalMemberships()->where('user_id',$user)->select('apartment_id'))
+            ->orderBy('code')->get(['id','code'])->all();
+    }
+
+    public function catalog(Request $r)
+    {
+        return response()->json(['data'=>[
+            'types'=>[
+                ['id'=>'incident','label'=>'Báo sự cố','categories'=>$this->categories('incident')],
+                ['id'=>'request','label'=>'Yêu cầu dịch vụ','categories'=>$this->categories('request')],
+            ],
+            'apartments'=>$this->apartments($this->user($r)->id),
+            'urgencies'=>[1,2,3,4,5],
+        ]]);
+    }
+
+    private function requester(Request $r, GlpiClient $client): int
+    {
+        $subject = $this->user($r)->bridge_subject;
+        abort_unless(is_string($subject) && preg_match('/\A[a-zA-Z0-9_-]{1,100}\z/',$subject),409,'helpdesk_identity_missing');
+        try { $id = $client->helpdeskRequester('zalo-'.$subject); }
+        catch (GlpiApiException) { abort(503,'helpdesk_glpi_unavailable'); }
+        abort_unless($id > 0,409,'helpdesk_identity_missing');
+        return $id;
+    }
+
+    private function presentation(object $row): array
+    {
+        return [
+            'id'=>$row->id,'ticket_number'=>$row->sync_state === 'synced' ? $row->glpi_id : null,
+            'title'=>$row->title,'kind'=>$row->kind,'location'=>$row->location,
+            'urgency'=>(int)$row->urgency,'status'=>$row->sync_state === 'synced' ? $row->remote_status : null,
+            'sync_state'=>$row->sync_state,'checked_at'=>$row->checked_at,
+            'created_at'=>\Illuminate\Support\Carbon::parse($row->created_at)->toISOString(),
+        ];
+    }
+    public function index(Request $r)
+    {
+        $filters = $r->validate(['q'=>'nullable|string|max:140','status'=>'nullable|in:all,open,closed','page'=>'nullable|integer|min:1|max:10000']);
+        $query = $this->tickets()->where('user_id',$this->user($r)->id);
+        if (($filters['status'] ?? '') === 'closed') $query->where('sync_state','synced')->whereIn('remote_status',[5,6]);
+        if (($filters['status'] ?? '') === 'open') $query->where(fn($q)=>$q->where('sync_state','!=','synced')->orWhereNull('remote_status')->orWhereNotIn('remote_status',[5,6]));
+        if (trim($filters['q'] ?? '') !== '') {
+            $search = trim($filters['q']);
+            $query->where(function ($q) use ($search) {
+                $q->whereRaw('LOWER(title) LIKE ?', ['%'.mb_strtolower($search).'%']);
+                if (ctype_digit(ltrim($search,'#'))) $q->orWhere('glpi_id',(int)ltrim($search,'#'));
+            });
+        }
+        $page = $query->orderByDesc('created_at')->orderByDesc('id')->paginate(20);
+        return response()->json(['data'=>array_map($this->presentation(...),$page->items()),'meta'=>['page'=>$page->currentPage(),'last_page'=>$page->lastPage()]]);
+    }
+    public function summary(Request $r)
+    {
+        $count = $this->tickets()->where('user_id',$this->user($r)->id)->where(fn($q)=>$q->where('sync_state','!=','synced')->orWhereNull('remote_status')->orWhereNotIn('remote_status',[5,6]))->count();
+        return response()->json(['data'=>['open_count'=>$count]]);
+    }
+    public function create(Request $r)
+    {
+        $d = $r->validate([
+            'request_key'=>'required|uuid','kind'=>'required|in:incident,request',
+            'category_id'=>'required|integer|min:1','urgency'=>'required|integer|between:1,5',
+            'title'=>'required|string|max:140','description'=>'required|string|max:5000',
+            'apartment_id'=>'nullable|integer|min:1',
+        ]);
+        $uid = $this->user($r)->id;
+        $key = strtolower($d['request_key']);
+        $hash = hash('sha256',json_encode([$d['kind'],(int)$d['category_id'],(int)$d['urgency'],$d['title'],$d['description'],(int)($d['apartment_id'] ?? 0)],JSON_THROW_ON_ERROR));
+        $existing = $this->tickets()->where('user_id',$uid)->where('request_key',$key)->first();
+        if ($existing) {
+            abort_unless(hash_equals($existing->payload_hash,$hash),409,'helpdesk_key_conflict');
+            if ($existing->sync_state !== 'queued') return response()->json(['data'=>$this->presentation($existing)]);
+        }
+        abort_unless(in_array((int)$d['category_id'],array_column($this->categories($d['kind']),'id'),true),422,'helpdesk_category_invalid');
+        $location = 'Khu vực chung';
+        if (!empty($d['apartment_id'])) {
+            $apt = collect($this->apartments($uid))->firstWhere('id',(int)$d['apartment_id']);
+            abort_unless($apt,403,'helpdesk_apartment_forbidden');
+            $location = 'Căn hộ '.$apt->code;
+        }
+        $client = GlpiClient::configured();
+        $requester = $this->requester($r,$client);
+        $entity = (int)config('helpdesk.entity_id');
+        $this->tickets()->insertOrIgnore([
+            'id'=>(string)Str::uuid(),'user_id'=>$uid,'request_key'=>$key,'payload_hash'=>$hash,
+            'requester_id'=>$requester,'entity_id'=>$entity,'kind'=>$d['kind'],'category_id'=>$d['category_id'],
+            'urgency'=>$d['urgency'],'title'=>$d['title'],'description'=>$d['description'],'location'=>$location,
+            'apartment_id'=>$d['apartment_id'] ?? null,'sync_state'=>'queued','created_at'=>now(),'updated_at'=>now(),
+        ]);
+        $row = $this->tickets()->where('user_id',$uid)->where('request_key',$key)->first();
+        abort_unless($row && hash_equals($row->payload_hash,$hash) && (int)$row->requester_id === $requester && (int)$row->entity_id === $entity,409,'helpdesk_key_conflict');
+        $q = $this->tickets()->where('id',$row->id);
+        if ($this->tickets()->where('id',$row->id)->where('sync_state','queued')->update(['sync_state'=>'working','updated_at'=>now()])) {
+            try {
+                $remote = $client->createItem('Ticket',[
+                    'name'=>self::remoteTitle($row),'content'=>self::html($row->description."\n\nVị trí: ".$row->location),
+                    'type'=>$row->kind === 'incident' ? 1 : 2,'urgency'=>(int)$row->urgency,
+                    'itilcategories_id'=>(int)$row->category_id,'entities_id'=>$entity,
+                    '_users_id_requester'=>$requester,
+                ]);
+                $q->update(['glpi_id'=>$remote,'sync_state'=>'checking','description'=>null,'updated_at'=>now()]);
+            } catch (GlpiApiException $e) {
+                $q->update(['sync_state'=>$e->createRejected ? 'queued' : 'uncertain','updated_at'=>now()]);
+            }
+            self::refresh($q->first(),$client);
+        }
+        $row = $q->first();
+        return response()->json(['data'=>$this->presentation($row)],$row->sync_state === 'synced' ? 201 : 202);
+    }
+
+    public function retry(Request $r,string $id)
+    {
+        $row = $this->own($r,$id);
+        abort_unless($row->sync_state === 'queued' && !$row->glpi_id && $row->description !== null,409,'helpdesk_ticket_unavailable');
+        $r->replace([
+            'request_key'=>$row->request_key,'kind'=>$row->kind,'category_id'=>(int)$row->category_id,
+            'urgency'=>(int)$row->urgency,'title'=>$row->title,'description'=>$row->description,
+            'apartment_id'=>$row->apartment_id === null ? null : (int)$row->apartment_id,
+        ]);
+        return $this->create($r);
+    }
+
+    public function retryReply(Request $r,string $id,string $replyId)
+    {
+        $this->own($r,$id);
+        $reply = $this->replies()->where('ticket_id',$id)->where('id',$replyId)->first();
+        abort_unless($reply,404);
+        abort_unless($reply->sync_state === 'queued' && !$reply->glpi_id && $reply->body !== null,409,'helpdesk_ticket_unavailable');
+        $r->replace(['request_key'=>$reply->request_key,'body'=>$reply->body]);
+        return $this->reply($r,$id);
+    }
+
+    public static function remoteTitle(object $row): string
+    {
+        return '[MiniApp '.$row->id.'] '.$row->title;
+    }
+
+    private static function html(string $s): string
+    {
+        return nl2br(htmlspecialchars($s,ENT_QUOTES | ENT_SUBSTITUTE,'UTF-8'));
+    }
+    private static function plain(?string $s): string
+    {
+        // GLPI stores HTML, sometimes entity encoded. Return text, never HTML.
+        return trim(strip_tags(html_entity_decode(preg_replace('/<br\s*\/?\s*>/i',"\n",$s ?? ''),ENT_QUOTES | ENT_HTML5,'UTF-8')));
+    }
+    public static function refresh(object $row, GlpiClient $client, bool $timeline = false): ?array
+    {
+        $q = DB::table('helpdesk_tickets')->where('id',$row->id);
+        try {
+            $remote = $row->glpi_id;
+            if (!$remote && in_array($row->sync_state,['uncertain','working'],true)) {
+                $remote = $client->findTicketByTitle(self::remoteTitle($row),(int)$row->entity_id);
+                if (!$remote) return null;
+                $q->update(['glpi_id'=>$remote,'sync_state'=>'checking','description'=>null,'updated_at'=>now()]);
+            }
+            if (!$remote) return null;
+            $snapshot = $client->helpdeskSnapshot((int)$remote,(int)$row->requester_id,(int)$row->entity_id,$timeline);
+            if (!$snapshot) {
+                $q->update(['sync_state'=>'blocked','remote_status'=>null,'checked_at'=>now(),'updated_at'=>now()]);
+                return null;
+            }
+            $q->update(['sync_state'=>'synced','remote_status'=>(int)($snapshot['ticket']['status'] ?? 0),'checked_at'=>now(),'updated_at'=>now()]);
+            return $snapshot;
+        } catch (GlpiApiException) {
+            return null;
+        }
+    }
+    public function show(Request $r,string $id)
+    {
+        $row = $this->own($r,$id);
+        $client = GlpiClient::configured();
+        if ($row->glpi_id || in_array($row->sync_state,['working','uncertain'],true)) {
+            $requester = $this->requester($r,$client);
+            abort_unless($requester === (int)$row->requester_id,403);
+        }
+        $snapshot = self::refresh($row,$client,true);
+        $row = $this->own($r,$id);
+        $data = $this->presentation($row);
+        $data['description'] = $snapshot ? self::plain($snapshot['ticket']['content'] ?? '') : ($row->glpi_id ? null : $row->description);
+        $data['can_reply'] = $snapshot && in_array((int)$row->remote_status,[1,2,3,4],true);
+        $data['live'] = $snapshot !== null;
+        $data['timeline'] = $snapshot ? array_map(fn($f)=>[
+            'id'=>(int)($f['id'] ?? 0),'body'=>self::plain($f['content'] ?? ''),
+            'created_at'=>$f['date'] ?? null,
+        ],$snapshot['followups']) : [];
+        if ($snapshot) {
+            foreach ($this->replies()->where('ticket_id',$id)->whereIn('sync_state',['working','uncertain'])->get() as $pending) {
+                $marker = "[MiniApp ".$pending->id." · requester #".$row->requester_id."]";
+                $matches = array_values(array_filter($snapshot['followups'],fn($f)=>str_starts_with(self::plain($f['content'] ?? ''),$marker."\n")));
+                if (count($matches) === 1 && (int)($matches[0]['id'] ?? 0)>0) {
+                    $this->replies()->where('id',$pending->id)->whereIn('sync_state',['working','uncertain'])->update(['glpi_id'=>(int)$matches[0]['id'],'sync_state'=>'synced','body'=>null,'updated_at'=>now()]);
+                }
+            }
+        }
+        $data['pending_replies'] = $this->replies()->where('ticket_id',$id)->where('sync_state','!=','synced')->get(['id','sync_state','created_at']);
+        return response()->json(['data'=>$data]);
+    }
+
+    public function reply(Request $r,string $id)
+    {
+        $row = $this->own($r,$id);
+        $d = $r->validate(['request_key'=>'required|uuid','body'=>'required|string|max:4000']);
+        $key = strtolower($d['request_key']);
+        $hash = hash('sha256',$d['body']);
+        $old = $this->replies()->where('ticket_id',$id)->where('request_key',$key)->first();
+        if ($old) {
+            abort_unless(hash_equals($old->payload_hash,$hash),409,'helpdesk_key_conflict');
+            if ($old->sync_state !== 'queued') return response()->json(['data'=>['id'=>$old->id,'sync_state'=>$old->sync_state]]);
+        }
+        $client = GlpiClient::configured();
+        abort_unless($row->glpi_id && $this->requester($r,$client) === (int)$row->requester_id,403);
+        $snapshot = self::refresh($row,$client);
+        abort_unless($snapshot,409,'helpdesk_ticket_unavailable');
+        abort_unless(in_array((int)($snapshot['ticket']['status'] ?? 0),[1,2,3,4],true),409,'helpdesk_ticket_closed');
+        $this->replies()->insertOrIgnore(['id'=>(string)Str::uuid(),'ticket_id'=>$id,'request_key'=>$key,'payload_hash'=>$hash,'body'=>$d['body'],'sync_state'=>'queued','created_at'=>now(),'updated_at'=>now()]);
+        $reply = $this->replies()->where('ticket_id',$id)->where('request_key',$key)->first();
+        abort_unless($reply && hash_equals($reply->payload_hash,$hash),409,'helpdesk_key_conflict');
+        $q = $this->replies()->where('id',$reply->id);
+        if ($this->replies()->where('id',$reply->id)->where('sync_state','queued')->update(['sync_state'=>'working','updated_at'=>now()])) {
+            try {
+                $remote = $client->createItem('ITILFollowup',[
+                    'itemtype'=>'Ticket','items_id'=>(int)$row->glpi_id,'is_private'=>0,
+                    'content'=>self::html("[MiniApp ".$reply->id." · requester #".$row->requester_id."]\n".$reply->body),
+                ]);
+                $q->update(['glpi_id'=>$remote,'sync_state'=>'synced','body'=>null,'updated_at'=>now()]);
+            } catch (GlpiApiException $e) {
+                $q->update(['sync_state'=>$e->createRejected ? 'queued' : 'uncertain','updated_at'=>now()]);
+            }
+        }
+        $reply = $q->first();
+        return response()->json(['data'=>['id'=>$reply->id,'sync_state'=>$reply->sync_state]],$reply->sync_state === 'synced' ? 201 : 202);
+    }
+}

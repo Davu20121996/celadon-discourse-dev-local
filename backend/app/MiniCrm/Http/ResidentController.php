@@ -3,6 +3,7 @@
 namespace App\MiniCrm\Http;
 
 use App\MiniCrm\Services\Crm;
+use App\MiniCrm\Services\CardPolicy;
 use App\MiniCrm\Services\ServiceRequests;
 use App\Models\ExternalIdentity;
 use App\MiniCrm\Services\Checkout;
@@ -72,10 +73,7 @@ final class ResidentController
             })->where('i.apartment_id',$apartment)->whereIn('i.household_member_id',$households->pluck('id'))
             ->whereNull('i.accepted_by')->orderByDesc('i.id')
             ->get(['i.household_member_id','i.requires_owner_approval','i.revoked_at','i.expires_at','im.role','im.status','im.starts_at','im.valid_until'])->groupBy('household_member_id') : collect();
-        $services = $manager ? Crm::table('service_requests')->where('apartment_id',$apartment)
-            ->whereIn('reference',$households->map(fn ($h)=>'household:'.$h->id)->all())
-            ->get(['reference','ticket_id','sync_status','status'])->keyBy('reference') : collect();
-        $household = $households->map(function ($row) use ($manager,$m,$invites,$services) {
+        $household = $households->map(function ($row) use ($manager,$m,$invites) {
             $canManage = $manager && $this->mayManage($m,$row);
             $status = $row->phone_lookup_hash !== null ? 'waiting_phone' : 'offline';
             if ($canManage) {
@@ -89,12 +87,12 @@ final class ResidentController
                 elseif ($row->invitation_expires_at) $status = 'waiting_confirmation';
                 elseif ($history->isNotEmpty()) $status = $history->first()->revoked_at ? 'revoked' : 'expired';
             }
-            return ['id'=>$row->id,'name'=>$row->name,'relationship'=>$row->relationship,'phone_pending'=>$row->phone_lookup_hash !== null,'invitation_status'=>$status,'can_remove'=>$canManage,'phone_offer'=>$row->invitation_expires_at !== null,'invitation_message'=>$canManage ? $row->invitation_message : null,'glpi_request'=>$canManage ? $services->get('household:'.$row->id) : null];
+            return ['id'=>$row->id,'name'=>$row->name,'relationship'=>$row->relationship,'phone_pending'=>$row->phone_lookup_hash !== null,'invitation_status'=>$status,'can_remove'=>$canManage,'phone_offer'=>$row->invitation_expires_at !== null,'invitation_message'=>$canManage ? $row->invitation_message : null,'glpi_request'=>null];
         });
-        return $this->ok((array) $a + Crm::capacityStats($a, Crm::occupancy($apartment), Crm::nonResidentOwners()->where('apartment_id', $apartment)->count()) + ['membership' => array_diff_key((array) $m,['added_by'=>true]), 'can_manage_members' => $manager, 'can_manage_cards'=>$cardManager, 'household_members'=>$household,'pending_invitation_count'=>$household->where('phone_offer',true)->count(), 'hidden_role_counts'=>$hidden->groupBy('role')->map(fn ($rows) => $rows->count()),
+        return $this->ok((array) $a + Crm::capacityStats($a, Crm::occupancy($apartment), Crm::nonResidentOwners()->where('apartment_id', $apartment)->count()) + ['membership' => array_diff_key((array) $m,['added_by'=>true]), 'can_manage_members' => $manager, 'can_manage_cards'=>$cardManager, 'household_members'=>$household,'pending_invitation_count'=>$household->where('phone_offer',true)->count(),'card_quota'=>CardPolicy::counts($apartment),'parking_spaces'=>CardPolicy::parking($apartment), 'hidden_role_counts'=>$hidden->groupBy('role')->map(fn ($rows) => $rows->count()),
             'members' => $members->map(fn ($member) => ($cardManager || $member->id === $m->id
                 ? array_diff_key((array) $member, ['added_by'=>true]) : ['id' => $member->id, 'user_id' => $member->user_id, 'role' => $member->role, 'relationship'=>$member->relationship, 'is_residing'=>(bool) $member->is_residing]) + ['name' => $names[$member->user_id], 'can_remove'=>$manager && $member->role === 'resident' && $this->mayManage($m,$member)]),
-            'cards' => Crm::cardRows()->where('apartment.id',$apartment)->where(fn ($q) => $q->whereIn('minicrm_cards.membership_id',$cardMembershipIds)->when($cardManager,fn ($q) => $q->orWhere('household.status','active')))->get()->map([Crm::class, 'cardView'])]);
+            'cards' => Crm::cardRows()->where('apartment.id',$apartment)->where(fn ($q) => $q->whereIn('minicrm_cards.membership_id',$cardMembershipIds)->when($cardManager,fn ($q) => $q->orWhere('household.status','active')))->get()->map([Crm::class, 'residentCardView'])]);
     }
 
     public function saveHouseholdMember(Request $r, int $apartment)
@@ -125,8 +123,7 @@ final class ResidentController
             if ($row->invitation_expires_at) {
                 Crm::table('household_members')->where('id',$household)->update(['status'=>'revoked','phone_lookup_hash'=>null,'updated_at'=>now()]);
                 Crm::table('invitations')->where('household_member_id',$household)->whereNull('accepted_by')->update(['revoked_at'=>now(),'updated_at'=>now()]);
-                ServiceRequests::record($r,'household:'.$household,'member_invitation',$apartment,['decision'=>'cancelled','reason'=>$d['reason'] ?? null],'rejected');
-                if (!ServiceRequests::enabled()) Crm::auditHousehold($r,'invitation.revoked',$household,$apartment,$row);
+                Crm::auditHousehold($r,'invitation.revoked',$household,$apartment,$row);
                 return null;
             }
             return Checkout::household($r, $apartment, $household, $d['reason'] ?? null);
@@ -184,7 +181,7 @@ final class ResidentController
             $knownUsers = ExternalIdentity::query()->where('provider','zalo')->whereIn('app_scope',[config('bridge.zalo.web_app_scope'),config('bridge.zalo.miniapp_app_scope')])->whereNotNull('phone_verified_at')->whereIn('phone_lookup_hash',$hashes)->distinct()->pluck('user_id');
             abort_if($knownUsers->count() === 1 && Crm::active(Crm::table('memberships'))->where('apartment_id',$apartment)->where('user_id',$knownUsers->first())->exists(),409,'already_member');
             // Keep backwards compatibility for older clients sending a full offline profile.
-            $legacy = isset($d['name']) && !ServiceRequests::enabled();
+            $legacy = isset($d['name']);
             $duplicates = $legacy ? Crm::table('household_members')->where('status','active') : Crm::householdMembers($apartment);
             abort_if($duplicates->where('phone_lookup_hash',$hashes[1])->exists(),409,'phone_profile_exists');
             $id = Crm::table('household_members')->insertGetId([
@@ -193,8 +190,7 @@ final class ResidentController
                 'invitation_message'=>$d['message'] ?? null,'invitation_expires_at'=>$legacy ? null : now()->addDays(7),
                 'created_at'=>now(),'updated_at'=>now(),
             ]);
-            ServiceRequests::record($r,'household:'.$id,'member_invitation',$apartment,['household_id'=>$id,'role'=>'resident','phone_suffix'=>substr($d['phone'],-4),'message'=>$d['message'] ?? null]);
-            if (!ServiceRequests::enabled()) Crm::auditHousehold($r,'household.saved',$id,$apartment,null,['source'=>'phone','actor_apartment_role'=>$actor->role]);
+            Crm::auditHousehold($r,'household.saved',$id,$apartment,null,['source'=>'phone','actor_apartment_role'=>$actor->role]);
             return ['id'=>$id,'status'=>$legacy ? 'offline' : 'pending'];
         },3);
         return $this->ok($result,201);
@@ -314,7 +310,7 @@ final class ResidentController
                 $household = Crm::householdMembers($apartment)->where('id',$v->household_member_id)->first();
                 if ($household?->invitation_expires_at) {
                     Crm::table('household_members')->where('id',$household->id)->update(['status'=>'revoked','phone_lookup_hash'=>null,'updated_at'=>now()]);
-                    ServiceRequests::record($r,'household:'.$household->id,'member_invitation',$apartment,['recipient_id'=>$v->target_user_id,'decision'=>'rejected'],'rejected');
+                    Crm::auditHousehold($r,'invitation.revoked',$household->id,$apartment,$household,['recipient_id'=>$v->target_user_id,'decision'=>'rejected']);
                 }
                 Crm::table('invitations')->where('id',$v->id)->update(['revoked_at'=>now(),'updated_at'=>now()]);
                 Crm::audit($r,'phone_request.rejected','invitation',$v->id,['apartment_id'=>$apartment,'user_id'=>$v->target_user_id,'household_member_id'=>$v->household_member_id,'before'=>['status'=>'pending'],'after'=>['status'=>'revoked']]);
@@ -335,7 +331,7 @@ final class ResidentController
             ->select('minicrm_invitations.id','minicrm_invitations.apartment_id','a.code as apartment_code','expires_at','relationship')->orderByDesc('minicrm_invitations.id')->get();
         $offers = $this->phoneOffers($this->uid($r))->get(['h.id as offer_id','h.apartment_id','a.code as apartment_code','h.invitation_expires_at as expires_at','h.invitation_message as message'])->map(function ($offer) {
             $offer->id = 'phone-'.$offer->offer_id;
-            $offer->glpi_pending = ServiceRequests::enabled() && !Crm::table('service_requests')->where('reference','household:'.$offer->offer_id)->whereNotNull('ticket_id')->exists();
+            $offer->glpi_pending = false;
             return $offer;
         });
         return $this->ok($rows->concat($offers)->values());
@@ -385,10 +381,9 @@ final class ResidentController
             if ($d['decision'] === 'reject') {
                 Crm::table('household_members')->where('id',$household)->update(['status'=>'revoked','phone_lookup_hash'=>null,'updated_at'=>now()]);
                 Crm::table('invitations')->where('household_member_id',$household)->whereNull('accepted_by')->update(['revoked_at'=>now(),'updated_at'=>now()]);
-                ServiceRequests::record($r,'household:'.$household,'member_invitation',$offer->apartment_id,['recipient_id'=>$uid,'decision'=>'rejected'],'rejected');
+                Crm::auditHousehold($r,'invitation.revoked',$household,$offer->apartment_id,$offer,['recipient_id'=>$uid,'decision'=>'rejected']);
                 return $this->ok(['status'=>'rejected']);
             }
-            ServiceRequests::requireTicket('household:'.$household);
             $id = Crm::table('invitations')->insertGetId(['apartment_id'=>$offer->apartment_id,'household_member_id'=>$household,'inviter_id'=>$offer->added_by,'target_user_id'=>$uid,'token_hash'=>hash('sha256',Str::random(64)),'expires_at'=>$offer->invitation_expires_at,'created_at'=>now(),'updated_at'=>now()]);
             return $this->acceptInvitation($r,Crm::table('invitations')->find($id));
         },3);
@@ -477,7 +472,6 @@ final class ResidentController
                 abort_unless($household && $this->mayManage($inviter,$household), 409, 'invitation_unavailable');
                 if ($household->invitation_expires_at) {
                     abort_if(now()->gte($household->invitation_expires_at),409,'invitation_unavailable');
-                    ServiceRequests::requireTicket('household:'.$household->id);
                 }
                 // Replace the reserved resident slot, inside the same apartment transaction.
                 Crm::table('household_members')->where('id', $household->id)->update(['status'=>'linked', 'phone_lookup_hash'=>null, 'updated_at'=>now()]);
@@ -493,7 +487,6 @@ final class ResidentController
             }
             Crm::table('invitations')->where('id', $v->id)->update(['accepted_by' => $uid, 'updated_at' => now()]);
             Crm::auditMembership($r, 'invitation.accepted', $id, $v->apartment_id, $uid, $before, ['invitation_id'=>$v->id,'inviter_id'=>$v->inviter_id,'inviter_name'=>DB::table('users')->where('id',$v->inviter_id)->value('name'),'inviter_role'=>$inviter->role] + ($approvedRecipient !== null ? ['source'=>'phone_owner_approval','approved_by'=>$this->uid($r)] : []));
-            if ($household?->invitation_expires_at) ServiceRequests::record($r,'household:'.$household->id,'member_invitation',$v->apartment_id,['recipient_id'=>$uid,'membership_id'=>$id,'decision'=>'accepted'], 'approved');
             if ($approvedRecipient !== null) Crm::audit($r,'phone_request.approved','invitation',$v->id,['apartment_id'=>$v->apartment_id,'user_id'=>$uid,'household_member_id'=>$v->household_member_id,'membership_id'=>$id,'before'=>['status'=>'pending'],'after'=>['status'=>'accepted','role'=>'resident']]);
 
             return $id;
@@ -516,6 +509,20 @@ final class ResidentController
         });
 
         return $this->ok(['id' => $invitation, 'status' => 'revoked']);
+    }
+
+    public function unlink(Request $r,int $apartment)
+    {
+        $d=$r->validate(['reason'=>'required|string|min:3|max:1000','confirmed'=>'required|accepted']);
+        $history=DB::transaction(function()use($r,$apartment,$d){
+            Crm::apartment($apartment,true);
+            Crm::requireOperationalApartment($apartment);
+            $actor=Crm::member($apartment,$this->uid($r));
+            abort_if($actor->role==='owner',409,'apartment_owner_required');
+            $r->attributes->set('crm_actor_apartment_role',$actor->role);
+            return Checkout::membership($r,$apartment,$actor->id,false,trim($d['reason']),true);
+        },3);
+        return $this->ok(['history_id'=>$history,'status'=>'revoked','glpi_sync_status'=>'queued']);
     }
 
     public function remove(Request $r, int $apartment, int $membership)
@@ -617,14 +624,14 @@ final class ResidentController
 
     public function cards(Request $r)
     {
-        return Crm::cardRows()->where('apartment.is_active', true)->where('membership.status','!=','revoked')->where('membership.user_id', $this->uid($r))->orderByDesc('minicrm_cards.id')->paginate(25)->through([Crm::class, 'cardView']);
+        return Crm::cardRows()->where('apartment.is_active', true)->where('membership.status','!=','revoked')->where('membership.user_id', $this->uid($r))->orderByDesc('minicrm_cards.id')->paginate(25)->through([Crm::class, 'residentCardView']);
     }
 
     public function requestCard(Request $r, int $apartment, bool $staff = false)
     {
-        $d = $r->validate(['membership_id' => 'nullable|required_without:household_member_id|prohibits:household_member_id|integer', 'household_member_id'=>'nullable|required_without:membership_id|prohibits:membership_id|integer', 'type' => 'required|in:'.implode(',', Crm::CARD_TYPES), 'plate' => 'nullable|required_unless:type,resident|string|max:32', 'brand' => 'nullable|string|max:100', 'model' => 'nullable|string|max:100', 'color' => 'nullable|string|max:64', 'parking_position' => 'nullable|string|max:64']);
+        $d = $r->validate(['membership_id' => 'nullable|required_without:household_member_id|prohibits:household_member_id|integer', 'household_member_id'=>'nullable|required_without:membership_id|prohibits:membership_id|integer', 'type' => 'required|in:'.implode(',', Crm::CARD_TYPES), 'plate' => 'nullable|required_unless:type,resident|required_if:motorcycle_integrated,1,true|string|max:32', 'brand' => 'nullable|string|max:100', 'model' => 'nullable|string|max:100', 'color' => 'nullable|string|max:64', 'parking_position' => 'nullable|string|max:64','parking_space_id'=>'nullable|integer|min:1','motorcycle_integrated'=>'sometimes|boolean','motorcycle_type'=>'nullable|string|max:100']);
         $id = DB::transaction(function () use ($r, $apartment, $d, $staff) {
-            Crm::apartment($apartment, true);
+            $a = Crm::apartment($apartment, true);
             if (! $staff) Crm::requireOperationalApartment($apartment);
             $m = isset($d['membership_id']) ? Crm::active(Crm::table('memberships'))->where('apartment_id', $apartment)->where('id', $d['membership_id'])->first() : null;
             $h = isset($d['household_member_id']) ? Crm::householdMembers($apartment)->where('id',$d['household_member_id'])->first() : null;
@@ -635,10 +642,20 @@ final class ResidentController
                 abort_if($m && $actor->role === 'tenant_representative' && in_array($m->role,['owner','co_owner'],true),403);
                 abort_unless(($m && $actor->id === $m->id) || in_array($actor->role, Crm::MANAGERS, true), 403);
             }
-            if ($d['type'] === 'resident') {
-                foreach (['plate', 'brand', 'model', 'color', 'parking_position'] as $key) {
-                    unset($d[$key]);
-                }
+            $integrated = $d['type']==='resident' && (bool)($d['motorcycle_integrated'] ?? false);
+            if ($integrated) {
+                abort_unless(filled($d['motorcycle_type'] ?? null) && filled($d['plate'] ?? null),422,'motorcycle_details_required');
+            }
+            $d['motorcycle_integrated']=$integrated;
+            if (!$integrated) unset($d['motorcycle_type']);
+            if ($d['type']==='resident' && !$integrated) {
+                foreach (['plate','brand','model','color'] as $key) unset($d[$key]);
+            }
+            $space=CardPolicy::assertCapacity($a,$d['type'],isset($d['parking_space_id'])?(int)$d['parking_space_id']:null);
+            unset($d['parking_position'],$d['parking_space_id']);
+            if ($space) {
+                $d['parking_space_id']=$space->id;
+                $d['parking_position']=$space->code;
             }
             $id = Crm::table('cards')->insertGetId($d + ['created_at' => now(), 'updated_at' => now()]);
             Crm::audit($r, 'card.requested', 'card', $id, ['apartment_id'=>$apartment,'user_id'=>$m->user_id ?? null,'household_member_id'=>$h->id ?? null,'member_name'=>$h->name ?? ($m ? DB::table('users')->where('id',$m->user_id)->value('name') : null),'type'=>$d['type']]);
@@ -649,7 +666,7 @@ final class ResidentController
         if (ServiceRequests::enabled() && Crm::table('service_requests')->where('reference','card:'.$id)->exists()) {
             try { ServiceRequests::sync('card:'.$id); } catch (\Throwable $error) { report($error); }
         }
-        return $this->ok(Crm::cardView(Crm::cardRows()->where('minicrm_cards.id',$id)->first()), 201);
+        return $this->ok(($staff?Crm::cardView(Crm::cardRows()->where('minicrm_cards.id',$id)->first()):Crm::residentCardView(Crm::cardRows()->where('minicrm_cards.id',$id)->first())), 201);
     }
 
     public function reportLost(Request $r, int $card)
@@ -669,6 +686,7 @@ final class ResidentController
             $actor = Crm::member($apartment, $this->uid($r));
             abort_unless(($m && $m->user_id === $this->uid($r)) || ($h && $h->status==='active' && in_array($actor->role,Crm::MANAGERS,true)),403);
             abort_unless(Crm::table('cards')->where('id', $card)->whereIn('status', ['active', 'locked'])->update(['status' => 'lost', 'updated_at' => now()]), 409);
+            Crm::table('card_faces')->where('card_id',$card)->delete();
             Crm::audit($r, 'card.lost', 'card', $card, [
                 'apartment_id'=>$apartment,
                 'apartment_code'=>Crm::table('apartments')->where('id',$apartment)->value('code'),

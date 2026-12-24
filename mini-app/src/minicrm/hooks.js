@@ -3,7 +3,7 @@ import { miniCrmRequest } from '../miniapp-api';
 
 // Data is only held in memory. Refresh on returning to Zalo (the active account
 // or membership may have changed while the Mini App was in the background).
-export function useCrmResource(path, enabled = true) {
+export function useCrmResource(path, enabled = true, request = miniCrmRequest) {
   const [version, setVersion] = useState(0);
   const [state, setState] = useState({ path: null, loading: true });
   const reload = useCallback(() => setVersion(v => v + 1), []);
@@ -27,7 +27,7 @@ export function useCrmResource(path, enabled = true) {
         current.abort();
         setState({ path, error: 'Máy chủ phản hồi quá lâu. Vui lòng thử lại.' });
       }, 15000);
-      miniCrmRequest(path, { signal }).then(payload => {
+      request(path, { signal }).then(payload => {
         if (!signal.aborted) setState({ path, payload });
       }).catch(error => {
         if (!signal.aborted) setState({ path, error: error?.message || 'Không tải được dữ liệu Mini CRM. Vui lòng thử lại.', errorStatus: error?.status });
@@ -46,11 +46,11 @@ export function useCrmResource(path, enabled = true) {
       clearTimeout(timeout);
       document.removeEventListener('visibilitychange', onVisibilityChange);
     };
-  }, [path, enabled, version]);
+  }, [path, enabled, version, request]);
   return { ...(enabled && state.path === path ? state : { loading: true }), reload };
 }
 
-export function useCrmAction() {
+export function useCrmAction(request = miniCrmRequest) {
   const pending = useRef(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -66,7 +66,7 @@ export function useCrmAction() {
     setBusy(true); setError('');
     const timeout = setTimeout(() => controller.abort(), 20000);
     try {
-      const result = await miniCrmRequest(path, { method, body, signal: controller.signal });
+      const result = await request(path, { method, body, signal: controller.signal });
       if (!controller.signal.aborted) onSuccess?.(result.data);
     } catch (e) {
       if (!controller.signal.aborted) setError(e.message);
