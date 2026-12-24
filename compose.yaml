@@ -6,7 +6,11 @@ services:
       context: ./backend
       target: app
     restart: unless-stopped
-    networks: [default, diamonda6_net]
+    networks:
+      default: {}
+      diamonda6_net:
+        # GLPI checks the actual source IP. Keep it stable across container recreation.
+        ipv4_address: "${BRIDGE_APP_FIXED_IP-172.20.0.250}"
     environment: &backend-environment
       APP_NAME: ${APP_NAME-Zalo Authen}
       APP_ENV: ${APP_ENV:-production}
@@ -128,7 +132,10 @@ services:
   scheduler:
     build: *backend-build
     restart: unless-stopped
-    networks: [default, diamonda6_net]
+    networks:
+      default: {}
+      diamonda6_net:
+        ipv4_address: "${BRIDGE_SCHEDULER_FIXED_IP-172.20.0.251}"
     environment: *backend-environment
     command: ["php", "artisan", "schedule:work"]
     depends_on:

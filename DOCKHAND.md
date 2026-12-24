@@ -178,6 +178,15 @@ Callback cố định theo origin Discourse, ví dụ https://forum.alnataplus.c
 
 Tham khảo [Discourse OAuth2 Basic](https://meta.discourse.org/t/discourse-oauth2-basic/33879).
 
+## Cố định IP nguồn GLPI sau mỗi lần deploy
+
+Dockhand staging dùng mạng external `diamonda6_net` (`172.20.0.0/16`). Trước khi sửa, app ở 172.20.0.3 nhưng scheduler đổi sang 172.20.0.11 sau deploy; GLPI giới hạn dải cũ nên trả `ERROR_NOT_ALLOWED_IP`. Không đổi token hay URL GLPI, không mở toàn subnet cho API.
+
+- Compose cố định IP của `app` và `scheduler` lần lượt bằng `BRIDGE_APP_FIXED_IP=172.20.0.250`, `BRIDGE_SCHEDULER_FIXED_IP=172.20.0.251`. Hai IP này chưa được sử dụng tại lần kiểm tra staging 24/12/2026; dành riêng cho stack này, kiểm tra lại trước khi triển khai. Worker diễn đàn chạy nhiều replica vẫn dùng IP động, không gán chung IP.
+- GLPI API client "MiniApp Laravel": cập nhật một lần dải IP cho phép từ 172.20.0.250 đến 172.20.0.251, giữ nguyên App-Token, User Token và quyền. Cần BQL/IT có quyền sửa cấu hình GLPI. Không cho phép toàn dải 172.20.0.0/16.
+- `diamonda6_net` phải là mạng bridge có subnet được cấu hình rõ ràng, chứa các IP đã chọn. Nếu chạy local với subnet khác, đặt IP phù hợp hoặc đặt rõ cả hai biến bằng chuỗi rỗng để Docker cấp IP động. Nếu mạng hiện tại không hỗ trợ IP tĩnh, không xóa/tạo lại mạng đang dùng chung; phối hợp IT để bố trí subnet/network có IPAM phù hợp.
+- Triển khai stack backend sau khi lưu cấu hình. Kiểm tra địa chỉ hai container trong Dockhand rồi chạy `php artisan minicrm:check-glpi` trong mỗi container app/scheduler. Sau khi cả hai kết nối thành công, scheduler tự đồng bộ định kỳ các request đang queued; có thể chạy `php artisan minicrm:sync-glpi` để xử lý ngay. Không xóa request cũ, không retry mù với uncertain_create_ticket.
+
 ## GLPI REST API nội bộ
 
 Stack a6a-glpi và backend mini-app-a6a cùng tham gia mạng diamonda6_net. Cấu hình môi trường Dockhand stack mini-app-a6a:
