@@ -553,7 +553,9 @@ final class ResidentController
         $id = DB::transaction(function () use ($r, $d, $uid, $apt) {
             Crm::apartment($apt->id, true);
             Crm::requireOperationalApartment($apt->id);
-            abort_if(Crm::table('verifications')->where('apartment_id', $apt->id)->where('user_id', $uid)->where('status', 'pending')->exists(), 409, 'verification_pending');
+            abort_if(Crm::table('verifications')->where('apartment_id', $apt->id)->where('user_id', $uid)
+                ->where(fn ($q) => $q->where('status','pending')->orWhere(fn ($q) => $q->where('status','approved')->where('link_status','blocked')))
+                ->exists(), 409, 'verification_pending');
             $id = Crm::table('verifications')->insertGetId(['apartment_id' => $apt->id, 'user_id' => $uid, 'role' => $d['role'], 'valid_until' => isset($d['valid_until']) ? Carbon::parse($d['valid_until'])->utc()->toDateTimeString() : null, 'note' => $d['note'] ?? null, 'created_at' => now(), 'updated_at' => now()]);
             Crm::audit($r, 'verification.requested', 'verification', $id, ['user_id'=>$uid,'user_name'=>$r->attributes->get('crm_actor_name'),'apartment_id'=>$apt->id,'apartment_code'=>$apt->code,'before'=>null,'after'=>['status'=>'pending','role'=>$d['role']],'requested_at'=>Crm::table('verifications')->where('id',$id)->value('created_at'),'valid_until'=>$d['valid_until'] ?? null,'note'=>$d['note'] ?? null]);
 

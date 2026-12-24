@@ -1150,6 +1150,12 @@ function openGroupMembers(groupId, groupName) {
 /* ---------------- Verifications ---------------- */
 
 const verState = { page: 1 };
+const verificationLinkReasons = {
+  apartment_owner_required: 'Cần chọn chủ hộ chính mới tại màn hình Căn hộ. Vai trò hiện tại được giữ nguyên.',
+  apartment_owner_exists: 'Căn hộ đã có chủ hộ chính. Xử lý chuyển chủ hộ trước khi liên kết.',
+  apartment_capacity_reached: 'Căn hộ đã đủ số người. Kiểm tra lại sức chứa trước khi liên kết.',
+  verification_expired: 'Hạn liên kết đã hết. Cập nhật hồ sơ tại màn hình Căn hộ trước khi liên kết.',
+};
 
 async function renderVerifications() {
   setTitle('Xác minh liên kết căn hộ');
@@ -1190,6 +1196,7 @@ async function loadVerifications() {
             <td>${roleBadge(v.role)}</td>
             <td>${v.valid_until ? fmtDate(v.valid_until) : '<span class="muted">Chưa ghi hạn</span>'}</td>
             <td><span class="badge ${v.status === 'approved' ? 'badge--approved' : v.status === 'rejected' ? 'badge--rejected' : 'badge--pending'}">${esc(VERIFICATION_STATUS_LABELS[v.status] ?? v.status)}</span>
+              ${v.link_status === 'blocked' ? `<div><span class="badge badge--pending">Chờ xử lý liên kết</span></div><div class="small muted">${esc(verificationLinkReasons[v.link_error] ?? 'Cần kiểm tra hồ sơ căn hộ.')}</div>` : v.link_status === 'linked' ? '<div class="small muted">Đã liên kết</div>' : ''}
               ${v.decision_note ? `<div class="small muted">${esc(v.decision_note)}</div>` : ''}</td>
             <td>${v.glpi_ticket_id ? `<strong>#${esc(v.glpi_ticket_id)}</strong><div class="small muted">${v.glpi_approval_id ? `Approval #${esc(v.glpi_approval_id)}` : 'Chờ Approval'}</div>` : `<span class="muted">${glpiEnabled ? 'Chờ đồng bộ' : '—'}</span>`} ${v.glpi_sync_status ? `<div class="small muted">${esc(glpiSyncLabel(v.glpi_sync_status))}</div>` : ''} ${v.glpi_sync_error ? `<div class="small muted">${esc(v.glpi_sync_error)}</div>` : ''}</td>
             <td>${esc(v.note ?? '—')}</td>
@@ -1197,7 +1204,7 @@ async function loadVerifications() {
               ${glpiEnabled && (!v.glpi_ticket_id || !v.glpi_approval_id) && v.glpi_sync_status !== 'working' ? `<button type="button" class="btn btn--secondary btn--sm" data-action="ver-ticket" data-id="${v.id}">${v.glpi_sync_status?.startsWith('uncertain_') ? 'Đối chiếu GLPI' : 'Thử đồng bộ GLPI'}</button>` : ''}
               <button type="button" class="btn btn--sm" ${glpiEnabled && (!v.glpi_ticket_id || !v.glpi_approval_id)?'disabled':''} data-action="ver-decide" data-id="${v.id}" data-decision="approved">Duyệt</button>
               <button type="button" class="btn btn--danger-ghost btn--sm" ${glpiEnabled && (!v.glpi_ticket_id || !v.glpi_approval_id)?'disabled':''} data-action="ver-decide" data-id="${v.id}" data-decision="rejected">Từ chối</button>
-            </div>` : ''}</td>
+            </div>` : v.status === 'approved' && v.link_status === 'blocked' ? `<div class="row-actions"><a class="btn btn--secondary btn--sm" href="#/apartments/${v.apartment_id}">Xử lý căn hộ</a><button type="button" class="btn btn--sm" data-action="ver-link" data-id="${v.id}">Thử liên kết lại</button></div>` : ''}</td>
           </tr>`).join('')}</tbody>
       </table>`;
     renderPagination(pager, meta, (page) => { verState.page = page; loadVerifications(); });
@@ -1208,18 +1215,19 @@ async function loadVerifications() {
 }
 
 async function decideVerification(id, decision) {
+  let result;
   const values = await formDialog({
     title: decision === 'approved' ? 'Duyệt yêu cầu xác minh' : 'Từ chối yêu cầu xác minh',
-    submitLabel: decision === 'approved' ? 'Duyệt và liên kết' : 'Từ chối',
+    submitLabel: decision === 'approved' ? 'Duyệt yêu cầu' : 'Từ chối',
     fields: [
       { name: 'decision_note', label: 'Ghi chú quyết định', type: 'textarea', required: true,
         hint: 'VD: Đã đối chiếu hồ sơ sở hữu/thuê tại văn phòng BQL.' },
     ],
     onSubmit: async (v) => {
-      await api.patch(`/verifications/${id}`, { status: decision, decision_note: v.decision_note.trim() });
+      result = dataOf(await api.patch(`/verifications/${id}`, { status: decision, decision_note: v.decision_note.trim() }));
     },
   });
-  if (values) { toast(decision === 'approved' ? 'Đã duyệt — người dùng đã được liên kết vào căn hộ.' : 'Đã từ chối yêu cầu.'); loadVerifications(); }
+  if (values) { toast(decision === 'approved' ? (result?.link_status === 'blocked' ? 'Đã duyệt yêu cầu. Vai trò cũ được giữ; chờ xử lý liên kết.' : 'Đã duyệt và liên kết căn hộ.') : 'Đã từ chối yêu cầu.'); loadVerifications(); }
 }
 
 /* ---------------- Voting ---------------- */
@@ -1630,6 +1638,12 @@ contentEl.addEventListener('click', async (event) => {
       } finally {
         await loadVerifications();
       }
+    } else if (action === 'ver-link') {
+      target.disabled = true;
+      try {
+        const row = dataOf(await api.post(`/verifications/${Number(target.dataset.id)}/link`,{}));
+        toast(row.link_status === 'linked' ? 'Đã hoàn tất liên kết, không cần duyệt GLPI lại.' : (verificationLinkReasons[row.link_error] ?? 'Vẫn chờ xử lý liên kết.'));
+      } finally { await loadVerifications(); }
     } else if (action === 'ver-decide') {
       await decideVerification(Number(target.dataset.id), target.dataset.decision);
     } else if (action === 'voting-create') {

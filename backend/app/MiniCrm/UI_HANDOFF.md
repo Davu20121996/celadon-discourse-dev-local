@@ -44,7 +44,8 @@
 | PUT /groups/{group}/users/{user} | — | Thêm group; danh sách thành viên lấy GET /users?group_id=... |
 | DELETE /groups/{group}/users/{user} | — | Gỡ group |
 | GET /verifications | page,per_page | Danh sách yêu cầu xác minh |
-| PATCH /verifications/{verification} | {status:"approved" hoặc "rejected",decision_note} | BQL duyệt/hủy; approve tạo/cập nhật member |
+| PATCH /verifications/{verification} | {status:"approved" hoặc "rejected",decision_note} | BQL duyệt/hủy; quyết định GLPI độc lập với liên kết thành viên |
+| POST /verifications/{verification}/link | {} | BQL thử hoàn tất liên kết đã duyệt nhưng bị chặn, không duyệt GLPI lại |
 | GET /cards | apartment_id,type,status,page,per_page | Danh sách Identity, gồm yêu cầu pending |
 | POST /apartments/{apartment}/cards | {membership_id,type,plate?,brand?,model?,color?,parking_position?} | BQL tạo yêu cầu/cấp thủ công (pending) |
 | PATCH /cards/{card} | {status,code?,valid_until?} | BQL cấp active với code duy nhất; locked/lost/revoked/rejected |
@@ -276,6 +277,13 @@ Admin verification page: POST admin/verifications/{id}/glpi-ticket creates/retri
 
 ### Tenant representative verification (updated)
 Resident verification POST accepts apartment_code, role, optional note; the Mini App does not send valid_until. Server saves created_at automatically and includes requested_at in the GLPI request details. Once the local transaction commits, the server immediately attempts to create the request Ticket and Approval when GLPI is enabled; the response includes glpi_ticket_id, glpi_approval_id and glpi_sync_status. On GLPI failure the saved verification remains pending; the scheduler and safe manual reconciliation remain available, without replaying uncertain POSTs. The Admin decision dialog sends only status and decision_note. Legacy clients may still pass optional relationship, is_residing and future valid_until. A representative with no recorded expiry is linked with no expiry; a previously recorded expiry is preserved and an expired verification cannot be approved. Relationship and owner residency can still be managed in the apartment member form. Existing approved records are unchanged, and activation occurs on approval. If apartment code is not found, API returns apartment_code_not_found (404), with specific Vietnamese UI message; exact code lookup is attempted first, followed by unique case-insensitive lookup. No fuzzy cross-apartment linking.
+
+### 24/12/2026 — Independent approval and membership linking (supersedes the preceding approval/activation rule)
+
+- Apply migration `2026_12_24_000015_verification_link_status` before serving the new code. Existing approved rows backfill as historically linked, rejected as not_required; no membership is changed.
+- `status` is the verification/GLPI decision. `link_status` is pending, linked, blocked or not_required. When the apartment is operational, an approved request with a business conflict (current primary owner change, another primary owner, capacity, or expired link) still approves GLPI once and returns HTTP 200 with `status=approved`, `link_status=blocked`, and a sanitized `link_error`. No membership changes are committed in this case. An expired link cannot be activated. Inactive system/apartment guards and BQL authorization remain in force.
+- Admin displays both states, provides the apartment detail link and `POST /verifications/{id}/link` to retry only membership linking. If BQL already completed the desired role using apartment management, the retry confirms the actual active membership without overwriting its dates or relations. Repeated retry after success is a no-op; no second GLPI approval or Ticket is created. While blocked, the same user cannot submit another verification for that apartment.
+- Approval is confirmed in GLPI immediately; the scheduled Ticket content sync records link status/reason and does not mark the Ticket solved until the link is completed. Mini App shows approval plus a waiting-for-link message. Only the existing role is effective while blocked.
 
 ### GLPI synchronization diagnostics
 - Run the new migration before this code. Admin-only service-request and verification APIs expose sanitized `sync_error` / `glpi_sync_error`, never tokens or raw upstream response bodies.

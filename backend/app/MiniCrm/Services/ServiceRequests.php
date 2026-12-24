@@ -169,7 +169,8 @@ final class ServiceRequests
                 }
                 $stage = 'update';
                 $input = ['content'=>self::content($row)];
-                if ($row->status !== 'pending') $input['status'] = 5;
+                $decision = json_decode($row->decision ?? '{}',true);
+                if ($row->status !== 'pending' && ($decision['link_status'] ?? null) !== 'blocked') $input['status'] = 5;
                 $client->updateItem('Ticket',$row->ticket_id,$input);
                 $q->update(['sync_status'=>'synced','sync_error'=>null,'synced_revision'=>$row->revision,'updated_at'=>now()]);
                 $count++;

@@ -11,6 +11,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
+use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 
 final class AdminController
 {
@@ -394,30 +395,59 @@ final class AdminController
             if (\App\MiniCrm\Services\ServiceRequests::enabled()) {
                 Crm::requireOperationalApartment($v->apartment_id);
             }
-            $until = $v->valid_until;
-            if ($d['status'] === 'approved') {
-                Crm::apartment($v->apartment_id,true);
-                if ($v->role === 'tenant_representative') {
-                    $until = isset($d['valid_until']) ? Carbon::parse($d['valid_until'])->utc()->toDateTimeString() : $v->valid_until;
-                    // Note-only approval: preserve a previously supplied expiry, or
-                    // the current representative's recorded expiry; do not invent a date.
-                    if (!$until) {
-                        $until = Crm::table('memberships')->where('apartment_id',$v->apartment_id)
-                            ->where('user_id',$v->user_id)->where('role','tenant_representative')
-                            ->where('status','active')->value('valid_until');
-                    }
-                }
-                abort_if($until && now()->gte($until), 409, 'verification_expired');
-                $before = Crm::membershipSnapshot($v->apartment_id,$v->user_id);
-                $id = Crm::assign($v->apartment_id, $v->user_id, $v->role, $until, null, isset($d['is_residing']) ? (bool) $d['is_residing'] : null);
-                if (array_key_exists('relationship',$d)) Crm::table('memberships')->where('id',$id)->update(['relationship'=>$d['relationship']]);
-                Crm::auditMembership($r,'membership.verified',$id,$v->apartment_id,$v->user_id,$before,['verification_id'=>$verification]);
-            }
+            $options = array_intersect_key($d,array_flip(['is_residing','relationship','valid_until']));
+            $link = $d['status'] === 'approved' ? $this->attemptVerificationLink($r,$v,$options) : ['link_status'=>'not_required','link_error'=>null,'valid_until'=>$v->valid_until];
             \App\MiniCrm\Services\ServiceRequests::decideVerification($r,$verification,$d['status'],$d['decision_note']);
-            Crm::table('verifications')->where('id', $verification)->update(['status'=>$d['status'],'decision_note'=>$d['decision_note'],'valid_until'=>$until,'updated_at' => now()]);
-            Crm::audit($r, 'verification.'.$d['status'], 'verification', $verification, ['user_id'=>$v->user_id,'user_name'=>User::where('id',$v->user_id)->value('name'),'apartment_id'=>$v->apartment_id,'apartment_code'=>Crm::table('apartments')->where('id',$v->apartment_id)->value('code'),'before'=>['status'=>$v->status],'after'=>['status'=>$d['status'],'role'=>$v->role],'decision_note'=>$d['decision_note']]);
+            Crm::table('verifications')->where('id', $verification)->update($link + ['status'=>$d['status'],'decision_note'=>$d['decision_note'],'link_options'=>$link['link_status']==='blocked' ? json_encode($options,JSON_THROW_ON_ERROR) : null,'updated_at' => now()]);
+            Crm::audit($r, 'verification.'.$d['status'], 'verification', $verification, ['user_id'=>$v->user_id,'user_name'=>User::where('id',$v->user_id)->value('name'),'apartment_id'=>$v->apartment_id,'apartment_code'=>Crm::table('apartments')->where('id',$v->apartment_id)->value('code'),'before'=>['status'=>$v->status],'after'=>['status'=>$d['status'],'role'=>$v->role],'decision_note'=>$d['decision_note']] + $link);
         }, 3);
 
+        return $this->ok(Crm::table('verifications')->find($verification));
+    }
+
+    /** Business-rule conflicts defer only membership changes, not the ticket approval. */
+    private function attemptVerificationLink(Request $r, object $v, array $options, bool $retry = false): array
+    {
+        try {
+            // Savepoint: a blocked link cannot leave any partial membership change.
+            return DB::transaction(function () use ($r,$v,$options,$retry) {
+                Crm::apartment($v->apartment_id,true);
+                $before = Crm::membershipSnapshot($v->apartment_id,$v->user_id);
+                // BQL may already have completed the role change in apartment management.
+                if ($retry && $before && $before->role === $v->role && $before->status === 'active'
+                    && (!$before->starts_at || now()->gte($before->starts_at)) && (!$before->valid_until || now()->lt($before->valid_until))) {
+                    return ['link_status'=>'linked','link_error'=>null,'valid_until'=>$before->valid_until];
+                }
+                $until = $v->valid_until;
+                if ($v->role === 'tenant_representative') {
+                    $until = isset($options['valid_until']) ? Carbon::parse($options['valid_until'])->utc()->toDateTimeString() : $until;
+                    if (!$until && $before?->role === 'tenant_representative' && $before->status === 'active') $until=$before->valid_until;
+                }
+                abort_if($until && now()->gte($until),409,'verification_expired');
+                $id=Crm::assign($v->apartment_id,$v->user_id,$v->role,$until,null,isset($options['is_residing']) ? (bool)$options['is_residing'] : null);
+                if (array_key_exists('relationship',$options)) Crm::table('memberships')->where('id',$id)->update(['relationship'=>$options['relationship']]);
+                Crm::auditMembership($r,'membership.verified',$id,$v->apartment_id,$v->user_id,$before,['verification_id'=>$v->id]);
+                return ['link_status'=>'linked','link_error'=>null,'valid_until'=>$until];
+            });
+        } catch (HttpExceptionInterface $error) {
+            if ($error->getStatusCode() !== 409 || !in_array($error->getMessage(),['apartment_owner_required','apartment_owner_exists','apartment_capacity_reached','verification_expired'],true)) throw $error;
+            return ['link_status'=>'blocked','link_error'=>$error->getMessage(),'valid_until'=>$v->valid_until];
+        }
+    }
+
+    public function retryVerificationLink(Request $r, int $verification)
+    {
+        Crm::allow($r,'bql');
+        DB::transaction(function () use ($r,$verification) {
+            $v=Crm::table('verifications')->where('id',$verification)->lockForUpdate()->first();
+            abort_unless($v,404);
+            abort_unless($v->status==='approved' && in_array($v->link_status,['blocked','linked'],true),409,'verification_not_approved');
+            if ($v->link_status==='linked') return;
+            Crm::requireOperationalApartment($v->apartment_id);
+            $link=$this->attemptVerificationLink($r,$v,json_decode($v->link_options ?? '{}',true,512,JSON_THROW_ON_ERROR),true);
+            Crm::table('verifications')->where('id',$verification)->update($link + ['link_options'=>$link['link_status']==='linked' ? null : $v->link_options,'updated_at'=>now()]);
+            if ($link['link_status']==='linked') Crm::audit($r,'verification.linked','verification',$verification,['user_id'=>$v->user_id,'apartment_id'=>$v->apartment_id,'decision_note'=>$v->decision_note,'before'=>['link_status'=>$v->link_status],'after'=>['status'=>'approved','role'=>$v->role]] + $link);
+        },3);
         return $this->ok(Crm::table('verifications')->find($verification));
     }
 

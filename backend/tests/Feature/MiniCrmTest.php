@@ -548,6 +548,59 @@ final class MiniCrmTest extends TestCase
         $this->assertDatabaseHas('minicrm_service_requests',['reference'=>'verification:'.$id,'ticket_id'=>107,'approval_id'=>207,'status'=>'approved']);
     }
 
+    public function test_glpi_approval_is_independent_of_blocked_owner_change_and_link_retry(): void
+    {
+        $this->admin();
+        $a=$this->apartment('GLPI-OWNER');
+        $owner=User::factory()->create();
+        $replacement=User::factory()->create();
+        $m=$this->member($a,$owner,'owner');
+        $this->member($a,$replacement);
+        $this->asResident($owner);
+        config(['minicrm.glpi_enabled'=>true,'minicrm.glpi_approver_id'=>11,'services.glpi.base_url'=>'https://glpi.example.test','services.glpi.user_token'=>'test-token']);
+        $status=2; $decisions=0; $creates=0; $ticketStatuses=[];
+        \Illuminate\Support\Facades\Http::fake(function ($req) use (&$status,&$decisions,&$creates,&$ticketStatuses) {
+            $endpoint=basename($req->url());
+            if ($endpoint==='Ticket' && $req->method()==='POST') $creates++;
+            if ($endpoint==='207' && $req->method()==='PUT') {
+                $decisions++; $status=$req['input']['status'];
+                return \Illuminate\Support\Facades\Http::response([['207'=>true]]);
+            }
+            if ($endpoint==='107' && $req->method()==='PUT') $ticketStatuses[]=$req['input']['status'] ?? null;
+            return match ($endpoint) {
+                'initSession'=>\Illuminate\Support\Facades\Http::response(['session_token'=>'test-session']),
+                'killSession'=>\Illuminate\Support\Facades\Http::response([]),
+                'getFullSession'=>\Illuminate\Support\Facades\Http::response(['session'=>['glpiID'=>11]]),
+                'Ticket'=>\Illuminate\Support\Facades\Http::response(['id'=>107],201),
+                'TicketValidation'=>\Illuminate\Support\Facades\Http::response(['id'=>207],201),
+                '207'=>\Illuminate\Support\Facades\Http::response(['tickets_id'=>107,'itemtype_target'=>'User','items_id_target'=>11,'status'=>$status]),
+                '107'=>\Illuminate\Support\Facades\Http::response([['107'=>true]]),
+                default=>\Illuminate\Support\Facades\Http::response([],404),
+            };
+        });
+        $request=['apartment_code'=>'GLPI-OWNER','role'=>'tenant_representative'];
+        $id=$this->postJson(self::API.'/verifications',$request)->assertCreated()->json('data.id');
+        $path=self::ADMIN."/verifications/$id";
+        $this->patchJson($path,['status'=>'approved','decision_note'=>'Approved by BQL'])->assertOk()
+            ->assertJsonPath('data.status','approved')->assertJsonPath('data.link_status','blocked')->assertJsonPath('data.link_error','apartment_owner_required');
+        $this->assertSame(3,$status);
+        $this->assertSame(1,$decisions);
+        $this->assertDatabaseHas('minicrm_memberships',['id'=>$m,'role'=>'owner']);
+        $this->postJson(self::API.'/verifications',$request)->assertConflict();
+        $this->postJson($path.'/link')->assertOk()->assertJsonPath('data.link_status','blocked');
+        $this->assertSame(1,\App\MiniCrm\Services\ServiceRequests::sync('verification:'.$id));
+        $this->assertNull(end($ticketStatuses));
+        $this->patchJson(self::ADMIN."/apartments/$a/members/$m",['role'=>'tenant_representative','valid_until'=>now()->addMonth()->toISOString(),'replacement_owner_user_id'=>$replacement->id,'replacement_owner_is_residing'=>true])->assertOk();
+        $this->postJson($path.'/link')->assertOk()->assertJsonPath('data.link_status','linked');
+        $this->postJson($path.'/link')->assertOk()->assertJsonPath('data.link_status','linked');
+        $this->assertSame(1,\App\MiniCrm\Services\ServiceRequests::sync('verification:'.$id));
+        $this->assertSame(5,end($ticketStatuses));
+        $this->assertSame(1,$decisions);
+        $this->assertSame(1,$creates);
+        $this->assertDatabaseHas('minicrm_memberships',['id'=>$m,'role'=>'tenant_representative']);
+        $this->assertSame(1,Crm::owners($a)->count());
+    }
+
     public function test_phone_request_requires_owner_approval_and_is_bound_to_one_profile(): void
     {
         $this->withoutMiddleware(\Illuminate\Routing\Middleware\ThrottleRequests::class);

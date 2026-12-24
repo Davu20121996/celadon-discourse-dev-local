@@ -520,6 +520,7 @@ async function loadVerificationHistory(page) {
             <div class="small muted">Gửi ${fmtDateTime(v.created_at)}</div></div>
           <span class="badge ${v.status === 'approved' ? 'badge--approved' : v.status === 'rejected' ? 'badge--rejected' : 'badge--pending'}">${esc(VERIFICATION_STATUS_LABELS[v.status] ?? v.status)}</span>
         </div>
+        ${v.link_status === 'blocked' ? '<p class="small muted">Đã duyệt yêu cầu, chờ BQL hoàn tất liên kết. Vai trò hiện tại chưa thay đổi.</p>' : ''}
         ${v.valid_until ? `<p class="small muted" style="margin:.3rem 0 0">Hạn liên kết: ${fmtDate(v.valid_until)}</p>` : ''}
         ${v.decision_note ? `<p class="small muted" style="margin:.3rem 0 0">Kết quả: ${esc(v.decision_note)}</p>` : ''}
       </div>`).join('')}</div>`;

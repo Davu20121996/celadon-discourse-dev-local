@@ -290,7 +290,7 @@ final class Crm
             $apartment = (int) ($context['apartment_id'] ?? 0);
             if ($apartment && $entity === 'verification' && str_starts_with($action,'verification.')) {
                 ServiceRequests::record($r,'verification:'.$id,'verification',$apartment,$context + ['action'=>$action],match ($action) {
-                    'verification.approved'=>'approved','verification.rejected'=>'rejected',default=>'pending',
+                    'verification.approved','verification.linked'=>'approved','verification.rejected'=>'rejected',default=>'pending',
                 });
                 return;
             }

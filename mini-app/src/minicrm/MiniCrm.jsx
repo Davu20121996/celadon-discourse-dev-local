@@ -349,7 +349,7 @@ function Verifications() {
     <Panel title="Lịch sử xác minh">
       <State resource={resource}>{(items,payload) => <>
         {!items.length && <p className="mc-muted">Chưa có yêu cầu.</p>}
-        {items.map(v => <div key={v.id} className="mc-card"><div className="mc-heading"><strong>{v.apartment_code}</strong><span className="mc-status">{VERIFICATION_STATUS_LABELS[v.status]}</span></div><Role value={v.role}/><p className="mc-muted">{fmtDateTime(v.created_at)}</p>{v.glpi_ticket_id ? <p className="mc-muted">Ticket GLPI #{v.glpi_ticket_id}</p> : v.glpi_sync_status && <p className="mc-muted">Yêu cầu đang chờ đồng bộ GLPI.</p>}{v.decision_note && <p>{v.decision_note}</p>}</div>)}
+        {items.map(v => <div key={v.id} className="mc-card"><div className="mc-heading"><strong>{v.apartment_code}</strong><span className="mc-status">{VERIFICATION_STATUS_LABELS[v.status]}</span></div><Role value={v.role}/><p className="mc-muted">{fmtDateTime(v.created_at)}</p>{v.link_status === 'blocked' && <p className="mc-muted">Đã duyệt yêu cầu, chờ BQL hoàn tất liên kết. Vai trò hiện tại chưa thay đổi.</p>}{v.glpi_ticket_id ? <p className="mc-muted">Ticket GLPI #{v.glpi_ticket_id}</p> : v.glpi_sync_status && <p className="mc-muted">Yêu cầu đang chờ đồng bộ GLPI.</p>}{v.decision_note && <p>{v.decision_note}</p>}</div>)}
         <PageNav page={page} setPage={setPage} payload={payload}/>
       </>}</State>
     </Panel>
