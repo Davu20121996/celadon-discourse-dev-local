@@ -750,7 +750,7 @@ async function addMember(apartmentId) {
       { name: 'is_residing', label: 'Tình trạng cư trú của chủ hộ', type: 'checkboxes', value: ['yes'], options: [{value:'yes',label:'Chủ hộ đang ở tại căn hộ'}], hint: 'Bỏ tích nếu chủ hộ không ở. Vẫn giữ quyền quản lý và biểu quyết, không tính vào sức chứa.', showIf: v => v.role === 'owner' },
       { name: 'starts_at', label: 'Ngày bắt đầu liên kết (giờ Việt Nam)', type: 'datetime-local', value: toLocalInput(new Date()), required: true },
       { name: 'valid_until', label: 'Hạn liên kết (giờ Việt Nam)', type: 'datetime-local',
-        hint: 'Bắt buộc với Khách thuê đại diện; các vai trò khác để trống nếu không giới hạn thời gian.',
+        hint: 'Bắt buộc với Khách thuê đại diện. Có thể nhập hạn trong quá khứ nếu thuê từ trước; hạn phải sau ngày bắt đầu. Hết hạn không có quyền cư dân.',
         showIf: (v) => v.role === 'tenant_representative' },
     ],
     renderExtra: (host) => { picker = userPicker(host); },
@@ -815,7 +815,7 @@ async function editMembership(apartmentId, membershipId, userId) {
       { name: 'replacement_owner_is_residing', label: 'Cư trú của chủ hộ mới', type: 'checkboxes', value:['yes'], options:[{value:'yes',label:'Chủ hộ mới đang ở tại căn hộ'}], showIf: needsReplacement,
         hint:'Bỏ tích nếu chủ hộ mới không ở; không tính vào sức chứa.' },
       { name: 'starts_at', label: 'Ngày bắt đầu (giờ Việt Nam)', type: 'datetime-local', value: toLocalInput(member.starts_at ?? member.created_at), required: true },
-      { name: 'valid_until', label: 'Hạn liên kết (giờ Việt Nam)', type: 'datetime-local', value: toLocalInput(member.valid_until), hint: 'Bắt buộc với khách thuê đại diện; chủ hộ chính không có hạn.', showIf: v => v.role !== 'owner' },
+      { name: 'valid_until', label: 'Hạn liên kết (giờ Việt Nam)', type: 'datetime-local', value: toLocalInput(member.valid_until), hint: 'Bắt buộc với khách thuê đại diện; có thể ghi hạn đã qua, sau ngày bắt đầu. Chủ hộ chính không có hạn.', showIf: v => v.role !== 'owner' },
     ],
     renderExtra: (host, form) => {
       picker = userPicker(host, {labelText:'Tìm chủ hộ mới theo tên'});

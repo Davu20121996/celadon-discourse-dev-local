@@ -6,6 +6,8 @@ use Illuminate\Database\Query\Builder;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Carbon;
+use Illuminate\Validation\ValidationException;
 
 final class Crm
 {
@@ -223,9 +225,16 @@ final class Crm
             abort_if(self::owners($apt)->where('user_id', '!=', $user)->exists(), 409, 'apartment_owner_exists');
         }
         abort_if(! $ownerTransfer && $a->is_active && $old && $old->role === 'owner' && $old->status === 'active' && $role !== 'owner', 409, 'apartment_owner_required');
+        $start = $starts ?? ($old && $old->status === 'active' && (! $old->valid_until || now()->lt($old->valid_until)) ? ($old->starts_at ?? $old->created_at) : now());
+        if ($until !== null && Carbon::parse($until)->lte(Carbon::parse($start))) {
+            throw ValidationException::withMessages(['valid_until' => 'Hạn liên kết phải sau ngày bắt đầu liên kết.']);
+        }
+        // Historical, expired memberships may be recorded even when the apartment is full.
+        // They never count towards occupancy or grant operational access.
+        $effective = $until === null || now()->lt($until);
         $count = self::occupancy($apt, $user);
-        abort_if(! $ownerTransfer && $residing && $count >= self::limit($a), 409, 'apartment_capacity_reached');
-        $values = ['is_residing' => $residing, 'role' => $role, 'status' => 'active', 'valid_until' => $until, 'starts_at' => $starts ?? ($old && $old->status === 'active' && (! $old->valid_until || now()->lt($old->valid_until)) ? ($old->starts_at ?? $old->created_at) : now()), 'updated_at' => now()];
+        abort_if(! $ownerTransfer && $effective && $residing && $count >= self::limit($a), 409, 'apartment_capacity_reached');
+        $values = ['is_residing' => $residing, 'role' => $role, 'status' => 'active', 'valid_until' => $until, 'starts_at' => $start, 'updated_at' => now()];
         if ($old) {
             if ($old->status === 'revoked') {
                 // Legacy revoked cards were archived by checkout migration; do not revive them on re-entry.

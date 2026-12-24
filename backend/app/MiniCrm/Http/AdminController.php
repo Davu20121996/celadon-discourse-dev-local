@@ -176,7 +176,7 @@ final class AdminController
     public function assign(Request $r, int $apartment)
     {
         Crm::allow($r, 'bql');
-        $d = $r->validate(['user_id' => 'required|integer|exists:users,id', 'role' => 'required|in:'.implode(',', Crm::ROLES), 'is_residing' => 'sometimes|boolean', 'relationship' => 'nullable|in:'.implode(',', Crm::RELATIONSHIPS), 'starts_at' => 'nullable|date|before_or_equal:now', 'valid_until' => 'nullable|required_if:role,tenant_representative|date|after:now']);
+        $d = $r->validate(['user_id' => 'required|integer|exists:users,id', 'role' => 'required|in:'.implode(',', Crm::ROLES), 'is_residing' => 'sometimes|boolean', 'relationship' => 'nullable|in:'.implode(',', Crm::RELATIONSHIPS), 'starts_at' => 'nullable|date|before_or_equal:now', 'valid_until' => 'nullable|required_if:role,tenant_representative|date']);
         $id = DB::transaction(function () use ($r, $d, $apartment) {
             Crm::apartment($apartment, true);
             $before = Crm::membershipSnapshot($apartment, $d['user_id']);
@@ -225,7 +225,7 @@ final class AdminController
     public function updateMembership(Request $r, int $apartment, int $membership)
     {
         Crm::allow($r, 'bql');
-        $d = $r->validate(['role' => 'required|in:'.implode(',', Crm::ROLES), 'is_residing' => 'sometimes|boolean', 'relationship' => 'nullable|in:'.implode(',', Crm::RELATIONSHIPS), 'starts_at' => 'nullable|date|before_or_equal:now', 'valid_until' => 'present|nullable|required_if:role,tenant_representative|date|after:now', 'replacement_owner_user_id'=>'nullable|integer|exists:users,id', 'replacement_owner_is_residing'=>'required_with:replacement_owner_user_id|boolean']);
+        $d = $r->validate(['role' => 'required|in:'.implode(',', Crm::ROLES), 'is_residing' => 'sometimes|boolean', 'relationship' => 'nullable|in:'.implode(',', Crm::RELATIONSHIPS), 'starts_at' => 'nullable|date|before_or_equal:now', 'valid_until' => 'present|nullable|required_if:role,tenant_representative|date', 'replacement_owner_user_id'=>'nullable|integer|exists:users,id', 'replacement_owner_is_residing'=>'required_with:replacement_owner_user_id|boolean']);
         $id = DB::transaction(function () use ($r, $d, $apartment, $membership) {
             $a = Crm::apartment($apartment, true);
             $old = Crm::table('memberships')->where('apartment_id', $apartment)->where('id', $membership)->first();

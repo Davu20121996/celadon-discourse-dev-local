@@ -1259,6 +1259,32 @@ final class MiniCrmTest extends TestCase
         $this->getJson(self::API."/apartments/$a")->assertForbidden();
     }
 
+    public function test_admin_can_record_historical_tenant_without_granting_access_or_consuming_capacity(): void
+    {
+        $this->freezeSecond();
+        $this->admin();
+        $a = $this->apartment('HISTORICAL-TENANT');
+        $this->member($a, User::factory()->create(), 'owner');
+        foreach (User::factory()->count(6)->create() as $resident) $this->member($a, $resident);
+
+        $tenant = User::factory()->create();
+        $path = self::ADMIN."/apartments/$a/members";
+        $data = ['user_id' => $tenant->id, 'role' => 'tenant_representative',
+            'starts_at' => now()->subMonths(3)->toISOString(),
+            'valid_until' => now()->subMonth()->toISOString()];
+        $id = $this->postJson($path, $data)->assertOk()->assertJsonPath('data.effective', false)->json('data.id');
+        $this->assertSame(7, Crm::occupancy($a));
+        $this->patchJson("$path/$id", ['role' => 'tenant_representative',
+            'valid_until' => now()->subDays(2)->toISOString()])->assertOk()->assertJsonPath('data.effective', false);
+        $this->patchJson("$path/$id", ['role' => 'tenant_representative',
+            'valid_until' => now()->subMonths(4)->toISOString()])->assertUnprocessable()->assertJsonValidationErrors('valid_until');
+        $this->patchJson("$path/$id", ['role' => 'tenant_representative',
+            'valid_until' => now()->addMonth()->toISOString()])->assertConflict();
+        $this->asResident($tenant);
+        $this->getJson(self::API.'/me')->assertOk()->assertJsonPath('data.tags', ['visitor']);
+        $this->getJson(self::API."/apartments/$a")->assertForbidden();
+    }
+
     public function test_expired_tenant_cannot_manage_and_does_not_count(): void
     {
         $this->admin();
