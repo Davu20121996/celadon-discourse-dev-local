@@ -89,6 +89,63 @@ test('a cancelled token lookup never starts a CRM fetch', async () => {
   await assert.rejects(request('voting-sessions', { signal: controller.signal }), e => e.name === 'AbortError');
 });
 
+test('switching CRM tabs cancels the wait without aborting native fetch or consuming a stale response', async () => {
+  const controller = new AbortController();
+  let finishFetch, started;
+  const dispatched = new Promise(resolve => { started = resolve; });
+  let staleParsed = false, invalidated = false;
+  const request = createCrmClient({
+    urlFor: p => 'https://backend.test/' + p,
+    getToken: async () => 'token',
+    invalidateToken: () => { invalidated = true; },
+    fetchImpl: async (_, options) => {
+      assert.equal(options.signal, undefined);
+      started();
+      return new Promise(resolve => { finishFetch = resolve; });
+    },
+  });
+  const pending = request('apartments/1', { signal: controller.signal });
+  await dispatched;
+  controller.abort();
+  await assert.rejects(pending, e => e.name === 'AbortError');
+  finishFetch({ status: 401, ok: false, json: async () => { staleParsed = true; return {}; } });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(staleParsed, false);
+  assert.equal(invalidated, false);
+});
+
+test('cancelling a slow response body settles immediately and ignores a late rejection', async () => {
+  const controller = new AbortController();
+  let failBody, started;
+  const parsing = new Promise(resolve => { started = resolve; });
+  const request = createCrmClient({
+    urlFor: p => 'https://backend.test/' + p,
+    getToken: async () => 'token',
+    fetchImpl: async () => ({ok: true, status: 200, json: () => {
+      started();
+      return new Promise((_, reject) => { failBody = reject; });
+    }}),
+  });
+  const pending = request('apartments/1', { signal: controller.signal });
+  await parsing;
+  controller.abort();
+  await assert.rejects(pending, e => e.name === 'AbortError');
+  failBody(new Error('late transport failure'));
+  await new Promise(resolve => setImmediate(resolve));
+});
+
+test('a failed mutation is not retried and reports an unknown outcome', async () => {
+  let calls = 0;
+  const request = createCrmClient({
+    urlFor: p => 'https://backend.test/' + p,
+    getToken: async () => 'token',
+    fetchImpl: async () => { calls++; throw new DOMException('Fetch is aborted', 'AbortError'); },
+  });
+  await assert.rejects(request('apartments/1/phone-invitations', { method: 'POST', body: {} }),
+    e => e.status === 0 && /Chưa rõ kết quả/.test(e.message));
+  assert.equal(calls, 1);
+});
+
 test('401 invalidates SDK cache and a 409 preserves business error', async () => {
   let invalidated;
   let status = 401;
@@ -117,6 +174,17 @@ test('incoming phone invitations must be a list', async () => {
   assert.deepEqual((await request('invitations/incoming')).data,[]);
   data={};
   await assert.rejects(request('invitations/incoming'),e=>e.status===502);
+});
+
+test('verification apartment selection accepts only valid scoped option records and reports blocked links distinctly', async () => {
+  let data = [{id:2,code:'A6-1502',verification_state:'link_blocked'}];
+  let status=200;
+  const request=createCrmClient({urlFor:p=>'https://backend.test/'+p,getToken:async()=>'token',fetchImpl:async()=>new Response(JSON.stringify(status===409?{message:'verification_link_blocked'}:{data}),{status})});
+  assert.deepEqual((await request('verification-apartments')).data,data);
+  data=[{id:2,code:'A6-1502'}];
+  await assert.rejects(request('verification-apartments'),e=>e.status===502);
+  status=409;
+  await assert.rejects(request('verifications',{method:'POST',body:{apartment_id:2,role:'tenant_representative'}}),e=>e.status===409 && /đã được duyệt/.test(e.message));
 });
 
 

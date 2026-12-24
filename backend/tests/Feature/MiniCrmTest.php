@@ -18,8 +18,10 @@ final class MiniCrmTest extends TestCase
     public function test_verification_representative_expiry_requires_future_time_in_vietnamese(): void
     {
         $this->admin();
-        $this->apartment('EXPIRY-1');
-        $this->asResident(User::factory()->create());
+        $a = $this->apartment('EXPIRY-1');
+        $u = User::factory()->create();
+        $this->prelinkedFixture($a,$u);
+        $this->asResident($u);
         $data = ['apartment_code'=>'EXPIRY-1','role'=>'tenant_representative'];
         $this->postJson(self::API.'/verifications',$data+['valid_until'=>now()->subMinute()->toISOString()])
             ->assertUnprocessable()->assertJsonPath('errors.valid_until.0','Hạn đại diện phải sau thời điểm hiện tại. Vui lòng chọn lại ngày và giờ.');
@@ -31,9 +33,10 @@ final class MiniCrmTest extends TestCase
         $this->admin();
         $a = $this->apartment('A6dev-1501');
         $guest = User::factory()->create();
+        $this->prelinkedFixture($a,$guest);
         $this->asResident($guest);
         $data = ['apartment_code'=>'A6-1501','role'=>'tenant_representative'];
-        $this->postJson(self::API.'/verifications',$data)->assertNotFound()->assertJsonPath('message','apartment_code_not_found');
+        $this->postJson(self::API.'/verifications',$data)->assertForbidden()->assertJsonPath('message','apartment_verification_not_allowed');
         $data['apartment_code'] = ' a6DEV-1501 ';
         $id = $this->postJson(self::API.'/verifications',$data)->assertCreated()->assertJsonPath('data.valid_until',null)->json('data.id');
         $v = Crm::table('verifications')->find($id);
@@ -50,6 +53,7 @@ final class MiniCrmTest extends TestCase
         $this->admin();
         $a = $this->apartment('A6-1501');
         $u = User::factory()->create();
+        $this->prelinkedFixture($a,$u);
         $this->asResident($u);
         $v = $this->postJson(self::API.'/verifications', ['apartment_code' => 'A6-1501', 'role' => 'owner'])->assertCreated()->json('data.id');
         $this->patchJson(self::ADMIN."/verifications/$v", ['status' => 'approved', 'decision_note' => 'Checked offline'])->assertOk();
@@ -435,8 +439,10 @@ final class MiniCrmTest extends TestCase
     public function test_glpi_uncertain_ticket_is_reconciled_without_reposting_and_rejections_can_retry(): void
     {
         $this->admin();
-        $this->apartment('GLPI-RECOVER');
-        $this->asResident(User::factory()->create());
+        $a = $this->apartment('GLPI-RECOVER');
+        $u = User::factory()->create();
+        $this->prelinkedFixture($a,$u);
+        $this->asResident($u);
         config(['minicrm.glpi_enabled'=>true,'minicrm.glpi_approver_id'=>11,'minicrm.glpi_entity_id'=>0,
             'services.glpi.base_url'=>'https://glpi.example.test','services.glpi.user_token'=>'test-new-token','services.glpi.app_token'=>'test-app-token']);
         $title = '';
@@ -498,6 +504,7 @@ final class MiniCrmTest extends TestCase
         $this->admin();
         $a = $this->apartment('GLPI-VERIFY');
         $guest = User::factory()->create();
+        $this->prelinkedFixture($a,$guest);
         config(['minicrm.glpi_enabled'=>true,'minicrm.glpi_approver_id'=>0,'services.glpi.base_url'=>'https://glpi.example.test','services.glpi.user_token'=>'test-user-token']);
         $this->asResident($guest);
         $decision = ['status'=>'approved','decision_note'=>'Checked by BQL'];
@@ -548,6 +555,76 @@ final class MiniCrmTest extends TestCase
         $this->assertDatabaseHas('minicrm_service_requests',['reference'=>'verification:'.$id,'ticket_id'=>107,'approval_id'=>207,'status'=>'approved']);
     }
 
+    public function test_card_requests_create_glpi_ticket_approval_and_admin_decision_without_duplicate_audit(): void
+    {
+        $this->admin();
+        $a=$this->apartment('CARD-GLPI'); $demo=$this->apartment('CARD-DEMO',2,false);
+        $owner=User::factory()->create();
+        $m=$this->member($a,$owner,'owner'); $dm=$this->member($demo,$owner,'owner');
+        $this->asResident($owner);
+        config(['minicrm.glpi_enabled'=>true,'minicrm.glpi_approver_id'=>11,'services.glpi.base_url'=>'https://glpi.example.test','services.glpi.user_token'=>'test-token']);
+        $tickets=0; $approvals=0; $decisions=[]; $states=[]; $failDecision=true;
+        \Illuminate\Support\Facades\Http::fake(function ($req) use (&$tickets,&$approvals,&$decisions,&$states,&$failDecision) {
+            $endpoint=basename($req->url());
+            if ($endpoint==='Ticket' && $req->method()==='POST') {
+                $this->assertSame(2,$req['input']['type']); $this->assertStringContainsString('card_request',$req['input']['name']);
+                return \Illuminate\Support\Facades\Http::response(['id'=>100+(++$tickets)],201);
+            }
+            if ($endpoint==='TicketValidation' && $req->method()==='POST') {
+                $id=200+(++$approvals); $states[$id]=['tickets_id'=>$req['input']['tickets_id'],'itemtype_target'=>'User','items_id_target'=>11,'status'=>2];
+                return \Illuminate\Support\Facades\Http::response(['id'=>$id],201);
+            }
+            if (isset($states[(int)$endpoint])) {
+                if ($req->method()==='PUT') {
+                    if ($failDecision) return \Illuminate\Support\Facades\Http::response([],403);
+                    $states[(int)$endpoint]['status']=$req['input']['status']; $decisions[]=$req['input']['status'];
+                    return \Illuminate\Support\Facades\Http::response([[$endpoint=>true]]);
+                }
+                return \Illuminate\Support\Facades\Http::response($states[(int)$endpoint]);
+            }
+            return match ($endpoint) {
+                'initSession'=>\Illuminate\Support\Facades\Http::response(['session_token'=>'test-session']),
+                'killSession'=>\Illuminate\Support\Facades\Http::response([]),
+                'getFullSession'=>\Illuminate\Support\Facades\Http::response(['session'=>['glpiID'=>11]]),
+                default=>\Illuminate\Support\Facades\Http::response([[$endpoint=>true]]),
+            };
+        });
+        $ids=[];
+        foreach (['resident','motorcycle','car'] as $type) {
+            $data=['membership_id'=>$m,'type'=>$type]+($type==='resident'?[]:['plate'=>'51A-12345']);
+            $path=$type==='car'?self::ADMIN."/apartments/$a/cards":self::API."/apartments/$a/cards";
+            $ids[]=$this->postJson($path,$data)->assertCreated()->assertJsonPath('data.status','pending')->assertJsonPath('data.glpi_ticket_id',100+count($ids)+1)->assertJsonPath('data.glpi_approval_id',200+count($ids)+1)->json('data.id');
+        }
+        $this->assertSame(3,$tickets); $this->assertSame(3,$approvals);
+        $this->assertDatabaseMissing('minicrm_audit_logs',['entity'=>'card','entity_id'=>$ids[0],'action'=>'card.requested']);
+        $this->getJson(self::API."/apartments/$a/service-requests")->assertOk()->assertJsonCount(3,'data');
+        $path=self::ADMIN.'/cards/'.$ids[0];
+        $this->postJson($path.'/glpi-ticket')->assertOk();
+        $this->assertSame(3,$tickets);
+        $this->patchJson($path,['status'=>'active','code'=>'CARD-01'])->assertConflict()->assertJsonPath('message','glpi_decision_failed');
+        $this->assertDatabaseHas('minicrm_cards',['id'=>$ids[0],'status'=>'pending']);
+        $failDecision=false;
+        $this->patchJson($path,['status'=>'active','code'=>'CARD-01','decision_note'=>'Checked by BQL'])->assertOk()->assertJsonPath('data.status','active');
+        $this->patchJson(self::ADMIN.'/cards/'.$ids[1],['status'=>'rejected'])->assertOk();
+        $this->assertSame([3,4],$decisions);
+        $this->assertDatabaseHas('minicrm_service_requests',['reference'=>'card:'.$ids[0],'status'=>'approved']);
+        $this->assertDatabaseHas('minicrm_service_requests',['reference'=>'card:'.$ids[1],'status'=>'rejected']);
+        $this->assertDatabaseMissing('minicrm_audit_logs',['entity'=>'card','entity_id'=>$ids[0],'action'=>'card.active']);
+        $demoCard=$this->postJson(self::ADMIN."/apartments/$demo/cards",['membership_id'=>$dm,'type'=>'resident'])->assertCreated()->assertJsonPath('data.glpi_ticket_id',null)->json('data.id');
+        $this->patchJson(self::ADMIN.'/cards/'.$demoCard,['status'=>'active','code'=>'DEMO-01'])->assertOk()->assertJsonPath('data.effective_status','inactive');
+        $this->assertDatabaseMissing('minicrm_service_requests',['reference'=>'card:'.$demoCard]);
+        $this->assertSame(3,$tickets);
+        $guest=User::factory()->create();
+        $guestMember=$this->member($a,$guest);
+        $pending=$this->postJson(self::ADMIN."/apartments/$a/cards",['membership_id'=>$guestMember,'type'=>'resident'])->assertCreated()->json('data.id');
+        $this->deleteJson(self::ADMIN."/apartments/$a/members/$guestMember")->assertOk();
+        $this->assertDatabaseMissing('minicrm_cards',['id'=>$pending]);
+        $this->assertDatabaseHas('minicrm_service_requests',['reference'=>'card:'.$pending,'status'=>'rejected']);
+        $this->assertSame(1,\App\MiniCrm\Services\ServiceRequests::sync('card:'.$pending));
+        $this->assertSame([3,4,4],$decisions);
+        $this->assertSame(4,$tickets);
+    }
+
     public function test_glpi_approval_is_independent_of_blocked_owner_change_and_link_retry(): void
     {
         $this->admin();
@@ -586,7 +663,9 @@ final class MiniCrmTest extends TestCase
         $this->assertSame(3,$status);
         $this->assertSame(1,$decisions);
         $this->assertDatabaseHas('minicrm_memberships',['id'=>$m,'role'=>'owner']);
-        $this->postJson(self::API.'/verifications',$request)->assertConflict();
+        $this->postJson(self::API.'/verifications',$request)->assertConflict()->assertJsonPath('message','verification_link_blocked');
+        $this->getJson(self::API.'/verification-apartments')->assertOk()->assertJsonPath('data.0.verification_state','link_blocked');
+        $this->assertSame(1,Crm::table('verifications')->where('apartment_id',$a)->count());
         $this->postJson($path.'/link')->assertOk()->assertJsonPath('data.link_status','blocked');
         $this->assertSame(1,\App\MiniCrm\Services\ServiceRequests::sync('verification:'.$id));
         $this->assertNull(end($ticketStatuses));
@@ -1050,6 +1129,65 @@ final class MiniCrmTest extends TestCase
             $mock->shouldReceive('authenticate')->with('test-zalo-token', null, true)->andReturn(new IdentityLinkResult($user, new ExternalIdentity, false));
         });
         $this->withToken('test-zalo-token');
+    }
+
+    // Legacy active fixtures without a primary owner are used by approval tests.
+    // Pre-link the applicant as a resident to model a BQL-assigned account.
+    private function prelinkedFixture(int $apt, User $user): void
+    {
+        Crm::table('memberships')->insert(['apartment_id'=>$apt,'user_id'=>$user->id,'role'=>'resident','status'=>'active','created_at'=>now(),'updated_at'=>now()]);
+    }
+
+    public function test_verification_apartments_are_scoped_and_post_rechecks_access(): void
+    {
+        $this->admin();
+        $a = $this->apartment('SCOPE-A');
+        $b = $this->apartment('SCOPE-B');
+        $c = $this->apartment('SCOPE-C',2,false);
+        $owner = User::factory()->create();
+        $applicant = User::factory()->create();
+        $other = User::factory()->create();
+        $this->member($a,$owner,'owner');
+        $this->member($b,$other,'owner');
+        $m = $this->member($a,$applicant);
+        $this->member($c,$applicant);
+        $this->asResident($applicant);
+        $this->getJson(self::API.'/verification-apartments')->assertOk()->assertExactJson(['data'=>[['id'=>$a,'code'=>'SCOPE-A','verification_state'=>'available']]]);
+        foreach ([$b,$c,999999] as $id) $this->postJson(self::API.'/verifications',['apartment_id'=>$id,'role'=>'owner'])->assertForbidden()->assertJsonPath('message','apartment_verification_not_allowed');
+        $this->postJson(self::API.'/verifications',['apartment_code'=>'SCOPE-B','role'=>'owner'])->assertForbidden();
+        $this->postJson(self::API.'/verifications',['apartment_id'=>$a,'role'=>'co_owner'])->assertCreated();
+        $this->getJson(self::API.'/verification-apartments')->assertOk()->assertJsonPath('data.0.verification_state','pending');
+        $this->postJson(self::API.'/verifications',['apartment_id'=>$a,'role'=>'co_owner'])->assertConflict()->assertJsonPath('message','verification_pending');
+        Crm::table('memberships')->where('id',$m)->update(['status'=>'revoked']);
+        $this->getJson(self::API.'/verification-apartments')->assertOk()->assertExactJson(['data'=>[]]);
+        $this->postJson(self::API.'/verifications',['apartment_id'=>$a,'role'=>'co_owner'])->assertForbidden();
+        $this->asResident(User::factory()->create());
+        $this->getJson(self::API.'/verification-apartments')->assertOk()->assertExactJson(['data'=>[]]);
+        $this->assertSame(1,Crm::table('verifications')->count());
+    }
+
+    public function test_verification_scope_includes_only_account_bound_valid_owner_offers(): void
+    {
+        $this->admin();
+        $a=$this->apartment('INVITE-A'); $b=$this->apartment('INVITE-B');
+        $owner=User::factory()->create(); $guest=User::factory()->create(); $other=User::factory()->create();
+        $this->member($a,$owner,'owner'); $this->member($b,$owner,'owner');
+        $this->asResident($owner);
+        $offer=$this->postJson(self::API."/apartments/$a/phone-invitations",['phone'=>'0912345678'])->assertCreated()->json('data.id');
+        Crm::table('invitations')->insert(['apartment_id'=>$b,'inviter_id'=>$owner->id,'target_user_id'=>$guest->id,'requires_owner_approval'=>true,'token_hash'=>hash('sha256','unverified-claim'),'expires_at'=>now()->addDay(),'created_at'=>now(),'updated_at'=>now()]);
+        $this->asResident($guest);
+        $this->getJson(self::API.'/verification-apartments')->assertExactJson(['data'=>[]]);
+        ExternalIdentity::forceCreate(['user_id'=>$guest->id,'provider'=>'zalo','app_scope'=>config('bridge.zalo.miniapp_app_scope'),'external_subject'=>'verification-offer-guest','phone_encrypted'=>'0912345678','phone_verified_at'=>now(),'phone_lookup_hash'=>hash_hmac('sha256','0912345678',(string)config('app.key'))]);
+        $this->getJson(self::API.'/verification-apartments')->assertOk()->assertJsonCount(1,'data')->assertJsonPath('data.0.id',$a);
+        $this->postJson(self::API.'/verifications',['apartment_id'=>$a,'role'=>'co_owner'])->assertCreated();
+        $this->assertDatabaseMissing('minicrm_memberships',['apartment_id'=>$a,'user_id'=>$guest->id]);
+        $this->asResident($other);
+        $this->getJson(self::API.'/verification-apartments')->assertExactJson(['data'=>[]]);
+        $this->asResident($guest);
+        Crm::table('household_members')->where('id',$offer)->update(['invitation_expires_at'=>now()->subMinute()]);
+        $this->getJson(self::API.'/verification-apartments')->assertExactJson(['data'=>[]]);
+        Crm::table('invitations')->where('target_user_id',$guest->id)->update(['requires_owner_approval'=>false]);
+        $this->getJson(self::API.'/verification-apartments')->assertOk()->assertJsonCount(1,'data')->assertJsonPath('data.0.id',$b);
     }
 
     public function test_user_can_be_member_of_multiple_apartments_and_revocation_is_scoped(): void

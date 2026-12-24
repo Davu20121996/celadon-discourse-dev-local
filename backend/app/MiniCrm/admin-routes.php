@@ -38,6 +38,7 @@ Route::prefix('api/v1/minicrm/admin')->middleware([AuthenticateCrm::class.':staf
     Route::get('cards', [A::class, 'cards']);
     Route::post('apartments/{apartment}/cards', [A::class, 'createCard'])->whereNumber('apartment');
     Route::patch('cards/{card}', [A::class, 'updateCard'])->whereNumber('card');
+    Route::post('cards/{card}/glpi-ticket', [A::class, 'createCardTicket'])->whereNumber('card');
     Route::get('voting-sessions', [A::class, 'voting']);
     Route::post('voting-sessions', [A::class, 'createVoting']);
     Route::patch('voting-sessions/{session}/close', [A::class, 'closeVoting'])->whereNumber('session');

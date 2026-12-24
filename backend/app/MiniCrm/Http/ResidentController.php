@@ -534,28 +534,63 @@ final class ResidentController
         return $this->ok(['id' => $membership, 'status' => 'revoked','history_id'=>$history]);
     }
 
+    // A resident cannot enumerate or request verification for arbitrary apartments.
+    // Existing active membership, or an owner-issued invitation bound to this
+    // account (directly or via a uniquely verified Zalo phone), is required.
+    private function verificationCandidates(int $uid): \Illuminate\Database\Query\Builder
+    {
+        $ownerIds = Crm::active(Crm::table('memberships'))->where('role','owner');
+        $direct = Crm::table('invitations as i')->where('i.target_user_id',$uid)
+            ->where('i.requires_owner_approval',false)->whereNull('i.accepted_by')->whereNull('i.revoked_at')->where('i.expires_at','>',now())
+            ->whereExists((clone $ownerIds)->whereColumn('apartment_id','i.apartment_id')->whereColumn('user_id','i.inviter_id')->selectRaw('1'))
+            ->where(fn ($q) => $q->whereNull('i.household_member_id')->orWhereExists(Crm::table('household_members as h')->where('h.status','active')->whereColumn('h.id','i.household_member_id')->whereColumn('h.apartment_id','i.apartment_id')->selectRaw('1')));
+        $phone = $this->phoneOffers($uid)->whereExists((clone $ownerIds)->whereColumn('apartment_id','h.apartment_id')->whereColumn('user_id','h.added_by')->selectRaw('1'));
+        return Crm::table('apartments')->where('is_active',true)->where(fn ($q) => $q
+            ->whereIn('id',Crm::operationalMemberships()->where('user_id',$uid)->select('apartment_id'))
+            ->orWhereIn('id',$direct->select('i.apartment_id'))
+            ->orWhereIn('id',$phone->select('h.apartment_id')));
+    }
+
+    public function verificationApartments(Request $r)
+    {
+        $uid = $this->uid($r);
+        $apartments = $this->verificationCandidates($uid)->orderBy('code')->get(['id','code']);
+        $open = Crm::table('verifications')->where('user_id',$uid)->whereIn('apartment_id',$apartments->pluck('id'))
+            ->where(fn ($q) => $q->where('status','pending')->orWhere(fn ($q) => $q->where('status','approved')->where('link_status','blocked')))
+            ->get(['id','apartment_id','status','link_status'])->groupBy('apartment_id');
+        return $this->ok($apartments->map(function ($a) use ($open) {
+            $rows = $open->get($a->id,collect());
+            $a->verification_state = $rows->contains('link_status','blocked') ? 'link_blocked' : ($rows->isNotEmpty() ? 'pending' : 'available');
+            return $a;
+        }));
+    }
+
     public function verify(Request $r)
     {
-        $d = $r->validate(['apartment_code' => 'required|string|max:64', 'role' => 'required|in:'.implode(',', Crm::MANAGERS), 'valid_until' => 'nullable|prohibited_if:role,owner|date|after:now', 'note' => 'nullable|string|max:1000'], [
+        $d = $r->validate(['apartment_id'=>'required_without:apartment_code|prohibits:apartment_code|integer|min:1', 'apartment_code' => 'required_without:apartment_id|prohibits:apartment_id|string|max:64', 'role' => 'required|in:'.implode(',', Crm::MANAGERS), 'valid_until' => 'nullable|prohibited_if:role,owner|date|after:now', 'note' => 'nullable|string|max:1000'], [
             'valid_until.date'=>'Ngày và giờ hết hạn đại diện không hợp lệ.',
             'valid_until.after'=>'Hạn đại diện phải sau thời điểm hiện tại. Vui lòng chọn lại ngày và giờ.',
             'valid_until.prohibited_if'=>'Chủ hộ không cần nhập hạn đại diện.',
         ]);
         $uid = $this->uid($r);
-        $code = trim($d['apartment_code']);
-        $apt = Crm::table('apartments')->where('code',$code)->first();
-        if (!$apt) {
-            $matches = Crm::table('apartments')->whereRaw('LOWER(code) = ?', [mb_strtolower($code)])->limit(2)->get();
+        $candidates = $this->verificationCandidates($uid);
+        if (isset($d['apartment_id'])) {
+            $apt = $candidates->where('id',$d['apartment_id'])->first(['id','code']);
+        } else {
+            // Legacy builds are restricted to the same authorized list.
+            $code = trim($d['apartment_code']);
+            $matches = $candidates->whereRaw('LOWER(code) = ?', [mb_strtolower($code)])->limit(2)->get(['id','code']);
             abort_if($matches->count() > 1,409,'apartment_code_ambiguous');
             $apt = $matches->first();
         }
-        abort_unless($apt, 404, 'apartment_code_not_found');
+        abort_unless($apt, 403, 'apartment_verification_not_allowed');
         $id = DB::transaction(function () use ($r, $d, $uid, $apt) {
             Crm::apartment($apt->id, true);
             Crm::requireOperationalApartment($apt->id);
-            abort_if(Crm::table('verifications')->where('apartment_id', $apt->id)->where('user_id', $uid)
-                ->where(fn ($q) => $q->where('status','pending')->orWhere(fn ($q) => $q->where('status','approved')->where('link_status','blocked')))
-                ->exists(), 409, 'verification_pending');
+            abort_unless($this->verificationCandidates($uid)->where('id',$apt->id)->exists(),403,'apartment_verification_not_allowed');
+            $previous = Crm::table('verifications')->where('apartment_id', $apt->id)->where('user_id', $uid);
+            abort_if((clone $previous)->where('status','approved')->where('link_status','blocked')->exists(),409,'verification_link_blocked');
+            abort_if((clone $previous)->where('status','pending')->exists(),409,'verification_pending');
             $id = Crm::table('verifications')->insertGetId(['apartment_id' => $apt->id, 'user_id' => $uid, 'role' => $d['role'], 'valid_until' => isset($d['valid_until']) ? Carbon::parse($d['valid_until'])->utc()->toDateTimeString() : null, 'note' => $d['note'] ?? null, 'created_at' => now(), 'updated_at' => now()]);
             Crm::audit($r, 'verification.requested', 'verification', $id, ['user_id'=>$uid,'user_name'=>$r->attributes->get('crm_actor_name'),'apartment_id'=>$apt->id,'apartment_code'=>$apt->code,'before'=>null,'after'=>['status'=>'pending','role'=>$d['role']],'requested_at'=>Crm::table('verifications')->where('id',$id)->value('created_at'),'valid_until'=>$d['valid_until'] ?? null,'note'=>$d['note'] ?? null]);
 
@@ -611,7 +646,10 @@ final class ResidentController
             return $id;
         }, 3);
 
-        return $this->ok(Crm::table('cards')->find($id), 201);
+        if (ServiceRequests::enabled() && Crm::table('service_requests')->where('reference','card:'.$id)->exists()) {
+            try { ServiceRequests::sync('card:'.$id); } catch (\Throwable $error) { report($error); }
+        }
+        return $this->ok(Crm::cardView(Crm::cardRows()->where('minicrm_cards.id',$id)->first()), 201);
     }
 
     public function reportLost(Request $r, int $card)

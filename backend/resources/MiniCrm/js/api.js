@@ -37,6 +37,7 @@ const CODE_MESSAGES = {
   glpi_approval_pending: 'Cần tạo ticket và approval GLPI trước khi duyệt.',
   glpi_decision_failed: 'GLPI chưa xác nhận quyết định. Kiểm tra quyền phê duyệt của User Token hoặc quyết định đã có trên GLPI.',
   verification_not_pending: 'Yêu cầu đã được xử lý.',
+  card_not_pending: 'Yêu cầu thẻ không còn chờ xử lý hoặc trạng thái không phù hợp.',
   minicrm_inactive: 'Mini CRM đang Inactive. Vui lòng liên hệ Ban Quản lý.',
   apartment_inactive: 'Căn hộ đang Inactive, chưa có quyền quản lý.',
   apartment_owner_required: 'Căn hộ Active phải có đúng một chủ hộ chính. Khi đổi vai trò chủ hộ, hãy chọn chủ hộ mới; khi trả căn, cần chuyển Inactive trước.',

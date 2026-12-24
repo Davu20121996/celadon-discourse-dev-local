@@ -305,7 +305,7 @@ function vehicleText(card) {
 function cardStatusHtml(card) {
   const status = card.effective_status ?? card.status;
   const label = CARD_STATUS_LABELS[status] ?? status;
-  return `<span class="${CARD_STATUS_BADGE[status] ?? 'badge badge--neutral'}">${esc(label)}</span>`;
+  return `<span class="${CARD_STATUS_BADGE[status] ?? 'badge badge--neutral'}">${esc(label)}</span>${card.glpi_ticket_id ? `<div class="small muted">GLPI #${esc(card.glpi_ticket_id)}${card.glpi_approval_id?` · Approval #${esc(card.glpi_approval_id)}`:''}</div>` : card.glpi_required ? '<div class="small muted">Chờ Ticket GLPI</div>' : ''}${card.glpi_sync_status ? `<div class="small muted">${esc(glpiSyncLabel(card.glpi_sync_status))}</div>`:''}`;
 }
 
 function cardActionsHtml(card, { allowManage = true } = {}) {
@@ -314,7 +314,9 @@ function cardActionsHtml(card, { allowManage = true } = {}) {
   const btn = (kind, label, cls = 'btn--secondary') =>
     `<button type="button" class="btn ${cls} btn--sm" data-action="card-action" data-kind="${kind}" data-card-id="${id}">${label}</button>`;
   switch (card.status) {
-    case 'pending': return btn('activate', 'Cấp thẻ') + btn('reject', 'Từ chối', 'btn--danger-ghost');
+    case 'pending': return card.glpi_required && (!card.glpi_ticket_id || !card.glpi_approval_id)
+      ? (card.glpi_sync_status==='working' ? '<span class="small muted">Đang đồng bộ</span>' : btn('glpi',card.glpi_sync_status?.startsWith('uncertain_')?'Đối chiếu GLPI':'Tạo / đồng bộ GLPI'))
+      : btn('activate', 'Cấp thẻ') + btn('reject', 'Từ chối', 'btn--danger-ghost');
     case 'active': return btn('lock', 'Khóa') + btn('lost', 'Báo mất') + btn('revoke', 'Thu hồi', 'btn--danger-ghost');
     case 'locked': return btn('activate', 'Mở khóa') + btn('lost', 'Báo mất') + btn('revoke', 'Thu hồi', 'btn--danger-ghost');
     case 'lost': return btn('revoke', 'Thu hồi', 'btn--danger-ghost');
@@ -905,7 +907,12 @@ async function cardAction(kind, cardId, rerender) {
   const card = cardById.get(cardId);
   if (!card) return;
   try {
-    if (kind === 'activate') {
+    if (kind === 'glpi') {
+      await api.post(`/cards/${cardId}/glpi-ticket`,{});
+      toast('Đã đồng bộ Ticket và Approval GLPI.');
+      rerender?.();
+      return;
+    } else if (kind === 'activate') {
       const values = await formDialog({
         title: card.status === 'locked' ? 'Mở khóa thẻ' : 'Cấp thẻ (kích hoạt)',
         submitLabel: 'Kích hoạt thẻ',
@@ -915,6 +922,7 @@ async function cardAction(kind, cardId, rerender) {
             hint: card.code && card.issued_at ? 'Mã thẻ đã cấp không thể thay đổi.' : 'Mã duy nhất, bắt buộc khi cấp lần đầu.' },
           { name: 'issued_at', label: 'Ngày cấp thẻ (giờ Việt Nam)', type: 'datetime-local', value: toLocalInput(card.issued_at ?? new Date()), disabled: Boolean(card.issued_at), required: true },
           { name: 'valid_until', label: 'Hạn thẻ (không bắt buộc)', type: 'datetime-local', value: toLocalInput(card.valid_until) },
+          ...(card.status==='pending' && card.glpi_required ? [{name:'decision_note',label:'Ghi chú GLPI (không bắt buộc)',type:'textarea'}] : []),
         ],
         onSubmit: async (v) => {
           await api.patch(`/cards/${cardId}`, clean({
@@ -922,6 +930,7 @@ async function cardAction(kind, cardId, rerender) {
             code: v.code || null,
             issued_at: card.issued_at ? null : fromLocalInput(v.issued_at),
             valid_until: v.valid_until ? fromLocalInput(v.valid_until) : null,
+            decision_note: v.decision_note || undefined,
           }));
         },
       });
@@ -1430,7 +1439,7 @@ function initApartmentHistory(host, apartmentId) {
           const meta=pageOf(await api.get('/apartments/'+apartmentId+'/service-requests',{page,per_page:20}));
           if (!panel.isConnected) return;
           if (!meta.items.length) {showEmpty(table,'Chưa có yêu cầu GLPI.'); return;}
-          const kinds={member_invitation:'Mời cư dân',member_removal:'Trả căn / xóa thành viên',verification:'Xác minh',member_change:'Phân loại cư dân'};
+          const kinds={member_invitation:'Mời cư dân',member_removal:'Trả căn / xóa thành viên',verification:'Xác minh',member_change:'Phân loại cư dân',card_request:'Yêu cầu cấp thẻ'};
           table.innerHTML=`<table class="data-table"><thead><tr><th>Yêu cầu</th><th>Ticket GLPI</th><th>Approval</th><th>Trạng thái</th><th>Đồng bộ</th><th>Ngày tạo</th></tr></thead><tbody>${meta.items.map(r=>`<tr><td>${esc(kinds[r.kind]??r.kind)}</td><td>${r.ticket_id?'#'+esc(r.ticket_id):'Chưa cấp'}</td><td>${r.approval_id?'#'+esc(r.approval_id):'—'}</td><td>${esc(({pending:'Đang chờ',approved:'Đã duyệt',rejected:'Đã hủy / từ chối'})[r.status]??r.status)}</td><td>${esc(glpiSyncLabel(r.sync_status))}${r.sync_error?`<div class="small muted">${esc(r.sync_error)}</div>`:''}${r.reference?`<div class="small muted">${esc(r.reference)}</div>`:''}</td><td>${fmtDateTime(r.created_at)}</td></tr>`).join('')}</tbody></table>`;
           renderPagination(pager,meta,load);
         } catch(error) {if (panel.isConnected && !handleAuthError(error)) showError(table,error,()=>load(page));}

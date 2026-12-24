@@ -272,6 +272,7 @@ function CardList({ cards, ownMembership, canManageHousehold = false, onChanged 
     {cards.map(c => <div className="mc-card" key={c.id}>
       <div className="mc-heading"><strong>{CARD_TYPE_LABELS[c.type] ?? c.type}</strong><span className={'mc-status mc-status--'+(c.effective_status ?? c.status)}>{CARD_STATUS_LABELS[c.effective_status ?? c.status] ?? c.status}</span></div>
       <p className="mc-muted">{c.apartment_code}{c.user_name ? ' · '+c.user_name : ''}{c.household_member_id ? ' · Chưa có Zalo' : ''}</p>
+      {(c.glpi_sync_status || c.glpi_ticket_id) && <RequestProgress request={{ticket_id:c.glpi_ticket_id,sync_status:c.glpi_sync_status}}/>}
       <dl className="mc-kv"><dt>Mã thẻ</dt><dd>{c.code ?? 'Chưa cấp'}</dd>{c.plate && <><dt>Biển số</dt><dd>{c.plate}</dd></>}
         {(c.brand || c.model || c.color) && <><dt>Xe</dt><dd>{[c.brand,c.model,c.color].filter(Boolean).join(' · ')}</dd></>}
         {c.type === 'car' ? <><dt>Ô xe ô tô</dt><dd>{c.parking_position ? (c.status === 'pending' ? 'Đề nghị: '+c.parking_position : c.parking_position) : 'Chưa được cấp ô xe'}</dd></> : c.parking_position && <><dt>Vị trí đỗ</dt><dd>{c.parking_position}</dd></>}<dt>Ngày cấp</dt><dd>{fmtDateTime(c.issued_at)}</dd><dt>Hạn thẻ</dt><dd>{c.valid_until ? fmtDate(c.valid_until) : 'Không ghi hạn'}</dd></dl>
@@ -323,27 +324,40 @@ function PersonalCards({ navigate }) {
 }
 function Verifications() {
   const [page,setPage] = useState(1);
+  const [apartmentId,setApartmentId] = useState('');
   const [role,setRole] = useState('owner');
   const [notice,setNotice] = useState('');
   const [formError,setFormError] = useState('');
   const resource = useCrmResource(`verifications?page=${page}`);
+  const options = useCrmResource('verification-apartments');
   const action = useCrmAction();
+  const apartments = options.payload?.data ?? [];
+  const selected = apartments.find(a=>String(a.id)===apartmentId);
+  const blocked = selected?.verification_state === 'link_blocked';
+  const pending = selected?.verification_state === 'pending';
   return <>
-    <Panel title="Yêu cầu xác minh căn hộ">
+    <Panel title="Yêu cầu xác minh căn hộ" action={<Button secondary disabled={action.busy} onClick={()=>{options.reload();resource.reload();action.clearError();}}>Làm mới</Button>}>
       <form className="mc-form" noValidate onSubmit={e => {
         e.preventDefault();
         const form = e.currentTarget;
         const fields = Object.fromEntries(new FormData(form));
         setNotice('');
         setFormError('');
-        if (!fields.apartment_code.trim()) {setFormError('Vui lòng nhập mã căn hộ.');return;}
-        action.run('verifications','POST',{apartment_code:fields.apartment_code.trim(),role,note:fields.note.trim() || undefined}, v => {setNotice(v?.glpi_ticket_id ? `Đã gửi yêu cầu xác minh đến BQL. Ticket GLPI #${v.glpi_ticket_id}.` : 'Đã gửi yêu cầu xác minh đến BQL.');form.reset();setRole('owner');setPage(1);resource.reload();});
+        if (!selected || selected.verification_state !== 'available') {setFormError('Vui lòng chọn căn hộ đủ điều kiện gửi xác minh.');return;}
+        action.run('verifications','POST',{apartment_id:selected.id,role,note:fields.note.trim() || undefined}, v => {setNotice(v?.glpi_ticket_id ? `Đã gửi yêu cầu xác minh đến BQL. Ticket GLPI #${v.glpi_ticket_id}.` : 'Đã gửi yêu cầu xác minh đến BQL.');form.reset();setApartmentId('');setRole('owner');setPage(1);resource.reload();options.reload();});
       }}>
-        <label>Mã căn hộ<input name="apartment_code" required maxLength={64} placeholder="Nhập đúng mã căn hộ" onChange={()=>setFormError('')}/></label>
-        <label>Vai trò<select value={role} onChange={e => {setRole(e.target.value);setFormError('');}}>{managers.map(r => <option value={r} key={r}>{ROLE_LABELS[r]}</option>)}</select></label>
+        <label>Căn hộ<select required value={selected ? apartmentId : ''} disabled={options.loading || !!options.error || !apartments.length || action.busy} onChange={e=>{setApartmentId(e.target.value);setFormError('');setNotice('');action.clearError();}}>
+          <option value="">{options.loading ? 'Đang tải căn hộ…' : 'Chọn căn hộ'}</option>
+          {apartments.map(a=><option key={a.id} value={String(a.id)}>{a.code}{a.verification_state==='link_blocked'?' · Chờ liên kết':a.verification_state==='pending'?' · Chờ duyệt':''}</option>)}
+        </select></label>
+        {options.error && <Feedback error={options.error}/>}
+        {!options.loading && !options.error && !apartments.length && <p className="mc-muted">Bạn chưa có căn hộ được cấp. Vui lòng liên hệ BQL hoặc chủ hộ để liên kết căn hộ trước.</p>}
+        {blocked && <p role="status">Yêu cầu đã được duyệt. Vui lòng chờ BQL hoàn tất liên kết, không cần gửi lại.</p>}
+        {pending && <p role="status">Căn hộ này đã có yêu cầu đang chờ BQL duyệt.</p>}
+        <label>Vai trò<select value={role} disabled={!selected || blocked || pending || action.busy} onChange={e => {setRole(e.target.value);setFormError('');action.clearError();}}>{managers.map(r => <option value={r} key={r}>{ROLE_LABELS[r]}</option>)}</select></label>
         {role === 'tenant_representative' && <p className="mc-muted">Thời điểm gửi yêu cầu được ghi tự động.</p>}
         <label>Ghi chú cho BQL<textarea name="note" maxLength={1000} rows={3} placeholder="Không nhập số giấy tờ nhạy cảm."/></label>
-        <Feedback error={formError || action.error}/>{notice && <p role="status">{notice}</p>}<Button type="submit" disabled={action.busy}>Gửi xác minh</Button>
+        <Feedback error={formError || action.error}/>{notice && <p role="status">{notice}</p>}<Button type="submit" disabled={action.busy || options.loading || !!options.error || !selected || selected.verification_state !== 'available'}>Gửi xác minh</Button>
       </form>
     </Panel>
     <Panel title="Lịch sử xác minh">
@@ -518,7 +532,7 @@ function ApartmentCardSection({ id, section }) {
 }
 const requestKinds = {
   member_invitation:'Mời thành viên',member_removal:'Xóa thành viên / trả căn',
-  verification:'Xác minh vai trò',member_change:'Thay đổi thành viên'
+  verification:'Xác minh vai trò',member_change:'Thay đổi thành viên',card_request:'Yêu cầu cấp thẻ'
 };
 function requestSyncLabel(request) {
   if (request.sync_status==='synced') return 'Đã đồng bộ GLPI';

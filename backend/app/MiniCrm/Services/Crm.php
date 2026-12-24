@@ -65,8 +65,12 @@ final class Crm
             ->join('minicrm_apartments as apartment', 'apartment.id', '=', DB::raw('COALESCE(membership.apartment_id, household.apartment_id)'))
             ->leftJoin('users as card_user', 'card_user.id', '=', 'membership.user_id')
             ->join('minicrm_settings as settings', 'settings.id', '=', DB::raw('1'))
+            ->leftJoin('minicrm_service_requests as card_request', function ($join) {
+                $join->on('card_request.reference','=',DB::raw("'card:' || minicrm_cards.id"));
+            })
             ->select('minicrm_cards.*', 'membership.user_id', 'apartment.id as apartment_id', 'apartment.code as apartment_code',
-                'membership.starts_at as membership_starts_at', 'membership.valid_until as membership_valid_until', 'apartment.is_active as apartment_active', 'settings.is_active as system_active')
+                'membership.starts_at as membership_starts_at', 'membership.valid_until as membership_valid_until', 'apartment.is_active as apartment_active', 'settings.is_active as system_active',
+                'card_request.ticket_id as glpi_ticket_id','card_request.approval_id as glpi_approval_id','card_request.sync_status as glpi_sync_status')
             ->selectRaw('COALESCE(membership.status, household.status) as membership_status, COALESCE(card_user.name, household.name) as user_name');
     }
 
@@ -102,6 +106,7 @@ final class Crm
             $card->effective_status = 'inactive';
         }
         $card->effective_active = $card->effective_status === 'active';
+        $card->glpi_required = $card->glpi_sync_status !== null || (ServiceRequests::enabled() && $card->status==='pending' && $card->system_active && $card->apartment_active);
 
         return $card;
     }
@@ -288,6 +293,15 @@ final class Crm
     {
         if (ServiceRequests::enabled()) {
             $apartment = (int) ($context['apartment_id'] ?? 0);
+            if ($apartment && $entity==='card' && $action==='card.requested' && self::systemActive() && self::table('apartments')->where('id',$apartment)->where('is_active',true)->exists()) {
+                ServiceRequests::recordCard($r,self::cardRows()->where('minicrm_cards.id',$id)->first());
+                return;
+            }
+            if ($apartment && $entity==='card' && ($context['before']['status'] ?? null)==='pending' && in_array($action,['card.active','card.rejected','card.revoked'],true)
+                && self::table('service_requests')->where('reference','card:'.$id)->exists()) {
+                ServiceRequests::record($r,'card:'.$id,'card_request',$apartment,$context + ['action'=>$action],$action==='card.active'?'approved':'rejected');
+                return;
+            }
             if ($apartment && $entity === 'verification' && str_starts_with($action,'verification.')) {
                 ServiceRequests::record($r,'verification:'.$id,'verification',$apartment,$context + ['action'=>$action],match ($action) {
                     'verification.approved','verification.linked'=>'approved','verification.rejected'=>'rejected',default=>'pending',

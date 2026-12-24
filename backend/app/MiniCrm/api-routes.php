@@ -26,6 +26,7 @@ Route::prefix('v1/minicrm')->middleware([AuthenticateCrm::class.':resident', 'th
     Route::post('invitations/accept', [R::class, 'accept']);
     Route::delete('apartments/{apartment}/members/{membership}', [R::class, 'remove'])->whereNumber(['apartment', 'membership']);
     Route::get('verifications', [R::class, 'verifications']);
+    Route::get('verification-apartments', [R::class, 'verificationApartments']);
     Route::post('verifications', [R::class, 'verify']);
     Route::get('cards', [R::class, 'cards']);
     Route::post('apartments/{apartment}/cards', [R::class, 'requestCard'])->whereNumber('apartment');

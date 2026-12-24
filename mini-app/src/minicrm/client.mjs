@@ -28,6 +28,8 @@ const codes = {
   invitation_pending: 'Thành viên chưa xác nhận lời mời.',
   invitation_unavailable: 'Lời mời đã hết hạn, đã hủy hoặc đã được sử dụng.',
   verification_pending: 'Bạn đã có yêu cầu xác minh đang chờ đối với căn hộ này.',
+  verification_link_blocked: 'Yêu cầu đã được duyệt. BQL cần hoàn tất liên kết căn hộ; không cần gửi lại yêu cầu.',
+  apartment_verification_not_allowed: 'Căn hộ chưa được cấp cho tài khoản của bạn. Vui lòng liên hệ BQL hoặc chủ hộ.',
   voting_already_cast: 'Phiếu đã được gửi. Hãy làm mới danh sách để kiểm tra.',
   voting_not_open: 'Đợt biểu quyết chưa mở hoặc đã đóng.',
   voting_option_invalid: 'Phương án không hợp lệ. Hãy làm mới danh sách.',
@@ -40,35 +42,61 @@ export class CrmApiError extends Error {
   }
 }
 
+function cancelled() {
+  const error = new Error('Aborted');
+  error.name = 'AbortError';
+  return error;
+}
+
+// Zalo's WebView/debug console can report a native DOMException when fetch is
+// aborted, even if its rejection is handled. Cancel the UI's wait instead of
+// aborting the underlying transport. Late data/errors must never reach the UI.
+// In particular, cancelling a wait does not roll back a server-side mutation.
+function waitForCrmResult(signal, start) {
+  if (signal.aborted) return Promise.reject(cancelled());
+  return new Promise((resolve, reject) => {
+    const abort = () => reject(cancelled());
+    signal.addEventListener('abort', abort, { once: true });
+    Promise.resolve().then(() => {
+      if (signal.aborted) throw cancelled();
+      return start();
+    }).then(value => {
+      if (signal.aborted) reject(cancelled());
+      else resolve(value);
+    }, reject).finally(() => signal.removeEventListener('abort', abort));
+  });
+}
+
 export function createCrmClient({ urlFor, getToken, invalidateToken = () => {}, fetchImpl = fetch }) {
   return async function request(path, { method = 'GET', body, signal = new AbortController().signal } = {}) {
     const url = urlFor(path);
     if (!url) throw new CrmApiError(0, 'Chưa cấu hình máy chủ Mini CRM.');
     let token;
     try {
-      token = await getToken(signal);
+      token = await waitForCrmResult(signal, () => getToken(signal));
     } catch (error) {
       if (signal.aborted) throw error;
       throw new CrmApiError(401, errors[401]);
     }
-    if (signal.aborted) {
-      const error = new Error('Aborted');
-      error.name = 'AbortError';
-      throw error;
-    }
+    if (signal.aborted) throw cancelled();
     if (typeof token !== 'string' || !token) throw new CrmApiError(401, errors[401]);
     let response;
     try {
-      response = await fetchImpl(url, {
-        method, signal, credentials: 'omit', cache: 'no-store', redirect: 'error',
+      response = await waitForCrmResult(signal, () => fetchImpl(url, {
+        method, credentials: 'omit', cache: 'no-store', redirect: 'error',
         headers: { Accept: 'application/json', Authorization: 'Bearer ' + token, ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}) },
         ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
-      });
+      }));
     } catch (error) {
       if (signal.aborted) throw error;
+      if (method !== 'GET') throw new CrmApiError(0, 'Chưa rõ kết quả thao tác. Hãy làm mới và kiểm tra trước khi thử lại.');
       throw new CrmApiError(0, 'Không kết nối được Mini CRM. Vui lòng thử lại.');
     }
-    const payload = await response.json().catch(() => null);
+    const payload = await waitForCrmResult(signal, () => response.json()).catch(error => {
+      if (signal.aborted) throw error;
+      return null;
+    });
+    if (signal.aborted) throw cancelled();
     if (response.status === 401) invalidateToken(token);
     if (!response.ok) {
       const details = response.status === 422 && payload?.errors ? Object.values(payload.errors).flat().join(' ') : '';
@@ -76,9 +104,12 @@ export function createCrmClient({ urlFor, getToken, invalidateToken = () => {}, 
     }
     // Older iOS WebViews may not implement Object.hasOwn. Validate list shape
     // before handing it to React, so an unexpected response shows retry UI.
-    const list = (path === 'invitations/phone-lookup' && method === 'POST') || /^(cards|verifications|voting-sessions|invitations\/incoming|invitations\/my-phone-requests|apartments\/\d+\/phone-requests|apartments\/\d+\/invitations|apartments\/\d+\/service-requests)(?:\?|$)/.test(path) && method === 'GET';
+    const list = (path === 'invitations/phone-lookup' && method === 'POST') || /^(cards|verifications|verification-apartments|voting-sessions|invitations\/incoming|invitations\/my-phone-requests|apartments\/\d+\/phone-requests|apartments\/\d+\/invitations|apartments\/\d+\/service-requests)(?:\?|$)/.test(path) && method === 'GET';
     if (!payload || !Object.prototype.hasOwnProperty.call(payload, 'data') || payload.data == null || (list && !Array.isArray(payload.data))) {
       throw new CrmApiError(502, 'Máy chủ Mini CRM trả dữ liệu không hợp lệ.');
+    }
+    if (method === 'GET' && /^verification-apartments(?:\?|$)/.test(path) && payload.data.some(a => !a || !/^[1-9]\d*$/.test(String(a.id)) || typeof a.code !== 'string' || !['available','pending','link_blocked'].includes(a.verification_state))) {
+      throw new CrmApiError(502, 'Danh sách căn hộ xác minh không hợp lệ. Vui lòng thử lại.');
     }
     if (method === 'GET' && /^voting-sessions(?:\?|$)/.test(path) && payload.data.some(v => !v || typeof v.title !== 'string' || v.id == null || (v.description != null && typeof v.description !== 'string') || (v.type && (!['agreement','election'].includes(v.type) || !Array.isArray(v.options) || !Array.isArray(v.units) || typeof v.is_open !== 'boolean' || (v.results && !Array.isArray(v.results.options)))))) {
       throw new CrmApiError(502, 'Dữ liệu đợt biểu quyết không hợp lệ. Vui lòng thử lại.');

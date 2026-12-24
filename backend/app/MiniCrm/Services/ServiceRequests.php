@@ -15,8 +15,10 @@ final class ServiceRequests
 
     public static function record(Request $r, string $reference, string $kind, int $apartment, array $details, string $status = 'pending'): void
     {
-        if (!self::enabled()) return;
         $q = Crm::table('service_requests')->where('reference',$reference);
+        // A checkout must retain cancellation of an existing card workflow even
+        // if the GLPI integration is temporarily disabled. No new workflow then.
+        if (!self::enabled() && ($kind!=='card_request' || !(clone $q)->exists())) return;
         $existing = $q->lockForUpdate()->first();
         $payload = json_encode(['actor'=>$r->attributes->get('crm_actor'), 'actor_name'=>$r->attributes->get('crm_actor_name')] + $details, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
         if (!$existing) {
@@ -34,8 +36,13 @@ final class ServiceRequests
 
     public static function decideVerification(Request $r, int $id, string $decision, string $note): void
     {
+        self::decideApproval($r,'verification:'.$id,$decision,$note);
+    }
+
+    public static function decideApproval(Request $r, string $reference, string $decision, string $note): void
+    {
         if (!self::enabled()) return;
-        $row = Crm::table('service_requests')->where('reference','verification:'.$id)->first();
+        $row = Crm::table('service_requests')->where('reference',$reference)->first();
         abort_unless($row?->ticket_id && $row?->approval_id,409,'glpi_approval_pending');
         $comment = 'MiniCRM | '.$r->attributes->get('crm_actor').' | '.$r->attributes->get('crm_actor_name')."\n".$note;
         try {
@@ -59,7 +66,37 @@ final class ServiceRequests
             $r->attributes->set('crm_actor','user:'.$v->user_id);
             self::record($r,'verification:'.$id,'verification',$v->apartment_id,['user_id'=>$v->user_id,'role'=>$v->role,'note'=>$v->note,'valid_until'=>$v->valid_until]);
         },3);
-        $request = Crm::table('service_requests')->where('reference','verification:'.$id);
+        return self::ensureTicket('verification:'.$id);
+    }
+
+    public static function recordCard(Request $r, object $card): void
+    {
+        self::record($r,'card:'.$card->id,'card_request',(int)$card->apartment_id,[
+            'card_id'=>$card->id,'apartment_code'=>$card->apartment_code,'user_id'=>$card->user_id,
+            'membership_id'=>$card->membership_id,'household_member_id'=>$card->household_member_id,'member_name'=>$card->user_name,
+            'type'=>$card->type,'plate'=>$card->plate,'brand'=>$card->brand,'model'=>$card->model,'color'=>$card->color,'parking_position'=>$card->parking_position,
+        ]);
+    }
+
+    public static function ensureCardTicket(Request $r, int $id): object
+    {
+        abort_unless(self::enabled(),409,'glpi_workflow_disabled');
+        DB::transaction(function () use ($r,$id) {
+            $card=Crm::cardRows()->where('minicrm_cards.id',$id)->first();
+            abort_unless($card,404);
+            Crm::apartment($card->apartment_id,true);
+            Crm::requireOperationalApartment($card->apartment_id);
+            $card=Crm::cardRows()->where('minicrm_cards.id',$id)->first();
+            abort_unless($card && $card->status==='pending',409,'card_not_pending');
+            abort_unless($card->membership_status==='active' && (!$card->membership_valid_until || now()->lt($card->membership_valid_until)) && (!$card->membership_starts_at || now()->gte($card->membership_starts_at)),403);
+            if (!Crm::table('service_requests')->where('reference','card:'.$id)->exists()) self::recordCard($r,$card);
+        },3);
+        return self::ensureTicket('card:'.$id);
+    }
+
+    private static function ensureTicket(string $reference): object
+    {
+        $request = Crm::table('service_requests')->where('reference',$reference);
         $row = $request->first();
         if ($row->sync_status === 'uncertain_create_ticket' && !$row->ticket_id) {
             try {
@@ -71,11 +108,11 @@ final class ServiceRequests
             }
         }
         // Explicit rejections are safe to retry after the operator fixes GLPI permissions/config.
-        Crm::table('service_requests')->where('reference','verification:'.$id)
+        Crm::table('service_requests')->where('reference',$reference)
             ->whereIn('sync_status',['failed_create_ticket','failed_create_approval'])
             ->update(['sync_status'=>'queued','updated_at'=>now()]);
-        self::sync('verification:'.$id);
-        return Crm::table('service_requests')->where('reference','verification:'.$id)->first();
+        self::sync($reference);
+        return Crm::table('service_requests')->where('reference',$reference)->first();
     }
 
     public static function title(object $row): string
@@ -137,6 +174,7 @@ final class ServiceRequests
         if ($reference === null) self::backfillPending();
         $client = GlpiClient::configured();
         $pending = Crm::table('service_requests')->whereIn('sync_status',['queued','synced','retry_update'])->when($reference !== null,fn ($q)=>$q->where('reference',$reference));
+        $pending->where(fn ($q)=>$q->where('kind','!=','card_request')->orWhere(fn ($q)=>$q->where('kind','card_request')->whereIn('apartment_id',Crm::table('apartments')->where('is_active',true)->whereRaw(Crm::systemActive()?'1 = 1':'1 = 0')->select('id'))));
         if (!(clone $pending)->where(fn ($q)=>$q->whereColumn('revision','>','synced_revision')->orWhere('sync_status','retry_update'))->exists()) return 0;
         // Resolve the actual ENV token before any write. A stale Read-Only token
         // must not create a ticket or target an unrelated account for approval.
@@ -162,7 +200,7 @@ final class ServiceRequests
                     $row->ticket_id = $client->createItem('Ticket',['name'=>self::title($row),'type'=>2,'entities_id'=>config('minicrm.glpi_entity_id'),'content'=>self::content($row),'_users_id_requester'=>$apiUser]);
                     $q->update(['ticket_id'=>$row->ticket_id]);
                 }
-                if ($row->kind === 'verification' && !$row->approval_id) {
+                if (in_array($row->kind,['verification','card_request'],true) && !$row->approval_id) {
                     $stage = 'create_approval';
                     $row->approval_id = $client->createItem('TicketValidation',['tickets_id'=>$row->ticket_id,'itemtype_target'=>'User','items_id_target'=>$apiUser,'comment_submission'=>'MiniCRM '.$row->reference]);
                     $q->update(['approval_id'=>$row->approval_id]);
@@ -170,6 +208,9 @@ final class ServiceRequests
                 $stage = 'update';
                 $input = ['content'=>self::content($row)];
                 $decision = json_decode($row->decision ?? '{}',true);
+                if ($row->kind==='card_request' && ($decision['decision'] ?? null)==='checkout_cancelled') {
+                    $client->decideTicketValidation((int)$row->approval_id,(int)$row->ticket_id,(int)config('minicrm.glpi_approver_id'),4,'MiniCRM | '.($decision['actor'] ?? 'system').' | Card request cancelled on checkout');
+                }
                 if ($row->status !== 'pending' && ($decision['link_status'] ?? null) !== 'blocked') $input['status'] = 5;
                 $client->updateItem('Ticket',$row->ticket_id,$input);
                 $q->update(['sync_status'=>'synced','sync_error'=>null,'synced_revision'=>$row->revision,'updated_at'=>now()]);

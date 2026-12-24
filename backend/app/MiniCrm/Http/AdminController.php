@@ -480,11 +480,22 @@ final class AdminController
         return app(ResidentController::class)->requestCard($r, $apartment, true);
     }
 
+    public function createCardTicket(Request $r, int $card)
+    {
+        Crm::allow($r,'bql');
+        $row=\App\MiniCrm\Services\ServiceRequests::ensureCardTicket($r,$card);
+        abort_unless($row->ticket_id && $row->approval_id,409,
+            str_starts_with($row->sync_status,'uncertain_') || $row->sync_status === 'working' ? 'glpi_sync_review' : 'glpi_ticket_not_ready');
+        return $this->ok(['ticket_id'=>$row->ticket_id,'approval_id'=>$row->approval_id,'sync_status'=>$row->sync_status]);
+    }
+
     public function updateCard(Request $r, int $card)
     {
         Crm::allow($r, 'bql');
-        $d = $r->validate(['status' => 'required|in:active,locked,lost,revoked,rejected', 'code' => ['nullable', 'string', 'max:128', Rule::unique('minicrm_cards')->ignore($card)], 'issued_at' => 'nullable|date|before_or_equal:now', 'valid_until' => 'nullable|date|after:now']);
-        DB::transaction(function () use ($r, $d, $card) {
+        $d = $r->validate(['status' => 'required|in:active,locked,lost,revoked,rejected', 'code' => ['nullable', 'string', 'max:128', Rule::unique('minicrm_cards')->ignore($card)], 'issued_at' => 'nullable|date|before_or_equal:now', 'valid_until' => 'nullable|date|after:now','decision_note'=>'nullable|string|max:1000']);
+        $note = $d['decision_note'] ?? null;
+        unset($d['decision_note']);
+        DB::transaction(function () use ($r, $d, $card,$note) {
             $c = Crm::table('cards')->find($card);
             abort_unless($c, 404);
             $m = $c->membership_id ? Crm::table('memberships')->find($c->membership_id) : null;
@@ -513,8 +524,14 @@ final class AdminController
             if ($c->issued_at && array_key_exists('code', $d)) {
                 abort_unless($d['code'] === $c->code, 409, 'card_code_immutable');
             }
+            if ($c->status==='pending' && (Crm::table('service_requests')->where('reference','card:'.$card)->exists() || (\App\MiniCrm\Services\ServiceRequests::enabled() && Crm::systemActive() && Crm::table('apartments')->where('id',$apartment)->where('is_active',true)->exists()))) {
+                abort_unless(\App\MiniCrm\Services\ServiceRequests::enabled(),409,'glpi_workflow_disabled');
+                Crm::requireOperationalApartment($apartment);
+                abort_unless(in_array($d['status'],['active','revoked','rejected'],true),409,'card_not_pending');
+                \App\MiniCrm\Services\ServiceRequests::decideApproval($r,'card:'.$card,$d['status']==='active'?'approved':'rejected',$note ?? ($d['status']==='active'?'Card issued':'Card request rejected'));
+            }
             Crm::table('cards')->where('id', $card)->update($d + ['updated_at' => now()]);
-            Crm::audit($r, 'card.'.$d['status'], 'card', $card, ['apartment_id'=>$apartment,'user_id'=>$m->user_id ?? null,'household_member_id'=>$c->household_member_id,'before'=>['status'=>$c->status],'after'=>['status'=>$d['status']]]);
+            Crm::audit($r, 'card.'.$d['status'], 'card', $card, ['apartment_id'=>$apartment,'user_id'=>$m->user_id ?? null,'household_member_id'=>$c->household_member_id,'before'=>['status'=>$c->status],'after'=>['status'=>$d['status']],'decision_note'=>$note]);
         }, 3);
 
         return $this->ok(Crm::cardView(Crm::cardRows()->where('minicrm_cards.id', $card)->first()));

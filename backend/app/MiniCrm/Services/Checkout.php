@@ -19,6 +19,7 @@ final class Checkout
         abort_if($a->is_active && $m->role === 'owner',409,'apartment_owner_required');
         $cards = Crm::table('cards')->where('membership_id',$membership)->get();
         $history = self::record($r,$a,'membership',$m,DB::table('users')->where('id',$m->user_id)->value('name'),$cards,$reason);
+        self::cancelCardRequests($r,$apartment,$cards,$reason);
 
         // Retain only a revoked membership tombstone for compatibility/legacy voting FK.
         $query->update(['status'=>'revoked','updated_at'=>now()]);
@@ -40,6 +41,7 @@ final class Checkout
         }
         $cards = Crm::table('cards')->where('household_member_id',$id)->get();
         $history = self::record($r,$a,'household',$m,$m->name,$cards,$reason);
+        self::cancelCardRequests($r,$apartment,$cards,$reason);
         Crm::table('cards')->where('household_member_id',$id)->delete();
         Crm::table('household_members')->where('id',$id)->update(['status'=>'revoked','phone_lookup_hash'=>null,'updated_at'=>now()]);
         Crm::table('invitations')->where('apartment_id',$apartment)->where('household_member_id',$id)->whereNull('accepted_by')->whereNull('revoked_at')->update(['revoked_at'=>now(),'updated_at'=>now()]);
@@ -50,6 +52,15 @@ final class Checkout
     private static function record(Request $r, object $a, string $kind, object $m, string $name, $cards, ?string $reason): int
     {
         return Crm::table('checkout_history')->insertGetId(['apartment_id'=>$a->id,'apartment_code'=>$a->code,'source_kind'=>$kind,'source_id'=>$m->id,'user_id'=>$m->user_id ?? null,'member_name'=>mb_substr($name,0,200),'role'=>$m->role ?? null,'relationship'=>$m->relationship ?? null,'starts_at'=>$m->starts_at ?? $m->created_at,'valid_until'=>$m->valid_until ?? null,'checked_out_at'=>now(),'actor'=>$r->attributes->get('crm_actor'),'reason'=>$reason,'cards'=>json_encode($cards,JSON_THROW_ON_ERROR)]);
+    }
+
+    private static function cancelCardRequests(Request $r,int $apartment,$cards,?string $reason): void
+    {
+        foreach ($cards as $card) {
+            if ($card->status==='pending' && Crm::table('service_requests')->where('reference','card:'.$card->id)->exists()) {
+                ServiceRequests::record($r,'card:'.$card->id,'card_request',$apartment,['decision'=>'checkout_cancelled','reason'=>$reason],'rejected');
+            }
+        }
     }
 
     public static function view(object $row): object
