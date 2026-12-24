@@ -26,7 +26,7 @@ final class MiniCrmTest extends TestCase
         $this->postJson(self::API.'/verifications',$data+['valid_until'=>now()->addDay()->toISOString()])->assertCreated();
     }
 
-    public function test_tenant_request_uses_server_creation_time_and_admin_sets_expiry(): void
+    public function test_tenant_request_uses_server_creation_time_and_note_only_approval(): void
     {
         $this->admin();
         $a = $this->apartment('A6dev-1501');
@@ -40,11 +40,9 @@ final class MiniCrmTest extends TestCase
         $this->assertNotNull($v->created_at);
         $path = self::ADMIN."/verifications/$id";
         $decision = ['status'=>'approved','decision_note'=>'Checked contract'];
-        $this->patchJson($path,$decision)->assertUnprocessable()->assertJsonPath('message','verification_expiry_required');
-        $this->assertDatabaseMissing('minicrm_memberships',['apartment_id'=>$a,'user_id'=>$guest->id,'role'=>'tenant_representative']);
-        $date = now()->addMonth()->utc()->startOfSecond();
-        $this->patchJson($path,$decision+['valid_until'=>$date->toISOString()])->assertOk();
-        $this->assertDatabaseHas('minicrm_memberships',['apartment_id'=>$a,'user_id'=>$guest->id,'role'=>'tenant_representative','valid_until'=>$date->toDateTimeString()]);
+        $this->patchJson($path,['status'=>'approved'])->assertUnprocessable();
+        $this->patchJson($path,$decision)->assertOk();
+        $this->assertDatabaseHas('minicrm_memberships',['apartment_id'=>$a,'user_id'=>$guest->id,'role'=>'tenant_representative','valid_until'=>null,'relationship'=>null]);
     }
 
     public function test_group_verification_and_voting_eligibility(): void
@@ -441,13 +439,11 @@ final class MiniCrmTest extends TestCase
         $this->asResident(User::factory()->create());
         config(['minicrm.glpi_enabled'=>true,'minicrm.glpi_approver_id'=>11,'minicrm.glpi_entity_id'=>0,
             'services.glpi.base_url'=>'https://glpi.example.test','services.glpi.user_token'=>'test-new-token','services.glpi.app_token'=>'test-app-token']);
-        $id = $this->postJson(self::API.'/verifications',['apartment_code'=>'GLPI-RECOVER','role'=>'owner'])->assertCreated()->json('data.id');
-        $reference = 'verification:'.$id;
-        $title = '[MiniCRM '.$reference.'] verification';
+        $title = '';
         $mode = 'reject';
         $creates = 0;
         $apiUser = 10;
-        \Illuminate\Support\Facades\Http::fake(function ($req) use (&$mode,&$creates,$title,&$apiUser) {
+        \Illuminate\Support\Facades\Http::fake(function ($req) use (&$mode,&$creates,&$title,&$apiUser) {
             $path = parse_url($req->url(),PHP_URL_PATH);
             if (str_ends_with($path,'/initSession')) {
                 $this->assertTrue($req->hasHeader('Authorization','user_token test-new-token'));
@@ -470,6 +466,10 @@ final class MiniCrmTest extends TestCase
                 default=>\Illuminate\Support\Facades\Http::response([],404),
             };
         });
+        $id = $this->postJson(self::API.'/verifications',['apartment_code'=>'GLPI-RECOVER','role'=>'owner'])->assertCreated()->assertJsonPath('data.glpi_ticket_id',null)->json('data.id');
+        $reference = 'verification:'.$id;
+        $title = '[MiniCRM '.$reference.'] verification';
+        $this->patchJson(self::ADMIN."/verifications/$id",['status'=>'approved','decision_note'=>'Pending GLPI'])->assertConflict()->assertJsonPath('message','glpi_approval_pending');
         $path = self::ADMIN."/verifications/$id/glpi-ticket";
         $this->postJson($path)->assertConflict();
         $row = Crm::table('service_requests')->where('reference',$reference);
@@ -500,9 +500,7 @@ final class MiniCrmTest extends TestCase
         $guest = User::factory()->create();
         config(['minicrm.glpi_enabled'=>true,'minicrm.glpi_approver_id'=>0,'services.glpi.base_url'=>'https://glpi.example.test','services.glpi.user_token'=>'test-user-token']);
         $this->asResident($guest);
-        $id = $this->postJson(self::API.'/verifications',['apartment_code'=>'GLPI-VERIFY','role'=>'owner'])->assertCreated()->json('data.id');
         $decision = ['status'=>'approved','decision_note'=>'Checked by BQL'];
-        $this->patchJson(self::ADMIN."/verifications/$id",$decision)->assertConflict()->assertJsonPath('message','glpi_approval_pending');
         $status = 2;
         $apiUser = 7;
         $creates = 0;
@@ -531,6 +529,9 @@ final class MiniCrmTest extends TestCase
                 default=>\Illuminate\Support\Facades\Http::response([],404),
             };
         });
+        $id = $this->postJson(self::API.'/verifications',['apartment_code'=>'GLPI-VERIFY','role'=>'owner'])->assertCreated()
+            ->assertJsonPath('data.glpi_ticket_id',107)->assertJsonPath('data.glpi_approval_id',207)->json('data.id');
+        $this->assertSame(1,$creates);
         $ticketPath = self::ADMIN."/verifications/$id/glpi-ticket";
         $this->postJson($ticketPath)->assertOk()->assertJsonPath('data.ticket_id',107)->assertJsonPath('data.approval_id',207);
         $this->postJson($ticketPath)->assertOk();

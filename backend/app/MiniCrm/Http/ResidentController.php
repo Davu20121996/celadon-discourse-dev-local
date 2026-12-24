@@ -560,7 +560,17 @@ final class ResidentController
             return $id;
         }, 3);
 
-        return $this->ok(Crm::table('verifications')->find($id), 201);
+        // The verification and its durable service-request row are already committed.
+        // Attempt this request immediately; scheduler/reconciliation remain the fallback.
+        if (ServiceRequests::enabled()) {
+            try {
+                ServiceRequests::sync('verification:'.$id);
+            } catch (\Throwable $error) {
+                report($error);
+            }
+        }
+
+        return $this->ok(Crm::verificationRows()->where('minicrm_verifications.id',$id)->first(), 201);
     }
 
     public function verifications(Request $r)

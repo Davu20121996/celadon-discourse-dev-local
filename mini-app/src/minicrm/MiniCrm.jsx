@@ -337,7 +337,7 @@ function Verifications() {
         setNotice('');
         setFormError('');
         if (!fields.apartment_code.trim()) {setFormError('Vui lòng nhập mã căn hộ.');return;}
-        action.run('verifications','POST',{apartment_code:fields.apartment_code.trim(),role,note:fields.note.trim() || undefined}, () => {setNotice('Đã gửi yêu cầu xác minh đến BQL.');form.reset();setRole('owner');setPage(1);resource.reload();});
+        action.run('verifications','POST',{apartment_code:fields.apartment_code.trim(),role,note:fields.note.trim() || undefined}, v => {setNotice(v?.glpi_ticket_id ? `Đã gửi yêu cầu xác minh đến BQL. Ticket GLPI #${v.glpi_ticket_id}.` : 'Đã gửi yêu cầu xác minh đến BQL.');form.reset();setRole('owner');setPage(1);resource.reload();});
       }}>
         <label>Mã căn hộ<input name="apartment_code" required maxLength={64} placeholder="Nhập đúng mã căn hộ" onChange={()=>setFormError('')}/></label>
         <label>Vai trò<select value={role} onChange={e => {setRole(e.target.value);setFormError('');}}>{managers.map(r => <option value={r} key={r}>{ROLE_LABELS[r]}</option>)}</select></label>
@@ -349,7 +349,7 @@ function Verifications() {
     <Panel title="Lịch sử xác minh">
       <State resource={resource}>{(items,payload) => <>
         {!items.length && <p className="mc-muted">Chưa có yêu cầu.</p>}
-        {items.map(v => <div key={v.id} className="mc-card"><div className="mc-heading"><strong>{v.apartment_code}</strong><span className="mc-status">{VERIFICATION_STATUS_LABELS[v.status]}</span></div><Role value={v.role}/><p className="mc-muted">{fmtDateTime(v.created_at)}</p>{v.decision_note && <p>{v.decision_note}</p>}</div>)}
+        {items.map(v => <div key={v.id} className="mc-card"><div className="mc-heading"><strong>{v.apartment_code}</strong><span className="mc-status">{VERIFICATION_STATUS_LABELS[v.status]}</span></div><Role value={v.role}/><p className="mc-muted">{fmtDateTime(v.created_at)}</p>{v.glpi_ticket_id ? <p className="mc-muted">Ticket GLPI #{v.glpi_ticket_id}</p> : v.glpi_sync_status && <p className="mc-muted">Yêu cầu đang chờ đồng bộ GLPI.</p>}{v.decision_note && <p>{v.decision_note}</p>}</div>)}
         <PageNav page={page} setPage={setPage} payload={payload}/>
       </>}</State>
     </Panel>

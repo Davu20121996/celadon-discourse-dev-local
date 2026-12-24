@@ -1156,7 +1156,7 @@ async function renderVerifications() {
   setNavActive('verifications');
   contentEl.innerHTML = `
     <div class="panel">
-      <div class="panel__head"><h2>Yêu cầu xác minh</h2></div>
+      <div class="panel__head"><h2>Yêu cầu xác minh</h2><button type="button" class="btn btn--secondary" data-action="ver-refresh">Làm mới</button></div>
       <p class="small muted" data-glpi-workflow>Đang tải trạng thái GLPI...</p>
       <div class="table-wrap" data-ver-table></div>
       <div class="pager" data-ver-pager></div>
@@ -1175,27 +1175,28 @@ async function loadVerifications() {
     const glpiEnabled = result.glpi_enabled === true;
     const info = contentEl.querySelector('[data-glpi-workflow]');
     if (info) info.textContent = glpiEnabled
-      ? 'GLPI đang bật. Yêu cầu mới tự tạo ticket; bấm Tạo ticket GLPI nếu chưa có. Duyệt hoặc từ chối ngay tại đây.'
+      ? 'Yêu cầu mới tự tạo Ticket và Approval trong GLPI. BQL kiểm tra hồ sơ rồi duyệt hoặc từ chối bằng ghi chú. Chỉ thử đồng bộ lại khi GLPI chưa sẵn sàng.'
       : 'GLPI chưa bật. Đang xử lý nội bộ; bật MINICRM_GLPI_ENABLED trong Dockhand để tạo ticket GLPI.';
     if (!meta.items.length) { showEmpty(table, 'Chưa có yêu cầu xác minh nào.'); pager.innerHTML = ''; return; }
     
     table.innerHTML = `
       <table class="data-table">
-        <thead><tr><th>Người dùng</th><th>Căn hộ</th><th>Vai trò xin xác minh</th><th>Hạn</th><th>Trạng thái</th><th>Ghi chú kiểm tra</th><th></th></tr></thead>
+        <thead><tr><th>Người dùng</th><th>Căn hộ</th><th>Vai trò xin xác minh</th><th>Hạn</th><th>Trạng thái</th><th>Ticket GLPI</th><th>Ghi chú kiểm tra</th><th></th></tr></thead>
         <tbody>${meta.items.map((v) => `
           <tr>
             <td><a href="#/users/${v.user_id}">${esc(v.user_name ?? `#${v.user_id}`)}</a>
               <div class="small muted">Tạo ${fmtDateTime(v.created_at)}</div></td>
             <td>${v.apartment_id ? `<a href="#/apartments/${v.apartment_id}">${esc(v.apartment_code ?? `#${v.apartment_id}`)}</a>` : '—'}</td>
             <td>${roleBadge(v.role)}</td>
-            <td>${v.valid_until ? fmtDate(v.valid_until) : '<span class="muted">'+(v.role==='tenant_representative' && v.status==='pending'?'BQL xác định khi duyệt':'Không hạn')+'</span>'}</td>
+            <td>${v.valid_until ? fmtDate(v.valid_until) : '<span class="muted">Chưa ghi hạn</span>'}</td>
             <td><span class="badge ${v.status === 'approved' ? 'badge--approved' : v.status === 'rejected' ? 'badge--rejected' : 'badge--pending'}">${esc(VERIFICATION_STATUS_LABELS[v.status] ?? v.status)}</span>
-              ${v.glpi_ticket_id ? `<div class="small muted">GLPI #${esc(v.glpi_ticket_id)} · ${v.glpi_approval_id ? "Có Approval" : "Chờ Approval"}</div>` : ""} ${v.glpi_sync_status ? `<div class="small muted">${esc(glpiSyncLabel(v.glpi_sync_status))}</div>` : ""} ${v.glpi_sync_error ? `<div class="small muted">${esc(v.glpi_sync_error)}</div>` : ''} ${v.decision_note ? `<div class="small muted">${esc(v.decision_note)}</div>` : ''}</td>
+              ${v.decision_note ? `<div class="small muted">${esc(v.decision_note)}</div>` : ''}</td>
+            <td>${v.glpi_ticket_id ? `<strong>#${esc(v.glpi_ticket_id)}</strong><div class="small muted">${v.glpi_approval_id ? `Approval #${esc(v.glpi_approval_id)}` : 'Chờ Approval'}</div>` : `<span class="muted">${glpiEnabled ? 'Chờ đồng bộ' : '—'}</span>`} ${v.glpi_sync_status ? `<div class="small muted">${esc(glpiSyncLabel(v.glpi_sync_status))}</div>` : ''} ${v.glpi_sync_error ? `<div class="small muted">${esc(v.glpi_sync_error)}</div>` : ''}</td>
             <td>${esc(v.note ?? '—')}</td>
             <td>${v.status === 'pending' ? `<div class="row-actions">
-              ${glpiEnabled && (!v.glpi_ticket_id || !v.glpi_approval_id) ? `<button type="button" class="btn btn--secondary btn--sm" data-action="ver-ticket" data-id="${v.id}">${v.glpi_sync_status?.startsWith('uncertain_') ? 'Đối chiếu GLPI' : v.glpi_sync_status?.startsWith('failed_') ? 'Thử lại GLPI' : v.glpi_ticket_id?'Tạo approval GLPI':'Tạo ticket GLPI'}</button>` : ''}
-              <button type="button" class="btn btn--sm" ${glpiEnabled && !v.glpi_approval_id?'disabled':''} data-action="ver-decide" data-id="${v.id}" data-decision="approved" data-role="${esc(v.role)}" data-until="${esc(toLocalInput(v.valid_until))}">Duyệt</button>
-              <button type="button" class="btn btn--danger-ghost btn--sm" ${glpiEnabled && !v.glpi_approval_id?'disabled':''} data-action="ver-decide" data-id="${v.id}" data-decision="rejected">Từ chối</button>
+              ${glpiEnabled && (!v.glpi_ticket_id || !v.glpi_approval_id) && v.glpi_sync_status !== 'working' ? `<button type="button" class="btn btn--secondary btn--sm" data-action="ver-ticket" data-id="${v.id}">${v.glpi_sync_status?.startsWith('uncertain_') ? 'Đối chiếu GLPI' : 'Thử đồng bộ GLPI'}</button>` : ''}
+              <button type="button" class="btn btn--sm" ${glpiEnabled && (!v.glpi_ticket_id || !v.glpi_approval_id)?'disabled':''} data-action="ver-decide" data-id="${v.id}" data-decision="approved">Duyệt</button>
+              <button type="button" class="btn btn--danger-ghost btn--sm" ${glpiEnabled && (!v.glpi_ticket_id || !v.glpi_approval_id)?'disabled':''} data-action="ver-decide" data-id="${v.id}" data-decision="rejected">Từ chối</button>
             </div>` : ''}</td>
           </tr>`).join('')}</tbody>
       </table>`;
@@ -1206,19 +1207,16 @@ async function loadVerifications() {
   }
 }
 
-async function decideVerification(id, decision, role, until) {
+async function decideVerification(id, decision) {
   const values = await formDialog({
     title: decision === 'approved' ? 'Duyệt yêu cầu xác minh' : 'Từ chối yêu cầu xác minh',
     submitLabel: decision === 'approved' ? 'Duyệt và liên kết' : 'Từ chối',
     fields: [
-      ...(decision === 'approved' ? [{name:'relationship',label:'Quan hệ với chủ hộ',type:'select',required:true,options:[{value:'',label:'Chọn quan hệ'},...Object.entries(RELATIONSHIP_LABELS).map(([value,label])=>({value,label}))]}] : []),
-      ...(decision === 'approved' && role === 'owner' ? [{ name: 'is_residing', label: 'Tình trạng cư trú của chủ hộ', type: 'checkboxes', value: ['yes'], options: [{value:'yes',label:'Chủ hộ đang ở tại căn hộ'}], hint: 'Bỏ tích nếu chủ hộ không ở. Vẫn giữ quyền quản lý và biểu quyết, không tính vào sức chứa.' }] : []),
-      ...(decision === 'approved' && role === 'tenant_representative' ? [{name:'valid_until',label:'Hạn đại diện theo hợp đồng (giờ Việt Nam)',type:'datetime-local',required:true,value:until || '',hint:'BQL xác định thời hạn trước khi cấp quyền.'}] : []),
       { name: 'decision_note', label: 'Ghi chú quyết định', type: 'textarea', required: true,
         hint: 'VD: Đã đối chiếu hồ sơ sở hữu/thuê tại văn phòng BQL.' },
     ],
     onSubmit: async (v) => {
-      await api.patch(`/verifications/${id}`, { status: decision, decision_note: v.decision_note.trim(), ...(decision==='approved' ? {relationship:v.relationship, ...(role === 'tenant_representative' ? {valid_until:fromLocalInput(v.valid_until)} : {}), ...(role === 'owner' ? {is_residing:v.is_residing.includes('yes')} : {})} : {}) });
+      await api.patch(`/verifications/${id}`, { status: decision, decision_note: v.decision_note.trim() });
     },
   });
   if (values) { toast(decision === 'approved' ? 'Đã duyệt — người dùng đã được liên kết vào căn hộ.' : 'Đã từ chối yêu cầu.'); loadVerifications(); }
@@ -1622,6 +1620,8 @@ contentEl.addEventListener('click', async (event) => {
       if (group) await groupForm(group); else toast('Không tìm thấy nhóm.', 'error');
     } else if (action === 'group-members') {
       openGroupMembers(Number(target.dataset.id), target.dataset.name);
+    } else if (action === 'ver-refresh') {
+      await loadVerifications();
     } else if (action === 'ver-ticket') {
       target.disabled = true;
       try {
@@ -1631,7 +1631,7 @@ contentEl.addEventListener('click', async (event) => {
         await loadVerifications();
       }
     } else if (action === 'ver-decide') {
-      await decideVerification(Number(target.dataset.id), target.dataset.decision, target.dataset.role,target.dataset.until);
+      await decideVerification(Number(target.dataset.id), target.dataset.decision);
     } else if (action === 'voting-create') {
       await createVotingSession();
     } else if (action === 'voting-open') {

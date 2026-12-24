@@ -396,12 +396,18 @@ final class AdminController
             }
             $until = $v->valid_until;
             if ($d['status'] === 'approved') {
+                Crm::apartment($v->apartment_id,true);
                 if ($v->role === 'tenant_representative') {
                     $until = isset($d['valid_until']) ? Carbon::parse($d['valid_until'])->utc()->toDateTimeString() : $v->valid_until;
-                    abort_unless($until,422,'verification_expiry_required');
+                    // Note-only approval: preserve a previously supplied expiry, or
+                    // the current representative's recorded expiry; do not invent a date.
+                    if (!$until) {
+                        $until = Crm::table('memberships')->where('apartment_id',$v->apartment_id)
+                            ->where('user_id',$v->user_id)->where('role','tenant_representative')
+                            ->where('status','active')->value('valid_until');
+                    }
                 }
                 abort_if($until && now()->gte($until), 409, 'verification_expired');
-                Crm::apartment($v->apartment_id,true);
                 $before = Crm::membershipSnapshot($v->apartment_id,$v->user_id);
                 $id = Crm::assign($v->apartment_id, $v->user_id, $v->role, $until, null, isset($d['is_residing']) ? (bool) $d['is_residing'] : null);
                 if (array_key_exists('relationship',$d)) Crm::table('memberships')->where('id',$id)->update(['relationship'=>$d['relationship']]);
