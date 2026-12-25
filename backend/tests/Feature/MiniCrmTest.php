@@ -1208,11 +1208,17 @@ final class MiniCrmTest extends TestCase
     public function test_campaign_admin_page_and_save(): void
     {
         $this->admin();
-        $this->get('/admin/campaigns?kind=popup')->assertOk();
+        $this->get('/admin/campaigns?kind=popup')->assertOk()
+            ->assertSee('Xem trước trên Mini App')->assertSee('campaign-popup-scroll', false)
+            ->assertSee('campaign-display.css', false)->assertSee('data-limited-field', false);
+        $this->get('/admin/campaigns?kind=banner')->assertOk()
+            ->assertSee('campaign-banner-photo', false)->assertSee('data-preview-image', false)
+            ->assertDontSee('data-limited-field', false);
         $this->post('/admin/campaigns',['kind'=>'popup','title'=>'Test campaign','target_type'=>'all','frequency'=>'once','max_views'=>1,'sort_order'=>0,'status'=>'draft','starts_at'=>'2027-01-01T08:00'])->assertRedirect();
         $id=DB::table('miniapp_campaigns')->where('title','Test campaign')->value('id');
         $this->assertNotEmpty($id);
         $this->get('/admin/campaigns?kind=popup&edit='.$id)->assertOk()->assertSee('Test campaign');
+        $this->assertDatabaseCount('miniapp_campaign_impressions',0);
     }
 
     public function test_campaign_once_per_account_and_targeting(): void
