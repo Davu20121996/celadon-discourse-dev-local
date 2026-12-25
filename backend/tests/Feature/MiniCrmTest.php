@@ -1497,6 +1497,37 @@ final class MiniCrmTest extends TestCase
         $this->getJson(self::ADMIN.'/tickets?kind=member_unlink')->assertOk()->assertJsonCount(1,'data');
     }
 
+    public function test_owner_with_two_apartments_sees_own_card_closure_and_scoped_requests(): void
+    {
+        $this->admin();
+        $a=$this->apartment('OWNER-1502');
+        $b=$this->apartment('OWNER-1503');
+        $u=User::factory()->create();
+        $other=User::factory()->create();
+        $membership=$this->member($a,$u,'owner');
+        $this->member($b,$u,'owner');
+        $this->member($a,$other,'resident');
+        $card=$this->postJson(self::ADMIN.'/apartments/'.$a.'/cards',['membership_id'=>$membership,'type'=>'resident'])->assertCreated()->json('data.id');
+        $this->patchJson(self::ADMIN.'/cards/'.$card,['status'=>'active','code'=>'OWNER-CARD-1502'])->assertOk();
+        $record=fn ($reference,$kind,$apartment,$subject,$ticket,$details=[])=>Crm::table('service_requests')->insertGetId([
+            'reference'=>$reference,'kind'=>$kind,'apartment_id'=>$apartment,'status'=>'approved','workflow_stage'=>'done','ticket_id'=>$ticket,'sync_status'=>'synced','revision'=>1,'synced_revision'=>1,
+            'details'=>json_encode(['actor'=>'admin:1','user_id'=>$subject]+$details),'created_at'=>now(),'updated_at'=>now(),
+        ]);
+        $request=$record('card:'.$card,'card_request',$a,$u->id,707);
+        $change=$record('change:owner','member_change',$b,$u->id,708,['action'=>'membership.updated']);
+        $unrelated=$record('change:other','member_change',$a,$other->id,709,['action'=>'membership.updated']);
+        $this->asResident($u);
+        $this->getJson(self::API.'/cards')->assertOk()->assertJsonPath('data.0.service_request_id',$request)->assertJsonPath('data.0.ticket_ready_to_close',1);
+        $this->getJson(self::API.'/apartments/'.$a)->assertOk()->assertJsonPath('data.cards.0.service_request_id',$request);
+        $this->getJson(self::API.'/my-service-requests?apartment_id='.$a)->assertOk()->assertJsonCount(1,'data')->assertJsonPath('data.0.id',$request);
+        $this->getJson(self::API.'/my-service-requests?apartment_id='.$b)->assertOk()->assertJsonCount(1,'data')->assertJsonPath('data.0.id',$change);
+        $this->travel(61)->seconds();
+        $this->postJson(self::API.'/my-service-requests/'.$unrelated.'/close')->assertNotFound();
+        $this->asResident($other);
+        $this->postJson(self::API.'/my-service-requests/'.$request.'/close')->assertNotFound();
+        $this->travelBack();
+    }
+
     public function test_verification_scope_includes_only_account_bound_valid_owner_offers(): void
     {
         $this->admin();

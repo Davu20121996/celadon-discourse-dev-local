@@ -27,18 +27,20 @@ function State({resource,children}) {
   if (resource.error) return <section className="surface flow-card" role="alert"><p>{resource.error}</p><button className="secondary-button" onClick={resource.reload}>Thử lại</button></section>;
   return children;
 }
-function Catalog({navigate,refreshSummary}) {
+function Catalog({navigate,refreshSummary,apartmentId}) {
   const resource = useCrmResource('catalog',true,helpdeskRequest);
   const [kind,setKind] = useState('');
-  const [form,setForm] = useState({category_id:'',urgency:'3',apartment_id:'',title:'',description:''});
+  const [form,setForm] = useState({category_id:'',urgency:'3',apartment_id:/^[1-9]\d*$/.test(apartmentId??'')?String(apartmentId):'',title:'',description:''});
   const [notice,setNotice] = useState('');
   const attempt = useRef(null);
   const action = useCrmAction(helpdeskRequest);
   const catalog = resource.payload?.data;
+  const apartmentAvailable = !form.apartment_id || catalog?.apartments?.some(a=>String(a.id)===form.apartment_id);
   const type = catalog?.types?.find(x=>x.id===kind);
   function change(k,v) { setForm(f=>({...f,[k]:v})); }
   function submit(e) {
     e.preventDefault();
+    if (!apartmentAvailable) return;
     if (!attempt.current) attempt.current = key();
     setNotice('');
     action.run('tickets','POST',{...form,category_id:Number(form.category_id),urgency:Number(form.urgency),apartment_id:form.apartment_id ? Number(form.apartment_id) : null,kind,request_key:attempt.current},t=>{
@@ -59,12 +61,12 @@ function Catalog({navigate,refreshSummary}) {
           <fieldset disabled={!!attempt.current || action.busy}>
           <label>Danh mục<select required value={form.category_id} onChange={e=>change('category_id',e.target.value)}><option value="">Chọn danh mục</option>{type.categories.map(c=><option key={c.id} value={c.id}>{c.label}</option>)}</select></label>
           <label>Mức độ khẩn<select value={form.urgency} onChange={e=>change('urgency',e.target.value)}>{catalog.urgencies.map(u=><option key={u} value={u}>{urgencies[u]}</option>)}</select></label>
-          <label>Vị trí<select value={form.apartment_id} onChange={e=>change('apartment_id',e.target.value)}><option value="">Khu vực chung</option>{catalog.apartments.map(a=><option key={a.id} value={a.id}>Căn hộ {a.code}</option>)}</select></label>
+          <label>Vị trí<select value={form.apartment_id} onChange={e=>change('apartment_id',e.target.value)}><option value="">Khu vực chung</option>{!apartmentAvailable&&<option value={form.apartment_id} disabled>Căn hộ không còn khả dụng</option>}{catalog.apartments.map(a=><option key={a.id} value={a.id}>Căn hộ {a.code}</option>)}</select></label>
           <label>Tiêu đề<input required maxLength={140} value={form.title} onChange={e=>change('title',e.target.value)} /></label>
           <label>Mô tả<textarea required maxLength={5000} rows={5} value={form.description} onChange={e=>change('description',e.target.value)} /></label>
           </fieldset>
           {(notice||action.error)&&<p className="hd-error" role="alert">{notice||action.error}</p>}
-          <button className="hd-primary" disabled={action.busy}>{action.busy?'Đang gửi…':attempt.current?'Gửi lại yêu cầu này':'Gửi yêu cầu'}</button>
+          <button className="hd-primary" disabled={action.busy||!apartmentAvailable}>{action.busy?'Đang gửi…':attempt.current?'Gửi lại yêu cầu này':'Gửi yêu cầu'}</button>
         </form>}
       </section>}
     </State>
@@ -137,7 +139,7 @@ function Detail({id,refreshSummary}) {
     </section>
   </>}</State></div>;
 }
-export function HelpdeskPage({page,ticket,navigate,session,refreshSummary}) {
+export function HelpdeskPage({page,ticket,apartmentId,navigate,session,refreshSummary}) {
   // Zalo may resume the WebView under another account. Discard drafts and
   // cancel UI waits on backgrounding; server idempotency remains in force.
   const [epoch,setEpoch] = useState(0);
@@ -146,7 +148,7 @@ export function HelpdeskPage({page,ticket,navigate,session,refreshSummary}) {
     document.addEventListener('visibilitychange',changed);
     return ()=>document.removeEventListener('visibilitychange',changed);
   },[]);
-  if(session.status!=='verified') return <section className="surface flow-card"><h2>Yêu cầu hỗ trợ</h2><p>{session.status==='loading'?'Đang xác thực Zalo…':'Vui lòng mở Mini App trong Zalo và xác thực tài khoản.'}</p></section>;
+  if(['preview','loading'].includes(session.status)) return <section className="surface flow-card"><h2>Yêu cầu hỗ trợ</h2><p>{session.status==='loading'?'Đang xác thực Zalo…':'Vui lòng mở Mini App trong Zalo và xác thực tài khoản.'}</p></section>;
   if(ticket) return <Detail key={epoch} id={ticket} refreshSummary={refreshSummary}/>;
-  return page==='service-requests'?<Catalog key={epoch} navigate={navigate} refreshSummary={refreshSummary}/>:<Tickets key={epoch} navigate={navigate}/>;
+  return page==='service-requests'?<Catalog key={epoch} apartmentId={apartmentId} navigate={navigate} refreshSummary={refreshSummary}/>:<Tickets key={epoch} navigate={navigate}/>;
 }

@@ -73,7 +73,8 @@ final class Crm
             })
             ->select('minicrm_cards.*','face.status as face_status','face.revision as face_revision', 'membership.user_id', 'apartment.id as apartment_id', 'apartment.code as apartment_code',
                 'membership.starts_at as membership_starts_at', 'membership.valid_until as membership_valid_until', 'apartment.is_active as apartment_active', 'settings.is_active as system_active',
-                'card_request.ticket_id as glpi_ticket_id','card_request.approval_id as glpi_approval_id','card_request.sync_status as glpi_sync_status')
+                'card_request.ticket_id as glpi_ticket_id','card_request.approval_id as glpi_approval_id','card_request.sync_status as glpi_sync_status','card_request.id as service_request_id','card_request.resident_closed_at')
+            ->selectRaw("CASE WHEN card_request.workflow_stage='done' AND card_request.ticket_id IS NOT NULL AND card_request.sync_status='synced' AND card_request.revision=card_request.synced_revision AND card_request.resident_closed_at IS NULL THEN 1 ELSE 0 END as ticket_ready_to_close")
             ->selectRaw('COALESCE(membership.status, household.status) as membership_status, COALESCE(card_user.name, household.name) as user_name');
     }
 

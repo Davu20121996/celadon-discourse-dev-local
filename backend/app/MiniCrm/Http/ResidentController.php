@@ -430,14 +430,17 @@ final class ResidentController
             default=>"JSON_UNQUOTE(JSON_EXTRACT(sr.details, '$.user_id'))",
         };
         return Crm::table('service_requests as sr')->leftJoin('minicrm_apartments as apt','apt.id','=','sr.apartment_id')
-            ->where(fn ($q)=>$q->whereRaw($actor.' = ?',['user:'.$uid])->orWhere(fn ($q)=>$q->whereIn('sr.kind',['verification','card_request'])->whereRaw($subject.' = ?',[(string)$uid])))
+            ->where(fn ($q)=>$q->whereRaw($actor.' = ?',['user:'.$uid])->orWhere(fn ($q)=>$q->whereRaw($subject.' = ?',[(string)$uid])
+                ->where(fn ($q)=>$q->whereIn('sr.kind',['verification','card_request'])->orWhere(fn ($q)=>$q->where('sr.kind','member_change')->where('sr.details','like','%"action":"membership.updated"%')))))
             ->where('sr.kind','!=','member_invitation')
             ->where(fn ($q)=>$q->where('sr.kind','!=','member_change')->orWhere(fn ($q)=>$q->where('sr.details','not like','%"action":"membership.assigned"%')->where('sr.details','not like','%"action":"household.saved"%')));
     }
 
     public function myServiceRequests(Request $r)
     {
+        $filters=$r->validate(['apartment_id'=>'nullable|integer|min:1']);
         return $this->myServiceRequestQuery($r)
+            ->when(isset($filters['apartment_id']),fn ($q)=>$q->where('sr.apartment_id',$filters['apartment_id']))
             ->select('sr.id','sr.kind','sr.workflow_stage','sr.ticket_id','sr.sync_status','sr.created_at','sr.updated_at','sr.resident_closed_at','apt.code as apartment_code')
             ->selectRaw("CASE WHEN sr.workflow_stage='done' AND sr.ticket_id IS NOT NULL AND sr.sync_status='synced' AND sr.revision=sr.synced_revision AND sr.resident_closed_at IS NULL THEN 1 ELSE 0 END as ticket_ready_to_close")
             ->orderByDesc('sr.id')->paginate(20);

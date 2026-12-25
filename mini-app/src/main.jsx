@@ -94,7 +94,7 @@ function App() {
   const page = helpdeskTicket ? 'requests' : crmRoute ? 'minicrm' : category ? 'category' : selector ? 'topic' : path !== 'topic' && Object.prototype.hasOwnProperty.call(titles, path) ? path : 'home';
   const session = useResidentSession();
   const campaignBanners = useCrmResource('banners', page === 'home' && session.status === 'verified', campaignRequest);
-  const helpdeskSummary = useCrmResource('summary', session.status === 'verified', helpdeskRequest);
+  const helpdeskSummary = useCrmResource('summary', !['preview','loading'].includes(session.status), helpdeskRequest);
   const crmHome = useCrmResource('me', page === 'home' && !['preview','loading'].includes(session.status));
   const showMembers = crmHome.payload?.data?.system_active === true && crmHome.payload.data.apartments?.some(a => a.can_manage_members);
   const shortcuts = showMembers ? [{page:'minicrm/members',icon:'user',label:'Thành viên'}, ...homeShortcuts.slice(1)] : homeShortcuts;
@@ -207,8 +207,8 @@ function App() {
           </header>
           <main className="inner-content" id="main-content">
             {page === 'profile' && <Profile session={session} navigate={navigate} />}
-            {page === 'minicrm' && <MiniCrmPage route={crmRoute} navigate={navigate} session={session} />}
-            {['service-requests','requests'].includes(page) && <HelpdeskPage key={path} page={page} ticket={helpdeskTicket} navigate={navigate} session={session} refreshSummary={helpdeskSummary.reload} />}
+            {page === 'minicrm' && <MiniCrmPage route={crmRoute} apartmentFilter={params.get('apartment_id')} navigate={navigate} session={session} />}
+            {['service-requests','requests'].includes(page) && <HelpdeskPage key={route} page={page} ticket={helpdeskTicket} apartmentId={params.get('apartment_id')} navigate={navigate} session={session} refreshSummary={helpdeskSummary.reload} />}
             {page === 'qr' && (
               <section className="surface flow-card">
                 {qrContent && <p className="qr-content">{qrContent}</p>}

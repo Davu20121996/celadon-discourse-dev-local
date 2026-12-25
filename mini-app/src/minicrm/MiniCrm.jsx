@@ -82,6 +82,13 @@ function ApartmentVerificationClosure({id}) {
   return <ResidentTicketClosure key={latest.id} request={latest} stage={verificationProgress(latest)} reload={resource.reload} showUnavailable/>;
 }
 
+function ApartmentTicketActions({id,navigate}) {
+  return <div className="mc-actions">
+    <Button onClick={()=>navigate('service-requests?apartment_id='+id)}>+ Tạo ticket hỗ trợ</Button>
+    <Button secondary onClick={()=>navigate('minicrm/requests?apartment_id='+id)}>Ticket căn hộ của tôi</Button>
+  </div>;
+}
+
 export function MiniCrmProfileEntry({ session, navigate }) {
   const enabled = crmAvailable(session);
   const resource = useCrmResource('me', enabled);
@@ -171,6 +178,7 @@ function Apartments({ navigate, resource }) {
           <p className="mc-muted">Bắt đầu liên kết: {fmtDateTime(membership.starts_at)}</p>
           {membership.valid_until && <p className="mc-muted">Hạn liên kết: {fmtDate(membership.valid_until)}</p>}
           <Button onClick={() => navigate(apartmentRoute(apartment.id))}>{entry.can_manage_members ? 'Quản lý căn hộ' : 'Xem căn hộ'}</Button>
+          <ApartmentTicketActions id={apartment.id} navigate={navigate}/>
         </div>;
       })}
       {(eligible.payload?.data ?? []).filter(a=>!crmApartments(profile).some(e=>String(e.apartment.id)===String(a.id))).map(a=><div className="mc-card" key={'verify-'+a.id}><ApartmentCode code={a.code}/><p className="mc-muted">Căn hộ được cấp trước, chờ xác minh quyền.</p><Button onClick={()=>navigate(verificationRoute(a.id))}>Yêu cầu xác minh</Button></div>)}
@@ -388,8 +396,9 @@ function CardList({ cards, ownMembership, canManageHousehold = false, onChanged 
       {c.type==='motorcycle'&&c.motorcycle_type&&<p><strong>Loại xe máy:</strong> {c.motorcycle_type}</p>}
       {c.type==='resident'&&<>{c.motorcycle_integrated? <p><strong>Xe máy tích hợp:</strong> {c.motorcycle_type} · {c.plate}</p>:<p className="mc-muted">Chưa tích hợp xe máy</p>}
         {(ownMembership==null || String(c.membership_id)===String(ownMembership)) && c.membership_id ? <FaceUpload card={c} onChanged={onChanged}/> : <p className="mc-muted">FaceID: {c.has_face_image?'Đã có ảnh':'Chưa có ảnh'}</p>}</>}
-      <TicketProgress stage={cardProgress(c)}/>
+      <TicketProgress stage={cardProgress(c)} statusLabel={c.resident_closed_at?'Đã đóng':undefined}/>
       {(c.glpi_sync_status || c.glpi_ticket_id) && <RequestProgress request={{ticket_id:c.glpi_ticket_id,sync_status:c.glpi_sync_status}}/>}
+      {c.service_request_id && (ownMembership==null || String(c.membership_id)===String(ownMembership)) && <ResidentTicketClosure request={c} stage={cardProgress(c)} reload={onChanged} showUnavailable/>}
       <dl className="mc-kv"><dt>Mã thẻ</dt><dd>{c.code ?? 'Chưa cấp'}</dd>{c.plate && <><dt>Biển số</dt><dd>{c.plate}</dd></>}
         {(c.brand || c.model || c.color) && <><dt>Xe</dt><dd>{[c.brand,c.model,c.color].filter(Boolean).join(' · ')}</dd></>}
         {c.type === 'car' ? <><dt>Ô xe ô tô</dt><dd>{c.parking_position ? (c.status === 'pending' ? 'Đề nghị: '+c.parking_position : c.parking_position) : 'Chưa được cấp ô xe'}</dd></> : c.parking_position && <><dt>Vị trí đỗ</dt><dd>{c.parking_position}</dd></>}<dt>Ngày cấp</dt><dd>{fmtDateTime(c.issued_at)}</dd><dt>Hạn thẻ</dt><dd>{c.valid_until ? fmtDate(c.valid_until) : 'Không ghi hạn'}</dd></dl>
@@ -409,6 +418,7 @@ function Apartment({ id, navigate }) {
       <Capacity capacity={a.capacity} count={a.member_count} pending={a.pending_invitation_count} total={a.total_member_count} totalCapacity={a.total_member_capacity}/>
       <p className="mc-muted">Bắt đầu liên kết: {fmtDateTime(a.membership.starts_at)}</p>
       {a.membership.valid_until && <p className="mc-muted">Hạn liên kết: {fmtDate(a.membership.valid_until)}</p>}
+      <ApartmentTicketActions id={id} navigate={navigate}/>
       <ApartmentVerificationClosure id={id}/>
     </Panel>
     <Panel title={`Thành viên trong căn hộ (${a.total_member_count})`}>
@@ -657,11 +667,14 @@ function RequestProgress({ request }) {
   if (!request) return null;
   return <small className="mc-muted">{request.ticket_id ? 'GLPI #'+request.ticket_id+' · ' : ''}{requestSyncLabel(request)}</small>;
 }
-function MyCrmRequests({navigate}) {
+function MyCrmRequests({navigate,apartmentFilter,profile}) {
   const [page,setPage]=useState(1);
-  const resource=useCrmResource('my-service-requests?page='+page);
+  const apartment=crmApartments(profile).find(a=>String(a.apartment.id)===apartmentFilter)?.apartment;
+  const resource=useCrmResource('my-service-requests?page='+page+(apartment?'&apartment_id='+apartment.id:''));
   const kinds={verification:'Xác minh căn hộ',card_request:'Cấp thẻ',member_unlink:'Hủy liên kết căn hộ',member_removal:'Trả căn / xóa thành viên',member_change:'Phân loại cư dân'};
-  return <Panel title="Yêu cầu căn hộ của tôi" action={<Button secondary onClick={resource.reload}>Làm mới</Button>}>
+  return <Panel title={apartment?'Ticket căn hộ '+apartment.code:'Yêu cầu căn hộ của tôi'} action={<Button secondary onClick={resource.reload}>Làm mới</Button>}>
+    <Button onClick={()=>navigate('service-requests'+(apartment?'?apartment_id='+apartment.id:''))}>+ Tạo ticket hỗ trợ</Button>
+    <div className="mc-actions"><Button secondary onClick={()=>navigate('requests')}>Ticket hỗ trợ của tôi</Button>{apartment&&<Button secondary onClick={()=>navigate('minicrm/requests')}>Tất cả căn hộ</Button>}</div>
     <div className="mc-actions"><Button secondary onClick={()=>navigate('minicrm/verifications')}>Lịch sử xác minh</Button><Button secondary onClick={()=>navigate('minicrm/cards')}>Thẻ</Button></div>
     <State resource={resource}>{(items,payload)=><>{!items.length&&<p className="mc-muted">Chưa có ticket MiniCRM của bạn.</p>}{items.map(t=><div className="mc-card" key={t.id}><div className="mc-heading"><strong>{kinds[t.kind]??'Yêu cầu căn hộ'}</strong>{t.apartment_code&&<ApartmentCode code={t.apartment_code}/>}</div><TicketProgress stage={t.workflow_stage} statusLabel={t.resident_closed_at?'Đã đóng':undefined}/><RequestProgress request={t}/><small className="mc-muted">Gửi {fmtDateTime(t.created_at)}</small><ResidentTicketClosure request={t} stage={t.workflow_stage} reload={resource.reload}/></div>)}<PageNav payload={payload} page={page} setPage={setPage}/></>}</State>
   </Panel>;
@@ -687,10 +700,10 @@ function MembersPage({ profile, navigate }) {
   const [section,setSection] = useState('members');
   const id = managed.some(a=>String(a.apartment.id)===selected) ? selected : String(managed[0]?.apartment.id ?? '');
   if (!id) return <Panel><p>Bạn chưa có căn hộ được cấp quyền quản lý thành viên.</p></Panel>;
-  return <><Panel title={'Căn hộ ('+managed.length+')'}><nav className="mc-apartment-tabs" aria-label="Chọn căn hộ">{managed.map(a=><button className="mc-apartment-tab" type="button" aria-pressed={String(a.apartment.id)===id} key={a.apartment.id} onClick={()=>setSelected(String(a.apartment.id))}><strong>{a.apartment.code}</strong><small>{ROLE_LABELS[a.membership.role]}</small></button>)}</nav><ApartmentVerificationClosure key={id} id={id}/></Panel><nav className="mc-tabs mc-management-tabs" aria-label="Quản lý căn hộ">{[['members','Thành viên'],['cards','Thẻ cư dân'],['parking','Ô xe ô tô'],['requests','Mời/xác nhận thành viên']].map(([key,label])=><button key={key} type="button" aria-pressed={section===key} onClick={()=>setSection(key)}>{label}</button>)}</nav>{section==='members' ? <MemberSlots key={id} id={id} navigate={navigate}/> : section==='requests' ? <ApartmentInvitations key={id} id={id}/> : <ApartmentCardSection key={id+section} id={id} section={section}/>}</>;
+  return <><Panel title={'Căn hộ ('+managed.length+')'}><nav className="mc-apartment-tabs" aria-label="Chọn căn hộ">{managed.map(a=><button className="mc-apartment-tab" type="button" aria-pressed={String(a.apartment.id)===id} key={a.apartment.id} onClick={()=>setSelected(String(a.apartment.id))}><strong>{a.apartment.code}</strong><small>{ROLE_LABELS[a.membership.role]}</small></button>)}</nav><ApartmentTicketActions id={id} navigate={navigate}/><ApartmentVerificationClosure key={id} id={id}/></Panel><nav className="mc-tabs mc-management-tabs" aria-label="Quản lý căn hộ">{[['members','Thành viên'],['cards','Thẻ cư dân'],['parking','Ô xe ô tô'],['requests','Mời/xác nhận thành viên']].map(([key,label])=><button key={key} type="button" aria-pressed={section===key} onClick={()=>setSection(key)}>{label}</button>)}</nav>{section==='members' ? <MemberSlots key={id} id={id} navigate={navigate}/> : section==='requests' ? <ApartmentInvitations key={id} id={id}/> : <ApartmentCardSection key={id+section} id={id} section={section}/>}</>;
 }
 
-export function MiniCrmPage({ route, navigate, session }) {
+export function MiniCrmPage({ route, apartmentFilter, navigate, session }) {
   // A single visibility lifecycle: the resource clears on hide and refreshes
   // on resume, rather than also restarting it through a separate state effect.
   const status = useCrmResource('me', crmAvailable(session));
@@ -718,7 +731,7 @@ export function MiniCrmPage({ route, navigate, session }) {
     {route.section === 'apartment' && <Apartment key={route.id} id={route.id} navigate={navigate}/>}
     {route.section === 'cards' && <PersonalCards navigate={navigate}/>}
     {route.section === 'verifications' && <Verifications key={route.id??'all'} id={route.id} navigate={navigate} profile={profile}/>}
-    {route.section === 'requests' && <MyCrmRequests navigate={navigate}/>}
+    {route.section === 'requests' && <MyCrmRequests key={apartmentFilter??'all'} apartmentFilter={apartmentFilter} profile={profile} navigate={navigate}/>}
     {route.section === 'voting' && <Voting profile={profile} refreshProfile={status.reload}/>}
   </>}</State></FaceUploadContext.Provider>
     {faceNotice&&<p role="status">{faceNotice}</p>}
