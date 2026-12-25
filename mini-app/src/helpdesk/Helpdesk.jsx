@@ -22,7 +22,7 @@ function date(value) {
   return Number.isNaN(d.getTime()) ? value : d.toLocaleString('vi-VN',{timeZone:'Asia/Ho_Chi_Minh'});
 }
 const completionLabel = t => t.progress==='rejected' ? undefined : Number(t.status)===5 ? 'Chờ xác nhận hoàn thành' : Number(t.status)===6 ? 'Đã đóng' : undefined;
-const label = t => t.sync_state === 'synced' ? completionLabel(t) || TICKET_PROGRESS_LABELS[t.progress] || status[t.status] || 'Chưa rõ trạng thái' : sync[t.sync_state] || 'Chờ đồng bộ';
+const label = t => t.sync_state === 'synced' || t.is_demo ? completionLabel(t) || TICKET_PROGRESS_LABELS[t.progress] || status[t.status] || 'Chưa rõ trạng thái' : sync[t.sync_state] || 'Chờ đồng bộ';
 function ResidentRoles({roles}) {
   if (!Array.isArray(roles) || !roles.length) return null;
   return <span className="hd-role-tags" aria-label="Phân loại cư dân">{roles.map(role=><span className="hd-tag" key={role}>{ROLE_LABELS[role]??role}</span>)}</span>;
@@ -71,6 +71,7 @@ function Catalog({navigate,refreshSummary,apartmentId,kind,setKind}) {
       </section>}
       {catalog && canCreate && <section className="surface flow-card hd-card">
         <div className="hd-heading"><h2>Tạo yêu cầu</h2><button className="secondary-button" onClick={()=>navigate(withTicketApartment('requests',apartmentId))}>Yêu cầu của tôi</button></div>
+        {catalog.demo_enabled&&<p className="hd-demo-notice" role="status">DEMO · Yêu cầu thử nghiệm, không gửi GLPI.</p>}
         <fieldset className="hd-types" aria-label="Loại yêu cầu" disabled={!!attempt.current||action.busy}>{(catalog.types??[]).map(t=><label key={t.id} className={'hd-type'+(type?.id===t.id?' selected':'')}><input type="radio" name="helpdesk-type" value={t.id} checked={type?.id===t.id} onChange={()=>{setKind(t.id);change('category_id','');action.clearError();}}/><span><strong>{t.label}</strong><small>{t.id==='incident'?'Báo hỏng, sự cố cần xử lý':'Đăng ký hỗ trợ hoặc dịch vụ'}</small></span></label>)}</fieldset>
         {!type&&<p className="hd-error" role="alert">Chưa tải được loại yêu cầu. <button type="button" className="secondary-button" onClick={resource.reload}>Thử lại</button></p>}
       </section>}
@@ -108,7 +109,7 @@ function Tickets({navigate,apartmentId}) {
       {[[ 'all','Tất cả'],['submitted','Chờ tiếp nhận'],['received','Đã tiếp nhận'],['processing','Đang xử lý'],['solved','Chờ xác nhận'],['closed','Đã đóng'],['rejected','Từ chối']].map(([id,name])=><label key={id} className={'hd-filter-option'+(filter===id?' selected':'')}><input type="radio" name="helpdesk-ticket-status" value={id} checked={filter===id} onChange={()=>{setFilter(id);setPage(1);}}/><span>{name}</span></label>)}
     </fieldset>
     <State resource={resource}>
-      <div className="hd-list">{visible.length===0&&<p>Không có yêu cầu phù hợp.</p>}{visible.map(t=><button className="hd-ticket" key={t.id} onClick={()=>navigate('requests/'+t.id)}><span className="hd-heading"><small>{t.ticket_number?'#'+t.ticket_number:'Chưa có mã GLPI'} · {kinds[t.kind]}</small><span className="hd-tag">{label(t)}</span></span><strong>{t.title}</strong><ResidentRoles roles={t.resident_roles}/><small>{date(t.created_at)}</small></button>)}</div>
+      <div className="hd-list">{visible.length===0&&<p>Không có yêu cầu phù hợp.</p>}{visible.map(t=><button className="hd-ticket" key={t.id} onClick={()=>navigate('requests/'+t.id)}><span className="hd-heading"><small>{t.is_demo?t.demo_number:t.ticket_number?'#'+t.ticket_number:'Chưa có mã GLPI'} · {kinds[t.kind]}</small><span className="hd-tag">{label(t)}</span></span><strong>{t.title}</strong><ResidentRoles roles={t.resident_roles}/><small>{date(t.created_at)}</small></button>)}</div>
       {resource.payload?.meta?.last_page>1&&<div className="hd-heading"><button className="secondary-button" disabled={page<=1} onClick={()=>setPage(p=>p-1)}>Trước</button><span>{page}/{resource.payload.meta.last_page}</span><button className="secondary-button" disabled={page>=resource.payload.meta.last_page} onClick={()=>setPage(p=>p+1)}>Sau</button></div>}
       <button className="secondary-button" onClick={resource.reload}>Làm mới</button>
     </State>
@@ -133,13 +134,14 @@ function Detail({id,refreshSummary}) {
     if(!attempt.current) attempt.current=key();
     action.run('tickets/'+id+'/replies','POST',{request_key:attempt.current,body},result=>{
       if(result.sync_state==='queued') {setNotice('Chưa gửi được phản hồi. Có thể gửi lại chính nội dung này.'); return;}
-      setNotice(result.sync_state==='synced'?'Đã gửi phản hồi.':'Phản hồi đang chờ đối chiếu, không gửi lại.');
+      setNotice(['synced','demo'].includes(result.sync_state)?'Đã gửi phản hồi.':'Phản hồi đang chờ đối chiếu, không gửi lại.');
       attempt.current=null;setBody('');resource.reload();refreshSummary();
     });
   }
   return <div className="hd"><State resource={resource}>{t&&<>
     <section className="surface flow-card hd-card">
-      <div className="hd-heading"><small>{t.ticket_number?'Ticket #'+t.ticket_number:'Chưa có mã GLPI'}</small><span className="hd-tag">{label(t)}</span></div>
+      <div className="hd-heading"><small>{t.is_demo?t.demo_number:t.ticket_number?'Ticket #'+t.ticket_number:'Chưa có mã GLPI'}</small><span className="hd-tag">{label(t)}</span></div>
+      {t.is_demo&&<p className="hd-demo-notice" role="status">DEMO · Ticket thử nghiệm nội bộ, không gửi GLPI.</p>}
       <h2>{t.title}</h2><small>{kinds[t.kind]} · {t.location} · {urgencies[t.urgency]}</small>
       <ResidentRoles roles={t.resident_roles}/>
       {t.category_label&&<small>Danh mục: {t.category_label}</small>}
@@ -157,7 +159,7 @@ function Detail({id,refreshSummary}) {
       <button className="secondary-button" disabled={action.busy} onClick={()=>{setConfirmClose(false);action.clearError();resource.reload();refreshSummary();}}>Làm mới</button>
     </section>
     <section className="surface flow-card hd-card"><h2>Trao đổi công khai</h2>
-      {t.timeline?.length ? t.timeline.map(f=><article className="hd-message" key={f.id}><small>{date(f.created_at)}</small><p>{f.body}</p></article>):<p>Chưa có phản hồi công khai.</p>}
+      {t.timeline?.length ? t.timeline.map(f=><article className="hd-message" key={f.id}><small>{f.author_role?(f.author_role==='staff'?'BQL · ':'Cư dân · '):''}{date(f.created_at)}</small><p>{f.body}</p></article>):<p>Chưa có phản hồi công khai.</p>}
       {t.pending_replies?.map(p=><div key={p.id} className="hd-error">Phản hồi: {sync[p.sync_state]||p.sync_state}{p.sync_state==='queued'&&t.can_reply&&<button className="secondary-button" disabled={action.busy} onClick={()=>action.run('tickets/'+id+'/replies/'+p.id+'/retry','POST',{},resource.reload)}>Gửi lại</button>}</div>)}
       {(notice||action.error)&&<p role="status">{notice||action.error}</p>}
       {t.can_reply&&<form className="hd-form" onSubmit={send}><label>Phản hồi<textarea required maxLength={4000} rows={4} value={body} disabled={!!attempt.current||action.busy} onChange={e=>setBody(e.target.value)}/></label><button className="hd-primary" disabled={action.busy}>{action.busy?'Đang gửi…':attempt.current?'Gửi lại phản hồi':'Gửi phản hồi'}</button></form>}

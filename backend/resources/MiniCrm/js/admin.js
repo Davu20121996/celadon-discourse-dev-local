@@ -18,6 +18,7 @@ import {
 
 const api = adminClient();
 const glpiSyncLabels = {
+  demo: 'DEMO · Không gửi GLPI',
   local_only: "Không đồng bộ GLPI nữa",
   queued: 'Chờ đồng bộ', working: 'Đang đồng bộ', synced: 'Đã đồng bộ',
   retry_update: 'Chờ cập nhật lại', failed_create_ticket: 'GLPI từ chối tạo Ticket',
@@ -1232,7 +1233,7 @@ const ticketKinds = {
 };
 const ticketTypeTabs = [
   ['', 'Tất cả'], ['verification', 'Xác minh'], ['card_request', 'Cấp thẻ'],
-  ['unlink', 'Hủy liên kết / trả căn'], ['helpdesk', 'Hỗ trợ GLPI'], ['member_change', 'Phân loại cư dân'],
+  ['unlink', 'Hủy liên kết / trả căn'], ['helpdesk', 'Hỗ trợ GLPI'], ['demo', 'Ticket demo'], ['member_change', 'Phân loại cư dân'],
 ];
 const ticketTabForKind = kind => ({
   member_unlink:'unlink',member_removal:'unlink',incident:'helpdesk',request:'helpdesk',
@@ -1244,7 +1245,7 @@ const ticketBadge = stage => {
 function queueActions(row, glpiEnabled, glpiBase) {
   const btn=(action,label,cls='btn--secondary')=>`<button type="button" class="btn btn--sm ${cls}" data-ticket-action="${action}" data-ticket-ref="${esc(row.reference)}">${esc(label)}</button>`;
   const openGlpi=glpiBase && row.ticket_id ? `<a class="btn btn--secondary btn--sm" href="${esc(glpiBase+'/front/ticket.form.php?id='+encodeURIComponent(row.ticket_id))}" target="_blank" rel="noopener noreferrer">Mở GLPI</a>` : '';
-  if (row.source==='helpdesk') return openGlpi || '<span class="small muted">Đã lưu nội bộ · Chờ GLPI</span>';
+  if (row.source==='helpdesk') return row.sync_status==='demo'?btn('demo','Xử lý demo','btn--primary'):openGlpi || '<span class="small muted">Đã lưu nội bộ · Chờ GLPI</span>';
   if (['done','rejected'].includes(row.workflow_stage)) return openGlpi || '—';
   if (row.source==='verification' && row.status==='approved') {
     return `<div class="row-actions ticket-actions"><a class="btn btn--secondary btn--sm" href="#/apartments/${row.apartment_id}">Xử lý căn hộ</a>${row.link_status==='blocked'?btn('link','Hoàn thành liên kết','btn--primary'):''}${openGlpi}</div>`;
@@ -1311,6 +1312,27 @@ async function renderHelpdeskCategories() {
   await load();
 }
 
+const demoStatuses={1:'Chờ tiếp nhận',3:'Đã tiếp nhận',2:'Đang xử lý',5:'Chờ cư dân xác nhận',6:'Đã đóng',7:'Từ chối'};
+async function demoTicketDialog(row,reload) {
+  const path='/helpdesk/demo/tickets/'+row.id;
+  const ticket=dataOf(await api.get(path));
+  const editable=![6,7].includes(ticket.status);
+  await formDialog({title:ticket.number+' · '+ticket.title,submitLabel:editable?'Lưu cập nhật':'Đóng',fields:[
+    {name:'status',label:'Tiến độ demo',type:'select',value:String(ticket.status),options:[ticket.status,...ticket.allowed_statuses].map(v=>({value:String(v),label:demoStatuses[v]}))},
+    ...(editable?[{name:'body',label:'Phản hồi cho cư dân (tùy chọn)',type:'textarea',rows:3}]:[]),
+  ],renderExtra:host=>{
+    const detail=document.createElement('div');detail.className='notice notice--info';
+    detail.innerHTML=`<strong>Chạy thử, không gửi GLPI</strong><p>${esc(ticket.location)} · ${esc(ticket.category_label??'')}</p><p style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(ticket.description??'')}</p>${ticket.timeline.map(t=>`<div class="small"><strong>${t.author_role==='staff'?'BQL':'Cư dân'}</strong> · ${esc(fmtDateTime(t.created_at))}<p style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(t.body)}</p></div>`).join('')}`;
+    host.prepend(detail);
+  },onSubmit:async values=>{
+    if(!editable)return;
+    const body=values.body?.trim()??'';
+    if(Number(values.status)!==ticket.status) await api.patch(path,{status:Number(values.status),body});
+    else if(body) await api.post(path+'/replies',{body});
+  }});
+  await reload();
+}
+
 async function renderTickets() {
   setTitle('Quản lý ticket');
   setNavActive('tickets');
@@ -1322,7 +1344,8 @@ async function renderTickets() {
   const state={page:1,reference,apartment_id:params.get('apartment_id')??'',stage,kind,search:params.get('search')??''};
   contentEl.innerHTML=`<div class="panel ticket-panel">
     <div class="panel__head"><h2>Danh sách yêu cầu</h2><div class="row-actions"><a class="btn" href="#/helpdesk-categories">Danh mục ticket</a><button class="btn btn--secondary" type="button" data-ticket-refresh>Làm mới</button></div></div>
-    <p class="small muted">Xử lý yêu cầu căn hộ tại đây. Ticket hỗ trợ chung xem và xử lý trực tiếp trong GLPI; trạng thái được đồng bộ về Mini App.</p>
+    <p class="small muted">Ticket thật được xử lý trong GLPI; ticket demo được xử lý tại MiniCRM.</p>
+    <div class="notice notice--info" data-demo-settings role="status">Đang kiểm tra chế độ ticket demo…</div>
     <nav class="tabs ticket-tabs" aria-label="Loại yêu cầu">${ticketTypeTabs.map(([k,label])=>`<button type="button" data-ticket-filter-kind="${k}" aria-pressed="${k===state.kind}" class="${k===state.kind?'is-active':''}">${esc(label)}</button>`).join('')}</nav>
     <form class="toolbar" data-ticket-filter>
       <label class="field">Tìm ticket / cư dân<input name="search" type="search" maxlength="100" value="${esc(state.search)}" placeholder="Mã ticket, tên, căn hộ"></label>
@@ -1348,13 +1371,15 @@ async function renderTickets() {
     try {
       const result=await api.get('/tickets',clean({...state,per_page:25}));
       if(!panel.isConnected || rev!==revision)return;
+      const demoSettings=panel.querySelector('[data-demo-settings]');
+      demoSettings.innerHTML=`<strong>${result.demo_enabled?'Đang bật chế độ ticket DEMO':'Chế độ GLPI (demo đã tắt)'}</strong><p class="small">${result.demo_enabled?'Ticket hỗ trợ mới chỉ lưu nội bộ, không gửi GLPI. Tắt demo khi GLPI đã sẵn sàng.':'Bật demo để thử luồng tạo, xử lý, phản hồi và đóng ticket trước khi cấu hình GLPI. Ticket demo cũ luôn tách biệt.'}</p>${canSuper()?`<button type="button" class="btn btn--secondary" data-demo-toggle="${result.demo_enabled?'off':'on'}">${result.demo_enabled?'Tắt demo':'Bật demo'}</button>`:''}`;
       const meta=pageOf(result);rows=new Map(meta.items.map(r=>[r.reference,r]));
       if(!meta.items.length){showEmpty(table,'Không tìm thấy ticket.');pager.innerHTML='';return;}
       table.innerHTML=`<table class="data-table ticket-table"><thead><tr><th>Ticket / yêu cầu</th><th>Căn hộ / cư dân</th><th>Nghiệp vụ</th><th>Tiến độ</th><th>Đồng bộ GLPI</th><th>Ngày tạo</th><th>Thao tác</th></tr></thead><tbody>${meta.items.map(r=>{
         const name=ticketKinds[r.kind]??r.kind;
         const detail=r.source==='verification'?ROLE_LABELS[r.title]:r.source==='card'?CARD_TYPE_LABELS[r.title]:r.source==='helpdesk'?r.title:'';
-        const status=r.source==='card'?CARD_STATUS_LABELS[r.status]:VERIFICATION_STATUS_LABELS[r.status]??r.status;
-        return `<tr><td><strong>${esc(name)}</strong>${detail?`<div class="small">${esc(detail)}</div>`:''}${r.category_label?`<div class="small muted">Danh mục: ${esc(r.category_label)}</div>`:''}<div class="small muted">${r.ticket_id?'GLPI #'+esc(r.ticket_id):esc(r.reference)}</div>${r.approval_id?`<div class="small muted">Approval #${esc(r.approval_id)}</div>`:''}</td>
+        const status=r.sync_status==='demo'?demoStatuses[r.status]:r.source==='card'?CARD_STATUS_LABELS[r.status]:VERIFICATION_STATUS_LABELS[r.status]??r.status;
+        return `<tr><td><strong>${esc(name)}</strong>${r.demo_number?` <span class="badge badge--pending">DEMO</span>`:''}${detail?`<div class="small">${esc(detail)}</div>`:''}${r.category_label?`<div class="small muted">Danh mục: ${esc(r.category_label)}</div>`:''}<div class="small muted">${r.demo_number?esc(r.demo_number):r.ticket_id?'GLPI #'+esc(r.ticket_id):esc(r.reference)}</div>${r.approval_id?`<div class="small muted">Approval #${esc(r.approval_id)}</div>`:''}</td>
         <td>${r.apartment_id?`<a href="#/apartments/${r.apartment_id}">${esc(r.apartment_code??'Căn hộ')}</a>`:'—'}<div class="small muted">${r.user_id?`<a href="#/users/${r.user_id}">${esc(r.user_name??'#'+r.user_id)}</a>`:esc(r.user_name??'')}</div>${Array.isArray(r.resident_roles)&&r.resident_roles.length?`<div>${tagsHtml(r.resident_roles)}</div>`:''}</td>
         <td>${esc(status??'—')}${r.link_status==='blocked'?'<div class="small muted">Chờ xử lý liên kết</div>':''}
         ${r.source==='verification'?`<div class="small muted">Hạn: ${r.valid_until?fmtDate(r.valid_until):'Chưa ghi hạn'}</div>
@@ -1370,6 +1395,14 @@ async function renderTickets() {
   function readFilters() {const values=new FormData(form);for(const k of ['search','stage','apartment_id'])state[k]=values.get(k);}
   form.addEventListener('submit',e=>{e.preventDefault();readFilters();clearReference();updateFilterUrl();load(1);});
   panel.addEventListener('click',async e=>{
+    const demoToggle=e.target.closest('[data-demo-toggle]');
+    if(demoToggle){
+      const enabled=demoToggle.dataset.demoToggle==='on';
+      if(!await confirmDialog({title:enabled?'Bật chế độ DEMO?':'Tắt chế độ DEMO?',message:enabled?'Tất cả ticket hỗ trợ mới sẽ là ticket thử nghiệm, không gửi GLPI. Ticket cũ không thay đổi.':'Ticket mới sẽ quay về GLPI. Ticket demo cũ không được chuyển sang GLPI.',confirmLabel:enabled?'Bật demo':'Tắt demo'}))return;
+      demoToggle.disabled=true;
+      try{await api.patch('/helpdesk/demo',{enabled});if(enabled){state.kind='demo';clearReference();updateTabs();updateFilterUrl();}await load(1);}catch(error){toast(error.message,'error');}finally{demoToggle.disabled=false;}
+      return;
+    }
     const filter=e.target.closest('[data-ticket-filter-kind]');
     if(filter){readFilters();state.kind=filter.dataset.ticketFilterKind;clearReference();updateTabs();updateFilterUrl();load(1);return;}
     if(e.target.closest('[data-ticket-refresh]')){load();return;}
@@ -1378,6 +1411,7 @@ async function renderTickets() {
     const row=rows.get(b.dataset.ticketRef), action=b.dataset.ticketAction;if(!row)return;
     const id=Number(row.id);b.disabled=true;
     try {
+      if(row.source==='helpdesk' && action==='demo'){await demoTicketDialog(row,load);return;}
       if(row.source==='card') {
         const card=dataOf(await api.get('/tickets/cards/'+id));rememberCards([card]);
         await cardAction(({complete:'activate',rejected:'reject',sync:'glpi'})[action]??action,id,load);return;

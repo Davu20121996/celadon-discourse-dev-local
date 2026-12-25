@@ -31,6 +31,7 @@
 .hd-role-summary{display:grid;gap:6px;background:#f8f5fa;border-radius:10px;padding:10px 12px}
 .hd-role-summary small{color:#746b78;font-size:12px}
 .hd-auto-location{color:#176644;font-weight:400;font-size:12px}
+.hd-demo-notice{background:#fff5df;color:#854d0e!important;border:1px solid #f2d394;border-radius:9px;padding:10px;font-size:13px;font-weight:600}
 .hd-role-tags{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
 .hd-message{border-top:1px solid #eae4ed;padding:12px 0;display:grid;gap:8px}
 .hd-message p,.hd-description{white-space:pre-wrap;overflow-wrap:anywhere}

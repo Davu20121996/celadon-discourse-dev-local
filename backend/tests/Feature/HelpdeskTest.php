@@ -146,6 +146,46 @@ final class HelpdeskTest extends TestCase
         $this->assertDatabaseCount('helpdesk_tickets',1);
     }
 
+    public function test_demo_ticket_full_lifecycle_never_contacts_glpi(): void
+    {
+        config(['auth.backend_admin.enabled'=>true]);
+        $admin=BackendAdmin::forceCreate(['id'=>1,'email'=>'demo@example.test','password'=>'test-password']);
+        $this->actingAs($admin,'backend_admin');
+        $base='/api/v1/minicrm/admin/helpdesk/demo';
+        $this->getJson($base)->assertOk()->assertJsonPath('data.enabled',false);
+        $this->patchJson($base,['enabled'=>true])->assertOk()->assertJsonPath('data.enabled',true);
+        DB::table('minicrm_settings')->where('id',1)->update(['is_active'=>true]);
+        $user=$this->resident();
+        $apt=DB::table('minicrm_apartments')->insertGetId(['code'=>'1503','building'=>'A6','floor'=>'15','bedrooms'=>2,'is_active'=>true,'created_at'=>now(),'updated_at'=>now()]);
+        DB::table('minicrm_memberships')->insert(['apartment_id'=>$apt,'user_id'=>$user->id,'status'=>'active','role'=>'owner','created_at'=>now(),'updated_at'=>now()]);
+        $this->travel(61)->seconds();
+        $this->getJson(self::API.'/catalog')->assertOk()->assertJsonPath('data.demo_enabled',true);
+        $body=$this->payload()+['apartment_id'=>$apt];
+        $data=$this->postJson(self::API.'/tickets',$body)->assertCreated()->assertJsonPath('data.is_demo',true)->assertJsonPath('data.ticket_number',null)->assertJsonPath('data.status',1)->json('data');
+        $id=$data['id'];
+        $this->assertStringStartsWith('DEMO-',$data['demo_number']);
+        $this->postJson(self::API.'/tickets',$body)->assertOk()->assertJsonPath('data.id',$id);
+        $this->postJson(self::API.'/tickets/'.$id.'/replies',['request_key'=>'cba98765-1234-4567-8abc-123456789abc','body'=>'Demo resident'])->assertCreated()->assertJsonPath('data.sync_state','demo');
+        $this->postJson(self::API.'/tickets/'.$id.'/close')->assertConflict();
+        $this->getJson('/api/v1/minicrm/admin/tickets?kind=demo')->assertOk()->assertJsonPath('data.0.demo_number',$data['demo_number']);
+        $this->getJson('/api/v1/minicrm/admin/tickets?kind=demo&search='.$data['demo_number'])->assertOk()->assertJsonCount(1,'data');
+        $this->getJson('/api/v1/minicrm/admin/tickets?kind=helpdesk')->assertOk()->assertJsonCount(0,'data');
+        $this->getJson($base.'/tickets/'.$id)->assertOk()->assertJsonPath('data.timeline.0.body','Demo resident');
+        $this->patchJson($base.'/tickets/'.$id,['status'=>3])->assertOk();
+        $this->patchJson($base.'/tickets/'.$id,['status'=>2])->assertOk();
+        $this->postJson($base.'/tickets/'.$id.'/replies',['body'=>'BQL đang xử lý'])->assertOk();
+        $this->patchJson($base.'/tickets/'.$id,['status'=>5,'body'=>'Đã sửa xong'])->assertOk();
+        $this->travel(61)->seconds();
+        $this->getJson(self::API.'/tickets/'.$id)->assertOk()->assertJsonPath('data.can_close',true)->assertJsonCount(3,'data.timeline');
+        $this->postJson(self::API.'/tickets/'.$id.'/close')->assertOk()->assertJsonPath('data.status',6);
+        $this->getJson(self::API.'/tickets?status=closed')->assertOk()->assertJsonCount(1,'data');
+        $this->getJson(self::API.'/summary')->assertOk()->assertJsonPath('data.open_count',0);
+        $this->patchJson($base,['enabled'=>false])->assertOk();
+        $this->getJson(self::API.'/tickets/'.$id)->assertOk()->assertJsonPath('data.is_demo',true);
+        $this->assertDatabaseHas('helpdesk_tickets',['id'=>$id,'sync_state'=>'demo','requester_id'=>0,'glpi_id'=>null,'demo_status'=>6]);
+        Http::assertNothingSent();
+    }
+
     public function test_create_read_reply_isolation_and_idempotency(): void
     {
         $user=$this->resident();

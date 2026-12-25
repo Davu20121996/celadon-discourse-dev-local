@@ -4,6 +4,7 @@ namespace App\MiniCrm\Http;
 
 use App\MiniCrm\Services\Crm;
 use App\MiniCrm\Services\ServiceRequests;
+use App\Helpdesk\Demo;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 
@@ -14,7 +15,7 @@ final class TicketController
     {
         Crm::allow($r,'bql');
         $f=$r->validate([
-            'kind'=>'nullable|in:verification,card_request,member_unlink,member_removal,member_change,incident,request,helpdesk,unlink',
+            'kind'=>'nullable|in:verification,card_request,member_unlink,member_removal,member_change,incident,request,helpdesk,unlink,demo',
             'stage'=>'nullable|in:submitted,received,processing,done,rejected,unknown',
             'apartment_id'=>'nullable|integer|min:1','reference'=>'nullable|string|max:120',
             'search'=>'nullable|string|max:100','page'=>'nullable|integer|min:1','per_page'=>'nullable|integer|between:1,100',
@@ -62,8 +63,9 @@ final class TicketController
             ->leftJoin('minicrm_apartments as apt','apt.id','=','ht.apartment_id')
             ->selectRaw("
                 'helpdesk' as source, CAST(ht.id AS TEXT) as id, ht.kind, 'helpdesk:' || ht.id as reference,
-                ht.apartment_id, apt.code as apartment_code, u.name as user_name, ht.title, CAST(NULL AS TEXT) as status,
-                CASE WHEN ht.sync_state!='synced' THEN 'submitted' WHEN ht.remote_validation=4 THEN 'rejected'
+                ht.apartment_id, apt.code as apartment_code, u.name as user_name, ht.title, CASE WHEN ht.sync_state='demo' THEN CAST(ht.demo_status AS TEXT) ELSE CAST(NULL AS TEXT) END as status,
+                CASE WHEN ht.sync_state='demo' THEN CASE ht.demo_status WHEN 1 THEN 'submitted' WHEN 3 THEN 'received' WHEN 2 THEN 'processing' WHEN 5 THEN 'done' WHEN 6 THEN 'done' WHEN 7 THEN 'rejected' ELSE 'unknown' END
+                     WHEN ht.sync_state!='synced' THEN 'submitted' WHEN ht.remote_validation=4 THEN 'rejected'
                      WHEN ht.remote_status=1 THEN 'submitted' WHEN ht.remote_status=3 THEN 'received'
                      WHEN ht.remote_status IN (2,4) THEN 'processing' WHEN ht.remote_status IN (5,6) THEN 'done' ELSE 'unknown' END as workflow_stage,
                 ht.glpi_id as ticket_id, CAST(NULL AS BIGINT) as approval_id, ht.sync_state as sync_status,
@@ -72,7 +74,8 @@ final class TicketController
             ");
         $q=DB::query()->fromSub($v->unionAll($c)->unionAll($g)->unionAll($h),'tickets');
         if (isset($f['kind'])) {
-            if ($f['kind']==='helpdesk') $q->where('source','helpdesk');
+            if ($f['kind']==='helpdesk') $q->where('source','helpdesk')->where('sync_status','!=','demo');
+            elseif ($f['kind']==='demo') $q->where('source','helpdesk')->where('sync_status','demo');
             elseif ($f['kind']==='unlink') $q->whereIn('kind',['member_unlink','member_removal']);
             else $q->where('kind',$f['kind']);
         }
@@ -81,17 +84,20 @@ final class TicketController
         }
         if ($search=trim($f['search']??'')) {
             $term='%'.mb_strtolower($search).'%';
-            $q->where(fn ($q)=>$q->whereRaw('LOWER(apartment_code) LIKE ?',[$term])->orWhereRaw('LOWER(user_name) LIKE ?',[$term])
+            $q->where(function($q)use($term,$search){$q->whereRaw('LOWER(apartment_code) LIKE ?',[$term])->orWhereRaw('LOWER(user_name) LIKE ?',[$term])
                 ->orWhereRaw('LOWER(title) LIKE ?',[$term])->orWhere('reference','like',$term)
-                ->orWhereRaw('CAST(ticket_id AS TEXT) LIKE ?',[ltrim($term,'%#').'%']));
+                ->orWhereRaw('CAST(ticket_id AS TEXT) LIKE ?',[ltrim($term,'%#').'%']);
+                if(preg_match('/^#?demo-([a-f0-9]{1,8})$/i',$search,$match)) $q->orWhere(fn($demo)=>$demo->where('sync_status','demo')->whereRaw('LOWER(id) LIKE ?',[strtolower($match[1]).'%']));
+            });
         }
         $page=$q->orderByDesc('created_at')->orderBy('reference')->paginate($f['per_page']??25)->through(function ($row) {
             $row->resident_roles=json_decode($row->resident_roles ?? 'null',true);
+            $row->demo_number=$row->source==='helpdesk' && $row->sync_status==='demo'?Demo::number($row):null;
             return $row;
         });
         $public=rtrim((string)config('services.glpi.public_base_url'),'/');
         $public=filter_var($public,FILTER_VALIDATE_URL) && in_array(parse_url($public,PHP_URL_SCHEME),['http','https'],true)?$public:null;
-        return $page->toArray()+['glpi_enabled'=>ServiceRequests::enabled(),'glpi_public_base_url'=>$public];
+        return $page->toArray()+['glpi_enabled'=>ServiceRequests::enabled(),'glpi_public_base_url'=>$public,'demo_enabled'=>Demo::enabled()];
     }
 
     public function card(Request $r,int $card)

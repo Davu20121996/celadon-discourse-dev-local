@@ -62,6 +62,7 @@ final class Controller
             'apartments'=>$apartments,'resident_roles'=>$this->roles($apartments),
             'urgencies'=>[1,2,3,4,5],
             'can_create_ticket'=>$this->canCreateTicket($uid),
+            'demo_enabled'=>Demo::enabled(),
         ]]);
     }
 
@@ -77,11 +78,14 @@ final class Controller
 
     private function presentation(object $row): array
     {
+        $demo=$row->sync_state==='demo';
+        $status=$demo?(int)$row->demo_status:($row->sync_state==='synced'?$row->remote_status:null);
         return [
             'id'=>$row->id,'ticket_number'=>$row->sync_state === 'synced' ? $row->glpi_id : null,
+            'is_demo'=>$demo,'demo_number'=>$demo?Demo::number($row):null,
             'title'=>$row->title,'kind'=>$row->kind,'location'=>$row->location,'category_label'=>$row->category_label??null,'resident_roles'=>json_decode($row->resident_roles ?? 'null',true),
-            'urgency'=>(int)$row->urgency,'status'=>$row->sync_state === 'synced' ? $row->remote_status : null,
-            'progress'=>$row->sync_state === 'synced' ? self::progress($row->remote_status,$row->remote_validation) : 'submitted',
+            'urgency'=>(int)$row->urgency,'status'=>$status,
+            'progress'=>$demo?($status===7?'rejected':self::progress($status,null)):($row->sync_state === 'synced' ? self::progress($row->remote_status,$row->remote_validation) : 'submitted'),
             'sync_state'=>$row->sync_state,'checked_at'=>$row->checked_at,
             'created_at'=>\Illuminate\Support\Carbon::parse($row->created_at)->toISOString(),
         ];
@@ -94,6 +98,16 @@ final class Controller
     }
 
     private function filterProgress($query, string $progress): void
+    {
+        if ($progress==='all') return;
+        $query->where(function($q)use($progress){
+            $q->where(function($real)use($progress){$real->where('sync_state','!=','demo');$this->filterRemoteProgress($real,$progress);});
+            $statuses=match($progress){'submitted'=>[1],'received'=>[3],'processing'=>[2,4],'solved'=>[5],'closed'=>[6],'done'=>[5,6],'rejected'=>[7],'open'=>[1,2,3,4,5],default=>[]};
+            $q->orWhere(fn($demo)=>$demo->where('sync_state','demo')->whereIn('demo_status',$statuses));
+        });
+    }
+
+    private function filterRemoteProgress($query, string $progress): void
     {
         $notRejected=fn ($q)=>$q->whereNull('remote_validation')->orWhere('remote_validation','!=',4);
         if ($progress==='rejected') $query->where('sync_state','synced')->where('remote_validation',4);
@@ -113,6 +127,7 @@ final class Controller
             $query->where(function ($q) use ($search) {
                 $q->whereRaw('LOWER(title) LIKE ?', ['%'.mb_strtolower($search).'%']);
                 if (ctype_digit(ltrim($search,'#'))) $q->orWhere('glpi_id',(int)ltrim($search,'#'));
+                if (preg_match('/^#?demo-([a-f0-9]{1,8})$/i',$search,$match)) $q->orWhere(fn($demo)=>$demo->where('sync_state','demo')->whereRaw('LOWER(CAST(id AS TEXT)) LIKE ?',[strtolower($match[1]).'%']));
             });
         }
         $page = $query->orderByDesc('created_at')->orderByDesc('id')->paginate(20);
@@ -144,6 +159,8 @@ final class Controller
         $category=Categories::find($d['kind'],(int)$d['category_id']);
         abort_unless($existing || ($category && $category['is_active']),422,'helpdesk_category_invalid');
         $apartments=$this->apartments($uid);
+        $demo=!$existing && Demo::enabled();
+        if ($demo) abort_unless($apartments,403,'helpdesk_apartment_forbidden');
         $apt=null;
         $location = 'Khu vực chung';
         if (!empty($d['apartment_id'])) {
@@ -157,11 +174,11 @@ final class Controller
             'id'=>(string)Str::uuid(),'user_id'=>$uid,'request_key'=>$key,'payload_hash'=>$hash,
             'requester_id'=>0,'entity_id'=>$entity,'kind'=>$d['kind'],'category_id'=>$d['category_id'],'category_label'=>$category['label']??null,
             'urgency'=>$d['urgency'],'title'=>$d['title'],'description'=>$d['description'],'location'=>$location,'resident_roles'=>$residentRoles,
-            'apartment_id'=>$d['apartment_id'] ?? null,'sync_state'=>'queued','created_at'=>now(),'updated_at'=>now(),
+            'apartment_id'=>$d['apartment_id'] ?? null,'sync_state'=>$demo?'demo':'queued','demo_status'=>$demo?1:null,'created_at'=>now(),'updated_at'=>now(),
         ]);
         $row = $this->tickets()->where('user_id',$uid)->where('request_key',$key)->first();
         abort_unless($row && hash_equals($row->payload_hash,$hash) && (int)$row->entity_id === $entity,409,'helpdesk_key_conflict');
-        if ($row->sync_state!=='queued') return response()->json(['data'=>$this->presentation($row)]);
+        if ($row->sync_state!=='queued') return response()->json(['data'=>$this->presentation($row)],$demo && $row->sync_state==='demo'?201:200);
         $q = $this->tickets()->where('id',$row->id);
         // Preserve the role at submission across retries; older queued tickets have no snapshot yet.
         if ($row->resident_roles===null && $row->sync_state==='queued') {
@@ -237,6 +254,7 @@ final class Controller
     }
     public static function refresh(object $row, GlpiClient $client, bool $timeline = false): ?array
     {
+        if ($row->sync_state==='demo') return null;
         $q = DB::table('helpdesk_tickets')->where('id',$row->id);
         try {
             $remote = $row->glpi_id;
@@ -260,6 +278,10 @@ final class Controller
     public function show(Request $r,string $id)
     {
         $row = $this->own($r,$id);
+        if ($row->sync_state==='demo') return response()->json(['data'=>$this->presentation($row)+[
+            'description'=>$row->description,'can_reply'=>in_array((int)$row->demo_status,[1,2,3],true),'can_close'=>(int)$row->demo_status===5,
+            'live'=>true,'timeline'=>Demo::timeline($id),'pending_replies'=>[],
+        ]]);
         $client = GlpiClient::configured();
         if ($row->glpi_id || in_array($row->sync_state,['working','uncertain'],true)) {
             $requester = $this->requester($r,$client);
@@ -292,6 +314,14 @@ final class Controller
     public function close(Request $r,string $id)
     {
         $row = $this->own($r,$id);
+        if ($row->sync_state==='demo') {
+            DB::transaction(function()use($r,$id){
+                $row=$this->tickets()->where('id',$id)->where('user_id',$this->user($r)->id)->where('sync_state','demo')->lockForUpdate()->first();
+                abort_unless($row && in_array((int)$row->demo_status,[5,6],true),409,'helpdesk_ticket_not_solved');
+                if ((int)$row->demo_status===5) $this->tickets()->where('id',$id)->update(['demo_status'=>6,'updated_at'=>now()]);
+            });
+            return response()->json(['data'=>$this->presentation($this->own($r,$id))]);
+        }
         $client = GlpiClient::configured();
         abort_unless($row->glpi_id && $this->requester($r,$client) === (int)$row->requester_id,403);
         // Recheck the actual remote requester, entity and state, not cached status or client input.
@@ -321,6 +351,18 @@ final class Controller
         if ($old) {
             abort_unless(hash_equals($old->payload_hash,$hash),409,'helpdesk_key_conflict');
             if ($old->sync_state !== 'queued') return response()->json(['data'=>['id'=>$old->id,'sync_state'=>$old->sync_state]]);
+        }
+        if ($row->sync_state==='demo') {
+            $reply=DB::transaction(function()use($r,$id,$key,$hash,$d){
+                $locked=$this->tickets()->where('id',$id)->where('user_id',$this->user($r)->id)->where('sync_state','demo')->lockForUpdate()->first();
+                $old=$this->replies()->where('ticket_id',$id)->where('request_key',$key)->first();
+                if ($old) {abort_unless(hash_equals($old->payload_hash,$hash),409,'helpdesk_key_conflict');return $old;}
+                abort_unless($locked && in_array((int)$locked->demo_status,[1,2,3],true),409,'helpdesk_ticket_closed');
+                $replyId=(string)Str::uuid();
+                $this->replies()->insert(['id'=>$replyId,'ticket_id'=>$id,'request_key'=>$key,'payload_hash'=>$hash,'body'=>$d['body'],'sync_state'=>'demo','author_role'=>'resident','created_at'=>now(),'updated_at'=>now()]);
+                return $this->replies()->where('id',$replyId)->first();
+            });
+            return response()->json(['data'=>['id'=>$reply->id,'sync_state'=>'demo']],201);
         }
         $client = GlpiClient::configured();
         abort_unless($row->glpi_id && $this->requester($r,$client) === (int)$row->requester_id,403);
