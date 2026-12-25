@@ -21,6 +21,8 @@ const codes = {
   helpdesk_glpi_unavailable: 'Chưa kết nối được GLPI. Vui lòng thử lại sau.',
   helpdesk_ticket_unavailable: 'Không thể đọc ticket hoặc quyền truy cập đã thay đổi.',
   helpdesk_ticket_closed: 'Ticket đã giải quyết hoặc đóng, không thể phản hồi.',
+  helpdesk_ticket_not_solved: 'Ticket chưa sẵn sàng để đóng. Vui lòng làm mới và kiểm tra trạng thái.',
+  helpdesk_close_unconfirmed: 'Chưa xác nhận được ticket đã đóng trên GLPI. Vui lòng làm mới trước khi thử lại hoặc liên hệ BQL.',
   helpdesk_category_invalid: 'Danh mục chưa được cấp. Vui lòng làm mới.',
   helpdesk_apartment_forbidden: 'Bạn không có quyền gửi yêu cầu cho căn hộ này.',
   helpdesk_key_conflict: 'Nội dung đã thay đổi sau khi gửi. Hãy kiểm tra Yêu cầu của tôi.',

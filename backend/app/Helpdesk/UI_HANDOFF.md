@@ -37,12 +37,13 @@ Base: `/api/v1/helpdesk`. Header Authorization: Bearer Zalo access token; Accept
 | Method | Path | Ý nghĩa |
 |---|---|---|
 | GET | /catalog | types[{id,label,categories[{id,label}]}], apartments[{id,code}], urgencies[1..5] |
-| GET | /tickets?q=&status=all&page=1 | 20 dòng/tối đa 1 trang; status = all, open, closed |
-| GET | /summary | open_count (cache, bao gồm đang chờ tạo) |
+| GET | /tickets?q=&status=all&page=1 | 20 dòng/trang; status = all, open, submitted, received, processing, solved, closed, done (cả solved/closed), rejected |
+| GET | /summary | open_count (cache, bao gồm đang chờ tạo và chờ cư dân xác nhận) |
 | POST | /tickets | {request_key: UUID, kind: incident/request, category_id: int, urgency: 1..5, apartment_id: int/null, title: string <=140, description: string <=5000} |
 | POST | /tickets/{id}/retry | Gửi lại chính yêu cầu queued, xác thực lại căn hộ |
 | POST | /tickets/{id}/replies/{replyId}/retry | Gửi lại phản hồi queued |
-| GET | /tickets/{id} | Ticket UUID local, chi tiết, timeline công khai, can_reply, live, pending_replies |
+| GET | /tickets/{id} | Ticket UUID local, chi tiết, timeline công khai, can_reply, can_close, live, pending_replies |
+| POST | /tickets/{id}/close | Cư dân xác nhận đóng ticket đã Solved; body rỗng, kiểm tra lại requester/entity/trạng thái GLPI, đọc lại Closed trước khi trả thành công |
 | POST | /tickets/{id}/replies | {request_key: UUID, body: string <=4000}; trả id và sync_state |
 
 Ticket fields: id, ticket_number (chỉ trả khi requester verified), title, kind, location, urgency, status (GLPI 1..6), sync_state, checked_at, created_at ISO. Detail bổ sung description (text), timeline[{id,body,created_at}], can_reply, live, pending_replies.
@@ -69,3 +70,8 @@ Trạng thái sync: queued = bị từ chối chắc chắn, dùng cùng key đ�
 - GLPI là nguồn trạng thái ticket hỗ trợ chung: New -> Chờ tiếp nhận; Planned -> Tiếp nhận; Processing/Pending -> Đang xử lý; Solved/Closed -> Hoàn thành. Chỉ khi `global_validation=4` mới hiển thị Từ chối, không suy diễn từ trạng thái Closed.
 - Mini App có bộ lọc và tiến độ tại chi tiết ticket, cập nhật khi refresh hoặc scheduler đồng bộ. BQL thao tác ticket chung tại GLPI; ticket MiniCRM có nút tiến độ trong Admin MiniCRM. Mục Yêu cầu của tôi dẫn tới ticket căn hộ riêng.
 - Migration `2026_12_25_000002_helpdesk_remote_validation.php` lưu quyết định GLPI cho việc lọc. Không thay đổi dữ liệu ticket cũ ngoài cột mới; cần đồng bộ để biết trạng thái từ chối thực tế.
+
+### Cư dân xác nhận hoàn thành và đóng ticket (25/12/2026)
+- Helpdesk hiển thị Solved (5) là Chờ xác nhận hoàn thành, Closed (6) là Đã đóng; trạng thái từ chối vẫn ưu tiên. Chỉ hiển thị nút khi dữ liệu GLPI trực tiếp xác nhận ticket đã Solved và đúng requester/entity.
+- Sau bước xác nhận trên Mini App, backend dùng REST V1 `Ticket` cập nhật status=6 và đọc lại kết quả. Token API cần quyền cập nhật ticket và chuyển Solved sang Closed trên GLPI. Endpoint không nhận status tùy ý; không cho cư dân mở lại hoặc đóng ticket đang xử lý. Không cần migration mới.
+- Đây là thao tác đóng ticket qua API service account, chưa tích hợp đối tượng phê duyệt/từ chối giải pháp native `ITILSolution` hoặc khảo sát hài lòng. Kiểm tra quyền, lịch sử và business rules GLPI bằng ticket QA trên staging trước khi phát hành. Không thay đổi luồng duyệt xác minh/thẻ/thành viên MiniCRM.

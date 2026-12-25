@@ -22,4 +22,6 @@
 .hd-message{border-top:1px solid #eae4ed;padding:12px 0;display:grid;gap:8px}
 .hd-message p,.hd-description{white-space:pre-wrap;overflow-wrap:anywhere}
 .hd-error{background:#fff1ef;color:#a42b21;border-radius:8px;padding:10px;overflow-wrap:anywhere}
+.hd-confirm-close{display:grid;gap:10px;padding:14px;border:1px solid #cde6d7;background:#f1faf5;border-radius:12px;color:#176644}
+.hd-confirm-close p{font-size:14px;line-height:1.5}
 @media(max-width:350px){.hd-types{grid-template-columns:1fr}.hd-card{padding:14px}}

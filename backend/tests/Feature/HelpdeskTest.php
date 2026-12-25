@@ -25,6 +25,9 @@ final class HelpdeskTest extends TestCase
     private bool $closed=false;
     private int $ticketStatus=2;
     private ?int $ticketValidation=null;
+    private int $closes=0;
+    private bool $ignoreClose=false;
+    private bool $loseCloseResponse=false;
 
     protected function setUp(): void
     {
@@ -49,6 +52,12 @@ final class HelpdeskTest extends TestCase
                 return $this->uncertain?Http::response([],502):Http::response(['id'=>41],201);
             }
             if(str_ends_with($path,'/search/Ticket')) return Http::response(['totalcount'=>0,'data'=>[]]);
+            if(str_ends_with($path,'/Ticket/41') && $r->method()==='PUT') {
+                $this->closes++;
+                $this->assertSame(['id'=>41,'status'=>6],$r['input']);
+                if (!$this->ignoreClose) $this->ticketStatus=6;
+                return $this->loseCloseResponse ? Http::response([],502) : Http::response([[41=>true]]);
+            }
             if(str_ends_with($path,'/Ticket/41')) return Http::response(['name'=>$this->title,'entities_id'=>0,'status'=>$this->closed?6:$this->ticketStatus,'global_validation'=>$this->ticketValidation,'content'=>'<p>Leak repaired</p>']);
             if(str_ends_with($path,'/Ticket/41/Ticket_User')) return Http::response([['type'=>1,'tickets_id'=>41,'users_id'=>$this->wrongRequester?99:31]]);
             if(str_ends_with($path,'/Ticket/41/ITILFollowup')) return Http::response([
@@ -166,5 +175,51 @@ final class HelpdeskTest extends TestCase
         $this->getJson(self::API.'/tickets?status=rejected')->assertOk()->assertJsonCount(1,'data');
         $this->getJson(self::API.'/tickets?status=done')->assertOk()->assertJsonCount(0,'data');
         $this->getJson(self::API.'/summary')->assertOk()->assertJsonPath('data.open_count',0);
+    }
+
+    public function test_only_solved_ticket_can_be_confirmed_and_closed_once(): void
+    {
+        $this->resident();
+        $id=$this->postJson(self::API.'/tickets',$this->payload())->assertCreated()->json('data.id');
+        $path=self::API.'/tickets/'.$id;
+        $this->getJson($path)->assertOk()->assertJsonPath('data.can_close',false);
+        $this->postJson($path.'/close')->assertConflict();
+        $this->ticketStatus=5;
+        $this->getJson($path)->assertOk()->assertJsonPath('data.can_close',true);
+        $this->getJson(self::API.'/tickets?status=solved')->assertOk()->assertJsonCount(1,'data');
+        $this->getJson(self::API.'/tickets?status=closed')->assertOk()->assertJsonCount(0,'data');
+        $this->getJson(self::API.'/summary')->assertOk()->assertJsonPath('data.open_count',1);
+        $this->postJson($path.'/close')->assertOk()->assertJsonPath('data.status',6);
+        $this->postJson($path.'/close')->assertOk()->assertJsonPath('data.status',6);
+        $this->assertSame(1,$this->closes);
+        $this->getJson($path)->assertOk()->assertJsonPath('data.can_close',false)->assertJsonPath('data.can_reply',false);
+        $this->getJson(self::API.'/tickets?status=closed')->assertOk()->assertJsonCount(1,'data');
+        $this->getJson(self::API.'/summary')->assertOk()->assertJsonPath('data.open_count',0);
+    }
+
+    public function test_close_rechecks_remote_access_status_and_confirmation(): void
+    {
+        $owner=$this->resident();
+        $this->ticketStatus=5;
+        $id=$this->postJson(self::API.'/tickets',$this->payload())->assertCreated()->json('data.id');
+        $path=self::API.'/tickets/'.$id;
+        $this->resident();
+        $this->postJson($path.'/close')->assertNotFound();
+        $this->resident($owner);
+        $this->wrongRequester=true;
+        $this->postJson($path.'/close')->assertConflict();
+        $this->wrongRequester=false;
+        $this->ticketValidation=4;
+        $this->getJson($path)->assertOk()->assertJsonPath('data.can_close',false);
+        $this->postJson($path.'/close')->assertConflict();
+        $this->ticketValidation=null;
+        $this->assertSame(0,$this->closes);
+        $this->ignoreClose=true;
+        $this->postJson($path.'/close')->assertConflict()->assertJsonPath('message','helpdesk_close_unconfirmed');
+        $this->getJson($path)->assertOk()->assertJsonPath('data.status',5);
+        $this->ignoreClose=false;
+        $this->loseCloseResponse=true;
+        $this->postJson($path.'/close')->assertOk()->assertJsonPath('data.status',6);
+        $this->assertSame(2,$this->closes);
     }
 }

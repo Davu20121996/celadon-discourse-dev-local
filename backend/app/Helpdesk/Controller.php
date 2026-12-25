@@ -79,14 +79,15 @@ final class Controller
     {
         $notRejected=fn ($q)=>$q->whereNull('remote_validation')->orWhere('remote_validation','!=',4);
         if ($progress==='rejected') $query->where('sync_state','synced')->where('remote_validation',4);
-        elseif ($progress==='closed') $query->where('sync_state','synced')->where(fn ($q)=>$q->whereIn('remote_status',[5,6])->orWhere('remote_validation',4));
-        elseif ($progress==='open') $query->where(fn ($q)=>$q->where('sync_state','!=','synced')->orWhere(fn ($q)=>$q->where($notRejected)->where(fn ($q)=>$q->whereNull('remote_status')->orWhereNotIn('remote_status',[5,6]))));
+        elseif ($progress==='closed') $query->where('sync_state','synced')->where($notRejected)->where('remote_status',6);
+        elseif ($progress==='solved') $query->where('sync_state','synced')->where($notRejected)->where('remote_status',5);
+        elseif ($progress==='open') $query->where(fn ($q)=>$q->where('sync_state','!=','synced')->orWhere(fn ($q)=>$q->where($notRejected)->where(fn ($q)=>$q->whereNull('remote_status')->orWhere('remote_status','!=',6))));
         elseif ($progress==='submitted') $query->where(fn ($q)=>$q->where('sync_state','!=','synced')->orWhere(fn ($q)=>$q->where($notRejected)->where('remote_status',1)));
         elseif (in_array($progress,['received','processing','done'],true)) $query->where('sync_state','synced')->where($notRejected)->whereIn('remote_status',match($progress){'received'=>[3],'processing'=>[2,4],default=>[5,6]});
     }
     public function index(Request $r)
     {
-        $filters = $r->validate(['q'=>'nullable|string|max:140','status'=>'nullable|in:all,open,closed,submitted,received,processing,done,rejected','page'=>'nullable|integer|min:1|max:10000']);
+        $filters = $r->validate(['q'=>'nullable|string|max:140','status'=>'nullable|in:all,open,closed,submitted,received,processing,done,solved,rejected','page'=>'nullable|integer|min:1|max:10000']);
         $query = $this->tickets()->where('user_id',$this->user($r)->id);
         $this->filterProgress($query,$filters['status'] ?? 'all');
         if (trim($filters['q'] ?? '') !== '') {
@@ -230,6 +231,7 @@ final class Controller
         $data = $this->presentation($row);
         $data['description'] = $snapshot ? self::plain($snapshot['ticket']['content'] ?? '') : ($row->glpi_id ? null : $row->description);
         $data['can_reply'] = $snapshot && $data['progress']!=='rejected' && in_array((int)$row->remote_status,[1,2,3,4],true);
+        $data['can_close'] = $snapshot !== null && $data['progress']!=='rejected' && (int)$row->remote_status===5;
         $data['live'] = $snapshot !== null;
         $data['timeline'] = $snapshot ? array_map(fn($f)=>[
             'id'=>(int)($f['id'] ?? 0),'body'=>self::plain($f['content'] ?? ''),
@@ -246,6 +248,28 @@ final class Controller
         }
         $data['pending_replies'] = $this->replies()->where('ticket_id',$id)->where('sync_state','!=','synced')->get(['id','sync_state','created_at']);
         return response()->json(['data'=>$data]);
+    }
+
+    public function close(Request $r,string $id)
+    {
+        $row = $this->own($r,$id);
+        $client = GlpiClient::configured();
+        abort_unless($row->glpi_id && $this->requester($r,$client) === (int)$row->requester_id,403);
+        // Recheck the actual remote requester, entity and state, not cached status or client input.
+        $snapshot = self::refresh($row,$client);
+        abort_unless($snapshot,409,'helpdesk_ticket_unavailable');
+        $status = (int)($snapshot['ticket']['status'] ?? 0);
+        abort_unless((int)($snapshot['ticket']['global_validation'] ?? 0)!==4 && in_array($status,[5,6],true),409,'helpdesk_ticket_not_solved');
+        if ($status===5) {
+            try {
+                $client->updateItem('Ticket',(int)$row->glpi_id,['status'=>6]);
+            } catch (GlpiApiException) {
+                // A lost response may still have closed the ticket; verify before reporting success.
+            }
+            $snapshot = self::refresh($row,$client);
+            abort_unless($snapshot && (int)($snapshot['ticket']['status'] ?? 0)===6 && (int)($snapshot['ticket']['global_validation'] ?? 0)!==4,409,'helpdesk_close_unconfirmed');
+        }
+        return response()->json(['data'=>$this->presentation($this->own($r,$id))]);
     }
 
     public function reply(Request $r,string $id)

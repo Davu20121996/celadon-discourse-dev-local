@@ -20,7 +20,8 @@ function date(value) {
   const d = new Date(value);
   return Number.isNaN(d.getTime()) ? value : d.toLocaleString('vi-VN',{timeZone:'Asia/Ho_Chi_Minh'});
 }
-const label = t => t.sync_state === 'synced' ? TICKET_PROGRESS_LABELS[t.progress] || status[t.status] || 'Chưa rõ trạng thái' : sync[t.sync_state] || 'Chờ đồng bộ';
+const completionLabel = t => t.progress==='rejected' ? undefined : Number(t.status)===5 ? 'Chờ xác nhận hoàn thành' : Number(t.status)===6 ? 'Đã đóng' : undefined;
+const label = t => t.sync_state === 'synced' ? completionLabel(t) || TICKET_PROGRESS_LABELS[t.progress] || status[t.status] || 'Chưa rõ trạng thái' : sync[t.sync_state] || 'Chờ đồng bộ';
 function State({resource,children}) {
   if (resource.loading) return <section className="surface flow-card" role="status">Đang tải dữ liệu…</section>;
   if (resource.error) return <section className="surface flow-card" role="alert"><p>{resource.error}</p><button className="secondary-button" onClick={resource.reload}>Thử lại</button></section>;
@@ -80,7 +81,7 @@ function Tickets({navigate}) {
     <div className="hd-heading"><h2>Yêu cầu của tôi</h2><button className="hd-primary" onClick={()=>navigate('service-requests')}>+ Tạo yêu cầu</button></div>
     <button className="secondary-button" onClick={()=>navigate('minicrm/requests')}>Theo dõi ticket căn hộ (MiniCRM)</button>
     <form className="hd-heading" onSubmit={e=>{e.preventDefault();setPage(1);setQuery(search.trim());}}><input className="hd-search" aria-label="Tìm yêu cầu" placeholder="Tìm mã hoặc tiêu đề" maxLength={140} value={search} onChange={e=>setSearch(e.target.value)}/><button className="secondary-button">Tìm</button></form>
-    <div className="hd-filters">{[['all','Tất cả'],['submitted','Chờ tiếp nhận'],['received','Đã tiếp nhận'],['processing','Đang xử lý'],['done','Hoàn thành'],['rejected','Từ chối']].map(([id,name])=><button key={id} className={filter===id?'selected':''} onClick={()=>{setFilter(id);setPage(1);}}>{name}</button>)}</div>
+    <div className="hd-filters">{[['all','Tất cả'],['submitted','Chờ tiếp nhận'],['received','Đã tiếp nhận'],['processing','Đang xử lý'],['solved','Chờ xác nhận'],['closed','Đã đóng'],['rejected','Từ chối']].map(([id,name])=><button key={id} className={filter===id?'selected':''} onClick={()=>{setFilter(id);setPage(1);}}>{name}</button>)}</div>
     <State resource={resource}>
       <div className="hd-list">{visible.length===0&&<p>Không có yêu cầu phù hợp.</p>}{visible.map(t=><button className="hd-ticket" key={t.id} onClick={()=>navigate('requests/'+t.id)}><span className="hd-heading"><small>{t.ticket_number?'#'+t.ticket_number:'Chưa có mã GLPI'} · {kinds[t.kind]}</small><span className="hd-tag">{label(t)}</span></span><strong>{t.title}</strong><small>{date(t.created_at)}</small></button>)}</div>
       {resource.payload?.meta?.last_page>1&&<div className="hd-heading"><button className="secondary-button" disabled={page<=1} onClick={()=>setPage(p=>p-1)}>Trước</button><span>{page}/{resource.payload.meta.last_page}</span><button className="secondary-button" disabled={page>=resource.payload.meta.last_page} onClick={()=>setPage(p=>p+1)}>Sau</button></div>}
@@ -93,8 +94,15 @@ function Detail({id,refreshSummary}) {
   const action = useCrmAction(helpdeskRequest);
   const [body,setBody] = useState('');
   const [notice,setNotice] = useState('');
+  const [confirmClose,setConfirmClose] = useState(false);
   const attempt = useRef(null);
   const t = resource.payload?.data;
+  function close() {
+    setNotice('');
+    action.run('tickets/'+id+'/close','POST',{},()=>{
+      setConfirmClose(false);setNotice('Đã xác nhận hoàn thành và đóng ticket.');resource.reload();refreshSummary();
+    });
+  }
   function send(e) {
     e.preventDefault();
     if(!attempt.current) attempt.current=key();
@@ -108,13 +116,18 @@ function Detail({id,refreshSummary}) {
     <section className="surface flow-card hd-card">
       <div className="hd-heading"><small>{t.ticket_number?'Ticket #'+t.ticket_number:'Chưa có mã GLPI'}</small><span className="hd-tag">{label(t)}</span></div>
       <h2>{t.title}</h2><small>{kinds[t.kind]} · {t.location} · {urgencies[t.urgency]}</small>
-      <TicketProgress stage={t.progress}/>
+      <TicketProgress stage={t.progress} statusLabel={completionLabel(t)}/>
       {t.checked_at&&<small>Lần kiểm tra GLPI: {date(t.checked_at)}</small>}
       <p className="hd-description">{t.description}</p><small>Ngày gửi: {date(t.created_at)}</small>
       {!t.live&&<p role="status">Chưa thể tải dữ liệu trực tiếp từ GLPI. Vui lòng làm mới hoặc liên hệ BQL. Không tạo lại yêu cầu này.</p>}
       {t.sync_state==='queued'&&<button className="hd-primary" disabled={action.busy} onClick={()=>action.run('tickets/'+id+'/retry','POST',{},()=>{resource.reload();refreshSummary();})}>Gửi lại yêu cầu đã lưu</button>}
+      {t.live&&t.can_close&&<div className="hd-confirm-close">
+        <strong>BQL đã xử lý xong yêu cầu</strong>
+        <p>{confirmClose?'Bạn xác nhận yêu cầu đã được giải quyết? Sau khi đóng ticket, bạn sẽ không thể gửi thêm phản hồi.':'Vui lòng kiểm tra kết quả xử lý trước khi xác nhận hoàn thành.'}</p>
+        {confirmClose?<><button className="hd-primary" disabled={action.busy} onClick={close}>{action.busy?'Đang xác nhận…':'Đồng ý đóng ticket'}</button><button className="secondary-button" disabled={action.busy} onClick={()=>{setConfirmClose(false);action.clearError();}}>Quay lại</button></>:<button className="hd-primary" disabled={action.busy} onClick={()=>{action.clearError();setConfirmClose(true);}}>Xác nhận hoàn thành và đóng ticket</button>}
+      </div>}
       {action.error&&<p className="hd-error" role="alert">{action.error}</p>}
-      <button className="secondary-button" onClick={()=>{resource.reload();refreshSummary();}}>Làm mới</button>
+      <button className="secondary-button" disabled={action.busy} onClick={()=>{setConfirmClose(false);action.clearError();resource.reload();refreshSummary();}}>Làm mới</button>
     </section>
     <section className="surface flow-card hd-card"><h2>Trao đổi công khai</h2>
       {t.timeline?.length ? t.timeline.map(f=><article className="hd-message" key={f.id}><small>{date(f.created_at)}</small><p>{f.body}</p></article>):<p>Chưa có phản hồi công khai.</p>}
