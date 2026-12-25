@@ -4,6 +4,7 @@
   if (!form) return;
   const preview = document.querySelector("[data-preview-card]");
   const title = document.querySelector("[data-preview-title]");
+  const badge = document.querySelector("[data-preview-badge]");
   const body = document.querySelector("[data-preview-body]");
   const action = document.querySelector("[data-preview-action]");
   const image = document.querySelector("[data-preview-image]");
@@ -40,6 +41,10 @@
   function update() {
     const kind = field("kind").value;
     updateCount('title');updateCount('body');
+    if (badge && field('badge')) {
+      updateCount('badge');
+      badge.textContent = previewText('badge',kind).trim() || badge.dataset.default;
+    }
     if (title) title.textContent = previewText('title',kind).trim() || (kind === "popup" ? "Tiêu đề popup" : "Tiêu đề banner");
     if (body) {
       body.textContent = previewText('body',kind);

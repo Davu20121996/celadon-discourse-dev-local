@@ -19,7 +19,7 @@ function target(c,navigate,onTopic){
 }
 export function DynamicBanners({items,navigate,onTopic}){
   const cards=(items??[]).map(c=>({
-    key:c.id,badge:'Sự kiện cư dân',heading:c.title,description:c.body,icon:'calendar',
+    key:c.id,badge:c.badge?.trim() || 'Sự kiện cư dân',heading:c.title,description:c.body,icon:'calendar',
     source:safeImage(c.image),fallback:bannerFallback,position:'center',
     onClick:((c.destination==='topic' && /^[1-9]\d{0,18}$/.test(String(c.topic_id))) || destinations.includes(c.destination))
       ? ()=>target(c,navigate,onTopic) : null,

@@ -44,7 +44,8 @@ final class CampaignController
     private function view(object $row): array
     {
         return ['id'=>$row->id,'title'=>$row->title,'body'=>$row->body,'destination'=>$row->destination,'topic_id'=>$row->topic_id,
-            'image'=>$row->image_base64?'data:'.$row->image_mime.';base64,'.$row->image_base64:null];
+            'image'=>$row->image_base64?'data:'.$row->image_mime.';base64,'.$row->image_base64:null]
+            + ($row->kind==='banner' ? ['badge'=>$row->badge ?? CampaignText::DEFAULT_BANNER_BADGE] : []);
     }
     private function json($data){return response()->json(['data'=>$data])->header('Cache-Control','private, no-store');}
 
@@ -97,7 +98,7 @@ final class CampaignController
 
     private function metadata()
     {
-        return $this->table()->select('id','kind','title','body','image_mime','target_type','target_value','destination','topic_id','frequency','max_views','sort_order','status','starts_at','ends_at','updated_at');
+        return $this->table()->select('id','kind','title','body','badge','image_mime','target_type','target_value','destination','topic_id','frequency','max_views','sort_order','status','starts_at','ends_at','updated_at');
     }
     public function index(Request $r)
     {
@@ -119,13 +120,14 @@ final class CampaignController
         $limits=CampaignText::limits($r->input('kind')==='popup'?'popup':'banner');
         $d=$r->validate([
             'kind'=>'required|in:banner,popup','title'=>'required|string|max:'.$limits['title'],'body'=>'nullable|string|max:'.$limits['body'],
+            'badge'=>'exclude_unless:kind,banner|nullable|string|max:'.CampaignText::limits('banner')['badge'],
             'image'=>'nullable|file|image|mimes:jpg,jpeg,png,webp|max:1024|dimensions:max_width=3000,max_height=3000',
             'target_type'=>'required|in:all,residents,guest,role,building,apartment,group,user','target_value'=>'nullable|string|max:100',
             'destination'=>'nullable|in:topic,minicrm,service-requests,requests,forum,notifications','topic_id'=>'nullable|integer|min:1|required_if:destination,topic',
             'frequency'=>'required|in:once,daily,session,limited','max_views'=>'required|integer|min:1|max:100','sort_order'=>'required|integer|min:0|max:10000',
             'starts_at'=>'nullable|date_format:Y-m-d\TH:i','ends_at'=>'nullable|date_format:Y-m-d\TH:i',
             'status'=>'required|in:draft,active,paused,ended',
-        ], ['title.max'=>'Tiêu đề tối đa :max ký tự.','body.max'=>'Nội dung tối đa :max ký tự.']);
+        ], ['title.max'=>'Tiêu đề tối đa :max ký tự.','body.max'=>'Nội dung tối đa :max ký tự.','badge.max'=>'Nhãn banner tối đa :max ký tự.']);
         if (!empty($d['starts_at']) && !empty($d['ends_at']) && $d['ends_at'] <= $d['starts_at']) throw ValidationException::withMessages(['ends_at'=>'Ngày kết thúc phải sau ngày bắt đầu.']);
         $target=$d['target_value']??null;
         $valid=match($d['target_type']){

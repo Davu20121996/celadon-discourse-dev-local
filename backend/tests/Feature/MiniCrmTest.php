@@ -1213,10 +1213,12 @@ final class MiniCrmTest extends TestCase
             ->assertSee('campaign-popup-brand', false)->assertSee('campaign-popup-wordmark', false)
             ->assertSeeInOrder(['campaign-popup-brand', 'campaign-popup-scroll', 'campaign-popup-actions'], false)
             ->assertSee('campaign-display.css', false)->assertSee('data-limited-field', false)
-            ->assertSee('maxlength="60" name="title"', false)->assertSee('maxlength="240"', false);
+            ->assertSee('maxlength="60" name="title"', false)->assertSee('maxlength="240"', false)
+            ->assertDontSee('name="badge"', false);
         $this->get('/admin/campaigns?kind=banner')->assertOk()
             ->assertSee('banner-card campaign-preview-banner', false)->assertSee('data-preview-image', false)
             ->assertSee('community-banner.css', false)->assertSee('maxlength="40" name="title"', false)->assertSee('maxlength="70"', false)
+            ->assertSee('maxlength="32" name="badge"', false)->assertSee('data-preview-badge', false)
             ->assertDontSee('data-limited-field', false);
         $this->post('/admin/campaigns',['kind'=>'popup','title'=>'Test campaign','target_type'=>'all','frequency'=>'once','max_views'=>1,'sort_order'=>0,'status'=>'draft','starts_at'=>'2027-01-01T08:00'])->assertRedirect();
         $id=DB::table('miniapp_campaigns')->where('title','Test campaign')->value('id');
@@ -1253,6 +1255,29 @@ final class MiniCrmTest extends TestCase
         $this->postJson($path,['session_key'=>(string)\Illuminate\Support\Str::uuid()])->assertOk()->assertJsonPath('data.popup.id',$id);
         $this->postJson($path,['session_key'=>(string)\Illuminate\Support\Str::uuid()])->assertOk()->assertJsonPath('data.popup',null);
         $this->assertDatabaseCount('miniapp_campaign_impressions',1);
+    }
+
+    public function test_campaign_banner_badge_can_be_edited_and_is_in_public_api(): void
+    {
+        $this->admin();
+        $payload=['kind'=>'banner','title'=>'Test banner','target_type'=>'all','frequency'=>'once',
+            'max_views'=>1,'sort_order'=>0,'status'=>'active'];
+        $this->post('/admin/campaigns',$payload)->assertRedirect();
+        $id=DB::table('miniapp_campaigns')->where('title','Test banner')->value('id');
+        $this->assertNotEmpty($id);
+        $this->assertDatabaseHas('miniapp_campaigns',['id'=>$id,'badge'=>null]);
+        $this->get('/admin/campaigns?kind=banner&edit='.$id)->assertOk()->assertSee('Sự kiện cư dân');
+        $this->postJson('/admin/campaigns/'.$id,$payload+['badge'=>str_repeat('đ',33)])
+            ->assertUnprocessable()->assertJsonValidationErrors('badge');
+        $this->post('/admin/campaigns/'.$id,$payload+['badge'=>'Thông báo BQL'])->assertRedirect();
+        $this->assertDatabaseHas('miniapp_campaigns',['id'=>$id,'badge'=>'Thông báo BQL']);
+        $this->get('/admin/campaigns?kind=banner&edit='.$id)->assertOk()->assertSee('Thông báo BQL');
+        $this->post('/admin/campaigns/'.$id,$payload)->assertRedirect();
+        $this->assertDatabaseHas('miniapp_campaigns',['id'=>$id,'badge'=>'Thông báo BQL']);
+        $this->asResident(User::factory()->create());
+        $this->getJson('/api/v1/miniapp/campaigns/banners')->assertOk()->assertJsonPath('data.items.0.badge','Thông báo BQL');
+        DB::table('miniapp_campaigns')->where('id',$id)->update(['badge'=>null]);
+        $this->getJson('/api/v1/miniapp/campaigns/banners')->assertOk()->assertJsonPath('data.items.0.badge','Sự kiện cư dân');
     }
 
     private function admin(bool $activate = true): void

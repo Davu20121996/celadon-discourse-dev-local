@@ -111,7 +111,7 @@
   line-height: 1.18;
 }
 
-.banner-badge > span {
+.banner-badge > span:first-child {
   display: grid;
   flex: none;
   place-items: center;
@@ -120,6 +120,8 @@
   border-radius: 50%;
   background: #3b0c32a8;
 }
+
+.banner-badge-label { min-width: 0; overflow-wrap: anywhere; }
 
 .banner-badge svg { width: 11px; height: 11px; }
 .banner-copy strong { font-size: clamp(14px, 3.75vw, 18px); line-height: 1.1; letter-spacing: -.025em; }

@@ -37,6 +37,8 @@
                 $isPopup=$kind==='popup';
                 $previewImage=$edit?->image_mime?route('admin.campaigns.image',$edit->id):null;
                 $bannerPreviewImage=$previewImage??asset('diamond-residences.webp');
+                $defaultBannerBadge=\App\MiniAppContent\CampaignText::DEFAULT_BANNER_BADGE;
+                $bannerBadge=$val('badge',$defaultBannerBadge);
                 $selectedKind=$isPopup?'popup':'banner';
             @endphp
             <div class="campaign-layout">
@@ -86,6 +88,10 @@
                             <input type="hidden" name="kind" value="{{ $kind }}">
                             <fieldset class="campaign-form-section">
                                 <legend>Nội dung</legend>
+                                @unless($isPopup)
+                                    <label><span class="campaign-field-heading"><span>Nhãn banner</span><small data-count="badge">{{ mb_strlen((string)$bannerBadge) }}/{{ $limits['badge'] }} ký tự</small></span><input maxlength="{{ $limits['badge'] }}" name="badge" value="{{ $bannerBadge }}" placeholder="{{ $defaultBannerBadge }}"></label>
+                                    <small>Dòng nhãn nhỏ phía trên tiêu đề. Để trống để dùng nhãn mặc định.</small>
+                                @endunless
                                 <label><span class="campaign-field-heading"><span>Tiêu đề <span class="campaign-required">*</span></span><small data-count="title">{{ mb_strlen((string)$val('title','')) }}/{{ $limits['title'] }} ký tự</small></span><input required maxlength="{{ $limits['title'] }}" name="title" value="{{ $val('title') }}" placeholder="Nhập tiêu đề"></label>
                                 <label><span class="campaign-field-heading"><span>Nội dung</span><small data-count="body">{{ mb_strlen((string)$val('body','')) }}/{{ $limits['body'] }} ký tự</small></span><textarea name="body" rows="4" maxlength="{{ $limits['body'] }}" placeholder="Thông tin hiển thị cho cư dân">{{ $val('body') }}</textarea></label>
                                 <label>Hình ảnh<input type="file" name="image" accept="image/jpeg,image/png,image/webp"></label>
@@ -146,7 +152,7 @@
                                     <div class="banner-frame"><article class="banner-card campaign-preview-banner" data-preview-card>
                                         <img data-preview-image data-original="{{ $bannerPreviewImage }}" src="{{ $bannerPreviewImage }}" alt="">
                                         <span class="banner-accent" aria-hidden="true"></span>
-                                        <span class="banner-copy"><span class="banner-badge"><span aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4m10-4v4M3 10h18"/></svg></span>Sự kiện cư dân</span><strong data-preview-title>{{ $val('title')?:'Tiêu đề banner' }}</strong><span class="banner-description" data-preview-body @unless($val('body'))hidden @endunless>{{ $val('body') }}</span><span class="banner-link" data-preview-action @unless($val('destination'))hidden @endunless>Xem chi tiết <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12h17m-7-6 7 6-7 6"/></svg></span></span>
+                                        <span class="banner-copy"><span class="banner-badge"><span aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4m10-4v4M3 10h18"/></svg></span><span class="banner-badge-label" data-preview-badge data-default="{{ $defaultBannerBadge }}">{{ $bannerBadge ?: $defaultBannerBadge }}</span></span><strong data-preview-title>{{ $val('title')?:'Tiêu đề banner' }}</strong><span class="banner-description" data-preview-body @unless($val('body'))hidden @endunless>{{ $val('body') }}</span><span class="banner-link" data-preview-action @unless($val('destination'))hidden @endunless>Xem chi tiết <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12h17m-7-6 7 6-7 6"/></svg></span></span>
                                     </article></div>
                                 @endif
                             </div>

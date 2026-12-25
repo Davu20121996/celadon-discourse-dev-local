@@ -33,7 +33,7 @@ export function BannerCarousel({ items }) {
           <BannerPhoto source={item.source} fallback={item.fallback} position={item.position}/>
           <span className="banner-accent" aria-hidden="true"/>
           <span className="banner-copy">
-            <span className="banner-badge"><span><Icon name={item.icon}/></span>{item.badge}</span>
+            <span className="banner-badge"><span><Icon name={item.icon}/></span><span className="banner-badge-label">{bannerText(item.badge,'badge')}</span></span>
             <strong>{bannerText(item.heading,'title')}</strong>
             {description&&<span className="banner-description">{description}</span>}
             {item.onClick&&<span className="banner-link">Xem chi tiết <Icon name="arrow"/></span>}
