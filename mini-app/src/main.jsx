@@ -109,11 +109,11 @@ function App() {
   const feedPage = Number.isInteger(requestedPage) && requestedPage > 0 && requestedPage <= 1000 ? requestedPage : 1;
   const from = params.get('from') ?? '';
   const fromFeed = /^(forum|notifications|privacy|category\/[a-z0-9-]{1,60})(\?(sort=top&)?(subcategory=[1-9][0-9]{0,18}(&page=[1-9][0-9]*)?|page=[1-9][0-9]*|sort=top))?$/.test(from);
-  const back = helpdeskTicket ? 'requests' : page === 'minicrm' ? (crmRoute.section === 'apartment' ? 'minicrm' : crmRoute.section === 'members' ? 'home' : 'profile')
+  const back = helpdeskTicket ? 'requests' : page === 'minicrm' ? (crmRoute.section === 'requests' ? 'requests' : crmRoute.section === 'apartment' || (crmRoute.section === 'verifications' && crmRoute.id) ? 'minicrm' : crmRoute.section === 'members' ? 'home' : 'profile')
     : page === 'topic' ? (fromFeed ? from : 'forum')
     : page === 'profile' && /^topic\/[a-z0-9-]{1,60}(\?.*)?$/.test(from) ? from
       : subcategory ? feedPath : category && category.key !== 'management' ? 'forum' : 'home';
-  const backLabel = back === 'requests' ? 'Về yêu cầu của tôi' : back === 'minicrm' ? 'Về căn hộ của tôi' : back === 'profile' ? 'Về hồ sơ' : back.startsWith('category/') ? 'Về chuyên mục'
+  const backLabel = back === 'requests' ? 'Về yêu cầu của tôi' : back.startsWith('minicrm') ? 'Về căn hộ của tôi' : back === 'profile' ? 'Về hồ sơ' : back.startsWith('category/') ? 'Về chuyên mục'
     : back.startsWith('forum') ? 'Về diễn đàn'
       : back.startsWith('notifications') ? 'Về thông báo'
         : back.startsWith('privacy') ? 'Về quyền riêng tư'
@@ -203,7 +203,7 @@ function App() {
           <header className="inner-header">
             <button className="icon-button" aria-label={backLabel}
               onClick={() => navigate(back)}><Icon name="back" /></button>
-            <h1>{crmRoute ? (crmRoute.section === 'members' ? 'Thành viên' : crmRoute.section === 'cards' ? 'Thẻ của tôi' : crmRoute.section === 'verifications' ? 'Xác minh căn hộ' : crmRoute.section === 'voting' ? 'Biểu quyết' : 'Căn hộ của tôi') : category?.label ?? titles[page]}</h1>
+          <h1>{crmRoute ? (crmRoute.section === 'members' ? 'Thành viên' : crmRoute.section === 'cards' ? 'Thẻ của tôi' : crmRoute.section === 'verifications' ? 'Xác minh căn hộ' : crmRoute.section === 'requests' ? 'Yêu cầu căn hộ' : crmRoute.section === 'voting' ? 'Biểu quyết' : 'Căn hộ của tôi') : category?.label ?? titles[page]}</h1>
           </header>
           <main className="inner-content" id="main-content">
             {page === 'profile' && <Profile session={session} navigate={navigate} />}

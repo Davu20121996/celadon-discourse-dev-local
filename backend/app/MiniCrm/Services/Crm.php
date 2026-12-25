@@ -315,6 +315,11 @@ final class Crm
                 ServiceRequests::recordCard($r,self::cardRows()->where('minicrm_cards.id',$id)->first());
                 return;
             }
+            if ($apartment && $entity==='card' && in_array($action,['card.received','card.processing'],true) && self::systemActive() && self::table('apartments')->where('id',$apartment)->where('is_active',true)->exists()) {
+                if (!self::table('service_requests')->where('reference','card:'.$id)->exists()) ServiceRequests::recordCard($r,self::cardRows()->where('minicrm_cards.id',$id)->first());
+                ServiceRequests::record($r,'card:'.$id,'card_request',$apartment,$context+['action'=>$action]);
+                return;
+            }
             if ($apartment && $entity==='card' && ($context['before']['status'] ?? null)==='pending' && in_array($action,['card.active','card.rejected','card.revoked'],true)
                 && self::table('service_requests')->where('reference','card:'.$id)->exists()) {
                 ServiceRequests::record($r,'card:'.$id,'card_request',$apartment,$context + ['action'=>$action],$action==='card.active'?'approved':'rejected');

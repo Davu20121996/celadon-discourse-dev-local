@@ -64,3 +64,8 @@ Trạng thái sync: queued = bị từ chối chắc chắn, dùng cùng key đ�
 - `php -d extension=pdo_sqlite vendor/bin/phpunit --filter 'HelpdeskTest|MiniCrmTest'`
 - `node --test mini-app/tests/*.test.mjs`
 - `npm --prefix mini-app run build:testing`
+
+### Theo dõi tiến độ GLPI (25/12/2026)
+- GLPI là nguồn trạng thái ticket hỗ trợ chung: New -> Chờ tiếp nhận; Planned -> Tiếp nhận; Processing/Pending -> Đang xử lý; Solved/Closed -> Hoàn thành. Chỉ khi `global_validation=4` mới hiển thị Từ chối, không suy diễn từ trạng thái Closed.
+- Mini App có bộ lọc và tiến độ tại chi tiết ticket, cập nhật khi refresh hoặc scheduler đồng bộ. BQL thao tác ticket chung tại GLPI; ticket MiniCRM có nút tiến độ trong Admin MiniCRM. Mục Yêu cầu của tôi dẫn tới ticket căn hộ riêng.
+- Migration `2026_12_25_000002_helpdesk_remote_validation.php` lưu quyết định GLPI cho việc lọc. Không thay đổi dữ liệu ticket cũ ngoài cột mới; cần đồng bộ để biết trạng thái từ chối thực tế.

@@ -8,6 +8,7 @@ Route::prefix('v1/minicrm')->middleware([AuthenticateCrm::class.':resident', 'th
     Route::get('me', [R::class, 'me']);
     Route::get('apartments/{apartment}', [R::class, 'apartment'])->whereNumber('apartment');
     Route::get('apartments/{apartment}/service-requests',[R::class,'serviceRequests'])->whereNumber('apartment');
+    Route::get('my-service-requests',[R::class,'myServiceRequests']);
     Route::get('apartments/{apartment}/invitations', [R::class, 'invitations'])->whereNumber('apartment');
     Route::post('apartments/{apartment}/household-members', [R::class, 'saveHouseholdMember'])->whereNumber('apartment');
     Route::delete('apartments/{apartment}/household-members/{household}', [R::class, 'removeHouseholdMember'])->whereNumber(['apartment', 'household']);

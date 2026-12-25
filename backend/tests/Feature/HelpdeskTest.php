@@ -23,6 +23,8 @@ final class HelpdeskTest extends TestCase
     private int $expectedType=1;
     private bool $wrongRequester=false;
     private bool $closed=false;
+    private int $ticketStatus=2;
+    private ?int $ticketValidation=null;
 
     protected function setUp(): void
     {
@@ -47,7 +49,7 @@ final class HelpdeskTest extends TestCase
                 return $this->uncertain?Http::response([],502):Http::response(['id'=>41],201);
             }
             if(str_ends_with($path,'/search/Ticket')) return Http::response(['totalcount'=>0,'data'=>[]]);
-            if(str_ends_with($path,'/Ticket/41')) return Http::response(['name'=>$this->title,'entities_id'=>0,'status'=>$this->closed?6:2,'content'=>'<p>Leak repaired</p>']);
+            if(str_ends_with($path,'/Ticket/41')) return Http::response(['name'=>$this->title,'entities_id'=>0,'status'=>$this->closed?6:$this->ticketStatus,'global_validation'=>$this->ticketValidation,'content'=>'<p>Leak repaired</p>']);
             if(str_ends_with($path,'/Ticket/41/Ticket_User')) return Http::response([['type'=>1,'tickets_id'=>41,'users_id'=>$this->wrongRequester?99:31]]);
             if(str_ends_with($path,'/Ticket/41/ITILFollowup')) return Http::response([
                 ['id'=>3,'itemtype'=>'Ticket','items_id'=>41,'is_private'=>0,'content'=>'Public'],
@@ -146,5 +148,23 @@ final class HelpdeskTest extends TestCase
         $this->getJson(self::API.'/tickets/'.$id)->assertOk()->assertJsonPath('data.description',null)->assertJsonPath('data.can_reply',false)->assertJsonCount(0,'data.timeline');
         $this->postJson(self::API.'/tickets/'.$id.'/replies',['request_key'=>'12a3c8d0-ced1-41df-b845-5f6c6abe8d3f','body'=>'Thanks'])->assertConflict();
         $this->assertSame(0,$this->followups);
+    }
+
+    public function test_ticket_progress_distinguishes_received_processing_done_and_refused(): void
+    {
+        $this->resident();
+        $this->ticketStatus=1;
+        $id=$this->postJson(self::API.'/tickets',$this->payload())->assertCreated()->assertJsonPath('data.progress','submitted')->json('data.id');
+        foreach ([3=>'received',2=>'processing',4=>'processing',5=>'done',6=>'done'] as $status=>$stage) {
+            $this->ticketStatus=$status;
+            $this->getJson(self::API.'/tickets/'.$id)->assertOk()->assertJsonPath('data.progress',$stage);
+            $this->getJson(self::API.'/tickets?status='.$stage)->assertOk()->assertJsonCount(1,'data');
+        }
+        $this->ticketStatus=2;
+        $this->ticketValidation=4;
+        $this->getJson(self::API.'/tickets/'.$id)->assertOk()->assertJsonPath('data.progress','rejected')->assertJsonPath('data.can_reply',false);
+        $this->getJson(self::API.'/tickets?status=rejected')->assertOk()->assertJsonCount(1,'data');
+        $this->getJson(self::API.'/tickets?status=done')->assertOk()->assertJsonCount(0,'data');
+        $this->getJson(self::API.'/summary')->assertOk()->assertJsonPath('data.open_count',0);
     }
 }

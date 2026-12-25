@@ -63,16 +63,32 @@ final class Controller
             'id'=>$row->id,'ticket_number'=>$row->sync_state === 'synced' ? $row->glpi_id : null,
             'title'=>$row->title,'kind'=>$row->kind,'location'=>$row->location,
             'urgency'=>(int)$row->urgency,'status'=>$row->sync_state === 'synced' ? $row->remote_status : null,
+            'progress'=>$row->sync_state === 'synced' ? self::progress($row->remote_status,$row->remote_validation) : 'submitted',
             'sync_state'=>$row->sync_state,'checked_at'=>$row->checked_at,
             'created_at'=>\Illuminate\Support\Carbon::parse($row->created_at)->toISOString(),
         ];
     }
+
+    private static function progress($status,$validation): string
+    {
+        if ((int)$validation===4) return 'rejected';
+        return match ((int)$status) {1=>'submitted',3=>'received',2,4=>'processing',5,6=>'done',default=>'unknown'};
+    }
+
+    private function filterProgress($query, string $progress): void
+    {
+        $notRejected=fn ($q)=>$q->whereNull('remote_validation')->orWhere('remote_validation','!=',4);
+        if ($progress==='rejected') $query->where('sync_state','synced')->where('remote_validation',4);
+        elseif ($progress==='closed') $query->where('sync_state','synced')->where(fn ($q)=>$q->whereIn('remote_status',[5,6])->orWhere('remote_validation',4));
+        elseif ($progress==='open') $query->where(fn ($q)=>$q->where('sync_state','!=','synced')->orWhere(fn ($q)=>$q->where($notRejected)->where(fn ($q)=>$q->whereNull('remote_status')->orWhereNotIn('remote_status',[5,6]))));
+        elseif ($progress==='submitted') $query->where(fn ($q)=>$q->where('sync_state','!=','synced')->orWhere(fn ($q)=>$q->where($notRejected)->where('remote_status',1)));
+        elseif (in_array($progress,['received','processing','done'],true)) $query->where('sync_state','synced')->where($notRejected)->whereIn('remote_status',match($progress){'received'=>[3],'processing'=>[2,4],default=>[5,6]});
+    }
     public function index(Request $r)
     {
-        $filters = $r->validate(['q'=>'nullable|string|max:140','status'=>'nullable|in:all,open,closed','page'=>'nullable|integer|min:1|max:10000']);
+        $filters = $r->validate(['q'=>'nullable|string|max:140','status'=>'nullable|in:all,open,closed,submitted,received,processing,done,rejected','page'=>'nullable|integer|min:1|max:10000']);
         $query = $this->tickets()->where('user_id',$this->user($r)->id);
-        if (($filters['status'] ?? '') === 'closed') $query->where('sync_state','synced')->whereIn('remote_status',[5,6]);
-        if (($filters['status'] ?? '') === 'open') $query->where(fn($q)=>$q->where('sync_state','!=','synced')->orWhereNull('remote_status')->orWhereNotIn('remote_status',[5,6]));
+        $this->filterProgress($query,$filters['status'] ?? 'all');
         if (trim($filters['q'] ?? '') !== '') {
             $search = trim($filters['q']);
             $query->where(function ($q) use ($search) {
@@ -85,7 +101,9 @@ final class Controller
     }
     public function summary(Request $r)
     {
-        $count = $this->tickets()->where('user_id',$this->user($r)->id)->where(fn($q)=>$q->where('sync_state','!=','synced')->orWhereNull('remote_status')->orWhereNotIn('remote_status',[5,6]))->count();
+        $query=$this->tickets()->where('user_id',$this->user($r)->id);
+        $this->filterProgress($query,'open');
+        $count=$query->count();
         return response()->json(['data'=>['open_count'=>$count]]);
     }
     public function create(Request $r)
@@ -190,10 +208,10 @@ final class Controller
             if (!$remote) return null;
             $snapshot = $client->helpdeskSnapshot((int)$remote,(int)$row->requester_id,(int)$row->entity_id,$timeline);
             if (!$snapshot) {
-                $q->update(['sync_state'=>'blocked','remote_status'=>null,'checked_at'=>now(),'updated_at'=>now()]);
+                $q->update(['sync_state'=>'blocked','remote_status'=>null,'remote_validation'=>null,'checked_at'=>now(),'updated_at'=>now()]);
                 return null;
             }
-            $q->update(['sync_state'=>'synced','remote_status'=>(int)($snapshot['ticket']['status'] ?? 0),'checked_at'=>now(),'updated_at'=>now()]);
+            $q->update(['sync_state'=>'synced','remote_status'=>(int)($snapshot['ticket']['status'] ?? 0),'remote_validation'=>isset($snapshot['ticket']['global_validation'])?(int)$snapshot['ticket']['global_validation']:null,'checked_at'=>now(),'updated_at'=>now()]);
             return $snapshot;
         } catch (GlpiApiException) {
             return null;
@@ -211,7 +229,7 @@ final class Controller
         $row = $this->own($r,$id);
         $data = $this->presentation($row);
         $data['description'] = $snapshot ? self::plain($snapshot['ticket']['content'] ?? '') : ($row->glpi_id ? null : $row->description);
-        $data['can_reply'] = $snapshot && in_array((int)$row->remote_status,[1,2,3,4],true);
+        $data['can_reply'] = $snapshot && $data['progress']!=='rejected' && in_array((int)$row->remote_status,[1,2,3,4],true);
         $data['live'] = $snapshot !== null;
         $data['timeline'] = $snapshot ? array_map(fn($f)=>[
             'id'=>(int)($f['id'] ?? 0),'body'=>self::plain($f['content'] ?? ''),
@@ -245,7 +263,7 @@ final class Controller
         abort_unless($row->glpi_id && $this->requester($r,$client) === (int)$row->requester_id,403);
         $snapshot = self::refresh($row,$client);
         abort_unless($snapshot,409,'helpdesk_ticket_unavailable');
-        abort_unless(in_array((int)($snapshot['ticket']['status'] ?? 0),[1,2,3,4],true),409,'helpdesk_ticket_closed');
+        abort_unless((int)($snapshot['ticket']['global_validation'] ?? 0)!==4 && in_array((int)($snapshot['ticket']['status'] ?? 0),[1,2,3,4],true),409,'helpdesk_ticket_closed');
         $this->replies()->insertOrIgnore(['id'=>(string)Str::uuid(),'ticket_id'=>$id,'request_key'=>$key,'payload_hash'=>$hash,'body'=>$d['body'],'sync_state'=>'queued','created_at'=>now(),'updated_at'=>now()]);
         $reply = $this->replies()->where('ticket_id',$id)->where('request_key',$key)->first();
         abort_unless($reply && hash_equals($reply->payload_hash,$hash),409,'helpdesk_key_conflict');

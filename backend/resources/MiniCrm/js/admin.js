@@ -7,6 +7,7 @@ import { adminClient, ApiError, dataOf, pageOf } from './api.js';
 import {
   CARD_STATUS_BADGE, CARD_STATUS_LABELS, CARD_TYPE_LABELS, ROLE_LABELS, RELATIONSHIP_LABELS,
   STAFF_LABELS, VERIFICATION_STATUS_LABELS, capacityOf, debounce, esc,
+  TICKET_PROGRESS_LABELS, verificationProgress, cardProgress,
   fmtDate, fmtDateTime, fromLocalInput, toLocalInput, isPast, membershipEffective,
   roleBadge, tagsHtml, parseApiDate,
 } from './format.js';
@@ -307,7 +308,7 @@ function cardStatusHtml(card) {
   const face=card.type==='resident' ? `<div class="small muted">FaceID: ${esc(({pending:'Chờ duyệt',approved:'Đã duyệt',rejected:'Từ chối'})[card.face_status]??'Chưa có ảnh')}</div>` : '';
   const status = card.effective_status ?? card.status;
   const label = CARD_STATUS_LABELS[status] ?? status;
-  return `${face}<span class="${CARD_STATUS_BADGE[status] ?? 'badge badge--neutral'}">${esc(label)}</span>${card.glpi_ticket_id ? `<div class="small muted">GLPI #${esc(card.glpi_ticket_id)}${card.glpi_approval_id?` · Approval #${esc(card.glpi_approval_id)}`:''}</div>` : card.glpi_required ? '<div class="small muted">Chờ Ticket GLPI</div>' : ''}${card.glpi_sync_status ? `<div class="small muted">${esc(glpiSyncLabel(card.glpi_sync_status))}</div>`:''}`;
+  return `${face}<span class="${CARD_STATUS_BADGE[status] ?? 'badge badge--neutral'}">${esc(label)}</span><div class="small muted">Tiến độ: ${esc(TICKET_PROGRESS_LABELS[cardProgress(card)])}</div>${card.glpi_ticket_id ? `<div class="small muted">GLPI #${esc(card.glpi_ticket_id)}${card.glpi_approval_id?` · Approval #${esc(card.glpi_approval_id)}`:''}</div>` : card.glpi_required ? '<div class="small muted">Chờ Ticket GLPI</div>' : ''}${card.glpi_sync_status ? `<div class="small muted">${esc(glpiSyncLabel(card.glpi_sync_status))}</div>`:''}`;
 }
 
 function basicCardActionsHtml(card, { allowManage = true } = {}) {
@@ -316,9 +317,9 @@ function basicCardActionsHtml(card, { allowManage = true } = {}) {
   const btn = (kind, label, cls = 'btn--secondary') =>
     `<button type="button" class="btn ${cls} btn--sm" data-action="card-action" data-kind="${kind}" data-card-id="${id}">${label}</button>`;
   switch (card.status) {
-    case 'pending': return card.glpi_required && (!card.glpi_ticket_id || !card.glpi_approval_id)
+    case 'pending': return (cardProgress(card)==='submitted'?btn('received','Tiếp nhận'):cardProgress(card)==='received'?btn('processing','Đang xử lý'):'') + (card.glpi_required && (!card.glpi_ticket_id || !card.glpi_approval_id)
       ? (card.glpi_sync_status==='working' ? '<span class="small muted">Đang đồng bộ</span>' : btn('glpi',card.glpi_sync_status?.startsWith('uncertain_')?'Đối chiếu GLPI':'Tạo / đồng bộ GLPI'))
-      : btn('activate', 'Cấp thẻ') + btn('reject', 'Từ chối', 'btn--danger-ghost');
+      : btn('activate', 'Cấp thẻ') + btn('reject', 'Từ chối', 'btn--danger-ghost'));
     case 'active': return btn('lock', 'Khóa') + btn('lost', 'Báo mất') + btn('revoke', 'Thu hồi', 'btn--danger-ghost');
     case 'locked': return btn('activate', 'Mở khóa') + btn('lost', 'Báo mất') + btn('revoke', 'Thu hồi', 'btn--danger-ghost');
     case 'lost': return btn('revoke', 'Thu hồi', 'btn--danger-ghost');
@@ -930,7 +931,10 @@ async function cardAction(kind, cardId, rerender) {
   const card = cardById.get(cardId);
   if (!card) return;
   try {
-    if (kind==='parking-assign') {
+    if (['received','processing'].includes(kind)) {
+      await api.patch(`/cards/${cardId}/progress`,{stage:kind});
+      toast('Đã cập nhật tiến độ.');rerender?.();return;
+    } else if (kind==='parking-assign') {
       const detail=dataOf(await api.get('/apartments/'+card.apartment_id));
       const result=await formDialog({title:'Gán ô xe',submitLabel:'Lưu',fields:[{name:'parking_space_id',label:'Ô xe',type:'select',required:true,options:[{value:'',label:'Chọn ô xe'},...(detail.parking_spaces??[]).filter(x=>x.available>0).map(x=>({value:String(x.id),label:x.code}))]}],onSubmit:v=>api.patch('/cards/'+cardId+'/parking-space',{parking_space_id:Number(v.parking_space_id)})});
       if(result)rerender?.();return;
@@ -1196,6 +1200,7 @@ function openGroupMembers(groupId, groupName) {
 
 const verState = { page: 1 };
 const verificationLinkReasons = {
+  apartment_activation_required: 'Cần Super Admin kích hoạt căn hộ sau khi đủ điều kiện.',
   apartment_owner_required: 'Cần chọn chủ hộ chính mới tại màn hình Căn hộ. Vai trò hiện tại được giữ nguyên.',
   apartment_owner_exists: 'Căn hộ đã có chủ hộ chính. Xử lý chuyển chủ hộ trước khi liên kết.',
   apartment_capacity_reached: 'Căn hộ đã đủ số người. Kiểm tra lại sức chứa trước khi liên kết.',
@@ -1241,11 +1246,13 @@ async function loadVerifications() {
             <td>${roleBadge(v.role)}</td>
             <td>${v.valid_until ? fmtDate(v.valid_until) : '<span class="muted">Chưa ghi hạn</span>'}</td>
             <td><span class="badge ${v.status === 'approved' ? 'badge--approved' : v.status === 'rejected' ? 'badge--rejected' : 'badge--pending'}">${esc(VERIFICATION_STATUS_LABELS[v.status] ?? v.status)}</span>
+              <div class="small muted">Tiến độ: ${esc(TICKET_PROGRESS_LABELS[verificationProgress(v)])}</div>
               ${v.link_status === 'blocked' ? `<div><span class="badge badge--pending">Chờ xử lý liên kết</span></div><div class="small muted">${esc(verificationLinkReasons[v.link_error] ?? 'Cần kiểm tra hồ sơ căn hộ.')}</div>` : v.link_status === 'linked' ? '<div class="small muted">Đã liên kết</div>' : ''}
               ${v.decision_note ? `<div class="small muted">${esc(v.decision_note)}</div>` : ''}</td>
             <td>${v.glpi_ticket_id ? `<strong>#${esc(v.glpi_ticket_id)}</strong><div class="small muted">${v.glpi_approval_id ? `Approval #${esc(v.glpi_approval_id)}` : 'Chờ Approval'}</div>` : `<span class="muted">${glpiEnabled ? 'Chờ đồng bộ' : '—'}</span>`} ${v.glpi_sync_status ? `<div class="small muted">${esc(glpiSyncLabel(v.glpi_sync_status))}</div>` : ''} ${v.glpi_sync_error ? `<div class="small muted">${esc(v.glpi_sync_error)}</div>` : ''}</td>
             <td>${esc(v.note ?? '—')}</td>
             <td>${v.status === 'pending' ? `<div class="row-actions">
+              ${verificationProgress(v)==='submitted'||verificationProgress(v)==='received'?`<button type="button" class="btn btn--secondary btn--sm" data-action="ver-progress" data-id="${v.id}" data-stage="${verificationProgress(v)==='submitted'?'received':'processing'}">${verificationProgress(v)==='submitted'?'Tiếp nhận':'Đang xử lý'}</button>`:''}
               ${glpiEnabled && (!v.glpi_ticket_id || !v.glpi_approval_id) && v.glpi_sync_status !== 'working' ? `<button type="button" class="btn btn--secondary btn--sm" data-action="ver-ticket" data-id="${v.id}">${v.glpi_sync_status?.startsWith('uncertain_') ? 'Đối chiếu GLPI' : 'Thử đồng bộ GLPI'}</button>` : ''}
               <button type="button" class="btn btn--sm" ${glpiEnabled && (!v.glpi_ticket_id || !v.glpi_approval_id)?'disabled':''} data-action="ver-decide" data-id="${v.id}" data-decision="approved">Duyệt</button>
               <button type="button" class="btn btn--danger-ghost btn--sm" ${glpiEnabled && (!v.glpi_ticket_id || !v.glpi_approval_id)?'disabled':''} data-action="ver-decide" data-id="${v.id}" data-decision="rejected">Từ chối</button>
@@ -1476,10 +1483,29 @@ function initApartmentHistory(host, apartmentId) {
           if (!panel.isConnected) return;
           if (!meta.items.length) {showEmpty(table,'Chưa có yêu cầu GLPI.'); return;}
           const kinds={member_unlink:'Tự hủy liên kết căn hộ',member_invitation:'Mời cư dân',member_removal:'Trả căn / xóa thành viên',verification:'Xác minh',member_change:'Phân loại cư dân',card_request:'Yêu cầu cấp thẻ'};
-          table.innerHTML=`<table class="data-table"><thead><tr><th>Yêu cầu</th><th>Ticket GLPI</th><th>Approval</th><th>Trạng thái</th><th>Đồng bộ</th><th>Ngày tạo</th></tr></thead><tbody>${meta.items.map(r=>`<tr><td>${esc(kinds[r.kind]??r.kind)}</td><td>${r.ticket_id?'#'+esc(r.ticket_id):'Chưa cấp'}</td><td>${r.approval_id?'#'+esc(r.approval_id):'—'}</td><td>${esc(({pending:'Đang chờ',approved:'Đã duyệt',rejected:'Đã hủy / từ chối'})[r.status]??r.status)}</td><td>${esc(glpiSyncLabel(r.sync_status))}${r.sync_error?`<div class="small muted">${esc(r.sync_error)}</div>`:''}${r.reference?`<div class="small muted">${esc(r.reference)}</div>`:''}</td><td>${fmtDateTime(r.created_at)}</td></tr>`).join('')}</tbody></table>`;
+          function requestActions(r) {
+            if (['verification','card_request'].includes(r.kind) || r.sync_status==='local_only' || !isBql()) return '';
+            const next={submitted:'received',received:'processing',processing:'done'}[r.workflow_stage];
+            if (!next) return '';
+            const btn=(stage,label)=>`<button type="button" class="btn btn--secondary btn--sm" data-request-id="${r.id}" data-request-stage="${stage}">${label}</button>`;
+            return `<div class="row-actions">${btn(next,TICKET_PROGRESS_LABELS[next])}${btn('rejected','Từ chối')}</div>`;
+          }
+          table.innerHTML=`<table class="data-table"><thead><tr><th>Yêu cầu</th><th>Ticket GLPI</th><th>Approval</th><th>Trạng thái nghiệp vụ</th><th>Tiến độ ticket</th><th>Đồng bộ</th><th>Ngày tạo</th><th>Thao tác</th></tr></thead><tbody>${meta.items.map(r=>`<tr><td>${esc(kinds[r.kind]??r.kind)}</td><td>${r.ticket_id?'#'+esc(r.ticket_id):'Chưa cấp'}</td><td>${r.approval_id?'#'+esc(r.approval_id):'—'}</td><td>${esc(({pending:'Đang chờ',approved:'Đã duyệt',rejected:'Đã hủy / từ chối'})[r.status]??r.status)}</td><td>${esc(TICKET_PROGRESS_LABELS[r.workflow_stage]??'Chờ tiếp nhận')}</td><td>${esc(glpiSyncLabel(r.sync_status))}${r.sync_error?`<div class="small muted">${esc(r.sync_error)}</div>`:''}${r.reference?`<div class="small muted">${esc(r.reference)}</div>`:''}</td><td>${fmtDateTime(r.created_at)}</td><td>${requestActions(r)}</td></tr>`).join('')}</tbody></table>`;
           renderPagination(pager,meta,load);
         } catch(error) {if (panel.isConnected && !handleAuthError(error)) showError(table,error,()=>load(page));}
       }
+      table.addEventListener('click',async event=>{
+        const button=event.target.closest('[data-request-stage]');if(!button)return;
+        const stage=button.dataset.requestStage,id=Number(button.dataset.requestId);
+        button.disabled=true;
+        try {
+          if(stage==='rejected') {
+            const result=await formDialog({title:'Từ chối ticket',submitLabel:'Từ chối',fields:[{name:'note',label:'Lý do',type:'textarea',required:true}],onSubmit:v=>api.patch(`/service-requests/${id}/progress`,{stage,note:v.note.trim()})});
+            if(!result)return;
+          } else await api.patch(`/service-requests/${id}/progress`,{stage});
+          toast('Đã cập nhật tiến độ ticket.');await load();
+        } catch(error){toast(error.message,'error');}finally{button.disabled=false;}
+      });
       load();
     } else if (key==='checkout') {
       initCheckoutHistory(panel,`/apartments/${apartmentId}/checkout-history`,{embedded:true});
@@ -1691,6 +1717,10 @@ contentEl.addEventListener('click', async (event) => {
       } finally { await loadVerifications(); }
     } else if (action === 'ver-decide') {
       await decideVerification(Number(target.dataset.id), target.dataset.decision);
+    } else if (action === 'ver-progress') {
+      target.disabled=true;
+      try { await api.patch(`/verifications/${Number(target.dataset.id)}/progress`,{stage:target.dataset.stage});toast('Đã cập nhật tiến độ.'); }
+      finally { await loadVerifications(); }
     } else if (action === 'voting-create') {
       await createVotingSession();
     } else if (action === 'voting-open') {

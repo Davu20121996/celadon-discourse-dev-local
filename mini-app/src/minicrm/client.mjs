@@ -123,7 +123,7 @@ export function createCrmClient({ urlFor, getToken, invalidateToken = () => {}, 
     }
     // Older iOS WebViews may not implement Object.hasOwn. Validate list shape
     // before handing it to React, so an unexpected response shows retry UI.
-    const list = (path === 'invitations/phone-lookup' && method === 'POST') || /^(cards|verifications|verification-apartments|voting-sessions|invitations\/incoming|invitations\/my-phone-requests|apartments\/\d+\/phone-requests|apartments\/\d+\/invitations|apartments\/\d+\/service-requests)(?:\?|$)/.test(path) && method === 'GET';
+    const list = (path === 'invitations/phone-lookup' && method === 'POST') || /^(cards|verifications|verification-apartments|my-service-requests|voting-sessions|invitations\/incoming|invitations\/my-phone-requests|apartments\/\d+\/phone-requests|apartments\/\d+\/invitations|apartments\/\d+\/service-requests)(?:\?|$)/.test(path) && method === 'GET';
     if (!payload || !Object.prototype.hasOwnProperty.call(payload, 'data') || payload.data == null || (list && !Array.isArray(payload.data))) {
       throw new CrmApiError(502, `Máy chủ ${moduleName} trả dữ liệu không hợp lệ.`);
     }
@@ -140,12 +140,24 @@ export function createCrmClient({ urlFor, getToken, invalidateToken = () => {}, 
 export function apartmentRoute(id) {
   return 'minicrm/apartments/' + id;
 }
+export function verificationRoute(id) {
+  return apartmentRoute(id) + '/verifications';
+}
 export function parseCrmRoute(path) {
   if (path === 'minicrm') return { section: 'apartments' };
+  const verification = /^minicrm\/apartments\/([1-9][0-9]{0,18})\/verifications$/.exec(path);
+  if (verification) return { section: 'verifications', id: verification[1] };
   const apt = /^minicrm\/apartments\/([1-9][0-9]{0,18})$/.exec(path);
   if (apt) return { section: 'apartment', id: apt[1] };
-  const tab = /^minicrm\/(cards|verifications|voting|members)$/.exec(path);
+  const tab = /^minicrm\/(cards|verifications|voting|members|requests)$/.exec(path);
   return tab ? { section: tab[1] } : null;
+}
+
+export function verificationApartment(apartments, id) {
+  if (!Array.isArray(apartments)) return null;
+  // Never silently switch to another apartment if the current one is unauthorized.
+  if (id != null) return apartments.find(a => String(a.id) === String(id)) ?? null;
+  return apartments.length === 1 ? apartments[0] : null;
 }
 
 export function crmApartments(profile, manageOnly = false) {

@@ -62,6 +62,18 @@ export const VERIFICATION_STATUS_LABELS = {
   rejected: 'Đã từ chối',
 };
 
+export const TICKET_PROGRESS_LABELS = {submitted:'Chờ tiếp nhận',received:'Đã tiếp nhận',processing:'Đang xử lý',done:'Hoàn thành',rejected:'Từ chối',unknown:'Chưa rõ trạng thái'};
+export function verificationProgress(row) {
+  if (row.status==='rejected') return 'rejected';
+  if (row.status==='approved') return row.link_status==='linked' ? 'done' : 'processing';
+  return row.workflow_stage ?? 'submitted';
+}
+export function cardProgress(row) {
+  if (row.status==='rejected' || (row.status==='revoked' && !row.issued_at)) return 'rejected';
+  if (row.issued_at || row.status==='active') return 'done';
+  return row.workflow_stage ?? 'submitted';
+}
+
 export const MEMBERSHIP_STATUS_LABELS = {
   active: 'Đang liên kết',
   revoked: 'Đã thu hồi',

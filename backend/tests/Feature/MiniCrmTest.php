@@ -674,7 +674,7 @@ final class MiniCrmTest extends TestCase
         $this->assertSame(1,Crm::table('verifications')->where('apartment_id',$a)->count());
         $this->postJson($path.'/link')->assertOk()->assertJsonPath('data.link_status','blocked');
         $this->assertSame(1,\App\MiniCrm\Services\ServiceRequests::sync('verification:'.$id));
-        $this->assertNull(end($ticketStatuses));
+        $this->assertSame(2,end($ticketStatuses));
         $this->patchJson(self::ADMIN."/apartments/$a/members/$m",['role'=>'tenant_representative','valid_until'=>now()->addMonth()->toISOString(),'replacement_owner_user_id'=>$replacement->id,'replacement_owner_is_residing'=>true])->assertOk();
         $this->postJson($path.'/link')->assertOk()->assertJsonPath('data.link_status','linked');
         $this->postJson($path.'/link')->assertOk()->assertJsonPath('data.link_status','linked');
@@ -1330,18 +1330,80 @@ final class MiniCrmTest extends TestCase
         $m = $this->member($a,$applicant);
         $this->member($c,$applicant);
         $this->asResident($applicant);
-        $this->getJson(self::API.'/verification-apartments')->assertOk()->assertExactJson(['data'=>[['id'=>$a,'code'=>'SCOPE-A','verification_state'=>'available']]]);
-        foreach ([$b,$c,999999] as $id) $this->postJson(self::API.'/verifications',['apartment_id'=>$id,'role'=>'owner'])->assertForbidden()->assertJsonPath('message','apartment_verification_not_allowed');
+        $this->getJson(self::API.'/verification-apartments')->assertOk()->assertExactJson(['data'=>[['id'=>$a,'code'=>'SCOPE-A','is_active'=>true,'verification_state'=>'available'],['id'=>$c,'code'=>'SCOPE-C','is_active'=>false,'verification_state'=>'available']]]);
+        $this->getJson(self::API.'/verification-apartments?apartment_id='.$a)->assertOk()->assertJsonCount(1,'data')->assertJsonPath('data.0.id',$a);
+        $this->getJson(self::API.'/verification-apartments?apartment_id='.$b)->assertOk()->assertExactJson(['data'=>[]]);
+        foreach ([$b,999999] as $id) $this->postJson(self::API.'/verifications',['apartment_id'=>$id,'role'=>'owner'])->assertForbidden()->assertJsonPath('message','apartment_verification_not_allowed');
         $this->postJson(self::API.'/verifications',['apartment_code'=>'SCOPE-B','role'=>'owner'])->assertForbidden();
         $this->postJson(self::API.'/verifications',['apartment_id'=>$a,'role'=>'co_owner'])->assertCreated();
         $this->getJson(self::API.'/verification-apartments')->assertOk()->assertJsonPath('data.0.verification_state','pending');
         $this->postJson(self::API.'/verifications',['apartment_id'=>$a,'role'=>'co_owner'])->assertConflict()->assertJsonPath('message','verification_pending');
         Crm::table('memberships')->where('id',$m)->update(['status'=>'revoked']);
-        $this->getJson(self::API.'/verification-apartments')->assertOk()->assertExactJson(['data'=>[]]);
+        $this->getJson(self::API.'/verification-apartments')->assertOk()->assertJsonCount(1,'data')->assertJsonPath('data.0.id',$c);
         $this->postJson(self::API.'/verifications',['apartment_id'=>$a,'role'=>'co_owner'])->assertForbidden();
         $this->asResident(User::factory()->create());
         $this->getJson(self::API.'/verification-apartments')->assertOk()->assertExactJson(['data'=>[]]);
         $this->assertSame(1,Crm::table('verifications')->count());
+    }
+
+    public function test_verification_progress_and_admin_activation_do_not_grant_access_early(): void
+    {
+        $this->admin();
+        $a=$this->apartment('PENDING-ACTIVATION',2,false);
+        $u=User::factory()->create();
+        $membership=$this->member($a,$u,'owner');
+        $this->asResident($u);
+        $id=$this->postJson(self::API.'/verifications',['apartment_id'=>$a,'role'=>'owner'])->assertCreated()->assertJsonPath('data.workflow_stage','submitted')->json('data.id');
+        $this->getJson(self::API.'/verifications?apartment_id='.$a)->assertOk()->assertJsonPath('data.0.id',$id);
+        $this->getJson(self::API."/apartments/$a")->assertForbidden();
+        $path=self::ADMIN."/verifications/$id";
+        $this->patchJson($path.'/progress',['stage'=>'processing'])->assertConflict();
+        $this->patchJson($path.'/progress',['stage'=>'received'])->assertOk()->assertJsonPath('data.status','pending')->assertJsonPath('data.workflow_stage','received');
+        $this->patchJson($path.'/progress',['stage'=>'processing'])->assertOk()->assertJsonPath('data.status','pending')->assertJsonPath('data.workflow_stage','processing');
+        $this->getJson(self::API."/apartments/$a")->assertForbidden();
+        $this->patchJson($path,['status'=>'approved','decision_note'=>'Owner verified'])->assertOk()->assertJsonPath('data.link_status','linked');
+        $this->getJson(self::API."/apartments/$a")->assertOk();
+        $this->patchJson($path.'/progress',['stage'=>'received'])->assertConflict();
+        $card=$this->postJson(self::API."/apartments/$a/cards",['membership_id'=>$membership,'type'=>'resident'])->assertCreated()->json('data.id');
+        $cardPath=self::ADMIN."/cards/$card";
+        $this->patchJson($cardPath.'/progress',['stage'=>'received'])->assertOk()->assertJsonPath('data.status','pending');
+        $this->patchJson($cardPath.'/progress',['stage'=>'processing'])->assertOk()->assertJsonPath('data.workflow_stage','processing')->assertJsonPath('data.status','pending');
+        $this->getJson(self::API.'/cards')->assertOk()->assertJsonPath('data.0.workflow_stage','processing');
+        $this->patchJson($cardPath,['status'=>'active','code'=>'TEST-STAGE'])->assertOk()->assertJsonPath('data.status','active');
+    }
+
+    public function test_inactive_verification_without_primary_owner_remains_blocked(): void
+    {
+        $this->admin();
+        $a=$this->apartment('NO-OWNER-ACTIVATION',2,false);
+        $u=User::factory()->create();
+        $this->member($a,$u,'resident');
+        $this->asResident($u);
+        $id=$this->postJson(self::API.'/verifications',['apartment_id'=>$a,'role'=>'co_owner'])->assertCreated()->json('data.id');
+        $this->patchJson(self::ADMIN."/verifications/$id",['status'=>'approved','decision_note'=>'Document verified'])->assertOk()->assertJsonPath('data.link_status','blocked')->assertJsonPath('data.link_error','apartment_owner_required');
+        $this->assertFalse(Crm::apartment($a)->is_active);
+        $this->assertDatabaseHas('minicrm_memberships',['apartment_id'=>$a,'user_id'=>$u->id,'role'=>'resident']);
+        $this->getJson(self::API."/apartments/$a")->assertForbidden();
+    }
+
+    public function test_service_request_progress_is_distinct_from_business_decision_and_private(): void
+    {
+        $this->admin();
+        $a=$this->apartment('TRACK-REQUEST');
+        $u=User::factory()->create();
+        $other=User::factory()->create();
+        $id=Crm::table('service_requests')->insertGetId(['reference'=>'checkout:test-progress','apartment_id'=>$a,'kind'=>'member_unlink','status'=>'approved','details'=>json_encode(['actor'=>'user:'.$u->id]),'created_at'=>now(),'updated_at'=>now()]);
+        $this->asResident($u);
+        $this->getJson(self::API.'/my-service-requests')->assertOk()->assertJsonCount(1,'data')->assertJsonPath('data.0.workflow_stage','submitted');
+        $path=self::ADMIN."/service-requests/$id/progress";
+        $this->patchJson($path,['stage'=>'done'])->assertConflict();
+        $this->patchJson($path,['stage'=>'received'])->assertOk();
+        $this->patchJson($path,['stage'=>'processing'])->assertOk();
+        $this->patchJson($path,['stage'=>'rejected','note'=>'Not eligible'])->assertOk();
+        $this->assertDatabaseHas('minicrm_service_requests',['id'=>$id,'status'=>'approved','workflow_stage'=>'rejected']);
+        $this->getJson(self::API.'/my-service-requests')->assertJsonPath('data.0.workflow_stage','rejected');
+        $this->asResident($other);
+        $this->getJson(self::API.'/my-service-requests')->assertOk()->assertJsonCount(0,'data');
     }
 
     public function test_verification_scope_includes_only_account_bound_valid_owner_offers(): void
@@ -1502,7 +1564,8 @@ final class MiniCrmTest extends TestCase
         $this->getJson(self::API.'/voting-sessions')->assertForbidden();
         $this->patchJson(self::ADMIN.'/settings/activation', ['is_active' => true])->assertOk();
         $this->getJson(self::API.'/me')->assertOk()->assertJsonPath('data.system_active', true)->assertJsonCount(0, 'data.apartments');
-        $this->postJson(self::API.'/verifications', ['apartment_code' => 'A6-1501', 'role' => 'owner'])->assertForbidden();
+        $this->postJson(self::API.'/verifications', ['apartment_code' => 'A6-1501', 'role' => 'owner'])->assertCreated();
+        $this->getJson(self::API."/apartments/$a")->assertForbidden();
         $this->postJson(self::API."/apartments/$a/cards", ['membership_id' => $m, 'type' => 'resident'])->assertForbidden();
         $this->patchJson(self::ADMIN."/apartments/$a/activation", ['is_active' => true])->assertOk();
         $this->getJson(self::API.'/me')->assertOk()->assertJsonCount(1, 'data.apartments')->assertJsonPath('data.apartments.0.apartment.id', $a);

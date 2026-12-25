@@ -410,8 +410,29 @@ final class ResidentController
             $q->whereRaw($expression.' = ?', ['user:'.$actor->user_id]);
         }
         return $q->orderByDesc('id')
-            ->select('id','kind','status','ticket_id','approval_id','sync_status','created_at','updated_at')
+            ->select('id','kind','status','workflow_stage','ticket_id','approval_id','sync_status','created_at','updated_at')
             ->paginate(20);
+    }
+
+    public function myServiceRequests(Request $r)
+    {
+        $uid=$this->uid($r);
+        $actor=match(DB::connection()->getDriverName()){
+            'pgsql'=>"(CAST(sr.details AS jsonb)->>'actor')",
+            'sqlite'=>"json_extract(sr.details, '$.actor')",
+            default=>"JSON_UNQUOTE(JSON_EXTRACT(sr.details, '$.actor'))",
+        };
+        $subject=match(DB::connection()->getDriverName()){
+            'pgsql'=>"(CAST(sr.details AS jsonb)->>'user_id')",
+            'sqlite'=>"CAST(json_extract(sr.details, '$.user_id') AS TEXT)",
+            default=>"JSON_UNQUOTE(JSON_EXTRACT(sr.details, '$.user_id'))",
+        };
+        return Crm::table('service_requests as sr')->leftJoin('minicrm_apartments as apt','apt.id','=','sr.apartment_id')
+            ->where(fn ($q)=>$q->whereRaw($actor.' = ?',['user:'.$uid])->orWhere(fn ($q)=>$q->whereIn('sr.kind',['verification','card_request'])->whereRaw($subject.' = ?',[(string)$uid])))
+            ->where('sr.kind','!=','member_invitation')
+            ->where(fn ($q)=>$q->where('sr.kind','!=','member_change')->orWhere(fn ($q)=>$q->where('sr.details','not like','%"action":"membership.assigned"%')->where('sr.details','not like','%"action":"household.saved"%')))
+            ->select('sr.id','sr.kind','sr.workflow_stage','sr.ticket_id','sr.sync_status','sr.created_at','sr.updated_at','apt.code as apartment_code')
+            ->orderByDesc('sr.id')->paginate(20);
     }
 
     public function invitations(Request $r, int $apartment)
@@ -552,8 +573,9 @@ final class ResidentController
             ->whereExists((clone $ownerIds)->whereColumn('apartment_id','i.apartment_id')->whereColumn('user_id','i.inviter_id')->selectRaw('1'))
             ->where(fn ($q) => $q->whereNull('i.household_member_id')->orWhereExists(Crm::table('household_members as h')->where('h.status','active')->whereColumn('h.id','i.household_member_id')->whereColumn('h.apartment_id','i.apartment_id')->selectRaw('1')));
         $phone = $this->phoneOffers($uid)->whereExists((clone $ownerIds)->whereColumn('apartment_id','h.apartment_id')->whereColumn('user_id','h.added_by')->selectRaw('1'));
-        return Crm::table('apartments')->where('is_active',true)->where(fn ($q) => $q
-            ->whereIn('id',Crm::operationalMemberships()->where('user_id',$uid)->select('apartment_id'))
+        // Pre-assigned memberships may request activation even though they cannot manage the apartment yet.
+        return Crm::table('apartments')->where(fn ($q) => $q
+            ->whereIn('id',Crm::active(Crm::table('memberships'))->where('user_id',$uid)->select('apartment_id'))
             ->orWhereIn('id',$direct->select('i.apartment_id'))
             ->orWhereIn('id',$phone->select('h.apartment_id')));
     }
@@ -561,12 +583,14 @@ final class ResidentController
     public function verificationApartments(Request $r)
     {
         $uid = $this->uid($r);
-        $apartments = $this->verificationCandidates($uid)->orderBy('code')->get(['id','code']);
+        $filters = $r->validate(['apartment_id'=>'nullable|integer|min:1']);
+        $apartments = $this->verificationCandidates($uid)->when(isset($filters['apartment_id']),fn ($q) => $q->where('id',$filters['apartment_id']))->orderBy('code')->get(['id','code','is_active']);
         $open = Crm::table('verifications')->where('user_id',$uid)->whereIn('apartment_id',$apartments->pluck('id'))
             ->where(fn ($q) => $q->where('status','pending')->orWhere(fn ($q) => $q->where('status','approved')->where('link_status','blocked')))
             ->get(['id','apartment_id','status','link_status'])->groupBy('apartment_id');
         return $this->ok($apartments->map(function ($a) use ($open) {
             $rows = $open->get($a->id,collect());
+            $a->is_active = (bool)$a->is_active;
             $a->verification_state = $rows->contains('link_status','blocked') ? 'link_blocked' : ($rows->isNotEmpty() ? 'pending' : 'available');
             return $a;
         }));
@@ -593,7 +617,7 @@ final class ResidentController
         abort_unless($apt, 403, 'apartment_verification_not_allowed');
         $id = DB::transaction(function () use ($r, $d, $uid, $apt) {
             Crm::apartment($apt->id, true);
-            Crm::requireOperationalApartment($apt->id);
+            abort_unless(Crm::systemActive(true),403,'minicrm_inactive');
             abort_unless($this->verificationCandidates($uid)->where('id',$apt->id)->exists(),403,'apartment_verification_not_allowed');
             $previous = Crm::table('verifications')->where('apartment_id', $apt->id)->where('user_id', $uid);
             abort_if((clone $previous)->where('status','approved')->where('link_status','blocked')->exists(),409,'verification_link_blocked');
@@ -619,7 +643,10 @@ final class ResidentController
 
     public function verifications(Request $r)
     {
-        return Crm::verificationRows()->where('apartment.is_active', true)->where('minicrm_verifications.user_id', $this->uid($r))->orderByDesc('minicrm_verifications.id')->paginate(25);
+        $filters = $r->validate(['apartment_id'=>'nullable|integer|min:1']);
+        return Crm::verificationRows()->where('minicrm_verifications.user_id', $this->uid($r))
+            ->when(isset($filters['apartment_id']),fn ($q) => $q->where('minicrm_verifications.apartment_id',$filters['apartment_id']))
+            ->orderByDesc('minicrm_verifications.id')->paginate(25);
     }
 
     public function cards(Request $r)

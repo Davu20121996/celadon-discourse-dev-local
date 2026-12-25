@@ -363,7 +363,7 @@ final class AdminController
         Crm::allow($r,'bql');
         Crm::apartment($apartment);
         return $this->page($r,Crm::table('service_requests')->where('apartment_id',$apartment)->orderByDesc('id')
-            ->select('id','kind','reference','status','ticket_id','approval_id','sync_status','sync_error','created_at','updated_at','details'))
+            ->select('id','kind','reference','status','workflow_stage','ticket_id','approval_id','sync_status','sync_error','created_at','updated_at','details'))
             ->through(function ($row) {
                 if (\App\MiniCrm\Services\ServiceRequests::isLocalMembershipRequest($row)) {
                     $row->sync_status = 'local_only';
@@ -372,6 +372,25 @@ final class AdminController
                 unset($row->details);
                 return $row;
             });
+    }
+
+    public function serviceRequestProgress(Request $r,int $serviceRequest)
+    {
+        Crm::allow($r,'bql');
+        $d=$r->validate(['stage'=>'required|in:received,processing,done,rejected','note'=>'nullable|required_if:stage,rejected|string|max:1000']);
+        return $this->ok(DB::transaction(function () use ($r,$serviceRequest,$d) {
+            $q=Crm::table('service_requests')->where('id',$serviceRequest);
+            $row=(clone $q)->lockForUpdate()->first();
+            abort_unless($row,404);
+            abort_if(in_array($row->kind,['verification','card_request'],true) || \App\MiniCrm\Services\ServiceRequests::isLocalMembershipRequest($row),409,'ticket_use_business_workflow');
+            if ($row->workflow_stage===$d['stage']) return ['workflow_stage'=>$row->workflow_stage];
+            $next=['submitted'=>'received','received'=>'processing','processing'=>'done'];
+            abort_unless(isset($next[$row->workflow_stage]) && ($next[$row->workflow_stage]===$d['stage'] || $d['stage']==='rejected'),409,'ticket_progress_invalid');
+            $decision=json_decode($row->decision ?? '{}',true) ?: [];
+            $decision['workflow_update']=['stage'=>$d['stage'],'actor'=>$r->attributes->get('crm_actor'),'actor_name'=>$r->attributes->get('crm_actor_name'),'note'=>$d['note'] ?? null,'at'=>now()->toISOString()];
+            $q->update(['workflow_stage'=>$d['stage'],'decision'=>json_encode($decision,JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE),'revision'=>$row->revision+1,'updated_at'=>now()]);
+            return ['workflow_stage'=>$d['stage']];
+        },3));
     }
 
     public function verifications(Request $r)
@@ -390,6 +409,42 @@ final class AdminController
         return $this->ok(['ticket_id'=>$row->ticket_id,'approval_id'=>$row->approval_id,'sync_status'=>$row->sync_status]);
     }
 
+    public function verificationProgress(Request $r, int $verification)
+    {
+        return $this->updateRequestProgress($r,'verification',$verification);
+    }
+
+    public function cardProgress(Request $r, int $card)
+    {
+        return $this->updateRequestProgress($r,'card',$card);
+    }
+
+    private function updateRequestProgress(Request $r, string $kind, int $id)
+    {
+        Crm::allow($r,'bql');
+        $d=$r->validate(['stage'=>'required|in:received,processing']);
+        $table=$kind==='verification'?'verifications':'cards';
+        $row=DB::transaction(function () use ($r,$kind,$id,$d,$table) {
+            if ($kind==='card') {
+                $candidate=Crm::cardRows()->where('minicrm_cards.id',$id)->first();
+                abort_unless($candidate,404);
+                Crm::apartment($candidate->apartment_id,true);
+            }
+            $row=Crm::table($table)->where('id',$id)->lockForUpdate()->first();
+            abort_unless($row,404);
+            abort_unless($row->status==='pending',409,'ticket_not_pending');
+            if ($row->workflow_stage===$d['stage']) return $row;
+            abort_unless(($row->workflow_stage==='submitted' && $d['stage']==='received') || ($row->workflow_stage==='received' && $d['stage']==='processing'),409,'ticket_progress_invalid');
+            $apartment=$kind==='verification'?$row->apartment_id:$candidate->apartment_id;
+            Crm::table($table)->where('id',$id)->update(['workflow_stage'=>$d['stage'],'updated_at'=>now()]);
+            $context=['apartment_id'=>$apartment,'workflow_stage'=>$d['stage'],'before'=>['status'=>'pending','workflow_stage'=>$row->workflow_stage],'after'=>['status'=>'pending','workflow_stage'=>$d['stage']]];
+            if ($kind==='verification') $context+=['user_id'=>$row->user_id,'role'=>$row->role,'note'=>$row->note];
+            Crm::audit($r,$kind.'.'.$d['stage'],$kind,$id,$context);
+            return Crm::table($table)->find($id);
+        },3);
+        return $this->ok($row);
+    }
+
     public function decideVerification(Request $r, int $verification)
     {
         Crm::allow($r, 'bql');
@@ -402,7 +457,8 @@ final class AdminController
             abort_unless($v, 404);
             abort_unless($v->status === 'pending', 409);
             if (\App\MiniCrm\Services\ServiceRequests::enabled()) {
-                Crm::requireOperationalApartment($v->apartment_id);
+                abort_unless(Crm::systemActive(true),403,'minicrm_inactive');
+                Crm::apartment($v->apartment_id,true);
             }
             $options = array_intersect_key($d,array_flip(['is_residing','relationship','valid_until']));
             $link = $d['status'] === 'approved' ? $this->attemptVerificationLink($r,$v,$options) : ['link_status'=>'not_required','link_error'=>null,'valid_until'=>$v->valid_until];
@@ -420,11 +476,12 @@ final class AdminController
         try {
             // Savepoint: a blocked link cannot leave any partial membership change.
             return DB::transaction(function () use ($r,$v,$options,$retry) {
-                Crm::apartment($v->apartment_id,true);
+                $apartment = Crm::apartment($v->apartment_id,true);
                 $before = Crm::membershipSnapshot($v->apartment_id,$v->user_id);
                 // BQL may already have completed the role change in apartment management.
                 if ($retry && $before && $before->role === $v->role && $before->status === 'active'
                     && (!$before->starts_at || now()->gte($before->starts_at)) && (!$before->valid_until || now()->lt($before->valid_until))) {
+                    $this->activateVerifiedApartment($r,$apartment);
                     return ['link_status'=>'linked','link_error'=>null,'valid_until'=>$before->valid_until];
                 }
                 $until = $v->valid_until;
@@ -435,13 +492,24 @@ final class AdminController
                 abort_if($until && now()->gte($until),409,'verification_expired');
                 $id=Crm::assign($v->apartment_id,$v->user_id,$v->role,$until,null,isset($options['is_residing']) ? (bool)$options['is_residing'] : null);
                 if (array_key_exists('relationship',$options)) Crm::table('memberships')->where('id',$id)->update(['relationship'=>$options['relationship']]);
+                $this->activateVerifiedApartment($r,$apartment);
                 Crm::auditMembership($r,'membership.verified',$id,$v->apartment_id,$v->user_id,$before,['verification_id'=>$v->id]);
                 return ['link_status'=>'linked','link_error'=>null,'valid_until'=>$until];
             });
         } catch (HttpExceptionInterface $error) {
-            if ($error->getStatusCode() !== 409 || !in_array($error->getMessage(),['apartment_owner_required','apartment_owner_exists','apartment_capacity_reached','verification_expired'],true)) throw $error;
+            if ($error->getStatusCode() !== 409 || !in_array($error->getMessage(),['apartment_owner_required','apartment_owner_exists','apartment_capacity_reached','verification_expired','apartment_activation_required'],true)) throw $error;
             return ['link_status'=>'blocked','link_error'=>$error->getMessage(),'valid_until'=>$v->valid_until];
         }
+    }
+
+    private function activateVerifiedApartment(Request $r, object $apartment): void
+    {
+        if ($apartment->is_active) return;
+        // Preserve the existing Super Admin activation permission and exactly-one-owner rule.
+        abort_unless(Crm::systemActive(true) && in_array('super_admin',$r->attributes->get('crm_roles',[]),true),409,'apartment_activation_required');
+        Crm::requirePrimaryOwner($apartment->id);
+        Crm::table('apartments')->where('id',$apartment->id)->update(['is_active'=>true,'updated_at'=>now()]);
+        Crm::audit($r,'apartment.activation','apartment',$apartment->id,['is_active'=>true,'source'=>'verification']);
     }
 
     public function retryVerificationLink(Request $r, int $verification)
@@ -452,7 +520,7 @@ final class AdminController
             abort_unless($v,404);
             abort_unless($v->status==='approved' && in_array($v->link_status,['blocked','linked'],true),409,'verification_not_approved');
             if ($v->link_status==='linked') return;
-            Crm::requireOperationalApartment($v->apartment_id);
+            abort_unless(Crm::systemActive(true),403,'minicrm_inactive');
             $link=$this->attemptVerificationLink($r,$v,json_decode($v->link_options ?? '{}',true,512,JSON_THROW_ON_ERROR),true);
             Crm::table('verifications')->where('id',$verification)->update($link + ['link_options'=>$link['link_status']==='linked' ? null : $v->link_options,'updated_at'=>now()]);
             if ($link['link_status']==='linked') Crm::audit($r,'verification.linked','verification',$verification,['user_id'=>$v->user_id,'apartment_id'=>$v->apartment_id,'decision_note'=>$v->decision_note,'before'=>['link_status'=>$v->link_status],'after'=>['status'=>'approved','role'=>$v->role]] + $link);

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createCrmClient, parseCrmRoute, apartmentRoute, crmEntry, crmApartments, buildMemberSlots, memberInvitationStatus, apartmentCardGroups } from '../src/minicrm/client.mjs';
-import { toLocalInput, fromLocalInput, fmtDate, nextLocalMinute, verificationExpiry } from '../../backend/resources/MiniCrm/js/format.js';
+import { createCrmClient, parseCrmRoute, apartmentRoute, verificationRoute, verificationApartment, crmEntry, crmApartments, buildMemberSlots, memberInvitationStatus, apartmentCardGroups } from '../src/minicrm/client.mjs';
+import { toLocalInput, fromLocalInput, fmtDate, nextLocalMinute, verificationExpiry, verificationProgress, cardProgress } from '../../backend/resources/MiniCrm/js/format.js';
 
 
 test('CRM date inputs and labels use Vietnam time, regardless of browser timezone', () => {
@@ -32,11 +32,29 @@ test('activation rejection is presented as a business permission error', async (
 test('Mini CRM route is internal to the Zalo Mini App', () => {
   assert.deepEqual(parseCrmRoute('minicrm'), { section: 'apartments' });
   assert.deepEqual(parseCrmRoute(apartmentRoute(42)), { section: 'apartment', id: '42' });
+  assert.deepEqual(parseCrmRoute(verificationRoute(42)), { section: 'verifications', id: '42' });
   assert.deepEqual(parseCrmRoute('minicrm/cards'), { section: 'cards' });
   assert.deepEqual(parseCrmRoute('minicrm/members'), { section: 'members' });
   assert.equal(parseCrmRoute('minicrm/apartments/0'), null);
   assert.equal(parseCrmRoute('minicrm/apartments/abc'), null);
   assert.equal(parseCrmRoute('forum'), null);
+});
+
+test('verification never switches to a different apartment and requires context when multiple exist', () => {
+  const a={id:1,code:'A6-1501'},b={id:2,code:'A6-1502'};
+  assert.equal(verificationApartment([a,b],2),b);
+  assert.equal(verificationApartment([a,b]),null);
+  assert.equal(verificationApartment([a],2),null);
+  assert.equal(verificationApartment([a]),a);
+});
+
+test('ticket progress does not confuse approval with completed linking or a pending card with an issued card', () => {
+  assert.equal(verificationProgress({status:'approved',link_status:'blocked'}),'processing');
+  assert.equal(verificationProgress({status:'approved',link_status:'linked'}),'done');
+  assert.equal(verificationProgress({status:'rejected'}),'rejected');
+  assert.equal(cardProgress({status:'pending',workflow_stage:'processing'}),'processing');
+  assert.equal(cardProgress({status:'active',issued_at:'2026-12-25'}),'done');
+  assert.equal(cardProgress({status:'rejected'}),'rejected');
 });
 
 test('assigned manager gets management entry, residents see apartments, visitor can link', () => {

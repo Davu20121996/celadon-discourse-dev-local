@@ -23,10 +23,18 @@ final class ServiceRequests
         if (!self::enabled() && $kind!=='member_unlink' && ($kind!=='card_request' || !(clone $q)->exists())) return;
         $existing = $q->lockForUpdate()->first();
         $payload = json_encode(['actor'=>$r->attributes->get('crm_actor'), 'actor_name'=>$r->attributes->get('crm_actor_name')] + $details, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
+        $workflow = $existing->workflow_stage ?? 'submitted';
+        if (in_array($kind,['verification','card_request'],true)) {
+            $workflow=match($status) {
+                'rejected'=>'rejected',
+                'approved'=>($details['link_status'] ?? null)==='blocked'?'processing':'done',
+                default=>$details['workflow_stage'] ?? $workflow,
+            };
+        }
         if (!$existing) {
-            Crm::table('service_requests')->insert(['reference'=>$reference,'kind'=>$kind,'apartment_id'=>$apartment,'details'=>$payload,'status'=>$status,'created_at'=>now(),'updated_at'=>now()]);
+            Crm::table('service_requests')->insert(['reference'=>$reference,'kind'=>$kind,'apartment_id'=>$apartment,'details'=>$payload,'status'=>$status,'workflow_stage'=>$workflow,'created_at'=>now(),'updated_at'=>now()]);
         } else {
-            $q->update(['decision'=>$payload,'status'=>$status,'revision'=>$existing->revision+1,'updated_at'=>now()]);
+            $q->update(['decision'=>$payload,'status'=>$status,'workflow_stage'=>$workflow,'revision'=>$existing->revision+1,'updated_at'=>now()]);
         }
     }
 
@@ -62,11 +70,12 @@ final class ServiceRequests
             $v = Crm::table('verifications')->where('id',$id)->lockForUpdate()->first();
             abort_unless($v,404);
             abort_unless($v->status === 'pending',409,'verification_not_pending');
-            Crm::requireOperationalApartment($v->apartment_id);
+            abort_unless(Crm::systemActive(true),403,'minicrm_inactive');
+            Crm::apartment($v->apartment_id,true);
             if (Crm::table('service_requests')->where('reference','verification:'.$id)->exists()) return;
             $r = Request::create('/');
             $r->attributes->set('crm_actor','user:'.$v->user_id);
-            self::record($r,'verification:'.$id,'verification',$v->apartment_id,['user_id'=>$v->user_id,'role'=>$v->role,'note'=>$v->note,'valid_until'=>$v->valid_until]);
+            self::record($r,'verification:'.$id,'verification',$v->apartment_id,['user_id'=>$v->user_id,'role'=>$v->role,'note'=>$v->note,'valid_until'=>$v->valid_until,'workflow_stage'=>$v->workflow_stage]);
         },3);
         return self::ensureTicket('verification:'.$id);
     }
@@ -75,6 +84,7 @@ final class ServiceRequests
     {
         self::record($r,'card:'.$card->id,'card_request',(int)$card->apartment_id,[
             'card_id'=>$card->id,'apartment_code'=>$card->apartment_code,'user_id'=>$card->user_id,
+            'workflow_stage'=>$card->workflow_stage ?? 'submitted',
             'membership_id'=>$card->membership_id,'household_member_id'=>$card->household_member_id,'member_name'=>$card->user_name,
             'type'=>$card->type,'motorcycle_integrated'=>(bool)$card->motorcycle_integrated,'motorcycle_type'=>$card->motorcycle_type,'parking_space_id'=>$card->parking_space_id,'plate'=>$card->plate,'brand'=>$card->brand,'model'=>$card->model,'color'=>$card->color,'parking_position'=>$card->parking_position,
         ]);
@@ -150,7 +160,7 @@ final class ServiceRequests
                 if (!$pending || Crm::table('service_requests')->where('reference','verification:'.$v->id)->exists()) return;
                 $r = Request::create('/');
                 $r->attributes->set('crm_actor','user:'.$v->user_id);
-                self::record($r,'verification:'.$v->id,'verification',$v->apartment_id,['user_id'=>$v->user_id,'role'=>$v->role,'note'=>$v->note,'valid_until'=>$v->valid_until]);
+                self::record($r,'verification:'.$v->id,'verification',$v->apartment_id,['user_id'=>$v->user_id,'role'=>$v->role,'note'=>$v->note,'valid_until'=>$v->valid_until,'workflow_stage'=>$pending->workflow_stage]);
             },3);
         }
     }
@@ -184,6 +194,7 @@ final class ServiceRequests
         if ($reference === null) self::backfillPending();
         $client = GlpiClient::configured();
         $pending = self::eligibleForGlpi(Crm::table('service_requests'))->whereIn('sync_status',['queued','synced','retry_update'])->when($reference !== null,fn ($q)=>$q->where('reference',$reference));
+        if (!Crm::systemActive()) $pending->where('kind','!=','verification');
         $pending->where(fn ($q)=>$q->where('kind','!=','card_request')->orWhere(fn ($q)=>$q->where('kind','card_request')->whereIn('apartment_id',Crm::table('apartments')->where('is_active',true)->whereRaw(Crm::systemActive()?'1 = 1':'1 = 0')->select('id'))));
         // A valid dedicated GLPI category must be configured before remote creation;
         // unlink itself commits locally regardless of GLPI availability.
@@ -227,7 +238,14 @@ final class ServiceRequests
                 if ($row->kind==='card_request' && ($decision['decision'] ?? null)==='checkout_cancelled') {
                     $client->decideTicketValidation((int)$row->approval_id,(int)$row->ticket_id,(int)config('minicrm.glpi_approver_id'),4,'MiniCRM | '.($decision['actor'] ?? 'system').' | Card request cancelled on checkout');
                 }
-                if ($row->kind!=='member_unlink' && $row->status !== 'pending' && ($decision['link_status'] ?? null) !== 'blocked') $input['status'] = 5;
+                if (in_array($row->kind,['verification','card_request'],true)) {
+                    if ($row->status==='rejected') $input['status']=6;
+                    elseif ($row->status==='approved' && ($decision['link_status'] ?? null)!=='blocked') $input['status']=5;
+                    elseif ($row->workflow_stage==='processing' || ($decision['link_status'] ?? null)==='blocked') $input['status']=2;
+                    elseif ($row->workflow_stage==='received') $input['status']=3;
+                } elseif ($row->workflow_stage!=='submitted') {
+                    $input['status']=match($row->workflow_stage){'received'=>3,'processing'=>2,'done'=>5,'rejected'=>6,default=>1};
+                }
                 $client->updateItem('Ticket',$row->ticket_id,$input);
                 $q->update(['sync_status'=>'synced','sync_error'=>null,'synced_revision'=>$row->revision,'updated_at'=>now()]);
                 $count++;

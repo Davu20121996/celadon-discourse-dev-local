@@ -31,9 +31,11 @@ Route::prefix('api/v1/minicrm/admin')->middleware([AuthenticateCrm::class.':staf
     Route::put('groups/{group}', [A::class, 'saveGroup'])->whereNumber('group');
     Route::match(['put', 'delete'], 'groups/{group}/users/{user}', [A::class, 'groupUser'])->whereNumber(['group', 'user']);
     Route::get('apartments/{apartment}/service-requests',[A::class,'serviceRequests'])->whereNumber('apartment');
+    Route::patch('service-requests/{serviceRequest}/progress',[A::class,'serviceRequestProgress'])->whereNumber('serviceRequest');
     Route::get('verifications', [A::class, 'verifications']);
     Route::post('verifications/{verification}/glpi-ticket',[A::class,'createVerificationTicket'])->whereNumber('verification');
     Route::patch('verifications/{verification}', [A::class, 'decideVerification'])->whereNumber('verification');
+    Route::patch('verifications/{verification}/progress', [A::class, 'verificationProgress'])->whereNumber('verification');
     Route::post('verifications/{verification}/link', [A::class, 'retryVerificationLink'])->whereNumber('verification');
     Route::patch('cards/{card}/parking-space',[\App\MiniCrm\Http\CardExtensionsController::class,'assignSpace'])->whereNumber('card');
     Route::get('parking-spaces',[\App\MiniCrm\Http\CardExtensionsController::class,'spaces']);
@@ -45,6 +47,7 @@ Route::prefix('api/v1/minicrm/admin')->middleware([AuthenticateCrm::class.':staf
     Route::get('cards', [A::class, 'cards']);
     Route::post('apartments/{apartment}/cards', [A::class, 'createCard'])->whereNumber('apartment');
     Route::patch('cards/{card}', [A::class, 'updateCard'])->whereNumber('card');
+    Route::patch('cards/{card}/progress', [A::class, 'cardProgress'])->whereNumber('card');
     Route::post('cards/{card}/glpi-ticket', [A::class, 'createCardTicket'])->whereNumber('card');
     Route::get('voting-sessions', [A::class, 'voting']);
     Route::post('voting-sessions', [A::class, 'createVoting']);
