@@ -643,11 +643,11 @@ final class ResidentController
                 abort_unless(($m && $actor->id === $m->id) || in_array($actor->role, Crm::MANAGERS, true), 403);
             }
             $integrated = $d['type']==='resident' && (bool)($d['motorcycle_integrated'] ?? false);
-            if ($integrated) {
+            if ($integrated || $d['type']==='motorcycle') {
                 abort_unless(filled($d['motorcycle_type'] ?? null) && filled($d['plate'] ?? null),422,'motorcycle_details_required');
             }
             $d['motorcycle_integrated']=$integrated;
-            if (!$integrated) unset($d['motorcycle_type']);
+            if (!$integrated && $d['type']!=='motorcycle') unset($d['motorcycle_type']);
             if ($d['type']==='resident' && !$integrated) {
                 foreach (['plate','brand','model','color'] as $key) unset($d[$key]);
             }

@@ -280,7 +280,7 @@ final class MiniCrmTest extends TestCase
         $u = User::factory()->create(['name'=>'Legacy Resident']);
         $a = $this->apartment('LEGACY-OUT');
         $m = $this->member($a,$u,'resident');
-        $card = $this->postJson(self::ADMIN."/apartments/$a/cards",['membership_id'=>$m,'type'=>'motorcycle','plate'=>'59A-12345'])->assertCreated()->json('data.id');
+        $card = $this->postJson(self::ADMIN."/apartments/$a/cards",['membership_id'=>$m,'type'=>'motorcycle','motorcycle_type'=>'Scooter','plate'=>'59A-12345'])->assertCreated()->json('data.id');
         $child = $this->postJson(self::ADMIN."/apartments/$a/household-members",['name'=>'Legacy child','relationship'=>'child'])->assertCreated()->json('data.id');
         $migration = require app_path('MiniCrm/Migrations/2026_12_22_000006_add_checkout_history.php');
         $migration->down();
@@ -597,7 +597,7 @@ final class MiniCrmTest extends TestCase
         });
         $ids=[];
         foreach (['resident','motorcycle','car'] as $type) {
-            $data=['membership_id'=>$m,'type'=>$type]+($type==='resident'?[]:['plate'=>'51A-12345'])+($type==='car'?['parking_space_id'=>$this->parking($a,'P02')]:[]);
+            $data=['membership_id'=>$m,'type'=>$type]+($type==='resident'?[]:['plate'=>'51A-12345'])+($type==='motorcycle'?['motorcycle_type'=>'Scooter']:[])+($type==='car'?['parking_space_id'=>$this->parking($a,'P02')]:[]);
             $path=$type==='car'?self::ADMIN."/apartments/$a/cards":self::API."/apartments/$a/cards";
             $ids[]=$this->postJson($path,$data)->assertCreated()->assertJsonPath('data.status','pending')->assertJsonPath('data.glpi_ticket_id',100+count($ids)+1)->assertJsonPath('data.glpi_approval_id',200+count($ids)+1)->json('data.id');
         }
@@ -888,7 +888,7 @@ final class MiniCrmTest extends TestCase
         $this->postJson("$path/cards",['type'=>'resident'])->assertUnprocessable();
         $this->postJson("$path/cards",['type'=>'resident','membership_id'=>$ownerId,'household_member_id'=>$child])->assertUnprocessable();
         $this->postJson(self::API."/apartments/$b/cards",['type'=>'resident','household_member_id'=>$child])->assertNotFound();
-        $card = $this->postJson("$path/cards",['type'=>'motorcycle','plate'=>'51A-12345','household_member_id'=>$child])->assertCreated()->json('data.id');
+        $card = $this->postJson("$path/cards",['type'=>'motorcycle','motorcycle_type'=>'Scooter','plate'=>'51A-12345','household_member_id'=>$child])->assertCreated()->json('data.id');
         $otherCard = $this->postJson(self::ADMIN."/apartments/$a/cards",['type'=>'resident','household_member_id'=>$other])->assertCreated()->json('data.id');
         $this->patchJson(self::ADMIN."/cards/$card",['status'=>'active','code'=>'CHILD-VEHICLE'])->assertOk()->assertJsonPath('data.user_name','Child Card')->assertJsonPath('data.effective_status','active');
         $this->getJson(self::ADMIN.'/cards?search=Child%20Card&status=active')->assertOk()->assertJsonPath('data.0.id',$card)->assertJsonPath('total',1);
@@ -1166,6 +1166,25 @@ final class MiniCrmTest extends TestCase
     private function parking(int $a,string $code): int
     {
         return $this->postJson(self::ADMIN.'/parking-spaces',['apartment_id'=>$a,'code'=>$code])->assertOk()->json('data.id');
+    }
+
+    public function test_standalone_motorcycle_cards_share_resident_quota(): void
+    {
+        $this->admin();
+        $a=$this->apartment('MOTORCYCLE');
+        $u=User::factory()->create(); $m=$this->member($a,$u,'owner');
+        $this->asResident($u);
+        $path=self::API."/apartments/$a/cards";
+        $base=['membership_id'=>$m,'type'=>'motorcycle','plate'=>'59A-11223'];
+        $this->postJson($path,$base)->assertUnprocessable();
+        $bike=$this->postJson($path,$base+['motorcycle_type'=>'Honda Vision'])->assertCreated()
+            ->assertJsonPath('data.motorcycle_type','Honda Vision')->assertJsonPath('data.type','motorcycle')->json('data.id');
+        $this->postJson(self::ADMIN."/apartments/$a/cards",['membership_id'=>$m,'type'=>'resident','motorcycle_integrated'=>true,'motorcycle_type'=>'Honda Air Blade','plate'=>'59A-11224'])->assertCreated()
+            ->assertJsonPath('data.motorcycle_type','Honda Air Blade');
+        for ($i=0;$i<2;$i++) $this->postJson($path,['membership_id'=>$m,'type'=>'resident'])->assertCreated();
+        $this->postJson($path,$base+['motorcycle_type'=>'Honda Vision'])->assertConflict();
+        $this->getJson(self::API."/apartments/$a")->assertOk()->assertJsonPath('data.card_quota.used',4);
+        $this->assertDatabaseHas('minicrm_cards',['id'=>$bike,'type'=>'motorcycle','motorcycle_integrated'=>false,'motorcycle_type'=>'Honda Vision','parking_space_id'=>null]);
     }
 
     public function test_card_quota_and_parking_spaces(): void

@@ -233,7 +233,7 @@ function HouseholdMembers({ apartment, members, canManage, full, onChanged, onIn
     </div>)}
   </>;
 }
-function RequestCard({ apartment, membership, members, householdMembers = [], allowedTypes = ['resident','car'], parkingSpaces = [], onDone }) {
+function RequestCard({ apartment, membership, members, householdMembers = [], allowedTypes = ['resident','motorcycle','car'], parkingSpaces = [], onDone }) {
   const [type,setType] = useState(allowedTypes[0] ?? 'resident');
   const [integrate,setIntegrate] = useState(false);
   const action = useCrmAction();
@@ -243,6 +243,7 @@ function RequestCard({ apartment, membership, members, householdMembers = [], al
     const body = Object.fromEntries(Object.entries(fields).filter(([,v]) => v.trim()));
     const [kind, memberId] = fields.recipient.split(':');
     delete body.recipient;
+    body.motorcycle_integrated = type === 'resident' && integrate;
     body[kind === 'household' ? 'household_member_id' : 'membership_id'] = Number(memberId);
     action.run(`apartments/${apartment}/cards`,'POST',body,onDone);
   }}>
@@ -254,7 +255,7 @@ function RequestCard({ apartment, membership, members, householdMembers = [], al
     </select></label>
     <label>Loại thẻ<select name="type" value={type} onChange={e => setType(e.target.value)}>{Object.entries(CARD_TYPE_LABELS).filter(([value])=>allowedTypes.includes(value)).map(([value,label]) => <option key={value} value={value}>{label}</option>)}</select></label>
     {type === 'resident' && <label className="mc-check"><input type="checkbox" checked={integrate} onChange={e=>setIntegrate(e.target.checked)}/> Tích hợp xe máy</label>}
-    {type === 'resident' && integrate && <label>Loại xe máy<input name="motorcycle_type" required maxLength={100} placeholder="Ví dụ: Honda Vision"/></label>}
+    {(type === 'motorcycle' || (type === 'resident' && integrate)) && <label>Loại xe máy<input name="motorcycle_type" required maxLength={100} placeholder="Ví dụ: Honda Vision"/></label>}
     {(type !== 'resident' || integrate) && <>
       <label>Biển số xe<input name="plate" required maxLength={32}/></label>
       <label>Hãng xe<input name="brand" maxLength={100}/></label>
@@ -302,6 +303,7 @@ function CardList({ cards, ownMembership, canManageHousehold = false, onChanged 
     {cards.map(c => <div className="mc-card" key={c.id}>
       <div className="mc-heading"><strong>{CARD_TYPE_LABELS[c.type] ?? c.type}</strong><span className={'mc-status mc-status--'+(c.effective_status ?? c.status)}>{CARD_STATUS_LABELS[c.effective_status ?? c.status] ?? c.status}</span></div>
       <p className="mc-muted">{c.apartment_code}{c.user_name ? ' · '+c.user_name : ''}{c.household_member_id ? ' · Chưa có Zalo' : ''}</p>
+      {c.type==='motorcycle'&&c.motorcycle_type&&<p><strong>Loại xe máy:</strong> {c.motorcycle_type}</p>}
       {c.type==='resident'&&<>{c.motorcycle_integrated? <p><strong>Xe máy tích hợp:</strong> {c.motorcycle_type} · {c.plate}</p>:<p className="mc-muted">Chưa tích hợp xe máy</p>}
         {(ownMembership==null || String(c.membership_id)===String(ownMembership)) && c.membership_id ? <FaceUpload card={c} onChanged={onChanged}/> : <p className="mc-muted">FaceID: {c.has_face_image?'Đã có ảnh':'Chưa có ảnh'}</p>}</>}
       {(c.glpi_sync_status || c.glpi_ticket_id) && <RequestProgress request={{ticket_id:c.glpi_ticket_id,sync_status:c.glpi_sync_status}}/>}
@@ -542,7 +544,8 @@ function MemberSlots({ id, navigate }) {
 function ApartmentCardGroup({ id, apartment, cards, type, reload, onRequested }) {
   const [request,setRequest] = useState(false);
   const title = {resident:'Thẻ cư dân',motorcycle:'Thẻ xe máy',car:'Ô xe ô tô'}[type];
-  return <Panel title={title+' ('+cards.length+')'} action={type!=='motorcycle'&&<Button secondary onClick={()=>setRequest(v=>!v)}>{request?'Đóng':'Yêu cầu cấp thẻ'}</Button>}>
+  return <Panel title={title+' ('+cards.length+')'} action={<Button secondary onClick={()=>setRequest(v=>!v)}>{request?'Đóng':'Yêu cầu cấp thẻ'}</Button>}>
+    {type==='motorcycle' && <p className="mc-muted">Thẻ xe máy rời tính 1 suất trong hạn mức chung. Xe máy tích hợp vào thẻ cư dân được quản lý tại mục Thẻ cư dân.</p>}
     {type==='car' && <>{(apartment.parking_spaces??[]).map(p=><div className="mc-row" key={p.id}><strong>{p.code}</strong><span className="mc-status">{p.used}/2 thẻ</span></div>)}{!apartment.parking_spaces?.length&&<p>Chưa có ô xe được gán.</p>}</>}
     {request && <RequestCard apartment={id} parkingSpaces={apartment.parking_spaces??[]} membership={apartment.membership} members={apartment.members} householdMembers={apartment.household_members ?? []} allowedTypes={[type]} onDone={()=>{setRequest(false);onRequested();}}/>}
     <CardList cards={cards} ownMembership={apartment.membership.id} canManageHousehold={apartment.can_manage_cards} onChanged={reload}/>

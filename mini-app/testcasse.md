@@ -1,23 +1,23 @@
 ## **1. Đăng nhập và phân quyền**
 
-| ID      | Người test          | Nội dung kiểm thử                   | Kết quả mong đợi                                        | Trạng thái |
+| ID      | Người test          | Nội dung kiểm thử                   | Kết quả mong đợi                                        | Trạng thái |ký hiệu o:pass  x:faill
 | ------- | ------------------- | ----------------------------------- | ------------------------------------------------------- | ---------- |
-| CRM-001 | Khách vãng lai      | Truy cập CRM khi chưa xác thực Zalo | Yêu cầu xác thực, không lộ dữ liệu riêng tư             | Chưa test  |
-| CRM-002 | Chủ hộ              | Kiểm tra menu Thành viên            | Hiển thị menu quản lý thành viên                        | Chưa test  |
-| CRM-003 | Đồng sở hữu         | Kiểm tra menu Thành viên            | Hiển thị menu quản lý thành viên                        | Chưa test  |
-| CRM-004 | Khách thuê đại diện | Kiểm tra menu Thành viên            | Hiển thị menu quản lý thành viên                        | Chưa test  |
-| CRM-005 | Cư dân              | Kiểm tra quyền quản lý thành viên   | Không được thêm, xóa thành viên                         | Chưa test  |
-| CRM-006 | Khách vãng lai      | Kiểm tra quyền quản lý căn hộ       | Không được quản lý căn hộ                               | Chưa test  |
-| CRM-007 | Super Admin         | Chuyển MiniCRM sang Inactive        | Không cấp quyền thật cho cư dân                         | Chưa test  |
-| CRM-008 | Admin               | Kiểm tra danh sách người dùng       | Hiện tài khoản liên kết Discourse Active và avatar Zalo | Chưa test  |
+| CRM-001 | Khách vãng lai      | Truy cập CRM khi chưa xác thực Zalo | Yêu cầu xác thực, không lộ dữ liệu riêng tư             | Chưa test  |o
+| CRM-002 | Chủ hộ              | Kiểm tra menu Thành viên            | Hiển thị menu quản lý thành viên                        | Chưa test  |o
+| CRM-003 | Đồng sở hữu         | Kiểm tra menu Thành viên            | Hiển thị menu quản lý thành viên                        | Chưa test  |o
+| CRM-004 | Khách thuê đại diện | Kiểm tra menu Thành viên            | Hiển thị menu quản lý thành viên                        | Chưa test  |o
+| CRM-005 | Cư dân              | Kiểm tra quyền quản lý thành viên   | Không được thêm, xóa thành viên                         | Chưa test  |o
+| CRM-006 | Khách vãng lai      | Kiểm tra quyền quản lý căn hộ       | Không được quản lý căn hộ                               | Chưa test  |o
+| CRM-007 | Super Admin         | Chuyển MiniCRM sang Inactive        | Không cấp quyền thật cho cư dân                         | Chưa test  |o
+| CRM-008 | Admin               | Kiểm tra danh sách người dùng       | Hiện tài khoản liên kết Discourse Active và avatar Zalo | Chưa test  |o
 
 ## **2. Quản lý căn hộ và thành viên**
 
 | ID      | Người test          | Nội dung kiểm thử                       | Kết quả mong đợi                                        | Trạng thái |
 | ------- | ------------------- | --------------------------------------- | ------------------------------------------------------- | ---------- |
-| CRM-009 | Chủ hộ              | Xem danh sách căn hộ của mình           | Hiển thị đầy đủ các căn hộ liên kết                     | Chưa test  |
-| CRM-010 | Chủ hộ              | Chuyển tab giữa các căn hộ              | Hiển thị đúng thành viên, thẻ và yêu cầu từng căn       | Chưa test  |
-| CRM-011 | Admin               | Kích hoạt căn hộ chưa có chủ hộ         | Không cho chuyển Active                                 | Chưa test  |
+| CRM-009 | Chủ hộ              | Xem danh sách căn hộ của mình           | Hiển thị đầy đủ các căn hộ liên kết                     | Chưa test  |o
+| CRM-010 | Chủ hộ              | Chuyển tab giữa các căn hộ              | Hiển thị đúng thành viên, thẻ và yêu cầu từng căn       | Chưa test  |o
+| CRM-011 | Admin               | Kích hoạt căn hộ chưa có chủ hộ         | Không cho chuyển Active                                 | Chưa test  |o
 | CRM-012 | Admin               | Thêm chủ hộ chính thứ hai               | Không cho tồn tại hai chủ hộ chính                      | Chưa test  |
 | CRM-013 | Admin               | Tạo căn hộ 2 phòng ngủ                  | Giới hạn 7 người đang ở                                 | Chưa test  |
 | CRM-014 | Admin               | Tạo căn hộ 3 phòng ngủ                  | Giới hạn 10 người đang ở                                | Chưa test  |

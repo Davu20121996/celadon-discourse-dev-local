@@ -884,7 +884,8 @@ async function createCard(apartment, members = null) {
   const effective = detail.members.filter(m => membershipEffective(m));
   const household = detail.household_members ?? [];
   if (!effective.length && !household.length) { toast('Căn hộ chưa có thành viên đang hiệu lực để cấp thẻ.', 'error'); return; }
-  const isVehicle = (v) => v.type === 'car' || v.type === 'motorcycle' || v.motorcycle_integrated === '1';
+  const isMotorcycle = (v) => v.type === 'motorcycle' || (v.type === 'resident' && v.motorcycle_integrated === '1');
+  const isVehicle = (v) => v.type === 'car' || isMotorcycle(v);
   const values = await formDialog({
     title: 'Yêu cầu cấp thẻ (chờ cấp)',
     submitLabel: 'Tạo yêu cầu thẻ',
@@ -892,9 +893,9 @@ async function createCard(apartment, members = null) {
       { name: 'recipient', label: 'Thành viên được cấp thẻ', type: 'select', required: true, value:'',
         options: [{value:'',label:'Chọn thành viên'}, ...effective.map(m=>({value:`member:${m.id}`,label:`${m.name ?? `User #${m.user_id}`} · ${ROLE_LABELS[m.role] ?? m.role}`})), ...household.map(m=>({value:`household:${m.id}`,label:`${m.name} · ${RELATIONSHIP_LABELS[m.relationship]} · Chưa có Zalo`}))] },
       { name: 'type', label: 'Loại thẻ', type: 'select', required: true, value: 'resident',
-        options: Object.entries(CARD_TYPE_LABELS).filter(([value])=>value!=='motorcycle').map(([value, label]) => ({ value, label })) },
+        options: Object.entries(CARD_TYPE_LABELS).map(([value, label]) => ({ value, label })) },
       { name:'motorcycle_integrated',label:'Tích hợp xe máy',type:'select',value:'0',options:[{value:'0',label:'Không'},{value:'1',label:'Có'}],showIf:v=>v.type==='resident' },
-      { name:'motorcycle_type',label:'Loại xe máy',type:'text',required:true,showIf:v=>v.type==='resident'&&v.motorcycle_integrated==='1' },
+      { name:'motorcycle_type',label:'Loại xe máy',type:'text',required:true,showIf:isMotorcycle },
       { name: 'plate', label: 'Biển số xe', type: 'text', required: true, hint: 'Bắt buộc với thẻ xe máy/thẻ ô tô.',
         showIf: isVehicle },
       { name: 'brand', label: 'Hãng xe', type: 'text', showIf: isVehicle },
@@ -912,7 +913,7 @@ async function createCard(apartment, members = null) {
         brand: isVehicle(v) ? v.brand : null,
         model: isVehicle(v) ? v.model : null,
         color: isVehicle(v) ? v.color : null,
-        parking_space_id: v.type==='car' ? Number(v.parking_space_id) : null, motorcycle_integrated: v.type==='resident'&&v.motorcycle_integrated==='1', motorcycle_type:v.type==='resident'&&v.motorcycle_integrated==='1'?v.motorcycle_type:null,
+        parking_space_id: v.type==='car' ? Number(v.parking_space_id) : null, motorcycle_integrated: v.type==='resident'&&v.motorcycle_integrated==='1', motorcycle_type:isMotorcycle(v)?v.motorcycle_type:null,
       });
       await api.post(`/apartments/${apartment}/cards`, body);
     },
