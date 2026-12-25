@@ -31,6 +31,7 @@ function State({resource,children}) {
   if (resource.error) return <section className="surface flow-card" role="alert"><p>{resource.error}</p><button className="secondary-button" onClick={resource.reload}>Thử lại</button></section>;
   return children;
 }
+const TICKET_ROLES = ['owner','co_owner','tenant_representative'];
 function Catalog({navigate,refreshSummary,apartmentId}) {
   const resource = useCrmResource('catalog',true,helpdeskRequest);
   const [kind,setKind] = useState('');
@@ -39,6 +40,7 @@ function Catalog({navigate,refreshSummary,apartmentId}) {
   const attempt = useRef(null);
   const action = useCrmAction(helpdeskRequest);
   const catalog = resource.payload?.data;
+  const canCreate = catalog?.can_create_ticket === true;
   const apartmentValue=form.apartment_id ?? (catalog?.apartments?.length===1?String(catalog.apartments[0].id):'');
   const selectedApartment=catalog?.apartments?.find(a=>String(a.id)===apartmentValue);
   const apartmentAvailable = !apartmentValue || !!selectedApartment;
@@ -59,11 +61,16 @@ function Catalog({navigate,refreshSummary,apartmentId}) {
   }
   return <div className="hd">
     <State resource={resource}>
-      {catalog && <section className="surface flow-card hd-card">
+      {catalog && !canCreate && <section className="surface flow-card hd-card">
+        <h2>Yêu cầu dịch vụ</h2>
+        <p>Chỉ <strong>chủ hộ</strong>, <strong>đồng sở hữu</strong> và <strong>khách thuê đại diện</strong> được tạo ticket hỗ trợ.</p>
+        <button className="secondary-button" onClick={()=>navigate('requests')}>Yêu cầu của tôi</button>
+      </section>}
+      {catalog && canCreate && <section className="surface flow-card hd-card">
         <div className="hd-heading"><h2>Chọn dịch vụ</h2><button className="secondary-button" onClick={()=>navigate('requests')}>Yêu cầu của tôi</button></div>
         <div className="hd-types">{catalog.types.map(t=><button type="button" key={t.id} className={kind===t.id?'hd-type selected':'hd-type'} disabled={!!attempt.current||action.busy} onClick={()=>{setKind(t.id);change('category_id','');}}><strong>{t.label}</strong><span>{t.id==='incident'?'Báo hỏng, sự cố cần xử lý':'Đăng ký hỗ trợ hoặc dịch vụ'}</span></button>)}</div>
       </section>}
-      {type && <section className="surface flow-card hd-card">
+      {type && canCreate && <section className="surface flow-card hd-card">
         <h2>{type.label}</h2>
         {!type.categories.length ? <p>Chưa có danh mục được BQL cấu hình.</p> : <form className="hd-form" onSubmit={submit}>
           <fieldset disabled={!!attempt.current || action.busy}>

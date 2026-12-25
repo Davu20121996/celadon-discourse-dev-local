@@ -81,7 +81,9 @@ function ApartmentVerificationClosure({id}) {
   return <ResidentTicketClosure key={latest.id} request={latest} stage={verificationProgress(latest)} reload={resource.reload} showUnavailable/>;
 }
 
-function ApartmentTicketActions({id,navigate}) {
+const TICKET_ROLES = new Set(['owner','co_owner','tenant_representative']);
+function ApartmentTicketActions({id,navigate,role}) {
+  if (!TICKET_ROLES.has(role)) return null;
   return <div className="mc-actions">
     <Button onClick={()=>navigate('service-requests?apartment_id='+id)}>+ Tạo ticket hỗ trợ</Button>
     <Button secondary onClick={()=>navigate('minicrm/requests?apartment_id='+id)}>Ticket căn hộ của tôi</Button>
@@ -177,7 +179,7 @@ function Apartments({ navigate, resource }) {
           <p className="mc-muted">Bắt đầu liên kết: {fmtDateTime(membership.starts_at)}</p>
           {membership.valid_until && <p className="mc-muted">Hạn liên kết: {fmtDate(membership.valid_until)}</p>}
           <Button onClick={() => navigate(apartmentRoute(apartment.id))}>{entry.can_manage_members ? 'Quản lý căn hộ' : 'Xem căn hộ'}</Button>
-          <ApartmentTicketActions id={apartment.id} navigate={navigate}/>
+          <ApartmentTicketActions id={apartment.id} navigate={navigate} role={membership.role}/>
         </div>;
       })}
       {(eligible.payload?.data ?? []).filter(a=>!crmApartments(profile).some(e=>String(e.apartment.id)===String(a.id))).map(a=><div className="mc-card" key={'verify-'+a.id}><ApartmentCode code={a.code}/><p className="mc-muted">Căn hộ được cấp trước, chờ xác minh quyền.</p><Button onClick={()=>navigate(verificationRoute(a.id))}>Yêu cầu xác minh</Button></div>)}
@@ -417,8 +419,7 @@ function Apartment({ id, navigate }) {
       <Capacity capacity={a.capacity} count={a.member_count} pending={a.pending_invitation_count} total={a.total_member_count} totalCapacity={a.total_member_capacity}/>
       <p className="mc-muted">Bắt đầu liên kết: {fmtDateTime(a.membership.starts_at)}</p>
       {a.membership.valid_until && <p className="mc-muted">Hạn liên kết: {fmtDate(a.membership.valid_until)}</p>}
-      <ApartmentTicketActions id={id} navigate={navigate}/>
-      <ApartmentVerificationClosure id={id}/>
+      <ApartmentTicketActions id={id} navigate={navigate} role={a.membership.role}/>
     </Panel>
     <Panel title={`Thành viên trong căn hộ (${a.total_member_count})`}>
       <Feedback error={action.error}/>
@@ -699,7 +700,7 @@ function MembersPage({ profile, navigate }) {
   const [section,setSection] = useState('members');
   const id = managed.some(a=>String(a.apartment.id)===selected) ? selected : String(managed[0]?.apartment.id ?? '');
   if (!id) return <Panel><p>Bạn chưa có căn hộ được cấp quyền quản lý thành viên.</p></Panel>;
-  return <><Panel title={'Căn hộ ('+managed.length+')'}><nav className="mc-apartment-tabs" aria-label="Chọn căn hộ">{managed.map(a=><button className="mc-apartment-tab" type="button" aria-pressed={String(a.apartment.id)===id} key={a.apartment.id} onClick={()=>setSelected(String(a.apartment.id))}><strong>{a.apartment.code}</strong><small>{ROLE_LABELS[a.membership.role]}</small></button>)}</nav><ApartmentTicketActions id={id} navigate={navigate}/><ApartmentVerificationClosure key={id} id={id}/></Panel><nav className="mc-tabs mc-management-tabs" aria-label="Quản lý căn hộ">{[['members','Thành viên'],['cards','Thẻ cư dân'],['parking','Ô xe ô tô'],['requests','Mời/xác nhận thành viên']].map(([key,label])=><button key={key} type="button" aria-pressed={section===key} onClick={()=>setSection(key)}>{label}</button>)}</nav>{section==='members' ? <MemberSlots key={id} id={id} navigate={navigate}/> : section==='requests' ? <ApartmentInvitations key={id} id={id}/> : <ApartmentCardSection key={id+section} id={id} section={section}/>}</>;
+  return <><Panel title={'Căn hộ ('+managed.length+')'}><nav className="mc-apartment-tabs" aria-label="Chọn căn hộ">{managed.map(a=><button className="mc-apartment-tab" type="button" aria-pressed={String(a.apartment.id)===id} key={a.apartment.id} onClick={()=>setSelected(String(a.apartment.id))}><strong>{a.apartment.code}</strong><small>{ROLE_LABELS[a.membership.role]}</small></button>)}</nav><ApartmentTicketActions id={id} navigate={navigate} role={managed.find(a=>String(a.apartment.id)===id)?.membership?.role}/></Panel><nav className="mc-tabs mc-management-tabs" aria-label="Quản lý căn hộ">{[['members','Thành viên'],['cards','Thẻ cư dân'],['parking','Ô xe ô tô'],['requests','Mời/xác nhận thành viên']].map(([key,label])=><button key={key} type="button" aria-pressed={section===key} onClick={()=>setSection(key)}>{label}</button>)}</nav>{section==='members' ? <MemberSlots key={id} id={id} navigate={navigate}/> : section==='requests' ? <ApartmentInvitations key={id} id={id}/> : <ApartmentCardSection key={id+section} id={id} section={section}/>}</>;
 }
 
 export function MiniCrmPage({ route, apartmentFilter, navigate, session }) {

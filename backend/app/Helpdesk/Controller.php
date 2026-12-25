@@ -11,6 +11,8 @@ use Illuminate\Support\Str;
 final class Controller
 {
     private const ROLE_LABELS = ['owner'=>'Chủ hộ','co_owner'=>'Đồng sở hữu','tenant_representative'=>'Khách thuê đại diện','resident'=>'Cư dân','visitor'=>'Khách vãng lai'];
+    /** Roles allowed to create and manage helpdesk tickets. */
+    private const TICKET_ROLES = ['owner','co_owner','tenant_representative'];
     private function tickets() { return DB::table('helpdesk_tickets'); }
     private function replies() { return DB::table('helpdesk_replies'); }
     private function user(Request $r) { return $r->attributes->get('helpdesk_user'); }
@@ -30,9 +32,10 @@ final class Controller
         return $items;
     }
 
+    /** Apartments where user has a ticket-eligible role. */
     private function apartments(int $user): array
     {
-        return Crm::operationalMemberships()->where('user_id',$user)->whereIn('role',Crm::ROLES)
+        return Crm::operationalMemberships()->where('user_id',$user)->whereIn('role',self::TICKET_ROLES)
             ->join('minicrm_apartments as apt','apt.id','=','minicrm_memberships.apartment_id')
             ->orderBy('apt.code')->get(['apt.id','apt.code','minicrm_memberships.role'])->all();
     }
@@ -40,13 +43,20 @@ final class Controller
     private function roles(array $apartments, ?object $selected=null): array
     {
         if ($selected) return [$selected->role];
-        $roles=array_values(array_intersect(Crm::ROLES,array_column($apartments,'role')));
+        $roles=array_values(array_intersect(self::TICKET_ROLES,array_column($apartments,'role')));
         return $roles ?: ['visitor'];
+    }
+
+    /** Whether the current user has at least one ticket-eligible membership. */
+    private function canCreateTicket(int $user): bool
+    {
+        return Crm::operationalMemberships()->where('user_id',$user)->whereIn('role',self::TICKET_ROLES)->exists();
     }
 
     public function catalog(Request $r)
     {
-        $apartments=$this->apartments($this->user($r)->id);
+        $uid=$this->user($r)->id;
+        $apartments=$this->apartments($uid);
         return response()->json(['data'=>[
             'types'=>[
                 ['id'=>'incident','label'=>'Báo sự cố','categories'=>$this->categories('incident')],
@@ -54,6 +64,7 @@ final class Controller
             ],
             'apartments'=>$apartments,'resident_roles'=>$this->roles($apartments),
             'urgencies'=>[1,2,3,4,5],
+            'can_create_ticket'=>$this->canCreateTicket($uid),
         ]]);
     }
 
