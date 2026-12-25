@@ -337,3 +337,7 @@ Resident verification POST accepts apartment_id (legacy account-scoped apartment
 
 ### Thẻ xe máy rời
 Admin và Mini App cho chọn loại thẻ `motorcycle` (thẻ xe máy riêng) bên cạnh `resident` và `car`. Xe máy rời yêu cầu `motorcycle_type` và `plate`, không có ô xe ô tô; tiêu tốn 1 suất chung 4/7. Xe máy tích hợp vẫn gửi `type=resident, motorcycle_integrated=true` và tiêu tốn 1 suất. Thẻ xe máy cũ được giữ nguyên. Mini App mục Thẻ cư dân có nhóm Thẻ xe máy với nút yêu cầu cấp thẻ riêng.
+
+
+### FaceID trên Zalo Mini App
+Form chọn ảnh nằm ngoài vùng dữ liệu tự tải lại khi WebView đổi visibility (mở thư viện/camera). Khi trở lại ứng dụng, chỉ cho gửi sau khi kiểm tra lại tài khoản và membership còn hiệu lực. Dùng SDK chọn ảnh hoặc chọn tệp trực tiếp; chỉ giữ ảnh trong bộ nhớ, không preview và không upload trước khi đồng ý. Ảnh lớn được nén tại thiết bị nếu định dạng giải mã được; API vẫn giới hạn 2 MB và kích thước 4000px. Ảnh HEIC không giải mã được cần chọn JPG/PNG/WebP. Không thay đổi API/dữ liệu mã hóa.

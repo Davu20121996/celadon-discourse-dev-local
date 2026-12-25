@@ -117,3 +117,5 @@
 .mc .mc-form input[type='datetime-local'] { box-sizing:border-box; max-width:100%; min-width:0; }
 
 .mc .mc-check{display:flex;align-items:flex-start;gap:8px;font-weight:500;line-height:1.45}.mc .mc-check input{width:20px;min-width:20px;height:20px;min-height:20px;margin:0;accent-color:#63276f}.mc .mc-unlink-slider{display:grid;gap:10px;text-align:center;border:1px solid #d6c6da;border-radius:14px;padding:12px;background:#f5edf8}.mc .mc-unlink-slider input[type=range]{accent-color:#682477;width:100%;padding:0;min-height:40px}.mc .mc-unlink-slider span{font-size:13px;color:#63336e}
+
+.mc .mc-face-overlay{position:fixed;inset:0;z-index:1000;display:flex;align-items:center;justify-content:center;background:rgba(30,12,39,.55);padding:16px;box-sizing:border-box}.mc .mc-face-dialog{width:min(100%,460px);max-height:85vh;overflow:auto;margin:0;background:#fff;box-sizing:border-box}.mc .mc-face-dialog .mc-actions{flex-wrap:wrap}.mc .mc-face-dialog input[hidden]{display:none}

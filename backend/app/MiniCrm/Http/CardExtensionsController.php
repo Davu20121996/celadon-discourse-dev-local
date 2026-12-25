@@ -30,7 +30,17 @@ final class CardExtensionsController
     public function staffUpload(Request $r,int $card) { return $this->uploadFace($r,$card,true); }
     private function uploadFace(Request $r,int $card,bool $staff)
     {
-        $d=$r->validate(['photo'=>'required|file|image|mimes:jpg,jpeg,png,webp|max:2048|dimensions:max_width=4000,max_height=4000','consent'=>'required|accepted']);
+        $d=$r->validate(['photo'=>'required|file|image|mimes:jpg,jpeg,png,webp|max:2048|dimensions:max_width=4000,max_height=4000','consent'=>'required|accepted'],[
+            'photo.required'=>'Vui lòng chọn ảnh FaceID.',
+            'photo.uploaded'=>'Không tải được ảnh lên máy chủ. Vui lòng chọn ảnh nhỏ hơn.',
+            'photo.file'=>'Tệp ảnh không hợp lệ.',
+            'photo.image'=>'Ảnh phải có định dạng JPG, PNG hoặc WebP.',
+            'photo.mimes'=>'Ảnh phải có định dạng JPG, PNG hoặc WebP.',
+            'photo.max'=>'Ảnh FaceID tối đa 2 MB.',
+            'photo.dimensions'=>'Chiều rộng và chiều cao ảnh tối đa 4000 pixel.',
+            'consent.required'=>'Vui lòng xác nhận đồng ý sử dụng ảnh.',
+            'consent.accepted'=>'Vui lòng xác nhận đồng ý sử dụng ảnh.',
+        ]);
         $file=$d['photo'];
         $mime=$file->getMimeType();
         abort_unless(in_array($mime,['image/jpeg','image/png','image/webp'],true),422);

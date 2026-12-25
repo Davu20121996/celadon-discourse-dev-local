@@ -1,4 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
+import { createContext, useContext, useEffect, useRef, useState } from 'react';
+import { isZaloWebView } from '../miniapp-api';
+import { prepareFacePhoto, canSubmitFace } from './face-photo.mjs';
 import { ROLE_LABELS, RELATIONSHIP_LABELS, CARD_TYPE_LABELS, CARD_STATUS_LABELS, VERIFICATION_STATUS_LABELS, fmtDateTime, fmtDate } from '../../../backend/resources/MiniCrm/js/format.js';
 import { apartmentRoute, crmEntry, buildMemberSlots, memberInvitationStatus, apartmentCardGroups } from './client.mjs';
 import { useCrmResource, useCrmAction } from './hooks';
@@ -267,20 +269,71 @@ function RequestCard({ apartment, membership, members, householdMembers = [], al
     <div className="mc-actions"><Button type="submit" disabled={action.busy}>Gửi yêu cầu</Button></div>
   </form>;
 }
-function FaceUpload({card,onChanged}) {
-  const action=useCrmAction();
-  const [open,setOpen]=useState(false);
-  const [notice,setNotice]=useState('');
+const FaceUploadContext = createContext(null);
+
+function FaceUpload({card}) {
+  const open=useContext(FaceUploadContext);
   return <>
     <p className="mc-muted">FaceID: {card.has_face_image?({pending:'Đã có ảnh · Chờ BQL duyệt',approved:'Đã có ảnh · Đã duyệt',rejected:'Đã có ảnh · BQL từ chối'}[card.face_status]??'Đã có ảnh'):'Chưa có ảnh'}</p>
-    {['pending','active','locked'].includes(card.status)&&<Button secondary onClick={()=>setOpen(v=>!v)}>{open?'Đóng':card.has_face_image?'Thay ảnh FaceID':'Tải ảnh FaceID'}</Button>}
-    {open&&<form className="mc-form" onSubmit={e=>{e.preventDefault();const body=new FormData(e.currentTarget);const file=body.get('photo');if(!file||file.size>2*1024*1024){setNotice('Ảnh tối đa 2 MB.');return;}setNotice('');action.run('cards/'+card.id+'/face','POST',body,()=>{setOpen(false);setNotice('Đã gửi ảnh, chờ BQL duyệt.');onChanged?.();});}}>
-      <label>Chọn ảnh (JPG, PNG, WebP; tối đa 2 MB)<input type="file" name="photo" accept="image/jpeg,image/png,image/webp" required/></label>
-      <label className="mc-check"><input type="checkbox" name="consent" value="1" required/> Tôi đồng ý sử dụng ảnh của mình để đăng ký FaceID; ảnh chỉ được BQL có quyền xem.</label>
-      <Button type="submit" disabled={action.busy}>Gửi ảnh để duyệt</Button>
-    </form>}
-    <Feedback error={action.error}/>{notice&&<p role="status">{notice}</p>}
+    {['pending','active','locked'].includes(card.status)&&open&&<Button secondary onClick={()=>open(card)}>{card.has_face_image?'Thay ảnh FaceID':'Tải ảnh FaceID'}</Button>}
   </>;
+}
+
+// This dialog is outside the resource subtree, which intentionally unmounts
+// on visibility changes. Native media selection must survive that refresh.
+function FaceUploadDialog({target, authorized, permissionError, retryPermission, onClose, onDone}) {
+  const action=useCrmAction(undefined,60000);
+  const [file,setFile]=useState(null),[consent,setConsent]=useState(false),[notice,setNotice]=useState(''),[selecting,setSelecting]=useState(false);
+  const [native,setNative]=useState(()=>isZaloWebView());
+  const input=useRef(null),attempt=useRef(0),alive=useRef(true),busyRef=useRef(false);
+  const dismiss=()=>{if(!action.busy){attempt.current++;onClose();}};
+  useEffect(()=>{alive.current=true;return()=>{alive.current=false;attempt.current++;};},[]);
+  async function prepare(blob,id){
+    if(!alive.current || attempt.current!==id)return;
+    busyRef.current=true;setSelecting(true);setFile(null);setNotice('');
+    try {const prepared=await prepareFacePhoto(blob);if(alive.current&&attempt.current===id)setFile(prepared);}
+    catch(error){if(alive.current&&attempt.current===id)setNotice(error.message||'Không đọc được ảnh.');}
+    finally {if(alive.current&&attempt.current===id){busyRef.current=false;setSelecting(false);}}
+  }
+  async function pickNative(){
+    const id=++attempt.current;
+    setNotice('');setFile(null);setSelecting(false);busyRef.current=false;
+    try{
+      const {chooseImage}=await import('zmp-sdk');
+      if(!alive.current||attempt.current!==id)return;
+      const result=await chooseImage({count:1,sourceType:['album','camera']});
+      if(!alive.current||attempt.current!==id||!result?.filePaths?.length)return;
+      busyRef.current=true;setSelecting(true);
+      const controller=new AbortController();
+      const timer=setTimeout(()=>controller.abort(),15000);
+      try{
+        const response=await fetch(result.filePaths[0],{credentials:'omit',signal:controller.signal});
+        if(!response.ok)throw new Error('Không đọc được ảnh từ Zalo.');
+        await prepare(await response.blob(),id);
+      }finally{clearTimeout(timer);}
+    }catch(e){
+      if(!alive.current||attempt.current!==id)return;
+      busyRef.current=false;setSelecting(false);
+      if(!/cancel|hủy|huỷ/i.test(String(e?.message??e))){setNative(false);setNotice('Không đọc được ảnh từ Zalo. Vui lòng chọn tệp trực tiếp từ thiết bị.');}
+    }
+  }
+  return <div className="mc-face-overlay" role="presentation"><section className="surface mc-panel mc-face-dialog" role="dialog" aria-modal="true" aria-labelledby="face-upload-title">
+    <div className="mc-heading"><h2 id="face-upload-title">Tải ảnh FaceID</h2><Button secondary onClick={dismiss} disabled={action.busy}>Đóng</Button></div>
+    <form className="mc-form" onSubmit={e=>{
+      e.preventDefault();if(!authorized||!file||!consent||busyRef.current||action.busy)return;
+      const body=new FormData();body.append('photo',file,file.name);body.append('consent','1');
+      action.run('cards/'+target.cardId+'/face','POST',body,onDone);
+    }}>
+      <div className="mc-actions">{native&&<Button secondary onClick={pickNative} disabled={action.busy||selecting}>Chọn ảnh / chụp ảnh</Button>}
+      <Button secondary onClick={()=>input.current?.click()} disabled={action.busy||selecting}>Chọn tệp ảnh</Button></div>
+      <input ref={input} type="file" accept="image/*" hidden onChange={e=>{const blob=e.target.files?.[0];e.target.value='';if(blob)prepare(blob,++attempt.current);}}/>
+      <p className="mc-muted" role="status">{selecting?'Đang xử lý ảnh…':file?'Đã chọn ảnh ('+Math.ceil(file.size/1024)+' KB).':'Chưa chọn ảnh. JPG, PNG, WebP; ảnh lớn được nén xuống tối đa 2 MB.'}</p>
+      <label className="mc-check"><input type="checkbox" checked={consent} onChange={e=>setConsent(e.target.checked)} disabled={action.busy}/> Tôi đồng ý sử dụng ảnh để đăng ký FaceID; ảnh chỉ được BQL có quyền xem.</label>
+      {!authorized&&(permissionError?<><Feedback error={permissionError}/><Button secondary onClick={retryPermission}>Kiểm tra lại</Button></>:<p className="mc-muted">Đang kiểm tra lại quyền truy cập tài khoản Zalo…</p>)}
+      <Feedback error={notice||action.error}/>
+      <Button type="submit" disabled={!authorized||!file||!consent||selecting||action.busy}>{action.busy?'Đang gửi ảnh…':'Gửi ảnh để duyệt'}</Button>
+    </form>
+  </section></div>;
 }
 function SelfUnlink({apartment, onDone}) {
   const [open,setOpen]=useState(false),[reason,setReason]=useState(''),[slide,setSlide]=useState(0);
@@ -603,9 +656,22 @@ export function MiniCrmPage({ route, navigate, session }) {
   // A single visibility lifecycle: the resource clears on hide and refreshes
   // on resume, rather than also restarting it through a separate state effect.
   const status = useCrmResource('me', crmAvailable(session));
+  const [faceTarget,setFaceTarget]=useState(null);
+  const [faceNotice,setFaceNotice]=useState('');
+  const routeKey=route.section+':'+(route.id??'');
+  const profile=status.payload?.data;
+  const authorized=canSubmitFace(faceTarget,profile,status.loading);
+  useEffect(()=>{
+    if(faceTarget && (faceTarget.routeKey!==routeKey || !crmAvailable(session) || (!status.loading && profile && !authorized)))setFaceTarget(null);
+  },[faceTarget,routeKey,session.status,status.loading,profile,authorized]);
+  function openFace(card) {
+    if(!profile||String(profile.id)!==String(card.user_id))return;
+    setFaceNotice('');
+    setFaceTarget({cardId:card.id,membershipId:String(card.membership_id),userId:String(profile.id),routeKey});
+  }
   if (!crmAvailable(session)) return <div className="mc"><Panel><p>{session.status === 'loading' ? 'Đang xác minh tài khoản Zalo…' : 'Hãy mở ứng dụng trong Zalo để sử dụng Mini CRM.'}</p></Panel></div>;
   const selected = route.section === 'apartment' ? 'apartments' : route.section;
-  return <div className="mc"><State resource={status}>{profile => profile.system_active !== true ? <InactiveNotice reload={status.reload}/> : <>
+  return <div className="mc"><FaceUploadContext.Provider value={openFace}><State resource={status}>{profile => profile.system_active !== true ? <InactiveNotice reload={status.reload}/> : <>
     {route.section !== 'members' && <nav className="mc-tabs" aria-label="Quản lý căn hộ">
       {[['apartments','Căn hộ','minicrm'],['cards','Thẻ','minicrm/cards'],['verifications','Xác minh','minicrm/verifications'],['voting','Biểu quyết','minicrm/voting']].map(([key,label,path]) => <button key={key} type="button" aria-pressed={selected === key} onClick={() => navigate(path)}>{label}</button>)}
     </nav>}
@@ -615,7 +681,9 @@ export function MiniCrmPage({ route, navigate, session }) {
     {route.section === 'cards' && <PersonalCards navigate={navigate}/>}
     {route.section === 'verifications' && <Verifications/>}
     {route.section === 'voting' && <Voting profile={profile} refreshProfile={status.reload}/>}
-  </>}</State>
+  </>}</State></FaceUploadContext.Provider>
+    {faceNotice&&<p role="status">{faceNotice}</p>}
+    {faceTarget&&faceTarget.routeKey===routeKey&&<FaceUploadDialog key={faceTarget.cardId} target={faceTarget} authorized={authorized} permissionError={status.error} retryPermission={status.reload} onClose={()=>setFaceTarget(null)} onDone={()=>{setFaceTarget(null);setFaceNotice('Đã gửi ảnh, chờ BQL duyệt.');status.reload();}}/>}
     {/* Manual phone/code invitation entry is temporarily hidden; incoming invitations remain available. */}
   </div>;
 }

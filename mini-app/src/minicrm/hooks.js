@@ -50,7 +50,7 @@ export function useCrmResource(path, enabled = true, request = miniCrmRequest) {
   return { ...(enabled && state.path === path ? state : { loading: true }), reload };
 }
 
-export function useCrmAction(request = miniCrmRequest) {
+export function useCrmAction(request = miniCrmRequest, timeoutMs = 20000) {
   const pending = useRef(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -64,7 +64,7 @@ export function useCrmAction(request = miniCrmRequest) {
     const controller = new AbortController();
     pending.current = controller;
     setBusy(true); setError('');
-    const timeout = setTimeout(() => controller.abort(), 20000);
+    const timeout = setTimeout(() => controller.abort(), timeoutMs);
     try {
       const result = await request(path, { method, body, signal: controller.signal });
       if (!controller.signal.aborted) onSuccess?.(result.data);

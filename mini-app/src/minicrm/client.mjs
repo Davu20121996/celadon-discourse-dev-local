@@ -3,6 +3,7 @@ const errors = {
   403: 'Bạn không có quyền truy cập hoặc liên kết căn hộ đã hết hiệu lực.',
   404: 'Không tìm thấy dữ liệu Mini CRM.',
   409: 'Dữ liệu đã thay đổi. Hãy làm mới và kiểm tra lại.',
+  413: 'Ảnh vượt quá dung lượng máy chủ cho phép. Hãy chọn ảnh nhỏ hơn.',
   422: 'Thông tin chưa hợp lệ.',
   429: 'Bạn thao tác quá nhanh. Vui lòng thử lại sau.',
 };
@@ -12,6 +13,7 @@ const codes = {
   parking_card_quota_reached: 'Ô xe đã đủ 2 thẻ ô tô.',
   motorcycle_details_required: 'Nhập loại xe máy và biển số xe.',
   apartment_owner_required: 'Chủ hộ chính cần liên hệ BQL để chuyển chủ hộ trước khi hủy liên kết.',
+  card_not_available: 'Thẻ này không còn hiệu lực để tải ảnh FaceID.',
   face_changed: 'Ảnh đã được cập nhật. Vui lòng tải lại.',
 
   helpdesk_disabled: 'Dịch vụ Helpdesk chưa được bật.',
