@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Services\DiscourseMiniAppSettings;
 use App\Services\MiniAppContent;
+use App\MiniAppContent\CampaignText;
 use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Contracts\View\View;
 use Illuminate\Http\Client\ConnectionException;
@@ -31,12 +32,13 @@ final class MiniAppContentController extends Controller
             $message = 'Chưa tải được giao diện đã lưu. Vui lòng thử lại.';
         }
 
-        return view('admin-miniapp-content', ['content' => $content, 'ready' => $ready, 'message' => $message, 'media' => $this->content]);
+        return view('admin-miniapp-content', ['content' => $content, 'ready' => $ready, 'message' => $message, 'media' => $this->content, 'bannerLimits'=>CampaignText::limits('banner')]);
     }
 
     public function update(Request $request): RedirectResponse
     {
         $keys = array_keys($this->content->defaults()['slides']);
+        $bannerLimits=CampaignText::limits('banner');
         $image = ['nullable', 'file', 'image', 'mimes:jpg,jpeg,png,webp,gif', 'max:3072', 'dimensions:max_width=5000,max_height=5000'];
         $data = $request->validate([
             'revision' => ['nullable', 'uuid'],
@@ -51,12 +53,12 @@ final class MiniAppContentController extends Controller
             'slides' => ['required', 'array:'.implode(',', $keys), 'required_array_keys:'.implode(',', $keys)],
             'slides.*' => ['array:title,heading,description,topic,image,reset_image'],
             'slides.*.title' => ['required', 'string', 'max:32'],
-            'slides.*.heading' => ['required', 'string', 'max:72'],
-            'slides.*.description' => ['nullable', 'string', 'max:120'],
+            'slides.*.heading' => ['required', 'string', 'max:'.$bannerLimits['title']],
+            'slides.*.description' => ['nullable', 'string', 'max:'.$bannerLimits['body']],
             'slides.*.topic' => ['nullable', 'string', 'max:1024'],
             'slides.*.image' => $image,
             'slides.*.reset_image' => ['sometimes', 'boolean'],
-        ]);
+        ], ['slides.*.heading.max'=>'Tiêu đề banner tối đa :max ký tự.','slides.*.description.max'=>'Mô tả banner tối đa :max ký tự.']);
 
         $forum = DiscourseMiniAppSettings::current()['base_url'];
         if (filled($data['hero']['contact_topic'] ?? null)) {

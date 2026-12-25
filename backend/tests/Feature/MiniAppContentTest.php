@@ -58,6 +58,12 @@ final class MiniAppContentTest extends TestCase
             ->assertSee('slides[banner-events][image]')->assertDontSee('fake-test-secret');
 
         $content = app(MiniAppContent::class)->defaults();
+        $tooLong = $content;
+        $tooLong['slides']['banner-events']['heading'] = str_repeat('a', 41);
+        $tooLong['slides']['banner-events']['description'] = str_repeat('b', 71);
+        $this->post($path, $tooLong)->assertSessionHasErrors([
+            'slides.banner-events.heading', 'slides.banner-events.description',
+        ]);
         config(['bridge.discourse.callback' => 'https://forum.example.test/session/sso_login']);
         $content['slides']['banner-events']['topic'] = 'https://other.test/t/test/123';
         $this->post($path, $content)->assertSessionHasErrors('slides.banner-events.topic');

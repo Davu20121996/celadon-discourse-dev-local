@@ -1,19 +1,5 @@
 @import "../../../backend/public/campaign-display.css";
 
-.campaign-banners {margin:14px 0 9px;min-width:0}
-.campaign-banners .section-heading {margin-bottom:8px}
-.campaign-track {
-  display:flex;
-  align-items:flex-start;
-  overflow-x:auto;
-  overflow-y:hidden;
-  scroll-snap-type:x mandatory;
-  overscroll-behavior-x:contain;
-  scrollbar-width:none;
-  padding-bottom:4px;
-}
-.campaign-track::-webkit-scrollbar{display:none}
-.campaign-track .campaign-banner {flex:0 0 100%;scroll-snap-align:start}
 .campaign-overlay {
   position:fixed;
   inset:0;

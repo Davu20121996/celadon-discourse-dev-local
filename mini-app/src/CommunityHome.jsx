@@ -1,5 +1,6 @@
 import { DynamicBanners } from './campaigns/Campaigns';
-import { useEffect, useRef, useState } from 'react';
+import { BannerCarousel } from './campaigns/BannerCarousel';
+import { useEffect, useState } from 'react';
 
 import { banners, categories, contentImageUrl, heroCopy, miniAppContentUrl } from './community';
 import { AccountAvatar, Icon } from './icons';
@@ -74,58 +75,13 @@ const eventsBanner = banners.find(({ key }) => key === 'banner-events');
 const featuredBanners = [eventsBanner, ...banners.filter((banner) => banner !== eventsBanner)];
 
 function CommunityBanners({ onTopic, slides }) {
-  const track = useRef(null);
-  const [active, setActive] = useState(0);
-
-  function selectBanner(index) {
-    const next = (index + featuredBanners.length) % featuredBanners.length;
-    track.current.scrollTo({ left: track.current.clientWidth * next });
-  }
-
-  function updateActiveBanner(event) {
-    const { scrollLeft, clientWidth } = event.currentTarget;
-    const index = Math.round(scrollLeft / clientWidth);
-    setActive(Math.max(0, Math.min(featuredBanners.length - 1, index)));
-  }
-
-  return (
-    <section className="community-banners" aria-labelledby="banners-title">
-      <div className="section-heading">
-        <h2 id="banners-title">Sự kiện nổi bật</h2>
-        <div className="banner-arrows">
-          <button aria-label="Banner trước" onClick={() => selectBanner(active - 1)}><Icon name="chevron" /></button>
-          <button aria-label="Banner tiếp theo" onClick={() => selectBanner(active + 1)}><Icon name="chevron" /></button>
-        </div>
-      </div>
-      <div className="banner-frame">
-        <div className="banner-track" ref={track} onScroll={updateActiveBanner}>
-          {featuredBanners.map(({ key, title, heading, description, icon, image, position }) => {
-            const custom = slides?.[key];
-            const detail = custom?.description ?? description;
-            return (
-              <button className="banner-card" key={key} onClick={() => onTopic(custom?.topic_id ?? key)}>
-                <Artwork source={contentImageUrl(custom?.image_url)} fallback={image} alt=""
-                  style={{ objectPosition: position }} />
-                <span className="banner-accent" aria-hidden="true" />
-                <span className="banner-copy">
-                  <span className="banner-badge"><span><Icon name={icon} /></span>{custom?.title ?? title}</span>
-                  <strong>{custom?.heading ?? heading}</strong>
-                  {detail && <span className="banner-description">{detail}</span>}
-                  <span className="banner-link">Xem chi tiết <Icon name="arrow" /></span>
-                </span>
-              </button>
-            );
-          })}
-        </div>
-      </div>
-      <div className="banner-pagination" aria-label="Chọn banner">
-        {featuredBanners.map(({ title, key }, index) => (
-          <button key={key} aria-label={'Xem banner ' + (slides?.[key]?.title ?? title)}
-            aria-current={index === active ? 'true' : undefined} onClick={() => selectBanner(index)} />
-        ))}
-      </div>
-    </section>
-  );
+  const items=featuredBanners.map(({ key, title, heading, description, icon, image, position })=>{
+    const custom=slides?.[key];
+    return {key,badge:custom?.title??title,heading:custom?.heading??heading,
+      description:custom?.description??description,icon,source:contentImageUrl(custom?.image_url),
+      fallback:image,position,onClick:()=>onTopic(custom?.topic_id??key)};
+  });
+  return <BannerCarousel items={items}/>;
 }
 
 const promotedCategories = new Set(['operations', 'feedback', 'maintenance']);

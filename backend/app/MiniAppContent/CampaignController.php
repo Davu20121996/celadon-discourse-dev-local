@@ -105,7 +105,8 @@ final class CampaignController
         $rows=$this->metadata()->where('kind',$kind)->orderBy('sort_order')->orderByDesc('id')->paginate(15)->withQueryString();
         $stats=$this->impressions()->whereIn('campaign_id',$rows->pluck('id'))->groupBy('campaign_id')->selectRaw('campaign_id,count(*) as views,count(distinct user_id) as people,count(clicked_at) as clicks,count(dismissed_at) as dismissals')->get()->keyBy('campaign_id');
         $edit=$r->query('edit')?$this->metadata()->where('id',(int)$r->query('edit'))->where('kind',$kind)->first():null;
-        return response()->view('admin-miniapp-campaigns',compact('kind','rows','edit','stats'))->header('Cache-Control','private, no-store');
+        $limits=CampaignText::limits($kind);
+        return response()->view('admin-miniapp-campaigns',compact('kind','rows','edit','stats','limits'))->header('Cache-Control','private, no-store');
     }
     public function adminImage(int $campaign)
     {
@@ -115,15 +116,16 @@ final class CampaignController
     }
     public function save(Request $r,?int $campaign=null)
     {
+        $limits=CampaignText::limits($r->input('kind')==='popup'?'popup':'banner');
         $d=$r->validate([
-            'kind'=>'required|in:banner,popup','title'=>'required|string|max:100','body'=>'nullable|string|max:2000',
+            'kind'=>'required|in:banner,popup','title'=>'required|string|max:'.$limits['title'],'body'=>'nullable|string|max:'.$limits['body'],
             'image'=>'nullable|file|image|mimes:jpg,jpeg,png,webp|max:1024|dimensions:max_width=3000,max_height=3000',
             'target_type'=>'required|in:all,residents,guest,role,building,apartment,group,user','target_value'=>'nullable|string|max:100',
             'destination'=>'nullable|in:topic,minicrm,service-requests,requests,forum,notifications','topic_id'=>'nullable|integer|min:1|required_if:destination,topic',
             'frequency'=>'required|in:once,daily,session,limited','max_views'=>'required|integer|min:1|max:100','sort_order'=>'required|integer|min:0|max:10000',
             'starts_at'=>'nullable|date_format:Y-m-d\TH:i','ends_at'=>'nullable|date_format:Y-m-d\TH:i',
             'status'=>'required|in:draft,active,paused,ended',
-        ]);
+        ], ['title.max'=>'Tiêu đề tối đa :max ký tự.','body.max'=>'Nội dung tối đa :max ký tự.']);
         if (!empty($d['starts_at']) && !empty($d['ends_at']) && $d['ends_at'] <= $d['starts_at']) throw ValidationException::withMessages(['ends_at'=>'Ngày kết thúc phải sau ngày bắt đầu.']);
         $target=$d['target_value']??null;
         $valid=match($d['target_type']){

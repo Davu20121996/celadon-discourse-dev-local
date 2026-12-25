@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Banner &amp; Popup · Celadon Admin</title>
     <link rel="stylesheet" href="/backend-admin.css?v={{ filemtime(public_path('backend-admin.css')) }}">
+    <link rel="stylesheet" href="/community-banner.css?v={{ filemtime(public_path('community-banner.css')) }}">
     <link rel="stylesheet" href="/campaign-display.css?v={{ filemtime(public_path('campaign-display.css')) }}">
     <link rel="stylesheet" href="/backend-admin-campaigns.css?v={{ filemtime(public_path('backend-admin-campaigns.css')) }}">
     <script src="/backend-admin-campaigns.js?v={{ filemtime(public_path('backend-admin-campaigns.js')) }}" defer></script>
@@ -35,6 +36,7 @@
                 $dateVal=fn($key)=>old($key,isset($edit->{$key})?\Illuminate\Support\Carbon::parse($edit->{$key},'UTC')->timezone('Asia/Ho_Chi_Minh')->format('Y-m-d\TH:i'):'');
                 $isPopup=$kind==='popup';
                 $previewImage=$edit?->image_mime?route('admin.campaigns.image',$edit->id):null;
+                $bannerPreviewImage=$previewImage??asset('diamond-residences.webp');
                 $selectedKind=$isPopup?'popup':'banner';
             @endphp
             <div class="campaign-layout">
@@ -84,10 +86,10 @@
                             <input type="hidden" name="kind" value="{{ $kind }}">
                             <fieldset class="campaign-form-section">
                                 <legend>Nội dung</legend>
-                                <label><span>Tiêu đề <span class="campaign-required">*</span></span><input required maxlength="100" name="title" value="{{ $val('title') }}" placeholder="Nhập tiêu đề"></label>
-                                <label>Nội dung<textarea name="body" rows="4" maxlength="2000" placeholder="Thông tin hiển thị cho cư dân">{{ $val('body') }}</textarea></label>
+                                <label><span class="campaign-field-heading"><span>Tiêu đề <span class="campaign-required">*</span></span><small data-count="title">{{ mb_strlen((string)$val('title','')) }}/{{ $limits['title'] }} ký tự</small></span><input required maxlength="{{ $limits['title'] }}" name="title" value="{{ $val('title') }}" placeholder="Nhập tiêu đề"></label>
+                                <label><span class="campaign-field-heading"><span>Nội dung</span><small data-count="body">{{ mb_strlen((string)$val('body','')) }}/{{ $limits['body'] }} ký tự</small></span><textarea name="body" rows="4" maxlength="{{ $limits['body'] }}" placeholder="Thông tin hiển thị cho cư dân">{{ $val('body') }}</textarea></label>
                                 <label>Hình ảnh<input type="file" name="image" accept="image/jpeg,image/png,image/webp"></label>
-                                <small>JPG, PNG hoặc WebP · Tối đa 1 MB. {{ $isPopup?'Ảnh giữ nguyên tỷ lệ trong popup.':'Khuyến nghị ảnh vuông hoặc có chủ thể ở giữa; banner hiển thị ảnh bên phải.' }}</small>
+                                <small>JPG, PNG hoặc WebP · Tối đa 1 MB. {{ $isPopup?'Ảnh giữ nguyên tỷ lệ; nếu không có ảnh, popup dùng ảnh nền và logo Diamond mặc định.':'Khuyến nghị ảnh vuông hoặc có chủ thể ở giữa; banner hiển thị ảnh bên phải.' }}</small>
                                 @if($previewImage)<small>Giữ ảnh hiện tại nếu không chọn ảnh mới.</small>@endif
                                 <small class="campaign-image-error" data-image-error hidden role="status"></small>
                                 <label>Nút dẫn tới<select name="destination">@foreach([''=>'Không có','topic'=>'Bài viết Discourse','minicrm'=>'Căn hộ','service-requests'=>'Yêu cầu dịch vụ','requests'=>'Yêu cầu của tôi','forum'=>'Diễn đàn','notifications'=>'Thông báo'] as $key=>$label)<option value="{{ $key }}" @selected(($val('destination','')??'')===$key)>{{ $label }}</option>@endforeach</select></label>
@@ -132,20 +134,20 @@
                             <div class="campaign-device-content">
                                 @if($isPopup)
                                     <div class="campaign-popup campaign-preview-popup {{ $previewImage?'campaign-has-image':'' }}" data-preview-card>
-                                        <span class="campaign-close" aria-hidden="true">×</span>
+                                        <div class="campaign-popup-brand"><span class="campaign-popup-wordmark" aria-hidden="true"></span><span class="campaign-close" aria-hidden="true">×</span></div>
                                         <div class="campaign-popup-scroll">
                                             <img class="campaign-popup-photo" data-preview-image data-original="{{ $previewImage }}" @if($previewImage) src="{{ $previewImage }}" @else hidden @endif alt="">
-                                            <div class="campaign-popup-copy"><h2 data-preview-title>{{ $val('title')?:'Tiêu đề popup' }}</h2><p data-preview-body @unless($val('body'))hidden @endunless>{{ $val('body') }}</p>
-                                                <div class="campaign-popup-actions"><span class="campaign-primary" data-preview-action @unless($val('destination'))hidden @endunless>Xem chi tiết</span><span class="campaign-secondary">Đóng</span></div>
-                                            </div>
+                                            <div class="campaign-popup-copy"><h2 data-preview-title>{{ $val('title')?:'Tiêu đề popup' }}</h2><p data-preview-body @unless($val('body'))hidden @endunless>{{ $val('body') }}</p></div>
                                         </div>
+                                        <div class="campaign-popup-actions"><span class="campaign-primary" data-preview-action @unless($val('destination'))hidden @endunless>Xem chi tiết <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12h17m-7-6 7 6-7 6"/></svg></span><span class="campaign-secondary">Đóng</span></div>
                                     </div>
                                 @else
                                     <h3 class="campaign-device-section">Sự kiện nổi bật</h3>
-                                    <article class="campaign-banner {{ $previewImage?'campaign-has-image':'' }}" data-preview-card>
-                                        <img class="campaign-banner-photo" data-preview-image data-original="{{ $previewImage }}" @if($previewImage) src="{{ $previewImage }}" @else hidden @endif alt="">
-                                        <div class="campaign-banner-copy"><h3 data-preview-title>{{ $val('title')?:'Tiêu đề banner' }}</h3><p data-preview-body @unless($val('body'))hidden @endunless>{{ $val('body') }}</p><span class="campaign-banner-action" data-preview-action @unless($val('destination'))hidden @endunless>Xem chi tiết →</span></div>
-                                    </article>
+                                    <div class="banner-frame"><article class="banner-card campaign-preview-banner" data-preview-card>
+                                        <img data-preview-image data-original="{{ $bannerPreviewImage }}" src="{{ $bannerPreviewImage }}" alt="">
+                                        <span class="banner-accent" aria-hidden="true"></span>
+                                        <span class="banner-copy"><span class="banner-badge"><span aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4m10-4v4M3 10h18"/></svg></span>Sự kiện cư dân</span><strong data-preview-title>{{ $val('title')?:'Tiêu đề banner' }}</strong><span class="banner-description" data-preview-body @unless($val('body'))hidden @endunless>{{ $val('body') }}</span><span class="banner-link" data-preview-action @unless($val('destination'))hidden @endunless>Xem chi tiết <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12h17m-7-6 7 6-7 6"/></svg></span></span>
+                                    </article></div>
                                 @endif
                             </div>
                         </div>

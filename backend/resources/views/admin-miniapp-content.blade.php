@@ -100,12 +100,12 @@
                             <legend class="account-search-label">Slide {{ $slide['title'] }}</legend>
                             <div class="settings-grid">
                                 <div class="field">
-                                    <label for="{{ $key }}-title">Nhãn</label>
+                                    <label for="{{ $key }}-title">Nhãn (tối đa 32 ký tự)</label>
                                     <input id="{{ $key }}-title" name="slides[{{ $key }}][title]" maxlength="32" required value="{{ $textValue('slides.'.$key.'.title', $slide['title']) }}">
-                                    <label for="{{ $key }}-heading">Tiêu đề</label>
-                                    <input id="{{ $key }}-heading" name="slides[{{ $key }}][heading]" maxlength="72" required value="{{ $textValue('slides.'.$key.'.heading', $slide['heading']) }}">
-                                    <label for="{{ $key }}-description">Mô tả</label>
-                                    <input id="{{ $key }}-description" name="slides[{{ $key }}][description]" maxlength="120" value="{{ $textValue('slides.'.$key.'.description', $slide['description']) }}">
+                                    <label for="{{ $key }}-heading">Tiêu đề (tối đa {{ $bannerLimits['title'] }} ký tự)</label>
+                                    <input id="{{ $key }}-heading" name="slides[{{ $key }}][heading]" maxlength="{{ $bannerLimits['title'] }}" required value="{{ $textValue('slides.'.$key.'.heading', $slide['heading']) }}">
+                                    <label for="{{ $key }}-description">Mô tả (tối đa {{ $bannerLimits['body'] }} ký tự)</label>
+                                    <input id="{{ $key }}-description" name="slides[{{ $key }}][description]" maxlength="{{ $bannerLimits['body'] }}" value="{{ $textValue('slides.'.$key.'.description', $slide['description']) }}">
                                     <label for="{{ $key }}-topic">Link bài viết Discourse hoặc ID topic</label>
                                     <input id="{{ $key }}-topic" name="slides[{{ $key }}][topic]" maxlength="1024" placeholder="https://forum.alnataplus.com/t/ten-bai-viet/93" value="{{ $textValue('slides.'.$key.'.topic', $slide['topic'] ?? '') }}">
                                 </div>

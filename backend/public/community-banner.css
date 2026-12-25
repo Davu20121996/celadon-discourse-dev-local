@@ -1,0 +1,155 @@
+/* Existing Sự kiện nổi bật design shared by static and campaign banners. */
+.banner-arrows { display: flex; gap: 5px; }
+
+.banner-arrows button {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 1px solid #e8deef;
+  border-radius: 50%;
+  background: #fcf9ff;
+  color: #61477b;
+}
+
+.banner-arrows svg { width: 15px; height: 15px; }
+.banner-arrows button:first-child svg { transform: rotate(180deg); }
+
+.banner-frame {
+  overflow: hidden;
+  border: 1px solid #e6d8ee;
+  border-radius: 14px;
+  box-shadow: 0 4px 12px #4b34671a;
+}
+
+.banner-track {
+  display: flex;
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+  scroll-snap-type: x mandatory;
+  scroll-behavior: smooth;
+  scrollbar-width: none;
+}
+
+.banner-track::-webkit-scrollbar { display: none; }
+
+.banner-card {
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  align-items: center;
+  flex: 0 0 100%;
+  min-width: 0;
+  min-height: clamp(140px, 34vw, 154px);
+  padding: 0;
+  border: 0;
+  color: #fffaf9;
+  background: #54224f;
+  scroll-snap-align: start;
+  text-align: left;
+  --banner-edge-top: 36%;
+  --banner-edge-bottom: 49%;
+}
+
+.banner-card:focus-visible { outline-color: #f5e6a6; outline-offset: -3px; }
+
+.banner-card img {
+  position: absolute;
+  z-index: -2;
+  inset: 0 0 0 auto;
+  width: calc(100% - var(--banner-edge-top));
+  height: 100%;
+  object-fit: cover;
+}
+
+.banner-card::before {
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  content: "";
+  background:
+    radial-gradient(ellipse at 33% 7%, #a63ca280, transparent 64%),
+    linear-gradient(120deg, #661966, var(--brand-purple-deep, #3d0d4a) 65%);
+  clip-path: polygon(0 0, var(--banner-edge-top) 0, var(--banner-edge-bottom) 100%, 0 100%);
+}
+
+.banner-accent {
+  position: absolute;
+  z-index: -1;
+  bottom: 0;
+  left: calc(var(--banner-edge-bottom) - 21%);
+  width: 21%;
+  height: 33%;
+  background: conic-gradient(from -110deg at 53% 69%,
+    #e0b874 0deg 64deg, #b1c36a 64deg 160deg, #8b407a 160deg 243deg, #549abb 243deg);
+  clip-path: polygon(0 100%, 83% 0, 100% 100%);
+}
+
+.banner-copy {
+  display: grid;
+  gap: 5px;
+  width: 43%;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  padding: 9px 8px 10px clamp(9px, 3vw, 15px);
+}
+
+.banner-badge {
+  display: inline-flex;
+  justify-self: start;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  padding: 2px 8px 2px 3px;
+  border: 1px solid #f9e8f332;
+  border-radius: 999px;
+  background: #f9d7f231;
+  font-size: clamp(9px, 2.4vw, 11px);
+  font-weight: 670;
+  line-height: 1.18;
+}
+
+.banner-badge > span {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #3b0c32a8;
+}
+
+.banner-badge svg { width: 11px; height: 11px; }
+.banner-copy strong { font-size: clamp(14px, 3.75vw, 18px); line-height: 1.1; letter-spacing: -.025em; }
+.banner-description { color: #f4e4f0; font-size: clamp(10px, 2.6vw, 11.5px); line-height: 1.27; }
+
+.banner-link {
+  display: inline-flex;
+  justify-self: start;
+  align-items: center;
+  gap: 6px;
+  margin-top: 1px;
+  padding: 4px 8px;
+  border-radius: 999px;
+  color: #502046;
+  background: linear-gradient(130deg, #fff9fb, #eddbec);
+  font-size: clamp(9px, 2.5vw, 11px);
+  font-weight: 740;
+  white-space: nowrap;
+}
+
+.banner-link svg { width: 12px; height: 12px; }
+
+@media (max-width: 360px) {
+  .banner-card { --banner-edge-top: 39%; --banner-edge-bottom: 53%; }
+  .banner-copy { width: 46%; }
+}
+
+
+.banner-pagination { display: flex; justify-content: center; gap: 3px; margin-top: 2px; }
+.banner-pagination button { display: grid; place-items: center; width: 28px; height: 24px; padding: 0; border: 0; background: transparent; }
+.banner-pagination button::before { content: ""; width: 6px; height: 6px; border-radius: 999px; background: #d3c5de; }
+.banner-pagination [aria-current="true"]::before { width: 17px; background: #71265f; }
+

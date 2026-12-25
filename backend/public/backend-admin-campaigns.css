@@ -76,6 +76,9 @@
 .campaign-form-section legend {font-weight:700;font-size:14px;padding:0 6px;color:var(--brand-dark)}
 .campaign-form label {display:grid;gap:6px;min-width:0;font-size:13px;font-weight:650;color:var(--ink-soft)}
 .campaign-required{color:var(--danger);display:inline}
+.campaign-field-heading{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.campaign-field-heading small{font-weight:400;white-space:nowrap}
+.campaign-field-heading small.is-over-limit{color:var(--danger);font-weight:650}
 .campaign-form input:not([type=hidden]),.campaign-form select,.campaign-form textarea {
     display:block;
     border:1px solid var(--line-strong);
@@ -114,15 +117,20 @@
 .campaign-device-header {background:#300a40;color:#fff;font:650 14px/1.4 "Segoe UI",system-ui,sans-serif;padding:14px 16px}
 .campaign-device-content {min-height:190px;padding:13px;}
 .campaign-device-section {font:700 16px/1.4 "Segoe UI",system-ui,sans-serif;letter-spacing:-.02em;color:#4b0b40;margin:2px 0 10px}
-.campaign-device--popup .campaign-device-content {display:grid;place-items:center;min-height:270px;background:linear-gradient(145deg,#eee6f2,#d5c6df);padding:14px}
-.campaign-preview-popup {max-height:440px;box-shadow:0 9px 26px #3d0d4a33}
-.campaign-device .campaign-banner-copy h3 {font-size:17px}
-.campaign-device .campaign-popup-copy h2 {font-size:19px}
+.campaign-device--popup .campaign-device-content {display:grid;place-items:center;min-height:365px;background:radial-gradient(ellipse at 50% 42%,#eee3f0,#beaccb 110%);padding:14px}
+.campaign-preview-popup {max-height:540px;box-shadow:0 14px 34px #3d0d4a40}
+.campaign-device .campaign-preview-banner {font-family:"Inter","Segoe UI",Roboto,system-ui,sans-serif;line-height:1.2;min-height:154px;--banner-edge-top:36%;--banner-edge-bottom:49%}
+.campaign-device .banner-card [hidden]{display:none!important}
+.campaign-device .banner-copy{padding:9px 8px 10px 12px;width:43%}
+.campaign-device .banner-copy strong{font-size:15px;line-height:1.1}
+.campaign-device .banner-description{font-size:11px;line-height:1.27}
+.campaign-device .banner-badge,.campaign-device .banner-link{font-size:10px;line-height:1.18}
+.campaign-device .campaign-popup-copy h2 {font-size:22px}
 .campaign-device .campaign-popup-photo {max-height:205px}
 .campaign-preview-card .campaign-preview-note {color:var(--muted);font-size:12px;line-height:1.5;margin-top:14px;margin-bottom:0}
 .campaign-preview-popup .campaign-close {pointer-events:none}
 .campaign-back-to-editor {font-size:12px;font-weight:650}
-.campaign-preview-card .campaign-banner-action,.campaign-preview-card .campaign-primary,.campaign-preview-card .campaign-secondary {cursor:default}
+.campaign-preview-card .banner-link,.campaign-preview-card .campaign-primary,.campaign-preview-card .campaign-secondary {cursor:default}
 @media (min-width:1360px) {
   .campaign-layout {grid-template-columns:minmax(235px,.8fr) minmax(0,2.2fr)}
   .campaign-editor-area {grid-template-columns:minmax(0,1.23fr) minmax(265px,1fr);align-items:start}

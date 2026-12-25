@@ -1,177 +1,165 @@
-/* Shared resident-facing campaign design; also loaded by the Admin live preview.
-   Keep scoped to campaign components so the Admin retains its teal design system. */
-.campaign-banner,
+/* Shared popup artwork and layout for Zalo Mini App and Admin preview. */
 .campaign-popup {
   --campaign-plum: #3d0d4a;
   --campaign-purple: #591368;
   --campaign-gold: #e6c488;
   --campaign-ink: #39223f;
   --campaign-muted: #68576d;
+  position: relative;
+  isolation: isolate;
   font-family: "Inter", "Segoe UI", Roboto, system-ui, sans-serif;
   box-sizing: border-box;
   min-width: 0;
-}
-.campaign-banner *, .campaign-popup * { box-sizing: border-box; }
-.campaign-banner {
-  position: relative;
-  isolation: isolate;
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  min-height: 152px;
-  overflow: hidden;
-  border-radius: 16px;
-  border: 1px solid #6f3977;
-  background: linear-gradient(145deg, #672459 0%, var(--campaign-purple) 45%, var(--campaign-plum) 100%);
-  color: #fffaf9;
-  box-shadow: 0 5px 14px #3d0d4a20;
-}
-.campaign-banner-photo {
-  position: absolute;
-  z-index: -2;
-  inset: 0 0 0 auto;
-  display: block;
-  width: 49%;
-  height: 100%;
-  object-fit: cover;
-  object-position: center;
-  background: #582560;
-}
-.campaign-banner.campaign-has-image::before {
-  content: "";
-  position: absolute;
-  z-index: -1;
-  inset: 0;
-  background: linear-gradient(90deg,#672459 0%,#591368 43%,#3d0d4a 53%,#3d0d4ab8 62%,#3d0d4a15 86%);
-}
-.campaign-banner-copy {
-  display: grid;
-  align-content: center;
-  gap: 9px;
-  min-width: 0;
-  min-height: 152px;
-  padding: 16px 18px 18px;
-  overflow-wrap: anywhere;
-  position: relative;
-}
-.campaign-has-image .campaign-banner-copy { width: 61%; }
-.campaign-banner-copy::before {
-  content: "";
-  width: 40px;
-  height: 3px;
-  border-radius: 9px;
-  background: linear-gradient(90deg, #c79b5e, #f5dca8);
-}
-.campaign-banner-copy h3, .campaign-popup-copy h2 {
-  margin: 0;
-  line-height: 1.3;
-  font-weight: 750;
-  letter-spacing: -.02em;
-}
-.campaign-banner-copy h3 { color: #fffaf9; font-size: clamp(15px, 4vw, 18px); }
-.campaign-banner-copy p, .campaign-popup-copy p {
-  margin: 0;
-  white-space: pre-wrap;
-  font-size: 14px;
-  line-height: 1.55;
-  overflow-wrap: anywhere;
-}
-.campaign-banner-copy p { color: #f5e9f6; font-size: 12px; }
-.campaign-banner-action {
-  display: inline-flex;
-  align-items: center;
-  justify-content: flex-start;
-  justify-self: start;
-  gap: 6px;
-  border: 0;
-  border-radius: 8px;
-  padding: 6px 0;
-  background: transparent;
-  color: #f6dca7;
-  font: 700 13px/1.4 "Inter", "Segoe UI", system-ui, sans-serif;
-  text-decoration: none;
-}
-.campaign-banner-action svg { width: 16px; height: 16px; flex: none; }
-.campaign-popup {
-  position: relative;
   width: 100%;
-  max-width: 420px;
+  max-width: 390px;
   max-height: min(82vh, 660px);
   max-height: min(82dvh, 660px);
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  border-radius: 22px;
-  border: 1px solid #eaddee;
-  background: #fff;
+  border: 1px solid #b99b7166;
+  border-radius: 25px;
+  background: #fffdfb;
   color: var(--campaign-ink);
-  box-shadow: 0 18px 56px #160c2780;
+  box-shadow: 0 22px 64px #160c2780, 0 2px 12px #1c0a2c38;
 }
-.campaign-popup-scroll { overflow-y: auto; overscroll-behavior: contain; min-height: 0; }
+.campaign-popup * { box-sizing: border-box; }
+/* Without a campaign image, use the existing project artwork as a branded header.
+   With an upload, keep the logo strip compact and show the uploaded image in full. */
+.campaign-popup-brand {
+  position: relative;
+  flex: none;
+  min-height: 132px;
+  display: grid;
+  place-items: center;
+  padding: 22px 50px 22px;
+  border-bottom: 2px solid #d6b57b;
+  background:
+    linear-gradient(112deg, #310a43f5 12%, #4b1545dd 60%, #310a43bb),
+    url('./diamond-residences.webp') center 54% / cover no-repeat;
+}
+.campaign-popup-brand::after {
+  content: '';
+  position: absolute;
+  inset: auto 12% 0;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, #fff0bd, transparent);
+  pointer-events: none;
+}
+.campaign-popup-wordmark {
+  display: block;
+  width: min(100%, 152px);
+  aspect-ratio: 308 / 112;
+  background: url('./miniapp-diamond-wordmark.webp') center / contain no-repeat;
+  filter: drop-shadow(0 2px 8px #10041666);
+}
+.campaign-has-image .campaign-popup-brand {
+  min-height: 65px;
+  justify-items: start;
+  padding: 13px 52px 13px 20px;
+  background: linear-gradient(120deg,#300a40,#591368 70%,#421033);
+}
+.campaign-has-image .campaign-popup-wordmark { width: 104px; }
+.campaign-close {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  top: 11px;
+  right: 11px;
+  z-index: 2;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: #fff;
+  font: 400 25px/1 system-ui,sans-serif;
+}
+.campaign-close::before {
+  content: '';
+  position: absolute;
+  inset: 5px;
+  border: 1px solid #ffffff50;
+  border-radius: 50%;
+  background: #ffffff16;
+  z-index: -1;
+}
+.campaign-popup-scroll { overflow-y: auto; overscroll-behavior: contain; min-height: 0; flex: 1 1 auto; }
 .campaign-popup-photo {
   display: block;
   width: 100%;
-  max-height: min(38vh, 290px);
-  max-height: min(38dvh, 290px);
+  max-height: min(34vh, 280px);
+  max-height: min(34dvh, 280px);
   object-fit: contain;
   object-position: center;
-  background: linear-gradient(145deg, #672459, #3d0d4a);
-}
-.campaign-popup::before {
-  content: "";
-  flex: none;
-  height: 5px;
-  background: linear-gradient(90deg,#591368,#d6b57b,#591368);
+  background: #f2edf4;
+  border-bottom: 1px solid #ece4ec;
 }
 .campaign-popup-copy {
   display: grid;
   gap: 12px;
   text-align: center;
-  padding: 21px 20px 20px;
+  padding: 25px 24px 19px;
   overflow-wrap: anywhere;
+  background: linear-gradient(180deg,#fffaf3 0%,#fffdfb 74%);
 }
-.campaign-popup:not(.campaign-has-image) .campaign-popup-copy { padding-top: 48px; }
-.campaign-popup-copy h2 { font-size: clamp(18px, 5vw, 23px); color: var(--campaign-plum); }
-.campaign-popup-copy p { color: var(--campaign-muted); }
-.campaign-close {
-  position: absolute;
+.campaign-popup-copy h2 {
+  margin: 0;
+  font-size: clamp(20px, 5.7vw, 25px);
+  line-height: 1.28;
+  font-weight: 750;
+  letter-spacing: -.035em;
+  color: var(--campaign-plum);
+}
+.campaign-popup-copy p {
+  margin: 0;
+  white-space: pre-wrap;
+  font-size: 14px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+  color: var(--campaign-muted);
+}
+.campaign-popup-actions {
+  flex: none;
   display: grid;
-  place-items: center;
-  top: 13px;
-  right: 12px;
-  z-index: 2;
-  width: 34px;
-  height: 34px;
-  padding: 0;
-  border: 1px solid #dfd2e2;
-  border-radius: 50%;
-  background: #fff;
-  color: #54265f;
-  font: 400 24px/1 system-ui,sans-serif;
-  box-shadow: 0 2px 10px #1e092a26;
+  gap: 5px;
+  padding: 0 22px 20px;
+  background: #fffdfb;
 }
-.campaign-popup-actions { display: grid; gap: 9px; margin-top: 4px; }
 .campaign-primary, .campaign-secondary {
   display: inline-flex;
-  min-height: 44px;
+  min-height: 46px;
   align-items: center;
   justify-content: center;
+  gap: 8px;
   width: 100%;
-  border-radius: 11px;
+  border-radius: 13px;
   padding: 11px 15px;
   font: 700 14px/1.4 "Inter","Segoe UI",system-ui,sans-serif;
   text-align: center;
 }
-.campaign-primary {
-  background: linear-gradient(145deg,#672459,#591368 60%,#3d0d4a);
-  border: 1px solid #591368;
+.campaign-primary,
+.campaign-secondary:only-child,
+.campaign-primary[hidden] + .campaign-secondary {
+  background: linear-gradient(105deg,#70265e,#591368 58%,#3d0d4a);
+  border: 1px solid #a57b48;
   color: #fff;
+  box-shadow: 0 4px 12px #4b174628, inset 0 1px 0 #ffffff24;
 }
-.campaign-secondary { background: #fcf9fd; border: 1px solid #e4d8e8; color: #5b2466; }
-.campaign-banner-action:focus-visible, .campaign-primary:focus-visible, .campaign-secondary:focus-visible, .campaign-close:focus-visible { outline: 2px solid #b98a46; outline-offset: 3px; }
-.campaign-banner [hidden], .campaign-popup [hidden] { display: none !important; }
+.campaign-primary svg { width: 16px; height: 16px; flex: none; }
+.campaign-secondary { background: transparent; border: 1px solid transparent; color: #6d5272; }
+.campaign-primary:focus-visible, .campaign-secondary:focus-visible, .campaign-close:focus-visible { outline: 2px solid #b98a46; outline-offset: 3px; }
+.campaign-popup [hidden] { display: none !important; }
 @media(max-width:360px){
-  .campaign-banner-copy{padding:14px;gap:8px}
-  .campaign-has-image .campaign-banner-copy {width: 63%;}
-  .campaign-popup-copy{padding:18px 15px 15px}
+  .campaign-popup-copy{padding:22px 17px 16px}
+  .campaign-popup-actions{padding:0 16px 16px}
+  .campaign-popup-brand{min-height:116px}
+  .campaign-has-image .campaign-popup-brand{min-height:65px}
+}
+@media(max-height:500px){
+  .campaign-popup-brand{min-height:76px;padding-block:12px}
+  .campaign-popup-wordmark{width:104px}
+  .campaign-popup-copy{padding-block:15px}
+  .campaign-popup-actions{padding-bottom:10px;gap:1px}
 }

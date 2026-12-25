@@ -1210,15 +1210,35 @@ final class MiniCrmTest extends TestCase
         $this->admin();
         $this->get('/admin/campaigns?kind=popup')->assertOk()
             ->assertSee('Xem trước trên Mini App')->assertSee('campaign-popup-scroll', false)
-            ->assertSee('campaign-display.css', false)->assertSee('data-limited-field', false);
+            ->assertSee('campaign-popup-brand', false)->assertSee('campaign-popup-wordmark', false)
+            ->assertSeeInOrder(['campaign-popup-brand', 'campaign-popup-scroll', 'campaign-popup-actions'], false)
+            ->assertSee('campaign-display.css', false)->assertSee('data-limited-field', false)
+            ->assertSee('maxlength="60" name="title"', false)->assertSee('maxlength="240"', false);
         $this->get('/admin/campaigns?kind=banner')->assertOk()
-            ->assertSee('campaign-banner-photo', false)->assertSee('data-preview-image', false)
+            ->assertSee('banner-card campaign-preview-banner', false)->assertSee('data-preview-image', false)
+            ->assertSee('community-banner.css', false)->assertSee('maxlength="40" name="title"', false)->assertSee('maxlength="70"', false)
             ->assertDontSee('data-limited-field', false);
         $this->post('/admin/campaigns',['kind'=>'popup','title'=>'Test campaign','target_type'=>'all','frequency'=>'once','max_views'=>1,'sort_order'=>0,'status'=>'draft','starts_at'=>'2027-01-01T08:00'])->assertRedirect();
         $id=DB::table('miniapp_campaigns')->where('title','Test campaign')->value('id');
         $this->assertNotEmpty($id);
         $this->get('/admin/campaigns?kind=popup&edit='.$id)->assertOk()->assertSee('Test campaign');
         $this->assertDatabaseCount('miniapp_campaign_impressions',0);
+    }
+
+    public function test_campaign_text_limits_are_enforced_by_kind(): void
+    {
+        $this->admin();
+        foreach (['banner'=>[40,70], 'popup'=>[60,240]] as $kind=>[$titleMax,$bodyMax]) {
+            $payload=['kind'=>$kind,'title'=>str_repeat('a',$titleMax),'body'=>str_repeat('b',$bodyMax),
+                'target_type'=>'all','frequency'=>'once','max_views'=>1,'sort_order'=>0,'status'=>'draft'];
+            $this->postJson('/admin/campaigns',array_replace($payload,['title'=>str_repeat('a',$titleMax+1)]))
+                ->assertUnprocessable()->assertJsonValidationErrors('title');
+            $this->postJson('/admin/campaigns',array_replace($payload,['body'=>str_repeat('b',$bodyMax+1)]))
+                ->assertUnprocessable()->assertJsonValidationErrors('body');
+            $this->post('/admin/campaigns',$payload)->assertRedirect();
+            $this->assertDatabaseHas('miniapp_campaigns',['kind'=>$kind,'title'=>$payload['title'],'body'=>$payload['body']]);
+        }
+        $this->assertDatabaseCount('miniapp_campaigns',2);
     }
 
     public function test_campaign_once_per_account_and_targeting(): void

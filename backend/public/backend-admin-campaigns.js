@@ -22,11 +22,27 @@
     group: "Nhập ID nhóm có trong Admin.",
     user: "Nhập ID tài khoản có trong Admin.",
   };
+  function updateCount(name) {
+    const input=field(name);
+    const count=Array.from(input.value).length;
+    const max=input.maxLength;
+    const counter=form.querySelector('[data-count="'+name+'"]');
+    if(counter){counter.textContent=count+'/'+max+' ký tự';counter.classList.toggle('is-over-limit',count>max);}
+    input.setCustomValidity(count>max?'Nội dung vượt quá '+max+' ký tự.':'');
+  }
+  function previewText(name,kind) {
+    const input=field(name);
+    const value=input.value;
+    if(kind!=='banner')return value;
+    const chars=Array.from(value.replace(/\s+/gu,' ').trim());
+    return chars.length>input.maxLength?chars.slice(0,input.maxLength-1).join('').trimEnd()+'…':chars.join('');
+  }
   function update() {
     const kind = field("kind").value;
-    if (title) title.textContent = field("title").value.trim() || (kind === "popup" ? "Tiêu đề popup" : "Tiêu đề banner");
+    updateCount('title');updateCount('body');
+    if (title) title.textContent = previewText('title',kind).trim() || (kind === "popup" ? "Tiêu đề popup" : "Tiêu đề banner");
     if (body) {
-      body.textContent = field("body").value;
+      body.textContent = previewText('body',kind);
       body.hidden = !field("body").value.trim();
     }
     const destination = field("destination").value;
