@@ -32,7 +32,7 @@ final class TicketController
             minicrm_verifications.link_error as link_error, minicrm_verifications.link_status as link_status,
             minicrm_verifications.created_at as created_at, 1 as operational,
             applicant.id as user_id, minicrm_verifications.note as note, minicrm_verifications.decision_note as decision_note,
-            CAST(minicrm_verifications.valid_until AS TEXT) as valid_until, CAST(NULL AS TEXT) as resident_roles
+            CAST(minicrm_verifications.valid_until AS TEXT) as valid_until, CAST(NULL AS TEXT) as resident_roles, CAST(NULL AS TEXT) as category_label
         ");
         $c=Crm::cardRows()->select([])->selectRaw("
             'card' as source, CAST(minicrm_cards.id AS TEXT) as id, 'card_request' as kind,
@@ -45,7 +45,7 @@ final class TicketController
             card_request.sync_status as sync_status, card_request.sync_error as sync_error,
             CAST(NULL AS TEXT) as link_error, CAST(NULL AS TEXT) as link_status, minicrm_cards.created_at as created_at,
             CASE WHEN apartment.is_active AND settings.is_active THEN 1 ELSE 0 END as operational,
-            membership.user_id as user_id, CAST(NULL AS TEXT) as note, CAST(NULL AS TEXT) as decision_note, CAST(NULL AS TEXT) as valid_until, CAST(NULL AS TEXT) as resident_roles
+            membership.user_id as user_id, CAST(NULL AS TEXT) as note, CAST(NULL AS TEXT) as decision_note, CAST(NULL AS TEXT) as valid_until, CAST(NULL AS TEXT) as resident_roles, CAST(NULL AS TEXT) as category_label
         ");
         $g=Crm::table('service_requests as sr')->leftJoin('minicrm_apartments as apt','apt.id','=','sr.apartment_id')
             ->whereNotIn('sr.kind',['verification','card_request','member_invitation'])
@@ -56,7 +56,7 @@ final class TicketController
                 'service' as source, CAST(sr.id AS TEXT) as id, sr.kind, sr.reference, sr.apartment_id, apt.code as apartment_code,
                 CAST(NULL AS TEXT) as user_name, sr.kind as title, sr.status, sr.workflow_stage, sr.ticket_id, sr.approval_id,
                 sr.sync_status, sr.sync_error, CAST(NULL AS TEXT) as link_error, CAST(NULL AS TEXT) as link_status, sr.created_at, 1 as operational,
-                CAST(NULL AS BIGINT) as user_id, CAST(NULL AS TEXT) as note, CAST(NULL AS TEXT) as decision_note, CAST(NULL AS TEXT) as valid_until, CAST(NULL AS TEXT) as resident_roles
+                CAST(NULL AS BIGINT) as user_id, CAST(NULL AS TEXT) as note, CAST(NULL AS TEXT) as decision_note, CAST(NULL AS TEXT) as valid_until, CAST(NULL AS TEXT) as resident_roles, CAST(NULL AS TEXT) as category_label
             ");
         $h=DB::table('helpdesk_tickets as ht')->leftJoin('users as u','u.id','=','ht.user_id')
             ->leftJoin('minicrm_apartments as apt','apt.id','=','ht.apartment_id')
@@ -68,7 +68,7 @@ final class TicketController
                      WHEN ht.remote_status IN (2,4) THEN 'processing' WHEN ht.remote_status IN (5,6) THEN 'done' ELSE 'unknown' END as workflow_stage,
                 ht.glpi_id as ticket_id, CAST(NULL AS BIGINT) as approval_id, ht.sync_state as sync_status,
                 CAST(NULL AS TEXT) as sync_error, CAST(NULL AS TEXT) as link_error, CAST(NULL AS TEXT) as link_status, ht.created_at, 1 as operational,
-                ht.user_id as user_id, CAST(NULL AS TEXT) as note, CAST(NULL AS TEXT) as decision_note, CAST(NULL AS TEXT) as valid_until, ht.resident_roles
+                ht.user_id as user_id, CAST(NULL AS TEXT) as note, CAST(NULL AS TEXT) as decision_note, CAST(NULL AS TEXT) as valid_until, ht.resident_roles, CAST(ht.category_label AS TEXT) as category_label
             ");
         $q=DB::query()->fromSub($v->unionAll($c)->unionAll($g)->unionAll($h),'tickets');
         if (isset($f['kind'])) {

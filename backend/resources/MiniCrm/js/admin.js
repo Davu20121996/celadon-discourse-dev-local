@@ -1244,7 +1244,7 @@ const ticketBadge = stage => {
 function queueActions(row, glpiEnabled, glpiBase) {
   const btn=(action,label,cls='btn--secondary')=>`<button type="button" class="btn btn--sm ${cls}" data-ticket-action="${action}" data-ticket-ref="${esc(row.reference)}">${esc(label)}</button>`;
   const openGlpi=glpiBase && row.ticket_id ? `<a class="btn btn--secondary btn--sm" href="${esc(glpiBase+'/front/ticket.form.php?id='+encodeURIComponent(row.ticket_id))}" target="_blank" rel="noopener noreferrer">Mở GLPI</a>` : '';
-  if (row.source==='helpdesk') return openGlpi || '<span class="small muted">Xử lý trên GLPI</span>';
+  if (row.source==='helpdesk') return openGlpi || '<span class="small muted">Đã lưu nội bộ · Chờ GLPI</span>';
   if (['done','rejected'].includes(row.workflow_stage)) return openGlpi || '—';
   if (row.source==='verification' && row.status==='approved') {
     return `<div class="row-actions ticket-actions"><a class="btn btn--secondary btn--sm" href="#/apartments/${row.apartment_id}">Xử lý căn hộ</a>${row.link_status==='blocked'?btn('link','Hoàn thành liên kết','btn--primary'):''}${openGlpi}</div>`;
@@ -1268,11 +1268,10 @@ async function renderHelpdeskCategories() {
   setNavActive('helpdesk-categories');
   if (!isBql()) { contentEl.textContent='Bạn không có quyền quản lý danh mục ticket.'; return; }
   contentEl.innerHTML=`<div class="panel"><div class="panel__head"><h2>Danh mục sự cố và yêu cầu dịch vụ</h2><a class="btn btn--secondary" href="#/tickets">Quản lý ticket</a></div>
-    <p class="muted small">Tạo danh mục GLPI mới hoặc liên kết ID danh mục đã có. Chỉ danh mục đang bật mới hiện trên Mini App.</p>
+    <p class="muted small">Danh mục được lưu nội bộ và dùng ngay trên Mini App. Nếu chưa liên kết GLPI, ticket được gửi vào danh mục chung. Có thể nhập ID GLPI sau khi đã cấu hình.</p>
     <form class="toolbar" data-category-create>
       <label class="field">Loại ticket<select name="kind"><option value="incident">Báo sự cố</option><option value="request">Yêu cầu dịch vụ</option></select></label>
       <label class="field">Tên danh mục<input name="label" required maxlength="200" placeholder="Ví dụ: Điện, nước"></label>
-      <label class="field">ID GLPI có sẵn (không bắt buộc)<input name="glpi_id" type="number" min="1" step="1" placeholder="Để trống để tạo mới"></label>
       <div class="toolbar-actions"><button type="submit" class="btn">+ Thêm danh mục</button></div>
     </form><div data-category-status role="status"></div><div class="table-wrap" data-category-list></div></div>`;
   const panel=contentEl.firstElementChild, list=panel.querySelector('[data-category-list]'), status=panel.querySelector('[data-category-status]');
@@ -1284,28 +1283,28 @@ async function renderHelpdeskCategories() {
     try {
       const rows=dataOf(await api.get('/helpdesk/categories'));
       if (!panel.isConnected) return;
-      list.innerHTML=Object.entries(kinds).map(([kind,label])=>`<h3>${label}</h3><table class="data-table"><thead><tr><th>ID GLPI</th><th>Tên hiển thị</th><th>Trạng thái</th><th>Thao tác</th></tr></thead><tbody>${rows.filter(row=>row.kind===kind).map(row=>`<tr data-category-row data-kind="${kind}" data-id="${Number(row.id)}"><td>#${Number(row.id)}</td><td><label class="field"><input aria-label="Tên danh mục" value="${esc(row.label)}" maxlength="200" required></label></td><td><label><input type="checkbox" ${row.is_active?'checked':''}> Bật trên Mini App</label></td><td><button type="button" class="btn btn--secondary" data-category-save>Lưu</button></td></tr>`).join('')||'<tr><td colspan="4" class="muted">Chưa có danh mục.</td></tr>'}</tbody></table>`).join('');
+      list.innerHTML=Object.entries(kinds).map(([kind,label])=>`<h3>${label}</h3><table class="data-table"><thead><tr><th>Tên hiển thị</th><th>Liên kết GLPI (tùy chọn)</th><th>Trạng thái</th><th>Thao tác</th></tr></thead><tbody>${rows.filter(row=>row.kind===kind).map(row=>`<tr data-category-row data-kind="${kind}" data-id="${Number(row.id)}"><td><label class="field"><input data-category-label aria-label="Tên danh mục" value="${esc(row.label)}" maxlength="200" required></label></td><td>${row.is_local?`<label class="field"><input data-category-glpi aria-label="ID GLPI" type="number" min="1" max="999999999999" step="1" value="${row.glpi_id?Number(row.glpi_id):''}" placeholder="Chưa liên kết"></label>`:`#${Number(row.glpi_id)}`}<div class="small muted">${row.glpi_id?'Đã liên kết':'GLPI chung'}</div></td><td><label><input type="checkbox" ${row.is_active?'checked':''}> Bật trên Mini App</label></td><td><button type="button" class="btn btn--secondary" data-category-save>Lưu</button></td></tr>`).join('')||'<tr><td colspan="4" class="muted">Chưa có danh mục.</td></tr>'}</tbody></table>`).join('');
     } catch(error) { list.textContent=error.message; }
   }
   form.addEventListener('submit',async event=>{
     event.preventDefault();
     const button=form.querySelector('button');
     if(button.disabled)return;
-    const fields=new FormData(form), id=fields.get('glpi_id');
+    const fields=new FormData(form);
     button.disabled=true; message('Đang lưu danh mục…');
     try {
-      await api.post('/helpdesk/categories',{kind:fields.get('kind'),label:fields.get('label').trim(),glpi_id:id?Number(id):null});
+      await api.post('/helpdesk/categories',{kind:fields.get('kind'),label:fields.get('label').trim()});
       form.reset(); message('Đã thêm danh mục.'); await load();
     } catch(error) { message(error.message,true); } finally { button.disabled=false; }
   });
   list.addEventListener('click',async event=>{
     const button=event.target.closest('[data-category-save]');
     if(!button||button.disabled)return;
-    const row=button.closest('[data-category-row]'), input=row.querySelector('input:not([type=checkbox])');
-    if(!input.reportValidity())return;
+    const row=button.closest('[data-category-row]'), input=row.querySelector('[data-category-label]'), glpi=row.querySelector('[data-category-glpi]');
+    if(!input.reportValidity()||(glpi&&!glpi.reportValidity()))return;
     button.disabled=true; message('Đang cập nhật…');
     try {
-      await api.patch(`/helpdesk/categories/${row.dataset.kind}/${row.dataset.id}`,{label:input.value.trim(),is_active:row.querySelector('input[type=checkbox]').checked});
+      await api.patch(`/helpdesk/categories/${row.dataset.kind}/${row.dataset.id}`,{label:input.value.trim(),is_active:row.querySelector('input[type=checkbox]').checked,...(glpi?{glpi_id:glpi.value?Number(glpi.value):null}:{})});
       message('Đã cập nhật danh mục.'); await load();
     } catch(error) {message(error.message,true);} finally {button.disabled=false;}
   });
@@ -1355,7 +1354,7 @@ async function renderTickets() {
         const name=ticketKinds[r.kind]??r.kind;
         const detail=r.source==='verification'?ROLE_LABELS[r.title]:r.source==='card'?CARD_TYPE_LABELS[r.title]:r.source==='helpdesk'?r.title:'';
         const status=r.source==='card'?CARD_STATUS_LABELS[r.status]:VERIFICATION_STATUS_LABELS[r.status]??r.status;
-        return `<tr><td><strong>${esc(name)}</strong>${detail?`<div class="small">${esc(detail)}</div>`:''}<div class="small muted">${r.ticket_id?'GLPI #'+esc(r.ticket_id):esc(r.reference)}</div>${r.approval_id?`<div class="small muted">Approval #${esc(r.approval_id)}</div>`:''}</td>
+        return `<tr><td><strong>${esc(name)}</strong>${detail?`<div class="small">${esc(detail)}</div>`:''}${r.category_label?`<div class="small muted">Danh mục: ${esc(r.category_label)}</div>`:''}<div class="small muted">${r.ticket_id?'GLPI #'+esc(r.ticket_id):esc(r.reference)}</div>${r.approval_id?`<div class="small muted">Approval #${esc(r.approval_id)}</div>`:''}</td>
         <td>${r.apartment_id?`<a href="#/apartments/${r.apartment_id}">${esc(r.apartment_code??'Căn hộ')}</a>`:'—'}<div class="small muted">${r.user_id?`<a href="#/users/${r.user_id}">${esc(r.user_name??'#'+r.user_id)}</a>`:esc(r.user_name??'')}</div>${Array.isArray(r.resident_roles)&&r.resident_roles.length?`<div>${tagsHtml(r.resident_roles)}</div>`:''}</td>
         <td>${esc(status??'—')}${r.link_status==='blocked'?'<div class="small muted">Chờ xử lý liên kết</div>':''}
         ${r.source==='verification'?`<div class="small muted">Hạn: ${r.valid_until?fmtDate(r.valid_until):'Chưa ghi hạn'}</div>

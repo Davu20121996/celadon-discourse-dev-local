@@ -58,7 +58,7 @@ function Catalog({navigate,refreshSummary,apartmentId,kind,setKind}) {
     setForm(f=>({...f,apartment_id:apartmentValue,category_id:categoryValue}));
     action.run('tickets','POST',{...form,category_id:Number(categoryValue),urgency:Number(form.urgency),apartment_id:selectedApartment ? Number(selectedApartment.id) : null,kind:type.id,request_key:attempt.current},t=>{
       refreshSummary();
-      if(t.sync_state==='queued') { setNotice('Yêu cầu đã lưu nhưng GLPI chưa nhận. Bấm Gửi lại để dùng chính yêu cầu này.'); return; }
+      if(t.sync_state==='queued') { setNotice('Yêu cầu đã lưu trong hệ thống, đang chờ gửi GLPI. Bấm Gửi lại để dùng chính yêu cầu này.'); }
       navigate('requests/'+t.id);
     });
   }
@@ -142,11 +142,12 @@ function Detail({id,refreshSummary}) {
       <div className="hd-heading"><small>{t.ticket_number?'Ticket #'+t.ticket_number:'Chưa có mã GLPI'}</small><span className="hd-tag">{label(t)}</span></div>
       <h2>{t.title}</h2><small>{kinds[t.kind]} · {t.location} · {urgencies[t.urgency]}</small>
       <ResidentRoles roles={t.resident_roles}/>
+      {t.category_label&&<small>Danh mục: {t.category_label}</small>}
       <TicketProgress stage={t.progress} statusLabel={completionLabel(t)}/>
       {t.checked_at&&<small>Lần kiểm tra GLPI: {date(t.checked_at)}</small>}
       <p className="hd-description">{t.description}</p><small>Ngày gửi: {date(t.created_at)}</small>
       {!t.live&&<p role="status">Chưa thể tải dữ liệu trực tiếp từ GLPI. Vui lòng làm mới hoặc liên hệ BQL. Không tạo lại yêu cầu này.</p>}
-      {t.sync_state==='queued'&&<button className="hd-primary" disabled={action.busy} onClick={()=>action.run('tickets/'+id+'/retry','POST',{},()=>{resource.reload();refreshSummary();})}>Gửi lại yêu cầu đã lưu</button>}
+      {t.sync_state==='queued'&&<><p role="status">Yêu cầu đã lưu trong hệ thống, đang chờ kết nối hoặc tài khoản GLPI.</p><button className="hd-primary" disabled={action.busy} onClick={()=>action.run('tickets/'+id+'/retry','POST',{},()=>{resource.reload();refreshSummary();})}>Gửi lại yêu cầu đã lưu</button></>}
       {t.live&&t.can_close&&<div className="hd-confirm-close">
         <strong>BQL đã xử lý xong yêu cầu</strong>
         <p>{confirmClose?'Bạn xác nhận yêu cầu đã được giải quyết? Sau khi đóng ticket, bạn sẽ không thể gửi thêm phản hồi.':'Vui lòng kiểm tra kết quả xử lý trước khi xác nhận hoàn thành.'}</p>

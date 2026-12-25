@@ -29,6 +29,7 @@ final class HelpdeskTest extends TestCase
     private int $closes=0;
     private bool $ignoreClose=false;
     private bool $loseCloseResponse=false;
+    private bool $glpiUnavailable=false;
 
     protected function setUp(): void
     {
@@ -39,14 +40,8 @@ final class HelpdeskTest extends TestCase
         Http::preventStrayRequests();
         Http::fake(function (Request $r) {
             $path=parse_url($r->url(),PHP_URL_PATH);
-            if(str_ends_with($path,'/initSession')) return Http::response(['session_token'=>'fake-session']);
+            if(str_ends_with($path,'/initSession')) return $this->glpiUnavailable?Http::response([],503):Http::response(['session_token'=>'fake-session']);
             if(str_ends_with($path,'/killSession')) return Http::response([]);
-            if(str_ends_with($path,'/ITILCategory') && $r->method()==='POST') {
-                $this->assertSame(1,$r['input']['is_incident']);
-                $this->assertSame(0,$r['input']['is_request']);
-                $this->assertSame(0,$r['input']['entities_id']);
-                return Http::response(['id'=>17],201);
-            }
             if(str_ends_with($path,'/ITILCategory/18')) return Http::response(['id'=>18,'entities_id'=>0,'is_request'=>1,'is_incident'=>0]);
             if(str_ends_with($path,'/ITILCategory/19')) return Http::response(['id'=>19,'entities_id'=>99,'is_request'=>1]);
             if(str_ends_with($path,'/search/User')) return Http::response(['totalcount'=>1,'data'=>[['2'=>31]]]);
@@ -118,19 +113,37 @@ final class HelpdeskTest extends TestCase
         $admin=BackendAdmin::forceCreate(['id'=>1,'email'=>'helpdesk@example.test','password'=>'test-password']);
         $this->actingAs($admin,'backend_admin');
         $this->getJson($path)->assertOk()->assertJsonCount(2,'data');
-        $this->postJson($path,['kind'=>'incident','label'=>'Điện nước'])->assertCreated()->assertJsonPath('data.id',17);
-        $this->postJson($path,['kind'=>'request','label'=>'Hỗ trợ','glpi_id'=>18])->assertCreated()->assertJsonPath('data.id',18);
-        $this->postJson($path,['kind'=>'request','label'=>'Sai đơn vị','glpi_id'=>19])->assertUnprocessable();
+        $this->glpiUnavailable=true;
+        $incident=$this->postJson($path,['kind'=>'incident','label'=>'Điện nước'])->assertCreated()->assertJsonPath('data.glpi_id',null)->json('data.id');
+        $request=$this->postJson($path,['kind'=>'request','label'=>'Hỗ trợ'])->assertCreated()->assertJsonPath('data.glpi_id',null)->json('data.id');
+        Http::assertNothingSent();
+        $this->glpiUnavailable=false;
+        $this->patchJson($path.'/request/'.$request,['label'=>'Hỗ trợ','is_active'=>true,'glpi_id'=>19])->assertUnprocessable();
+        $this->patchJson($path.'/request/'.$request,['label'=>'Hỗ trợ','is_active'=>true,'glpi_id'=>18])->assertOk()->assertJsonPath('data.id',$request)->assertJsonPath('data.glpi_id',18);
         $this->postJson($path,['kind'=>'incident','label'=>'Điện nước'])->assertConflict();
         $this->patchJson($path.'/incident/7',['label'=>'Electrical','is_active'=>false])->assertOk();
-        $this->patchJson($path.'/incident/17',['label'=>'Sửa điện nước','is_active'=>true])->assertOk();
+        $this->patchJson($path.'/incident/'.$incident,['label'=>'Sửa điện nước','is_active'=>true])->assertOk();
         $this->getJson($path)->assertOk()->assertJsonCount(4,'data');
         $this->travel(61)->seconds(); // independent resident request window after staff setup
         $this->resident();
-        $this->getJson(self::API.'/catalog')->assertOk()->assertJsonPath('data.types.0.categories',[['id'=>17,'label'=>'Sửa điện nước']])->assertJsonPath('data.types.1.categories.1.id',18);
+        $this->getJson(self::API.'/catalog')->assertOk()->assertJsonPath('data.types.0.categories',[['id'=>$incident,'label'=>'Sửa điện nước']])->assertJsonPath('data.types.1.categories.1.id',$request);
         $this->postJson(self::API.'/tickets',$this->payload())->assertUnprocessable()->assertJsonPath('message','helpdesk_category_invalid');
-        $this->postJson(self::API.'/tickets',array_replace($this->payload(),['category_id'=>17]))->assertCreated();
-        Http::assertSent(fn (Request $r)=>str_ends_with($r->url(),'/Ticket') && $r->method()==='POST' && $r['input']['itilcategories_id']===17);
+        $this->postJson(self::API.'/tickets',array_replace($this->payload(),['category_id'=>$incident]))->assertCreated()->assertJsonPath('data.category_label','Sửa điện nước');
+        Http::assertSent(fn (Request $r)=>str_ends_with($r->url(),'/Ticket') && $r->method()==='POST' && $r['input']['itilcategories_id']===0 && str_contains($r['input']['content'],'Danh mục: Sửa điện nước'));
+    }
+
+    public function test_ticket_is_saved_locally_when_glpi_unavailable_and_retry_reuses_it(): void
+    {
+        $user=$this->resident();
+        $this->glpiUnavailable=true;
+        $id=$this->postJson(self::API.'/tickets',$this->payload())->assertAccepted()->assertJsonPath('data.sync_state','queued')->json('data.id');
+        $this->assertDatabaseHas('helpdesk_tickets',['id'=>$id,'user_id'=>$user->id,'requester_id'=>0,'category_label'=>'Electrical','sync_state'=>'queued']);
+        $this->getJson(self::API.'/tickets/'.$id)->assertOk()->assertJsonPath('data.description','Water leak');
+        $this->assertSame(0,$this->posts);
+        $this->glpiUnavailable=false;
+        $this->postJson(self::API.'/tickets/'.$id.'/retry')->assertCreated()->assertJsonPath('data.id',$id)->assertJsonPath('data.ticket_number',41);
+        $this->assertSame(1,$this->posts);
+        $this->assertDatabaseCount('helpdesk_tickets',1);
     }
 
     public function test_create_read_reply_isolation_and_idempotency(): void
