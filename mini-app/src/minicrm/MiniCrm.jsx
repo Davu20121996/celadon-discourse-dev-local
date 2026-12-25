@@ -616,9 +616,6 @@ export function MiniCrmPage({ route, navigate, session }) {
     {route.section === 'verifications' && <Verifications/>}
     {route.section === 'voting' && <Voting profile={profile} refreshProfile={status.reload}/>}
   </>}</State>
-    {route.section === 'apartments' && session.status === 'verified' && <div hidden={status.payload?.data?.system_active !== true || status.loading}>
-      <PhoneInvitation reload={status.reload}/>
-    </div>}
-    {route.section === 'apartments' && status.payload?.data?.system_active === true && !status.loading && <AcceptInvitation reload={status.reload}/>}
+    {/* Manual phone/code invitation entry is temporarily hidden; incoming invitations remain available. */}
   </div>;
 }
