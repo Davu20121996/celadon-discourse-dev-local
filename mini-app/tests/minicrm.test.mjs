@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createCrmClient, parseCrmRoute, apartmentRoute, crmEntry, buildMemberSlots, memberInvitationStatus, apartmentCardGroups } from '../src/minicrm/client.mjs';
+import { createCrmClient, parseCrmRoute, apartmentRoute, crmEntry, crmApartments, buildMemberSlots, memberInvitationStatus, apartmentCardGroups } from '../src/minicrm/client.mjs';
 import { toLocalInput, fromLocalInput, fmtDate, nextLocalMinute, verificationExpiry } from '../../backend/resources/MiniCrm/js/format.js';
 
 
@@ -43,6 +43,19 @@ test('assigned manager gets management entry, residents see apartments, visitor 
   assert.deepEqual(crmEntry({ tags: ['visitor'], apartments: [] }), { count: 0, canManage: false, label: 'Liên kết căn hộ' });
   assert.deepEqual(crmEntry({ apartments: [{ can_manage_members: false }] }), { count: 1, canManage: false, label: 'Căn hộ của tôi' });
   assert.deepEqual(crmEntry({ apartments: [{ can_manage_members: false }, { can_manage_members: true }] }), { count: 2, canManage: true, label: 'Quản lý căn hộ' });
+});
+
+test('profile lists every linked apartment; member management only lists authorized apartments', () => {
+  const profile = { apartments: [
+    { apartment: { id: 1, code: '1501' }, membership: { role: 'resident' }, can_manage_members: false },
+    { apartment: { id: 2, code: '1502' }, membership: { role: 'owner' }, can_manage_members: true },
+    { apartment: { id: 3, code: '1503' }, membership: { role: 'tenant_representative' }, can_manage_members: true },
+  ] };
+  assert.deepEqual(crmApartments(profile).map(a => a.apartment.code), ['1501','1502','1503']);
+  assert.deepEqual(crmApartments(profile, true).map(a => a.apartment.code), ['1502','1503']);
+  assert.equal(crmEntry(profile).count, 3);
+  assert.deepEqual(crmApartments(null), []);
+  assert.deepEqual(crmApartments({ apartments: [{ can_manage_members: 'false' }] }, true), []);
 });
 
 test('resident client uses SDK token only in Bearer header, no cookie or redirect', async () => {

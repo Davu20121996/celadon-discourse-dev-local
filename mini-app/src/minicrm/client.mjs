@@ -148,12 +148,18 @@ export function parseCrmRoute(path) {
   return tab ? { section: tab[1] } : null;
 }
 
-export function crmEntry(profile) {
+export function crmApartments(profile, manageOnly = false) {
   const apartments = Array.isArray(profile?.apartments) ? profile.apartments : [];
+  return manageOnly ? apartments.filter(entry => entry.can_manage_members === true) : apartments;
+}
+
+export function crmEntry(profile) {
+  const apartments = crmApartments(profile);
+  const canManage = crmApartments(profile, true).length > 0;
   return {
     count: apartments.length,
-    canManage: apartments.some(entry => entry.can_manage_members === true),
-    label: apartments.length ? (apartments.some(entry => entry.can_manage_members === true) ? 'Quản lý căn hộ' : 'Căn hộ của tôi') : 'Liên kết căn hộ',
+    canManage,
+    label: apartments.length ? (canManage ? 'Quản lý căn hộ' : 'Căn hộ của tôi') : 'Liên kết căn hộ',
   };
 }
 

@@ -68,6 +68,8 @@ Danh sách User và số lượng user trên Dashboard đối chiếu ID từ `/
 | Method + path | Body | Màn hình |
 |---|---|---|
 | GET /me | — | Hồ sơ: id,name,tags,groups,apartments[{membership,apartment,capacity,member_count,can_manage_members}] |
+
+Mini App: avatar và Căn hộ của tôi hiển thị toàn bộ `apartments` từ `/me`, không giới hạn hai căn, kèm vai trò tại từng căn. Mục Thành viên chỉ hiển thị các căn có `can_manage_members === true`. Không cấp thêm quyền từ UI; API vẫn kiểm tra quyền và hiệu lực từng căn.
 | GET /apartments/{apartment} | - | Chi tiết chọn căn, membership, members (mọi thành viên đang hiệu lực trong cùng căn), cards (manager thấy toàn căn, resident chỉ thẻ bản thân) |
 | GET /apartments/{apartment}/invitations | page | Danh sách lời mời của căn hộ (manager), không có token hay token_hash |
 | POST /apartments/{apartment}/invitations | — | Manager tạo mã mời, trả {id,token,expires_in:86400}; UI share QR/Zalo theo SDK, token chỉ trả một lần |

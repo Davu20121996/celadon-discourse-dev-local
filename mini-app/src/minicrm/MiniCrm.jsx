@@ -2,7 +2,7 @@ import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { isZaloWebView } from '../miniapp-api';
 import { prepareFacePhoto, canSubmitFace } from './face-photo.mjs';
 import { ROLE_LABELS, RELATIONSHIP_LABELS, CARD_TYPE_LABELS, CARD_STATUS_LABELS, VERIFICATION_STATUS_LABELS, fmtDateTime, fmtDate } from '../../../backend/resources/MiniCrm/js/format.js';
-import { apartmentRoute, crmEntry, buildMemberSlots, memberInvitationStatus, apartmentCardGroups } from './client.mjs';
+import { apartmentRoute, crmEntry, crmApartments, buildMemberSlots, memberInvitationStatus, apartmentCardGroups } from './client.mjs';
 import { useCrmResource, useCrmAction } from './hooks';
 import { Icon } from '../icons';
 import './minicrm.css';
@@ -67,15 +67,15 @@ export function MiniCrmProfileEntry({ session, navigate }) {
         const profile = resource.payload.data;
         if (profile.system_active !== true) return <InactiveNotice reload={resource.reload}/>;
         const entry = crmEntry(profile);
-        return <><Panel title={entry.label} action={<Button secondary onClick={resource.reload}>Làm mới</Button>}>
+        return <><Panel title={entry.count ? 'Căn hộ của tôi' : entry.label} action={<Button secondary onClick={resource.reload}>Làm mới</Button>}>
           <p className="mc-muted">{entry.count ? `Bạn đang liên kết với ${entry.count} căn hộ.` : 'Bạn chưa có căn hộ được xác minh.'}</p>
-          {profile.apartments?.slice(0, 2).map(({ apartment, membership }) =>
+          {crmApartments(profile).map(({ apartment, membership, can_manage_members }) =>
             <button key={membership.id} type="button" className="mc-entry" onClick={() => navigate(apartmentRoute(apartment.id))}>
-              <span><ApartmentCode code={apartment.code}/></span><Icon name="back" className="mc-chevron"/>
+              <span><ApartmentCode code={apartment.code}/><small>{ROLE_LABELS[membership.role]} · {can_manage_members === true ? 'Quản lý thành viên' : 'Xem căn hộ'}</small></span><Icon name="back" className="mc-chevron"/>
             </button>
           )}
           {entry.canManage && <Button secondary onClick={() => navigate('minicrm/members')}>Thành viên</Button>}
-          <Button onClick={() => navigate('minicrm')}>{entry.label}{entry.count > 2 ? ` (${entry.count})` : ''}</Button>
+          <Button onClick={() => navigate('minicrm')}>{entry.count ? 'Xem tất cả căn hộ' : entry.label}</Button>
         </Panel><IncomingInvitations reload={resource.reload}/></>;
       })()}
   </div>;
@@ -134,10 +134,11 @@ function Apartments({ navigate, resource }) {
   return <State resource={resource}>{profile => profile.system_active !== true ? <InactiveNotice reload={resource.reload}/> : <>
     <Panel title="Căn hộ của tôi" action={<Button secondary onClick={resource.reload}>Làm mới</Button>}>
       {!profile.apartments?.length && <p className="mc-muted">Chưa có căn hộ liên kết. Bạn có thể gửi yêu cầu xác minh hoặc nhận lời mời.</p>}
-      {profile.apartments?.map(entry => {
+      {crmApartments(profile).map(entry => {
         const { apartment, membership } = entry;
         return <div className="mc-card" key={membership.id}>
           <div className="mc-heading"><ApartmentCode code={apartment.code}/></div>
+          <div><Role value={membership.role}/></div>
           <p className="mc-muted">Tòa {apartment.building} · Tầng {apartment.floor} · {apartment.bedrooms}PN</p>
           <Capacity count={entry.member_count} pending={entry.pending_invitation_count} capacity={entry.capacity} total={entry.total_member_count} totalCapacity={entry.total_member_capacity}/>
           <p className="mc-muted">Bắt đầu liên kết: {fmtDateTime(membership.starts_at)}</p>
@@ -644,7 +645,7 @@ function ApartmentInvitations({ id }) {
   }}</State>;
 }
 function MembersPage({ profile, navigate }) {
-  const managed = (profile.apartments ?? []).filter(a=>a.can_manage_members);
+  const managed = crmApartments(profile, true);
   const [selected,setSelected] = useState('');
   const [section,setSection] = useState('members');
   const id = managed.some(a=>String(a.apartment.id)===selected) ? selected : String(managed[0]?.apartment.id ?? '');
