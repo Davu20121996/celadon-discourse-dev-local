@@ -67,6 +67,11 @@
                 {!! $icons['building'] !!}
                 <span>Mini CRM</span>
             </a>
+            @if (config('qa.enabled'))
+                <a class="nav-link {{ request()->routeIs('admin.qa.*') ? 'is-active' : '' }}" href="{{ route('admin.qa.index', absolute: false) }}">
+                    {!! $icons['shield'] !!}<span>QA Center</span>
+                </a>
+            @endif
         </div>
     </nav>
 

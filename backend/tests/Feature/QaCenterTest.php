@@ -1,0 +1,125 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\BackendAdmin;
+use App\Models\User;
+use App\QaCenter\Services\Catalog;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Http\UploadedFile;
+use Tests\TestCase;
+
+final class QaCenterTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private function admin(): void
+    {
+        config(['qa.enabled'=>true,'auth.backend_admin.enabled'=>true]);
+        $admin = new BackendAdmin();
+        $admin->forceFill(['id'=>1,'email'=>'qa@example.test','password'=>'qa-password-only-in-test'])->save();
+        $this->actingAs($admin,'backend_admin');
+    }
+
+    private function create(string $scope='ui'): int
+    {
+        $this->post('/admin/qa-center/runs', ['name'=>'Android QA','miniapp_build'=>'qa-1','backend_build'=>'abc','device'=>'Android / Zalo','tester'=>'Tester A','fixture_notes'=>'QA-1501 / QA users only','scope'=>$scope,'qa_only'=>'1'])->assertRedirect();
+        return (int)DB::table('qa_runs')->max('id');
+    }
+
+    public function test_catalog_import_and_authorization(): void
+    {
+        $catalog = Catalog::all();
+        $this->assertCount(260,$catalog);
+        $this->assertCount(260,array_unique(array_column($catalog,'key')));
+        $this->assertCount(182,Catalog::selected('current'));
+        $this->assertCount(50,Catalog::selected('ui'));
+        $this->assertCount(78,Catalog::selected('legacy'));
+        $this->assertCount(50,Catalog::screens());
+        $keys = array_column($catalog,'key');
+        foreach (Catalog::screens() as $screen) $this->assertEmpty(array_diff($screen['cases'],$keys));
+        $this->assertNotSame(collect($catalog)->firstWhere('key','CRM-003')['steps'],collect($catalog)->firstWhere('key','OLD-CRM-003')['steps']);
+        config(['qa.enabled'=>false,'auth.backend_admin.enabled'=>true]);
+        $this->get('/admin/qa-center')->assertRedirect();
+        config(['qa.enabled'=>true]);
+        $this->get('/admin/qa-center')->assertRedirect();
+        $this->actingAs(User::factory()->create(),'web')->get('/admin/qa-center')->assertRedirect();
+        $this->admin();
+        config(['qa.enabled'=>false]);
+        $this->get('/admin/qa-center')->assertNotFound();
+        config(['qa.enabled'=>true]);
+        $this->get('/admin/qa-center')->assertOk()->assertSee('QA Center')->assertSee('260');
+        $this->get('/admin/qa-center/catalog?q=UI-006')->assertOk()->assertSee('UI-006')->assertSee('1503');
+        $this->get('/admin/qa-center/styles')->assertOk();
+    }
+
+    public function test_real_ui_run_snapshot_records_result_retest_and_export(): void
+    {
+        $this->admin();
+        config(['qa.miniapp_url'=>'https://zalo.me/qa-testing']);
+        $run = $this->create();
+        $this->assertSame(50,DB::table('qa_run_cases')->where('run_id',$run)->where('status','untested')->count());
+        $this->get('/admin/qa-center/runs/'.$run)->assertOk()->assertSee('Tiếp tục ca chưa test')->assertSee('Kiểm tra không bỏ sót màn hình')->assertSee('Thiếu trong đợt');
+        $case = DB::table('qa_run_cases')->where('run_id',$run)->first();
+        $url = '/admin/qa-center/runs/'.$run.'/cases/'.$case->id;
+        $this->get($url)->assertOk()->assertSee('Thực hiện trên giao diện thật')->assertSee('https://zalo.me/qa-testing');
+        $payload = ['revision'=>0,'tester'=>'Tester A','device'=>'Android / Zalo','observation'=>'=TEST OBSERVATION','status'=>'pass'];
+        $this->post($url,$payload)->assertSessionHasErrors('actual_ui');
+        $this->post($url,$payload+['actual_ui'=>'1'])->assertSessionHasErrors('steps');
+        $payload['status']='fail';
+        $this->post($url,$payload+['actual_ui'=>'1'])->assertRedirect($url);
+        $this->assertDatabaseHas('qa_run_cases',['id'=>$case->id,'status'=>'fail','revision'=>1]);
+        $this->post($url,$payload+['actual_ui'=>'1'])->assertSessionHasErrors('revision');
+        $payload['revision']=1;
+        $payload['status']='pass';
+        $this->post($url,$payload+['actual_ui'=>'1','steps'=>array_keys(Catalog::steps(json_decode($case->definition,true)))])->assertRedirect($url);
+        $this->assertDatabaseHas('qa_run_cases',['id'=>$case->id,'status'=>'pass','revision'=>2]);
+        $this->assertSame(2,DB::table('qa_results')->where('run_case_id',$case->id)->count());
+        $this->get($url)->assertOk()->assertSee('Lần 1')->assertSee('Lần 2');
+        $csv = $this->get('/admin/qa-center/runs/'.$run.'/export')->assertOk()->streamedContent();
+        $this->assertStringContainsString("'=TEST OBSERVATION",$csv);
+        $other = $this->create();
+        $this->get('/admin/qa-center/runs/'.$other.'/cases/'.$case->id)->assertNotFound();
+        $this->post('/admin/qa-center/runs/'.$other.'/cases/'.$case->id,$payload+['actual_ui'=>'1','steps'=>array_keys(Catalog::steps(json_decode($case->definition,true)))])->assertNotFound();
+    }
+
+    public function test_fixture_creation_is_opt_in_inactive_idempotent_and_does_not_grant_members(): void
+    {
+        $this->admin();
+        $run = $this->create();
+        $url = '/admin/qa-center/runs/'.$run.'/fixtures';
+        config(['qa.isolated_fixtures'=>false]);
+        $this->post($url,['isolated'=>'1'])->assertForbidden();
+        config(['qa.isolated_fixtures'=>true]);
+        $this->post($url,[])->assertSessionHasErrors('isolated');
+        $this->post($url,['isolated'=>'1'])->assertRedirect();
+        $this->post($url,['isolated'=>'1'])->assertRedirect();
+        $this->assertSame(7,DB::table('qa_fixtures')->where('run_id',$run)->count());
+        $this->assertSame(0,DB::table('minicrm_apartments')->where('is_active',true)->count());
+        $this->assertSame(0,DB::table('minicrm_memberships')->count());
+        $this->get('/admin/qa-center/runs/'.$run)->assertOk()->assertSee('QA-R'.$run.'-1501');
+    }
+
+    public function test_blocked_without_ui_and_private_screenshot_requires_acknowledgment(): void
+    {
+        $this->admin();
+        $run = $this->create();
+        $case = DB::table('qa_run_cases')->where('run_id',$run)->first();
+        $url = '/admin/qa-center/runs/'.$run.'/cases/'.$case->id;
+        $payload = ['revision'=>0,'tester'=>'QA','device'=>'iOS','status'=>'blocked','observation'=>'Missing device'];
+        $this->post($url,$payload)->assertRedirect($url);
+        $this->assertDatabaseHas('qa_results',['run_case_id'=>$case->id,'status'=>'blocked','actual_ui'=>false]);
+        $payload['revision']=1;
+        $payload['status']='fail';
+        $payload['actual_ui']='1';
+        $png = base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j3ioAAAAASUVORK5CYII=');
+        $makeFile = fn()=>UploadedFile::fake()->createWithContent('qa.png',$png);
+        $this->post($url,$payload+['evidence'=>$makeFile()])->assertSessionHasErrors('redacted');
+        $this->post($url,$payload+['evidence'=>$makeFile(),'redacted'=>'1'])->assertRedirect($url);
+        $evidence = DB::table('qa_evidences')->first();
+        $this->get('/admin/qa-center/evidence/'.$evidence->id)->assertOk()->assertHeader('Content-Type','image/png');
+        auth('backend_admin')->logout();
+        $this->get('/admin/qa-center/evidence/'.$evidence->id)->assertRedirect();
+    }
+}

@@ -115,3 +115,4 @@ Route::middleware('auth:web')->group(function (): void {
 
 require app_path('MiniCrm/admin-routes.php');
 require app_path('MiniCrm/ui-routes.php');
+require app_path('QaCenter/routes.php');

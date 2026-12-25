@@ -1,0 +1,481 @@
+[
+  {
+    "label": "Home",
+    "route": "miniapp/#home",
+    "cases": [
+      "UI-004",
+      "UI-005",
+      "UI-013"
+    ]
+  },
+  {
+    "label": "Đăng nhập Zalo",
+    "route": "miniapp/SDK",
+    "cases": [
+      "UI-001",
+      "UI-002",
+      "CRM-001",
+      "CRM-002",
+      "CRM-003"
+    ]
+  },
+  {
+    "label": "Avatar / Hồ sơ",
+    "route": "miniapp/#profile",
+    "cases": [
+      "UI-002",
+      "UI-006",
+      "UI-050"
+    ]
+  },
+  {
+    "label": "QR",
+    "route": "miniapp/#qr",
+    "cases": [
+      "UI-042"
+    ]
+  },
+  {
+    "label": "Diễn đàn",
+    "route": "miniapp/#forum",
+    "cases": [
+      "UI-007",
+      "UI-008",
+      "UI-009"
+    ]
+  },
+  {
+    "label": "Chi tiết bài viết / tài liệu",
+    "route": "miniapp/#topic/*",
+    "cases": [
+      "UI-008",
+      "UI-009",
+      "UI-010",
+      "UI-011"
+    ]
+  },
+  {
+    "label": "Thông báo",
+    "route": "miniapp/#notifications",
+    "cases": [
+      "UI-012"
+    ]
+  },
+  {
+    "label": "Quyền riêng tư",
+    "route": "miniapp/#privacy",
+    "cases": [
+      "UI-025",
+      "UI-040"
+    ]
+  },
+  {
+    "label": "Yêu cầu dịch vụ",
+    "route": "miniapp/#service-requests",
+    "cases": [
+      "UI-014",
+      "UI-015"
+    ]
+  },
+  {
+    "label": "Yêu cầu của tôi / chi tiết ticket",
+    "route": "miniapp/#requests",
+    "cases": [
+      "UI-016",
+      "UI-017"
+    ]
+  },
+  {
+    "label": "Căn hộ của tôi / chi tiết",
+    "route": "miniapp/#minicrm",
+    "cases": [
+      "UI-006",
+      "CRM-005",
+      "CRM-007",
+      "CRM-010",
+      "CRM-059"
+    ]
+  },
+  {
+    "label": "Thành viên / slot",
+    "route": "miniapp/#minicrm/members",
+    "cases": [
+      "UI-006",
+      "UI-019",
+      "UI-021",
+      "CRM-004",
+      "CRM-009",
+      "CRM-013",
+      "CRM-014",
+      "CRM-015",
+      "CRM-016",
+      "CRM-017",
+      "CRM-018",
+      "CRM-019",
+      "CRM-020",
+      "CRM-021",
+      "CRM-022",
+      "CRM-027",
+      "CRM-031"
+    ]
+  },
+  {
+    "label": "Mời / xác nhận thành viên",
+    "route": "miniapp/#minicrm/members (tab lời mời)",
+    "cases": [
+      "UI-019",
+      "CRM-023",
+      "CRM-024",
+      "CRM-025",
+      "CRM-026",
+      "CRM-028",
+      "CRM-029",
+      "CRM-030"
+    ]
+  },
+  {
+    "label": "Xác minh căn hộ",
+    "route": "miniapp/#minicrm/verifications",
+    "cases": [
+      "CRM-032",
+      "CRM-033",
+      "CRM-034",
+      "CRM-035",
+      "CRM-036",
+      "CRM-037",
+      "CRM-039"
+    ]
+  },
+  {
+    "label": "Thẻ, cấp thẻ, FaceID",
+    "route": "miniapp/#minicrm/cards",
+    "cases": [
+      "UI-020",
+      "CRM-040",
+      "CRM-041",
+      "CRM-043",
+      "CRM-044",
+      "CRM-048",
+      "CRM-049",
+      "NEW-025",
+      "NEW-026",
+      "NEW-029",
+      "NEW-033",
+      "NEW-034"
+    ]
+  },
+  {
+    "label": "Ô xe ô tô",
+    "route": "miniapp/#minicrm/members (tab ô xe)",
+    "cases": [
+      "CRM-042",
+      "NEW-016",
+      "NEW-017",
+      "NEW-018",
+      "NEW-019",
+      "NEW-020"
+    ]
+  },
+  {
+    "label": "Biểu quyết",
+    "route": "miniapp/#minicrm/voting",
+    "cases": [
+      "UI-021",
+      "CRM-050",
+      "CRM-051",
+      "CRM-052",
+      "CRM-053",
+      "CRM-054",
+      "CRM-055",
+      "CRM-056",
+      "CRM-057"
+    ]
+  },
+  {
+    "label": "Hủy liên kết",
+    "route": "miniapp/#minicrm/apartments/*",
+    "cases": [
+      "NEW-041",
+      "NEW-042",
+      "NEW-043",
+      "NEW-044",
+      "NEW-045",
+      "NEW-046",
+      "NEW-051"
+    ]
+  },
+  {
+    "label": "Popup chiến dịch",
+    "route": "miniapp/#home (popup)",
+    "cases": [
+      "NEW-055",
+      "NEW-056",
+      "NEW-057",
+      "NEW-058",
+      "NEW-059",
+      "NEW-060"
+    ]
+  },
+  {
+    "label": "Chào thầu",
+    "route": "miniapp/#category/tenders",
+    "cases": [
+      "UI-026"
+    ]
+  },
+  {
+    "label": "Hoạt động",
+    "route": "miniapp/#category/events",
+    "cases": [
+      "UI-027"
+    ]
+  },
+  {
+    "label": "Ưu đãi cho cư dân",
+    "route": "miniapp/#category/resident-offers",
+    "cases": [
+      "UI-028"
+    ]
+  },
+  {
+    "label": "Pháp luật & Nội quy",
+    "route": "miniapp/#category/law",
+    "cases": [
+      "UI-029"
+    ]
+  },
+  {
+    "label": "Báo cáo vận hành",
+    "route": "miniapp/#category/operations",
+    "cases": [
+      "UI-030"
+    ]
+  },
+  {
+    "label": "Lịch Bảo trì/Diễn tập",
+    "route": "miniapp/#category/maintenance",
+    "cases": [
+      "UI-031",
+      "UI-041"
+    ]
+  },
+  {
+    "label": "Góp ý",
+    "route": "miniapp/#category/feedback",
+    "cases": [
+      "UI-032"
+    ]
+  },
+  {
+    "label": "Cộng đồng Chuyên gia Alnata Plus",
+    "route": "miniapp/#category/experts",
+    "cases": [
+      "UI-033"
+    ]
+  },
+  {
+    "label": "Câu lạc bộ theo chủ đề",
+    "route": "miniapp/#category/clubs",
+    "cases": [
+      "UI-034"
+    ]
+  },
+  {
+    "label": "Câu lạc bộ dành cho bé",
+    "route": "miniapp/#category/kids",
+    "cases": [
+      "UI-035"
+    ]
+  },
+  {
+    "label": "Chợ Alnata Plus",
+    "route": "miniapp/#category/market",
+    "cases": [
+      "UI-036"
+    ]
+  },
+  {
+    "label": "Tài Trợ",
+    "route": "miniapp/#category/sponsorship",
+    "cases": [
+      "UI-037"
+    ]
+  },
+  {
+    "label": "Ban Quản Trị",
+    "route": "miniapp/#category/management",
+    "cases": [
+      "UI-038"
+    ]
+  },
+  {
+    "label": "Hội nghị NCC",
+    "route": "miniapp/#category/meeting",
+    "cases": [
+      "UI-039"
+    ]
+  },
+  {
+    "label": "Chính sách",
+    "route": "miniapp/#category/privacy",
+    "cases": [
+      "UI-040"
+    ]
+  },
+  {
+    "label": "Kết nối dịch vụ",
+    "route": "/admin",
+    "cases": [
+      "UI-023",
+      "CRM-063"
+    ]
+  },
+  {
+    "label": "Chỉnh UI Mini App",
+    "route": "/admin/miniapp-content",
+    "cases": [
+      "UI-024"
+    ]
+  },
+  {
+    "label": "Banner & Popup",
+    "route": "/admin/campaigns",
+    "cases": [
+      "UI-013",
+      "NEW-052",
+      "NEW-053",
+      "NEW-054",
+      "NEW-055",
+      "NEW-056",
+      "NEW-057",
+      "NEW-058",
+      "NEW-059",
+      "NEW-060"
+    ]
+  },
+  {
+    "label": "Tài liệu HTML",
+    "route": "/admin/documents",
+    "cases": [
+      "UI-047"
+    ]
+  },
+  {
+    "label": "Quản trị Discourse",
+    "route": "/admin/discourse-admins",
+    "cases": [
+      "UI-048"
+    ]
+  },
+  {
+    "label": "Nhật ký diễn đàn",
+    "route": "/admin/forum-interactions",
+    "cases": [
+      "UI-049"
+    ]
+  },
+  {
+    "label": "MiniCRM Dashboard / activation",
+    "route": "/admin/minicrm",
+    "cases": [
+      "CRM-006"
+    ]
+  },
+  {
+    "label": "Người dùng Admin",
+    "route": "/admin/minicrm#/users",
+    "cases": [
+      "UI-044",
+      "CRM-008"
+    ]
+  },
+  {
+    "label": "Căn hộ Admin & lịch sử",
+    "route": "/admin/minicrm#/apartments",
+    "cases": [
+      "UI-022",
+      "CRM-011",
+      "CRM-012",
+      "CRM-059",
+      "CRM-060",
+      "CRM-062",
+      "CRM-072"
+    ]
+  },
+  {
+    "label": "Nhóm Admin",
+    "route": "/admin/minicrm#/groups",
+    "cases": [
+      "UI-043"
+    ]
+  },
+  {
+    "label": "Xác minh Admin",
+    "route": "/admin/minicrm#/verifications",
+    "cases": [
+      "UI-045",
+      "CRM-037",
+      "CRM-038",
+      "CRM-039"
+    ]
+  },
+  {
+    "label": "Thẻ / FaceID / ô xe Admin",
+    "route": "/admin/minicrm#/cards",
+    "cases": [
+      "CRM-045",
+      "CRM-046",
+      "CRM-047",
+      "NEW-013",
+      "NEW-014",
+      "NEW-015",
+      "NEW-021",
+      "NEW-022",
+      "NEW-027",
+      "NEW-028",
+      "NEW-029",
+      "NEW-030"
+    ]
+  },
+  {
+    "label": "Biểu quyết Admin",
+    "route": "/admin/minicrm#/voting",
+    "cases": [
+      "CRM-050",
+      "CRM-051",
+      "CRM-057",
+      "CRM-058"
+    ]
+  },
+  {
+    "label": "Audit log",
+    "route": "/admin/minicrm#/audit-logs",
+    "cases": [
+      "UI-046",
+      "CRM-060",
+      "CRM-072"
+    ]
+  },
+  {
+    "label": "GLPI Tickets & approval",
+    "route": "GLPI / Tickets",
+    "cases": [
+      "UI-018",
+      "CRM-035",
+      "CRM-045",
+      "CRM-046",
+      "CRM-063",
+      "CRM-064",
+      "CRM-065",
+      "CRM-066",
+      "CRM-067"
+    ]
+  },
+  {
+    "label": "Discourse Login",
+    "route": "Discourse / Login",
+    "cases": [
+      "UI-003"
+    ]
+  }
+]

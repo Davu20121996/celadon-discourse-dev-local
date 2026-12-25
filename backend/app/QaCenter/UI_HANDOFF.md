@@ -1,0 +1,55 @@
+# QA Center — Manual test trên giao diện thật
+
+## Phạm vi hiện tại
+
+- URL `/admin/qa-center` trong Admin Laravel, dùng session `backend_admin` và CSRF. Có feature flag mặc định tắt, không cấp quyền QA cho tài khoản cư dân. Người vận hành sử dụng tài khoản backend admin đang được phép; chưa có role Tester/QA Leader riêng.
+- 260 ca trong `Data/cases.json`: 72 ca chi tiết MiniCRM, 60 ca bổ sung thẻ/FaceID/popup, 78 ca cũ (prefix `OLD-CRM-*` để không trùng ID), 50 ca UI bổ sung từ menu và màn hình hiện có. Scope chính 182, scope UI 50, legacy 78, all 260. Nguồn và ghi chú cũ được giữ, mọi ca nhập từ tài liệu cũ cần đối chiếu nghiệp vụ; không lấy kết quả o/x thành Pass hiện tại.
+- Kho test case theo module, phiên kiểm thử có build, thiết bị, tester, dữ liệu QA, kết quả và lịch sử nhiều lần thực hiện. Danh mục JSON được snapshot vào DB cho từng run. Thêm ca mới bằng việc sửa `Data/cases.json` (key duy nhất), tạo đợt mới để kiểm thử phiên bản mới. Không có editor danh mục trong MVP.
+- `Data/screens.json` khai báo 50 màn hình/nhóm UI từ route, chuyên mục và admin menu hiện tại. Báo cáo mỗi run liệt kê ca đã chọn, thiếu, chưa test, Pass/Fail/Blocked/N/A của từng màn hình; một ca có thể liên quan nhiều màn hình. Khi thêm màn hình, cập nhật manifest và map ID ca. Đây là inventory thủ công, không tự crawl giao diện để phát hiện màn hình mới.
+- Mỗi ca có nút mở Admin thật, hoặc URL Mini App/GLPI/Discourse testing do người triển khai cấu hình. Với Zalo SDK phải mở bản testing trên điện thoại thật; không nhúng iframe, không simulate Zalo, không bypass đăng nhập. Tester thực hiện các thao tác ở cửa sổ/thiết bị đích và tích checklist tại QA Center. Pass/Fail bắt buộc xác nhận thực hiện UI thật; Pass bắt buộc hoàn thành từng bước. Ca cần kiểm tra API hoặc đồng bộ vẫn phải thực hiện thêm đối chiếu đó; UI không tự chứng minh quyền backend.
+- Fail và Blocked lọc được để retest, ghi chú lỗi / mã ticket QA. Lưu ảnh dưới 2 MB (PNG/JPEG/WebP), che thông tin nhạy cảm trước upload, không công khai ảnh. Không tích hợp tạo GLPI ticket cho lỗi QA, không lưu video. Export CSV trạng thái mới nhất; lịch sử các lần xem tại từng ca.
+- Dữ liệu nghiệp vụ QA: gợi ý tài khoản/căn hộ, và **tùy chọn** tạo 7 căn Inactive trống có prefix `QA-R<run>-` trong DB testing cô lập. Không tạo Zalo user giả, không gán quyền/Active tự động, không tạo thẻ/ticket/phiếu, không có chức năng xóa/reset dữ liệu vận hành. Gán tài khoản Zalo QA thật, điều kiện thẻ/parking/vote/lời mời qua Admin/QAs, ghi lại ID QA của đợt. Không được test thay đổi hệ thống toàn cục trên staging dùng chung.
+
+## Bật trên staging
+
+Thêm vào Environment của stack staging (không bật production):
+
+```env
+QA_CENTER_ENABLED=true
+QA_CENTER_ISOLATED_FIXTURES=false
+QA_CENTER_MINI_APP_URL=
+QA_CENTER_GLPI_URL=
+QA_CENTER_FORUM_URL=
+```
+
+Điền link HTTPS bản Testing chính xác từ Zalo, GLPI và Discourse **testing** (không gán mặc định URL production). Nếu chưa có link thì mở app thật qua Zalo bằng thiết bị QA, màn hình runner vẫn dùng được. Chỉ bật `QA_CENTER_ISOLATED_FIXTURES=true` trên database cô lập, không phục vụ cư dân; mỗi lần tạo căn yêu cầu xác nhận điều kiện cô lập. Khi triển khai source, chạy migration như thông lệ và làm mới config cache nếu bật (không chạy `migrate:fresh`). Không cần chỉnh DB kết nối hiện tại.
+
+## HTTP routes
+
+Tất cả dưới `/admin/qa-center`, server-rendered Blade + form (không REST API công khai):
+
+| Method | Route | Ý nghĩa |
+|---|---|---|
+| GET | `/` | Dashboard và tạo đợt |
+| GET | `/catalog` | Kho ca, lọc q/module |
+| POST | `/runs` | Tạo đợt, snapshot ca |
+| GET | `/runs/{run}` | Tiến độ và lọc trạng thái/module |
+| POST | `/runs/{run}/fixtures` | Chỉ khi cho phép: 7 căn QA Inactive, idempotent |
+| GET | `/runs/{run}/cases/{case}` | Runner, checklist và lịch sử |
+| POST | `/runs/{run}/cases/{case}` | Thêm kết quả mới, kiểm tra revision và run/case, CSRF |
+| GET | `/runs/{run}/export` | CSV trạng thái mới nhất |
+| GET | `/evidence/{evidence}` | Ảnh riêng cho admin đang đăng nhập |
+
+Tables: `qa_runs`, `qa_run_cases` (snapshot), `qa_results` (append-only), `qa_evidences`, `qa_fixtures`. Không sửa bảng CRM ngoài thao tác tạo fixture Inactive opt-in. Không thu thập token, mật khẩu, FaceID hay dữ liệu cư dân thật trong ghi chú/bằng chứng.
+
+## Kiểm thử
+
+`php artisan test --filter=QaCenterTest` (PHP CLI cần PDO SQLite nếu dùng phpunit.xml mặc định). Feature test kiểm tra import, auth, flag, HTML render, Pass không đủ bước, retest, snapshot, CSV, ảnh riêng, idempotency của fixture. Kiểm thử trực tiếp Mini App Zalo thật và GLPI trên staging cần tester/thiết bị/tài khoản QA; không tính feature test này là kết quả chạy 260 ca nghiệp vụ.
+
+## Nghiệm thu thủ công
+
+1. Bật staging, đăng nhập Admin, mở QA Center; tạo run theo build và thiết bị.
+2. Chọn scope UI (50 ca) hoặc danh mục chính; chuẩn bị tài khoản/căn QA thật. Ca cũ không còn phù hợp cần chọn Không áp dụng và giải thích.
+3. Mở runner và thao tác thực tế trên UI Admin hoặc điện thoại Zalo. Tích từng bước, ghi quan sát, chọn Pass/Fail/Blocked/Không áp dụng, lưu và test tiếp.
+4. Lọc Fail/Blocked, developer đối chiếu lỗi và tester retest; kết quả cũ được giữ. Tạo run riêng cho build mới, iOS/Android hoặc Web.
+5. Xuất báo cáo, kiểm tra số lượng chưa test theo module. Chỉ nghiệm thu sau khi đủ thiết bị/vai trò và mọi ca bắt buộc được đối chiếu; tiến độ không đồng nghĩa độ bao phủ tuyệt đối.
