@@ -8,6 +8,8 @@ use App\MiniCrm\Services\ServiceRequests;
 use App\Models\ExternalIdentity;
 use App\MiniCrm\Services\Checkout;
 use App\MiniCrm\Services\Voting;
+use App\Services\GlpiClient;
+use App\Services\GlpiApiException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -414,7 +416,7 @@ final class ResidentController
             ->paginate(20);
     }
 
-    public function myServiceRequests(Request $r)
+    private function myServiceRequestQuery(Request $r)
     {
         $uid=$this->uid($r);
         $actor=match(DB::connection()->getDriverName()){
@@ -430,9 +432,44 @@ final class ResidentController
         return Crm::table('service_requests as sr')->leftJoin('minicrm_apartments as apt','apt.id','=','sr.apartment_id')
             ->where(fn ($q)=>$q->whereRaw($actor.' = ?',['user:'.$uid])->orWhere(fn ($q)=>$q->whereIn('sr.kind',['verification','card_request'])->whereRaw($subject.' = ?',[(string)$uid])))
             ->where('sr.kind','!=','member_invitation')
-            ->where(fn ($q)=>$q->where('sr.kind','!=','member_change')->orWhere(fn ($q)=>$q->where('sr.details','not like','%"action":"membership.assigned"%')->where('sr.details','not like','%"action":"household.saved"%')))
-            ->select('sr.id','sr.kind','sr.workflow_stage','sr.ticket_id','sr.sync_status','sr.created_at','sr.updated_at','apt.code as apartment_code')
+            ->where(fn ($q)=>$q->where('sr.kind','!=','member_change')->orWhere(fn ($q)=>$q->where('sr.details','not like','%"action":"membership.assigned"%')->where('sr.details','not like','%"action":"household.saved"%')));
+    }
+
+    public function myServiceRequests(Request $r)
+    {
+        return $this->myServiceRequestQuery($r)
+            ->select('sr.id','sr.kind','sr.workflow_stage','sr.ticket_id','sr.sync_status','sr.created_at','sr.updated_at','sr.resident_closed_at','apt.code as apartment_code')
+            ->selectRaw("CASE WHEN sr.workflow_stage='done' AND sr.ticket_id IS NOT NULL AND sr.sync_status='synced' AND sr.revision=sr.synced_revision AND sr.resident_closed_at IS NULL THEN 1 ELSE 0 END as ticket_ready_to_close")
             ->orderByDesc('sr.id')->paginate(20);
+    }
+
+    public function closeServiceRequest(Request $r,int $serviceRequest)
+    {
+        // Only the resident's own request, not arbitrary tickets in their apartment.
+        abort_unless($this->myServiceRequestQuery($r)->where('sr.id',$serviceRequest)->exists(),404);
+        return $this->ok(DB::transaction(function () use ($r,$serviceRequest) {
+            $q=Crm::table('service_requests')->where('id',$serviceRequest);
+            $row=(clone $q)->lockForUpdate()->first();
+            abort_unless($row,404);
+            if ($row->resident_closed_at) return ['id'=>$row->id,'resident_closed_at'=>$row->resident_closed_at];
+            abort_unless(ServiceRequests::enabled(),409,'glpi_workflow_disabled');
+            abort_unless($row->workflow_stage==='done' && $row->ticket_id && $row->sync_status==='synced' && (int)$row->revision===(int)$row->synced_revision,409,'ticket_not_ready_to_close');
+            $client=GlpiClient::configured();
+            $matches=fn ($ticket)=>($ticket['name']??null)===ServiceRequests::title($row) && isset($ticket['entities_id']) && (int)$ticket['entities_id']===(int)config('minicrm.glpi_entity_id') && (int)($ticket['is_deleted']??0)===0 && (int)($ticket['global_validation']??0)!==4;
+            try {
+                $ticket=$client->getItem('Ticket',(int)$row->ticket_id);
+                abort_unless($matches($ticket) && in_array((int)($ticket['status']??0),[5,6],true),409,'ticket_not_ready_to_close');
+                if ((int)$ticket['status']===5) {
+                    try { $client->updateItem('Ticket',(int)$row->ticket_id,['status'=>6]); }
+                    catch (GlpiApiException) { /* Verify even if the write response was lost. */ }
+                    $ticket=$client->getItem('Ticket',(int)$row->ticket_id);
+                    abort_unless($matches($ticket) && (int)($ticket['status']??0)===6,409,'helpdesk_close_unconfirmed');
+                }
+            } catch (GlpiApiException) { abort(409,'helpdesk_close_unconfirmed'); }
+            $at=now();
+            $q->update(['resident_closed_at'=>$at,'resident_closed_by'=>$this->uid($r),'updated_at'=>$at]);
+            return ['id'=>$row->id,'resident_closed_at'=>$at->toISOString()];
+        }));
     }
 
     public function invitations(Request $r, int $apartment)

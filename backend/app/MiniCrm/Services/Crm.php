@@ -85,7 +85,8 @@ final class Crm
             ->leftJoin('minicrm_service_requests as service_request', function ($join) {
                 $join->on('service_request.reference','=',\Illuminate\Support\Facades\DB::raw("'verification:' || minicrm_verifications.id"));
             })
-            ->select('minicrm_verifications.*', 'apartment.code as apartment_code', 'applicant.name as user_name','service_request.ticket_id as glpi_ticket_id','service_request.approval_id as glpi_approval_id','service_request.sync_status as glpi_sync_status','service_request.sync_error as glpi_sync_error');
+            ->select('minicrm_verifications.*', 'apartment.code as apartment_code', 'applicant.name as user_name','service_request.ticket_id as glpi_ticket_id','service_request.approval_id as glpi_approval_id','service_request.sync_status as glpi_sync_status','service_request.sync_error as glpi_sync_error','service_request.id as service_request_id','service_request.resident_closed_at')
+            ->selectRaw("CASE WHEN service_request.workflow_stage='done' AND service_request.ticket_id IS NOT NULL AND service_request.sync_status='synced' AND service_request.revision=service_request.synced_revision AND service_request.resident_closed_at IS NULL THEN 1 ELSE 0 END as ticket_ready_to_close");
     }
 
     public static function eligibilityRows(): Builder

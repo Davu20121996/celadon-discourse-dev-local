@@ -246,6 +246,8 @@ final class ServiceRequests
                 } elseif ($row->workflow_stage!=='submitted') {
                     $input['status']=match($row->workflow_stage){'received'=>3,'processing'=>2,'done'=>5,'rejected'=>6,default=>1};
                 }
+                // Resident confirmation is separate from the business workflow. Never reopen it on a later content sync.
+                if ($row->resident_closed_at && $row->workflow_stage==='done') $input['status']=6;
                 $client->updateItem('Ticket',$row->ticket_id,$input);
                 $q->update(['sync_status'=>'synced','sync_error'=>null,'synced_revision'=>$row->revision,'updated_at'=>now()]);
                 $count++;

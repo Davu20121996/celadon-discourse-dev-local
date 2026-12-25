@@ -1414,6 +1414,62 @@ final class MiniCrmTest extends TestCase
         $this->getJson(self::API.'/my-service-requests')->assertOk()->assertJsonCount(0,'data');
     }
 
+    public function test_resident_can_confirm_and_close_completed_verification_ticket(): void
+    {
+        $this->admin();
+        $a=$this->apartment('CLOSE-VERIFY');
+        $u=User::factory()->create();
+        $other=User::factory()->create();
+        $this->prelinkedFixture($a,$u);
+        $this->asResident($u);
+        $v=$this->postJson(self::API.'/verifications',['apartment_id'=>$a,'role'=>'owner'])->assertCreated()->json('data.id');
+        $this->patchJson(self::ADMIN.'/verifications/'.$v,['status'=>'approved','decision_note'=>'Checked'])->assertOk()->assertJsonPath('data.link_status','linked');
+        $ref='verification:'.$v;
+        $id=Crm::table('service_requests')->insertGetId(['reference'=>$ref,'kind'=>'verification','apartment_id'=>$a,'details'=>json_encode(['actor'=>'user:'.$u->id,'user_id'=>$u->id]),'status'=>'approved','workflow_stage'=>'done','ticket_id'=>701,'sync_status'=>'synced','revision'=>2,'synced_revision'=>1,'created_at'=>now(),'updated_at'=>now()]);
+        config(['minicrm.glpi_enabled'=>true,'minicrm.glpi_entity_id'=>0,'services.glpi.base_url'=>'https://glpi.example.test','services.glpi.user_token'=>'test-token']);
+        $status=5; $writes=0; $title='[MiniCRM '.$ref.'] verification'; $ignore=false;
+        \Illuminate\Support\Facades\Http::fake(function ($req) use (&$status,&$writes,&$title,&$ignore) {
+            $path=parse_url($req->url(),PHP_URL_PATH);
+            if (str_ends_with($path,'/Ticket/701') && $req->method()==='PUT') {
+                $writes++;
+                $this->assertSame(6,$req['input']['status']);
+                if (!$ignore) $status=6;
+                return \Illuminate\Support\Facades\Http::response([]);
+            }
+            return match(basename($path)) {
+                'initSession'=>\Illuminate\Support\Facades\Http::response(['session_token'=>'test-session']),
+                'killSession'=>\Illuminate\Support\Facades\Http::response([]),
+                '701'=>\Illuminate\Support\Facades\Http::response(['name'=>$title,'entities_id'=>0,'status'=>$status]),
+                default=>\Illuminate\Support\Facades\Http::response([],404),
+            };
+        });
+        $path=self::API.'/my-service-requests/'.$id.'/close';
+        $this->getJson(self::API.'/verifications?apartment_id='.$a)->assertOk()->assertJsonPath('data.0.ticket_ready_to_close',0);
+        $this->postJson($path)->assertConflict();
+        Crm::table('service_requests')->where('id',$id)->update(['synced_revision'=>2]);
+        $this->getJson(self::API.'/verifications?apartment_id='.$a)->assertOk()->assertJsonPath('data.0.service_request_id',$id)->assertJsonPath('data.0.ticket_ready_to_close',1);
+        $this->getJson(self::API.'/my-service-requests')->assertOk()->assertJsonPath('data.0.ticket_ready_to_close',1);
+        $this->asResident($other);
+        $this->postJson($path)->assertNotFound();
+        $this->asResident($u);
+        $status=2;
+        $this->postJson($path)->assertConflict();
+        $status=5;
+        $this->assertSame(0,$writes);
+        $this->travel(61)->seconds(); // Exercise the remaining outcomes outside the shared route throttle window.
+        $ignore=true;
+        $this->postJson($path)->assertConflict()->assertJsonPath('message','helpdesk_close_unconfirmed');
+        $this->assertNull(Crm::table('service_requests')->where('id',$id)->value('resident_closed_at'));
+        $ignore=false;
+        $this->postJson($path)->assertOk();
+        $this->postJson($path)->assertOk();
+        $this->assertSame(2,$writes);
+        $this->assertDatabaseHas('minicrm_service_requests',['id'=>$id,'resident_closed_by'=>$u->id,'workflow_stage'=>'done','status'=>'approved']);
+        $this->assertDatabaseHas('minicrm_verifications',['id'=>$v,'status'=>'approved','link_status'=>'linked']);
+        $this->getJson(self::API.'/verifications?apartment_id='.$a)->assertOk()->assertJsonPath('data.0.ticket_ready_to_close',0);
+        $this->travelBack();
+    }
+
     public function test_ticket_queue_shows_glpi_helpdesk_status_and_excludes_internal_invites(): void
     {
         $this->admin();
