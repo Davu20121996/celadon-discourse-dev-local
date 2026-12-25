@@ -2,7 +2,7 @@ import { useState, useRef, useEffect } from 'react';
 import { helpdeskRequest } from '../miniapp-api';
 import { useCrmResource, useCrmAction } from '../minicrm/hooks';
 import { TicketProgress } from '../TicketProgress';
-import { TICKET_PROGRESS_LABELS } from '../../../backend/resources/MiniCrm/js/format.js';
+import { ROLE_LABELS, TICKET_PROGRESS_LABELS } from '../../../backend/resources/MiniCrm/js/format.js';
 import './helpdesk.css';
 
 const status = {1:'Mới',2:'Đang xử lý',3:'Đã lên kế hoạch',4:'Đang chờ',5:'Đã giải quyết',6:'Đã đóng'};
@@ -22,6 +22,10 @@ function date(value) {
 }
 const completionLabel = t => t.progress==='rejected' ? undefined : Number(t.status)===5 ? 'Chờ xác nhận hoàn thành' : Number(t.status)===6 ? 'Đã đóng' : undefined;
 const label = t => t.sync_state === 'synced' ? completionLabel(t) || TICKET_PROGRESS_LABELS[t.progress] || status[t.status] || 'Chưa rõ trạng thái' : sync[t.sync_state] || 'Chờ đồng bộ';
+function ResidentRoles({roles}) {
+  if (!Array.isArray(roles) || !roles.length) return null;
+  return <span className="hd-role-tags" aria-label="Phân loại cư dân">{roles.map(role=><span className="hd-tag" key={role}>{ROLE_LABELS[role]??role}</span>)}</span>;
+}
 function State({resource,children}) {
   if (resource.loading) return <section className="surface flow-card" role="status">Đang tải dữ liệu…</section>;
   if (resource.error) return <section className="surface flow-card" role="alert"><p>{resource.error}</p><button className="secondary-button" onClick={resource.reload}>Thử lại</button></section>;
@@ -30,12 +34,15 @@ function State({resource,children}) {
 function Catalog({navigate,refreshSummary,apartmentId}) {
   const resource = useCrmResource('catalog',true,helpdeskRequest);
   const [kind,setKind] = useState('');
-  const [form,setForm] = useState({category_id:'',urgency:'3',apartment_id:/^[1-9]\d*$/.test(apartmentId??'')?String(apartmentId):'',title:'',description:''});
+  const [form,setForm] = useState({category_id:'',urgency:'3',apartment_id:/^[1-9]\d*$/.test(apartmentId??'')?String(apartmentId):null,title:'',description:''});
   const [notice,setNotice] = useState('');
   const attempt = useRef(null);
   const action = useCrmAction(helpdeskRequest);
   const catalog = resource.payload?.data;
-  const apartmentAvailable = !form.apartment_id || catalog?.apartments?.some(a=>String(a.id)===form.apartment_id);
+  const apartmentValue=form.apartment_id ?? (catalog?.apartments?.length===1?String(catalog.apartments[0].id):'');
+  const selectedApartment=catalog?.apartments?.find(a=>String(a.id)===apartmentValue);
+  const apartmentAvailable = !apartmentValue || !!selectedApartment;
+  const roles=apartmentValue ? (selectedApartment?.role?[selectedApartment.role]:[]) : catalog?.resident_roles;
   const type = catalog?.types?.find(x=>x.id===kind);
   function change(k,v) { setForm(f=>({...f,[k]:v})); }
   function submit(e) {
@@ -43,7 +50,8 @@ function Catalog({navigate,refreshSummary,apartmentId}) {
     if (!apartmentAvailable) return;
     if (!attempt.current) attempt.current = key();
     setNotice('');
-    action.run('tickets','POST',{...form,category_id:Number(form.category_id),urgency:Number(form.urgency),apartment_id:form.apartment_id ? Number(form.apartment_id) : null,kind,request_key:attempt.current},t=>{
+    setForm(f=>({...f,apartment_id:apartmentValue}));
+    action.run('tickets','POST',{...form,category_id:Number(form.category_id),urgency:Number(form.urgency),apartment_id:apartmentValue ? Number(apartmentValue) : null,kind,request_key:attempt.current},t=>{
       refreshSummary();
       if(t.sync_state==='queued') { setNotice('Yêu cầu đã lưu nhưng GLPI chưa nhận. Bấm Gửi lại để dùng chính yêu cầu này.'); return; }
       navigate('requests/'+t.id);
@@ -61,7 +69,8 @@ function Catalog({navigate,refreshSummary,apartmentId}) {
           <fieldset disabled={!!attempt.current || action.busy}>
           <label>Danh mục<select required value={form.category_id} onChange={e=>change('category_id',e.target.value)}><option value="">Chọn danh mục</option>{type.categories.map(c=><option key={c.id} value={c.id}>{c.label}</option>)}</select></label>
           <label>Mức độ khẩn<select value={form.urgency} onChange={e=>change('urgency',e.target.value)}>{catalog.urgencies.map(u=><option key={u} value={u}>{urgencies[u]}</option>)}</select></label>
-          <label>Vị trí<select value={form.apartment_id} onChange={e=>change('apartment_id',e.target.value)}><option value="">Khu vực chung</option>{!apartmentAvailable&&<option value={form.apartment_id} disabled>Căn hộ không còn khả dụng</option>}{catalog.apartments.map(a=><option key={a.id} value={a.id}>Căn hộ {a.code}</option>)}</select></label>
+          <label>Vị trí<select value={apartmentValue} onChange={e=>change('apartment_id',e.target.value)}><option value="">Khu vực chung</option>{!apartmentAvailable&&<option value={apartmentValue} disabled>Căn hộ không còn khả dụng</option>}{catalog.apartments.map(a=><option key={a.id} value={a.id}>Căn hộ {a.code}</option>)}</select></label>
+          {!!roles?.length&&<div className="hd-role-summary"><small>Phân loại cư dân (tự động)</small><ResidentRoles roles={roles}/></div>}
           <label>Tiêu đề<input required maxLength={140} value={form.title} onChange={e=>change('title',e.target.value)} /></label>
           <label>Mô tả<textarea required maxLength={5000} rows={5} value={form.description} onChange={e=>change('description',e.target.value)} /></label>
           </fieldset>
@@ -83,9 +92,11 @@ function Tickets({navigate}) {
     <div className="hd-heading"><h2>Yêu cầu của tôi</h2><button className="hd-primary" onClick={()=>navigate('service-requests')}>+ Tạo yêu cầu</button></div>
     <button className="secondary-button" onClick={()=>navigate('minicrm/requests')}>Theo dõi ticket căn hộ (MiniCRM)</button>
     <form className="hd-heading" onSubmit={e=>{e.preventDefault();setPage(1);setQuery(search.trim());}}><input className="hd-search" aria-label="Tìm yêu cầu" placeholder="Tìm mã hoặc tiêu đề" maxLength={140} value={search} onChange={e=>setSearch(e.target.value)}/><button className="secondary-button">Tìm</button></form>
-    <div className="hd-filters">{[['all','Tất cả'],['submitted','Chờ tiếp nhận'],['received','Đã tiếp nhận'],['processing','Đang xử lý'],['solved','Chờ xác nhận'],['closed','Đã đóng'],['rejected','Từ chối']].map(([id,name])=><button key={id} className={filter===id?'selected':''} onClick={()=>{setFilter(id);setPage(1);}}>{name}</button>)}</div>
+    <fieldset className="hd-filters" aria-label="Lọc trạng thái ticket">
+      {[[ 'all','Tất cả'],['submitted','Chờ tiếp nhận'],['received','Đã tiếp nhận'],['processing','Đang xử lý'],['solved','Chờ xác nhận'],['closed','Đã đóng'],['rejected','Từ chối']].map(([id,name])=><label key={id} className={'hd-filter-option'+(filter===id?' selected':'')}><input type="radio" name="helpdesk-ticket-status" value={id} checked={filter===id} onChange={()=>{setFilter(id);setPage(1);}}/><span>{name}</span></label>)}
+    </fieldset>
     <State resource={resource}>
-      <div className="hd-list">{visible.length===0&&<p>Không có yêu cầu phù hợp.</p>}{visible.map(t=><button className="hd-ticket" key={t.id} onClick={()=>navigate('requests/'+t.id)}><span className="hd-heading"><small>{t.ticket_number?'#'+t.ticket_number:'Chưa có mã GLPI'} · {kinds[t.kind]}</small><span className="hd-tag">{label(t)}</span></span><strong>{t.title}</strong><small>{date(t.created_at)}</small></button>)}</div>
+      <div className="hd-list">{visible.length===0&&<p>Không có yêu cầu phù hợp.</p>}{visible.map(t=><button className="hd-ticket" key={t.id} onClick={()=>navigate('requests/'+t.id)}><span className="hd-heading"><small>{t.ticket_number?'#'+t.ticket_number:'Chưa có mã GLPI'} · {kinds[t.kind]}</small><span className="hd-tag">{label(t)}</span></span><strong>{t.title}</strong><ResidentRoles roles={t.resident_roles}/><small>{date(t.created_at)}</small></button>)}</div>
       {resource.payload?.meta?.last_page>1&&<div className="hd-heading"><button className="secondary-button" disabled={page<=1} onClick={()=>setPage(p=>p-1)}>Trước</button><span>{page}/{resource.payload.meta.last_page}</span><button className="secondary-button" disabled={page>=resource.payload.meta.last_page} onClick={()=>setPage(p=>p+1)}>Sau</button></div>}
       <button className="secondary-button" onClick={resource.reload}>Làm mới</button>
     </State>
@@ -118,6 +129,7 @@ function Detail({id,refreshSummary}) {
     <section className="surface flow-card hd-card">
       <div className="hd-heading"><small>{t.ticket_number?'Ticket #'+t.ticket_number:'Chưa có mã GLPI'}</small><span className="hd-tag">{label(t)}</span></div>
       <h2>{t.title}</h2><small>{kinds[t.kind]} · {t.location} · {urgencies[t.urgency]}</small>
+      <ResidentRoles roles={t.resident_roles}/>
       <TicketProgress stage={t.progress} statusLabel={completionLabel(t)}/>
       {t.checked_at&&<small>Lần kiểm tra GLPI: {date(t.checked_at)}</small>}
       <p className="hd-description">{t.description}</p><small>Ngày gửi: {date(t.created_at)}</small>

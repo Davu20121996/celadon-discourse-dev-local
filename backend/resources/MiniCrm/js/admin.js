@@ -1306,7 +1306,7 @@ async function renderTickets() {
         const detail=r.source==='verification'?ROLE_LABELS[r.title]:r.source==='card'?CARD_TYPE_LABELS[r.title]:r.source==='helpdesk'?r.title:'';
         const status=r.source==='card'?CARD_STATUS_LABELS[r.status]:VERIFICATION_STATUS_LABELS[r.status]??r.status;
         return `<tr><td><strong>${esc(name)}</strong>${detail?`<div class="small">${esc(detail)}</div>`:''}<div class="small muted">${r.ticket_id?'GLPI #'+esc(r.ticket_id):esc(r.reference)}</div>${r.approval_id?`<div class="small muted">Approval #${esc(r.approval_id)}</div>`:''}</td>
-        <td>${r.apartment_id?`<a href="#/apartments/${r.apartment_id}">${esc(r.apartment_code??'Căn hộ')}</a>`:'—'}<div class="small muted">${r.user_id?`<a href="#/users/${r.user_id}">${esc(r.user_name??'#'+r.user_id)}</a>`:esc(r.user_name??'')}</div></td>
+        <td>${r.apartment_id?`<a href="#/apartments/${r.apartment_id}">${esc(r.apartment_code??'Căn hộ')}</a>`:'—'}<div class="small muted">${r.user_id?`<a href="#/users/${r.user_id}">${esc(r.user_name??'#'+r.user_id)}</a>`:esc(r.user_name??'')}</div>${Array.isArray(r.resident_roles)&&r.resident_roles.length?`<div>${tagsHtml(r.resident_roles)}</div>`:''}</td>
         <td>${esc(status??'—')}${r.link_status==='blocked'?'<div class="small muted">Chờ xử lý liên kết</div>':''}
         ${r.source==='verification'?`<div class="small muted">Hạn: ${r.valid_until?fmtDate(r.valid_until):'Chưa ghi hạn'}</div>
         ${r.note?`<details class="ticket-note" ${r.status==='pending'?'open':''}><summary>Ghi chú yêu cầu</summary><p>${esc(r.note)}</p></details>`:''}

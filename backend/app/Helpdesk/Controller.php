@@ -10,6 +10,7 @@ use Illuminate\Support\Str;
 
 final class Controller
 {
+    private const ROLE_LABELS = ['owner'=>'Chủ hộ','co_owner'=>'Đồng sở hữu','tenant_representative'=>'Khách thuê đại diện','resident'=>'Cư dân','visitor'=>'Khách vãng lai'];
     private function tickets() { return DB::table('helpdesk_tickets'); }
     private function replies() { return DB::table('helpdesk_replies'); }
     private function user(Request $r) { return $r->attributes->get('helpdesk_user'); }
@@ -31,18 +32,27 @@ final class Controller
 
     private function apartments(int $user): array
     {
-        return Crm::table('apartments')->whereIn('id',Crm::operationalMemberships()->where('user_id',$user)->select('apartment_id'))
-            ->orderBy('code')->get(['id','code'])->all();
+        return Crm::operationalMemberships()->where('user_id',$user)->whereIn('role',Crm::ROLES)
+            ->join('minicrm_apartments as apt','apt.id','=','minicrm_memberships.apartment_id')
+            ->orderBy('apt.code')->get(['apt.id','apt.code','minicrm_memberships.role'])->all();
+    }
+
+    private function roles(array $apartments, ?object $selected=null): array
+    {
+        if ($selected) return [$selected->role];
+        $roles=array_values(array_intersect(Crm::ROLES,array_column($apartments,'role')));
+        return $roles ?: ['visitor'];
     }
 
     public function catalog(Request $r)
     {
+        $apartments=$this->apartments($this->user($r)->id);
         return response()->json(['data'=>[
             'types'=>[
                 ['id'=>'incident','label'=>'Báo sự cố','categories'=>$this->categories('incident')],
                 ['id'=>'request','label'=>'Yêu cầu dịch vụ','categories'=>$this->categories('request')],
             ],
-            'apartments'=>$this->apartments($this->user($r)->id),
+            'apartments'=>$apartments,'resident_roles'=>$this->roles($apartments),
             'urgencies'=>[1,2,3,4,5],
         ]]);
     }
@@ -61,7 +71,7 @@ final class Controller
     {
         return [
             'id'=>$row->id,'ticket_number'=>$row->sync_state === 'synced' ? $row->glpi_id : null,
-            'title'=>$row->title,'kind'=>$row->kind,'location'=>$row->location,
+            'title'=>$row->title,'kind'=>$row->kind,'location'=>$row->location,'resident_roles'=>json_decode($row->resident_roles ?? 'null',true),
             'urgency'=>(int)$row->urgency,'status'=>$row->sync_state === 'synced' ? $row->remote_status : null,
             'progress'=>$row->sync_state === 'synced' ? self::progress($row->remote_status,$row->remote_validation) : 'submitted',
             'sync_state'=>$row->sync_state,'checked_at'=>$row->checked_at,
@@ -124,28 +134,37 @@ final class Controller
             if ($existing->sync_state !== 'queued') return response()->json(['data'=>$this->presentation($existing)]);
         }
         abort_unless(in_array((int)$d['category_id'],array_column($this->categories($d['kind']),'id'),true),422,'helpdesk_category_invalid');
+        $apartments=$this->apartments($uid);
+        $apt=null;
         $location = 'Khu vực chung';
         if (!empty($d['apartment_id'])) {
-            $apt = collect($this->apartments($uid))->firstWhere('id',(int)$d['apartment_id']);
+            $apt = collect($apartments)->firstWhere('id',(int)$d['apartment_id']);
             abort_unless($apt,403,'helpdesk_apartment_forbidden');
             $location = 'Căn hộ '.$apt->code;
         }
         $client = GlpiClient::configured();
         $requester = $this->requester($r,$client);
         $entity = (int)config('helpdesk.entity_id');
+        $residentRoles=json_encode($this->roles($apartments,$apt),JSON_THROW_ON_ERROR);
         $this->tickets()->insertOrIgnore([
             'id'=>(string)Str::uuid(),'user_id'=>$uid,'request_key'=>$key,'payload_hash'=>$hash,
             'requester_id'=>$requester,'entity_id'=>$entity,'kind'=>$d['kind'],'category_id'=>$d['category_id'],
-            'urgency'=>$d['urgency'],'title'=>$d['title'],'description'=>$d['description'],'location'=>$location,
+            'urgency'=>$d['urgency'],'title'=>$d['title'],'description'=>$d['description'],'location'=>$location,'resident_roles'=>$residentRoles,
             'apartment_id'=>$d['apartment_id'] ?? null,'sync_state'=>'queued','created_at'=>now(),'updated_at'=>now(),
         ]);
         $row = $this->tickets()->where('user_id',$uid)->where('request_key',$key)->first();
         abort_unless($row && hash_equals($row->payload_hash,$hash) && (int)$row->requester_id === $requester && (int)$row->entity_id === $entity,409,'helpdesk_key_conflict');
         $q = $this->tickets()->where('id',$row->id);
+        // Preserve the role at submission across retries; older queued tickets have no snapshot yet.
+        if ($row->resident_roles===null && $row->sync_state==='queued') {
+            (clone $q)->where('sync_state','queued')->whereNull('resident_roles')->update(['resident_roles'=>$residentRoles]);
+        }
         if ($this->tickets()->where('id',$row->id)->where('sync_state','queued')->update(['sync_state'=>'working','updated_at'=>now()])) {
+            $row=(clone $q)->first();
+            $roleLabels=array_map(fn ($role)=>self::ROLE_LABELS[$role] ?? $role,json_decode($row->resident_roles,true) ?? []);
             try {
                 $remote = $client->createItem('Ticket',[
-                    'name'=>self::remoteTitle($row),'content'=>self::html($row->description."\n\nVị trí: ".$row->location),
+                    'name'=>self::remoteTitle($row),'content'=>self::html($row->description."\n\nVị trí: ".$row->location."\nPhân loại cư dân: ".implode(', ',$roleLabels)),
                     'type'=>$row->kind === 'incident' ? 1 : 2,'urgency'=>(int)$row->urgency,
                     'itilcategories_id'=>(int)$row->category_id,'entities_id'=>$entity,
                     '_users_id_requester'=>$requester,

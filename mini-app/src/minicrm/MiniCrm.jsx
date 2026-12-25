@@ -8,7 +8,6 @@ import { useCrmResource, useCrmAction } from './hooks';
 import { Icon } from '../icons';
 import './minicrm.css';
 
-const managers = ['owner', 'co_owner', 'tenant_representative'];
 const inviteLabels = { pending: 'Đang chờ', accepted: 'Đã tham gia', expired: 'Hết hạn', revoked: 'Đã hủy' };
 const crmAvailable = session => session.status !== 'preview' && session.status !== 'loading';
 
@@ -454,7 +453,6 @@ function PersonalCards({ navigate }) {
 }
 function Verifications({id,navigate,profile}) {
   const [page,setPage] = useState(1);
-  const [role,setRole] = useState('owner');
   const [notice,setNotice] = useState('');
   const [formError,setFormError] = useState('');
   const resource = useCrmResource(`verifications?page=${page}${id ? '&apartment_id='+id : ''}`);
@@ -463,6 +461,7 @@ function Verifications({id,navigate,profile}) {
   const linked = crmApartments(profile);
   const apartments = (options.payload?.data ?? []).filter(a=>!linked.some(e=>String(e.apartment.id)===String(a.id)));
   const selected = verificationApartment(apartments,id);
+  const role=selected?.assigned_role;
   const blocked = selected?.verification_state === 'link_blocked';
   const pending = selected?.verification_state === 'pending';
   return <>
@@ -473,8 +472,8 @@ function Verifications({id,navigate,profile}) {
         const fields = Object.fromEntries(new FormData(form));
         setNotice('');
         setFormError('');
-        if (!selected || selected.verification_state !== 'available') {setFormError('Căn hộ hiện tại chưa đủ điều kiện gửi xác minh.');return;}
-        action.run('verifications','POST',{apartment_id:selected.id,role,note:fields.note.trim() || undefined}, v => {setNotice(v?.glpi_ticket_id ? `Đã gửi yêu cầu xác minh đến BQL. Ticket GLPI #${v.glpi_ticket_id}.` : 'Đã gửi yêu cầu xác minh đến BQL.');form.reset();setRole('owner');setPage(1);resource.reload();options.reload();});
+        if (!selected || !role || selected.verification_state !== 'available') {setFormError('Căn hộ hiện tại chưa đủ điều kiện gửi xác minh.');return;}
+        action.run('verifications','POST',{apartment_id:selected.id,note:fields.note.trim() || undefined}, v => {setNotice(v?.glpi_ticket_id ? `Đã gửi yêu cầu xác minh đến BQL. Ticket GLPI #${v.glpi_ticket_id}.` : 'Đã gửi yêu cầu xác minh đến BQL.');form.reset();setPage(1);resource.reload();options.reload();});
       }}>
         {selected ? <div><ApartmentCode code={selected.code}/><p className="mc-muted">{selected.is_active===false||selected.is_active===0?'Căn hộ chưa kích hoạt. Admin sẽ duyệt và kích hoạt nếu đủ điều kiện.':'Yêu cầu áp dụng cho căn hộ này. BQL kiểm tra trước khi cấp quyền.'}</p></div> : <p className="mc-muted">{options.loading?'Đang kiểm tra căn hộ…':'Mở căn hộ cần xác minh từ mục Căn hộ.'}</p>}
         {!selected&&!options.loading&&<Button secondary onClick={()=>navigate('minicrm')}>Về căn hộ của tôi</Button>}
@@ -482,10 +481,10 @@ function Verifications({id,navigate,profile}) {
         {!options.loading && !options.error && !apartments.length && <p className="mc-muted">Bạn chưa có căn hộ được cấp. Vui lòng liên hệ BQL hoặc chủ hộ để liên kết căn hộ trước.</p>}
         {blocked && <p role="status">Yêu cầu đã được duyệt. Vui lòng chờ BQL hoàn tất liên kết, không cần gửi lại.</p>}
         {pending && <p role="status">Căn hộ này đã có yêu cầu đang chờ BQL duyệt.</p>}
-        <label>Vai trò<select value={role} disabled={!selected || blocked || pending || action.busy} onChange={e => {setRole(e.target.value);setFormError('');action.clearError();}}>{managers.map(r => <option value={r} key={r}>{ROLE_LABELS[r]}</option>)}</select></label>
+        {role?<div><p className="mc-muted">Vai trò đã được BQL cấp</p><Role value={role}/></div>:selected&&<p className="mc-muted">Chưa có vai trò quản lý được BQL cấp. Vui lòng liên hệ BQL hoặc nhận lời mời liên kết.</p>}
         {role === 'tenant_representative' && <p className="mc-muted">Thời điểm gửi yêu cầu được ghi tự động.</p>}
         <label>Ghi chú cho BQL<textarea name="note" maxLength={1000} rows={3} placeholder="Không nhập số giấy tờ nhạy cảm."/></label>
-        <Feedback error={formError || action.error}/>{notice && <p role="status">{notice}</p>}<Button type="submit" disabled={action.busy || options.loading || !!options.error || !selected || selected.verification_state !== 'available'}>Gửi xác minh</Button>
+        <Feedback error={formError || action.error}/>{notice && <p role="status">{notice}</p>}<Button type="submit" disabled={action.busy || options.loading || !!options.error || !selected || !role || selected.verification_state !== 'available'}>Gửi xác minh</Button>
       </form>
     </Panel>}
     <Panel title="Lịch sử xác minh" action={<Button secondary onClick={resource.reload}>Làm mới</Button>}>

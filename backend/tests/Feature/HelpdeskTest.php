@@ -135,6 +135,23 @@ final class HelpdeskTest extends TestCase
         $this->assertSame(1,$this->posts);
     }
 
+    public function test_ticket_role_is_derived_from_selected_apartment_not_client_input(): void
+    {
+        $user=$this->resident();
+        DB::table('minicrm_settings')->where('id',1)->update(['is_active'=>true]);
+        $apartments=[];
+        foreach (['owner','co_owner','tenant_representative','resident'] as $i=>$role) {
+            $apt=DB::table('minicrm_apartments')->insertGetId(['code'=>'AUTO-'.($i+1),'building'=>'A6','floor'=>'15','bedrooms'=>2,'is_active'=>true,'created_at'=>now(),'updated_at'=>now()]);
+            $apartments[]=$apt;
+            DB::table('minicrm_memberships')->insert(['apartment_id'=>$apt,'user_id'=>$user->id,'status'=>'active','role'=>$role,'valid_until'=>$role==='resident'?now()->subDay():null,'created_at'=>now(),'updated_at'=>now()]);
+        }
+        $this->getJson(self::API.'/catalog')->assertOk()->assertJsonCount(3,'data.apartments')->assertJsonPath('data.resident_roles',['owner','co_owner','tenant_representative'])->assertJsonPath('data.apartments.2.role','tenant_representative');
+        $this->postJson(self::API.'/tickets',$this->payload()+['apartment_id'=>$apartments[2],'role'=>'owner','resident_roles'=>['owner']])->assertCreated()->assertJsonPath('data.resident_roles',['tenant_representative']);
+        Http::assertSent(fn (Request $r)=>$r->method()==='POST' && str_ends_with($r->url(),'/Ticket') && str_contains($r['input']['content'],'Phân loại cư dân: Khách thuê đại diện'));
+        $this->assertDatabaseHas('helpdesk_tickets',['user_id'=>$user->id,'resident_roles'=>'["tenant_representative"]']);
+        $this->postJson(self::API.'/tickets',array_replace($this->payload(),['request_key'=>'e1dac586-4a86-45b2-8588-f756de698e73','apartment_id'=>$apartments[3]]))->assertForbidden();
+    }
+
     public function test_service_request_and_definite_rejection_can_retry_same_record(): void
     {
         $this->resident();

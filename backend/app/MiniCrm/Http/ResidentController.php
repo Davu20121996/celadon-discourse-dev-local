@@ -625,11 +625,13 @@ final class ResidentController
         $uid = $this->uid($r);
         $filters = $r->validate(['apartment_id'=>'nullable|integer|min:1']);
         $apartments = $this->verificationCandidates($uid)->when(isset($filters['apartment_id']),fn ($q) => $q->where('id',$filters['apartment_id']))->orderBy('code')->get(['id','code','is_active']);
+        $assigned=Crm::active(Crm::table('memberships'))->where('user_id',$uid)->whereIn('role',Crm::MANAGERS)->whereIn('apartment_id',$apartments->pluck('id'))->pluck('role','apartment_id');
         $open = Crm::table('verifications')->where('user_id',$uid)->whereIn('apartment_id',$apartments->pluck('id'))
             ->where(fn ($q) => $q->where('status','pending')->orWhere(fn ($q) => $q->where('status','approved')->where('link_status','blocked')))
             ->get(['id','apartment_id','status','link_status'])->groupBy('apartment_id');
-        return $this->ok($apartments->map(function ($a) use ($open) {
+        return $this->ok($apartments->map(function ($a) use ($open,$assigned) {
             $rows = $open->get($a->id,collect());
+            $a->assigned_role=$assigned->get($a->id);
             $a->is_active = (bool)$a->is_active;
             $a->verification_state = $rows->contains('link_status','blocked') ? 'link_blocked' : ($rows->isNotEmpty() ? 'pending' : 'available');
             return $a;
@@ -638,7 +640,7 @@ final class ResidentController
 
     public function verify(Request $r)
     {
-        $d = $r->validate(['apartment_id'=>'required_without:apartment_code|prohibits:apartment_code|integer|min:1', 'apartment_code' => 'required_without:apartment_id|prohibits:apartment_id|string|max:64', 'role' => 'required|in:'.implode(',', Crm::MANAGERS), 'valid_until' => 'nullable|prohibited_if:role,owner|date|after:now', 'note' => 'nullable|string|max:1000'], [
+        $d = $r->validate(['apartment_id'=>'required_without:apartment_code|prohibits:apartment_code|integer|min:1', 'apartment_code' => 'required_without:apartment_id|prohibits:apartment_id|string|max:64', 'role' => 'sometimes|required|in:'.implode(',', Crm::MANAGERS), 'valid_until' => 'nullable|prohibited_if:role,owner|date|after:now', 'note' => 'nullable|string|max:1000'], [
             'valid_until.date'=>'Ngày và giờ hết hạn đại diện không hợp lệ.',
             'valid_until.after'=>'Hạn đại diện phải sau thời điểm hiện tại. Vui lòng chọn lại ngày và giờ.',
             'valid_until.prohibited_if'=>'Chủ hộ không cần nhập hạn đại diện.',
@@ -659,6 +661,14 @@ final class ResidentController
             Crm::apartment($apt->id, true);
             abort_unless(Crm::systemActive(true),403,'minicrm_inactive');
             abort_unless($this->verificationCandidates($uid)->where('id',$apt->id)->exists(),403,'apartment_verification_not_allowed');
+            // New builds send no selectable role. Resolve the existing administrator-assigned role here.
+            // Older requests naming a role remain requests for BQL approval, never a role grant.
+            if (!isset($d['role'])) {
+                $assigned=Crm::active(Crm::table('memberships'))->where('user_id',$uid)->where('apartment_id',$apt->id)->whereIn('role',Crm::MANAGERS)->lockForUpdate()->first(['role','valid_until']);
+                abort_unless($assigned,403,'verification_role_unassigned');
+                $d['role']=$assigned->role;
+                $d['valid_until']=$assigned->role==='owner' ? null : $assigned->valid_until;
+            }
             $previous = Crm::table('verifications')->where('apartment_id', $apt->id)->where('user_id', $uid);
             abort_if((clone $previous)->where('status','approved')->where('link_status','blocked')->exists(),409,'verification_link_blocked');
             abort_if((clone $previous)->where('status','pending')->exists(),409,'verification_pending');

@@ -50,6 +50,7 @@ const codes = {
   invitation_pending: 'Thành viên chưa xác nhận lời mời.',
   invitation_unavailable: 'Lời mời đã hết hạn, đã hủy hoặc đã được sử dụng.',
   verification_pending: 'Bạn đã có yêu cầu xác minh đang chờ đối với căn hộ này.',
+  verification_role_unassigned: 'Bạn chưa được BQL cấp vai trò quản lý cho căn hộ này.',
   verification_link_blocked: 'Yêu cầu đã được duyệt. BQL cần hoàn tất liên kết căn hộ; không cần gửi lại yêu cầu.',
   apartment_verification_not_allowed: 'Căn hộ chưa được cấp cho tài khoản của bạn. Vui lòng liên hệ BQL hoặc chủ hộ.',
   voting_already_cast: 'Phiếu đã được gửi. Hãy làm mới danh sách để kiểm tra.',

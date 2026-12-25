@@ -1332,7 +1332,7 @@ final class MiniCrmTest extends TestCase
         $m = $this->member($a,$applicant);
         $this->member($c,$applicant);
         $this->asResident($applicant);
-        $this->getJson(self::API.'/verification-apartments')->assertOk()->assertExactJson(['data'=>[['id'=>$a,'code'=>'SCOPE-A','is_active'=>true,'verification_state'=>'available'],['id'=>$c,'code'=>'SCOPE-C','is_active'=>false,'verification_state'=>'available']]]);
+        $this->getJson(self::API.'/verification-apartments')->assertOk()->assertExactJson(['data'=>[['id'=>$a,'code'=>'SCOPE-A','is_active'=>true,'verification_state'=>'available','assigned_role'=>null],['id'=>$c,'code'=>'SCOPE-C','is_active'=>false,'verification_state'=>'available','assigned_role'=>null]]]);
         $this->getJson(self::API.'/verification-apartments?apartment_id='.$a)->assertOk()->assertJsonCount(1,'data')->assertJsonPath('data.0.id',$a);
         $this->getJson(self::API.'/verification-apartments?apartment_id='.$b)->assertOk()->assertExactJson(['data'=>[]]);
         foreach ([$b,999999] as $id) $this->postJson(self::API.'/verifications',['apartment_id'=>$id,'role'=>'owner'])->assertForbidden()->assertJsonPath('message','apartment_verification_not_allowed');
@@ -1376,6 +1376,21 @@ final class MiniCrmTest extends TestCase
         $this->patchJson($cardPath.'/progress',['stage'=>'processing'])->assertOk()->assertJsonPath('data.workflow_stage','processing')->assertJsonPath('data.status','pending');
         $this->getJson(self::API.'/cards')->assertOk()->assertJsonPath('data.0.workflow_stage','processing');
         $this->patchJson($cardPath,['status'=>'active','code'=>'TEST-STAGE'])->assertOk()->assertJsonPath('data.status','active');
+    }
+
+    public function test_automatic_verification_uses_admin_assigned_role_without_a_role_input(): void
+    {
+        $this->admin();
+        $a=$this->apartment('AUTO-ROLE',2,false);
+        $u=User::factory()->create();
+        $this->member($a,$u,'owner');
+        $other=User::factory()->create();
+        $this->member($a,$other,'resident');
+        $this->asResident($other);
+        $this->postJson(self::API.'/verifications',['apartment_id'=>$a])->assertForbidden()->assertJsonPath('message','verification_role_unassigned');
+        $this->asResident($u);
+        $this->getJson(self::API.'/verification-apartments?apartment_id='.$a)->assertOk()->assertJsonPath('data.0.assigned_role','owner');
+        $this->postJson(self::API.'/verifications',['apartment_id'=>$a])->assertCreated()->assertJsonPath('data.role','owner');
     }
 
     public function test_inactive_verification_without_primary_owner_remains_blocked(): void
@@ -1478,7 +1493,8 @@ final class MiniCrmTest extends TestCase
         $id=(string)\Illuminate\Support\Str::uuid();
         DB::table('helpdesk_tickets')->insert(['id'=>$id,'user_id'=>$u->id,'request_key'=>(string)\Illuminate\Support\Str::uuid(),'payload_hash'=>str_repeat('0',64),'requester_id'=>1,'entity_id'=>0,'glpi_id'=>123,'kind'=>'incident','category_id'=>1,'urgency'=>2,'title'=>'Water leak','location'=>'QUEUE-A','apartment_id'=>$a,'sync_state'=>'synced','remote_status'=>5,'remote_validation'=>4,'created_at'=>now(),'updated_at'=>now()]);
         Crm::table('service_requests')->insert(['reference'=>'household:queue','apartment_id'=>$a,'kind'=>'member_invitation','details'=>'{}','created_at'=>now(),'updated_at'=>now()]);
-        $this->getJson(self::ADMIN.'/tickets?apartment_id='.$a)->assertOk()->assertJsonCount(1,'data')->assertJsonPath('data.0.source','helpdesk')->assertJsonPath('data.0.workflow_stage','rejected');
+        DB::table('helpdesk_tickets')->where('id',$id)->update(['resident_roles'=>'["owner"]']);
+        $this->getJson(self::ADMIN.'/tickets?apartment_id='.$a)->assertOk()->assertJsonCount(1,'data')->assertJsonPath('data.0.source','helpdesk')->assertJsonPath('data.0.workflow_stage','rejected')->assertJsonPath('data.0.resident_roles',['owner']);
         $this->getJson(self::ADMIN.'/tickets?stage=rejected&search=%23123')->assertOk()->assertJsonCount(1,'data')->assertJsonPath('data.0.reference','helpdesk:'.$id);
         $this->getJson(self::ADMIN.'/tickets?stage=done')->assertOk()->assertJsonCount(0,'data');
         $row=(array)DB::table('helpdesk_tickets')->where('id',$id)->first();
