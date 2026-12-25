@@ -226,6 +226,8 @@ final class MiniCrmTest extends TestCase
         $this->deleteJson(self::ADMIN."/voting-sessions/$session")->assertForbidden();
         $this->assertDatabaseHas('minicrm_voting_sessions', ['id' => $session]);
         Crm::table('staff')->where('user_id', $staff->id)->update(['role' => 'bqt']);
+        $this->getJson(self::ADMIN.'/tickets')->assertForbidden();
+        $this->getJson(self::ADMIN.'/tickets/cards/1')->assertForbidden();
         $this->deleteJson(self::ADMIN."/voting-sessions/$session")->assertOk()->assertJsonPath('data.deleted_eligibilities', 0);
         $this->assertDatabaseMissing('minicrm_voting_sessions', ['id' => $session]);
     }
@@ -1353,7 +1355,8 @@ final class MiniCrmTest extends TestCase
         $u=User::factory()->create();
         $membership=$this->member($a,$u,'owner');
         $this->asResident($u);
-        $id=$this->postJson(self::API.'/verifications',['apartment_id'=>$a,'role'=>'owner'])->assertCreated()->assertJsonPath('data.workflow_stage','submitted')->json('data.id');
+        $id=$this->postJson(self::API.'/verifications',['apartment_id'=>$a,'role'=>'owner','note'=>'Verify owner documents'])->assertCreated()->assertJsonPath('data.workflow_stage','submitted')->json('data.id');
+        $this->getJson(self::ADMIN.'/tickets?reference=verification:'.$id)->assertOk()->assertJsonCount(1,'data')->assertJsonPath('data.0.workflow_stage','submitted')->assertJsonPath('data.0.note','Verify owner documents')->assertJsonPath('data.0.user_id',$u->id);
         $this->getJson(self::API.'/verifications?apartment_id='.$a)->assertOk()->assertJsonPath('data.0.id',$id);
         $this->getJson(self::API."/apartments/$a")->assertForbidden();
         $path=self::ADMIN."/verifications/$id";
@@ -1362,9 +1365,12 @@ final class MiniCrmTest extends TestCase
         $this->patchJson($path.'/progress',['stage'=>'processing'])->assertOk()->assertJsonPath('data.status','pending')->assertJsonPath('data.workflow_stage','processing');
         $this->getJson(self::API."/apartments/$a")->assertForbidden();
         $this->patchJson($path,['status'=>'approved','decision_note'=>'Owner verified'])->assertOk()->assertJsonPath('data.link_status','linked');
+        $this->getJson(self::ADMIN.'/tickets?stage=done&kind=verification&apartment_id='.$a)->assertOk()->assertJsonCount(1,'data')->assertJsonPath('data.0.reference','verification:'.$id)->assertJsonPath('data.0.decision_note','Owner verified');
         $this->getJson(self::API."/apartments/$a")->assertOk();
         $this->patchJson($path.'/progress',['stage'=>'received'])->assertConflict();
         $card=$this->postJson(self::API."/apartments/$a/cards",['membership_id'=>$membership,'type'=>'resident'])->assertCreated()->json('data.id');
+        $this->getJson(self::ADMIN.'/tickets?kind=card_request&search=PENDING-ACTIVATION')->assertOk()->assertJsonCount(1,'data')->assertJsonPath('data.0.reference','card:'.$card);
+        $this->getJson(self::ADMIN.'/tickets/cards/'.$card)->assertOk()->assertJsonPath('data.id',$card);
         $cardPath=self::ADMIN."/cards/$card";
         $this->patchJson($cardPath.'/progress',['stage'=>'received'])->assertOk()->assertJsonPath('data.status','pending');
         $this->patchJson($cardPath.'/progress',['stage'=>'processing'])->assertOk()->assertJsonPath('data.workflow_stage','processing')->assertJsonPath('data.status','pending');
@@ -1381,6 +1387,7 @@ final class MiniCrmTest extends TestCase
         $this->asResident($u);
         $id=$this->postJson(self::API.'/verifications',['apartment_id'=>$a,'role'=>'co_owner'])->assertCreated()->json('data.id');
         $this->patchJson(self::ADMIN."/verifications/$id",['status'=>'approved','decision_note'=>'Document verified'])->assertOk()->assertJsonPath('data.link_status','blocked')->assertJsonPath('data.link_error','apartment_owner_required');
+        $this->getJson(self::ADMIN.'/tickets?reference=verification:'.$id)->assertOk()->assertJsonPath('data.0.workflow_stage','processing')->assertJsonPath('data.0.link_status','blocked')->assertJsonPath('data.0.link_error','apartment_owner_required');
         $this->assertFalse(Crm::apartment($a)->is_active);
         $this->assertDatabaseHas('minicrm_memberships',['apartment_id'=>$a,'user_id'=>$u->id,'role'=>'resident']);
         $this->getJson(self::API."/apartments/$a")->assertForbidden();
@@ -1399,11 +1406,39 @@ final class MiniCrmTest extends TestCase
         $this->patchJson($path,['stage'=>'done'])->assertConflict();
         $this->patchJson($path,['stage'=>'received'])->assertOk();
         $this->patchJson($path,['stage'=>'processing'])->assertOk();
+        $this->getJson(self::ADMIN.'/tickets?stage=processing&kind=member_unlink')->assertOk()->assertJsonCount(1,'data')->assertJsonPath('data.0.reference','checkout:test-progress');
         $this->patchJson($path,['stage'=>'rejected','note'=>'Not eligible'])->assertOk();
         $this->assertDatabaseHas('minicrm_service_requests',['id'=>$id,'status'=>'approved','workflow_stage'=>'rejected']);
         $this->getJson(self::API.'/my-service-requests')->assertJsonPath('data.0.workflow_stage','rejected');
         $this->asResident($other);
         $this->getJson(self::API.'/my-service-requests')->assertOk()->assertJsonCount(0,'data');
+    }
+
+    public function test_ticket_queue_shows_glpi_helpdesk_status_and_excludes_internal_invites(): void
+    {
+        $this->admin();
+        $a=$this->apartment('QUEUE-A');
+        $u=User::factory()->create(['name'=>'Queue resident']);
+        $id=(string)\Illuminate\Support\Str::uuid();
+        DB::table('helpdesk_tickets')->insert(['id'=>$id,'user_id'=>$u->id,'request_key'=>(string)\Illuminate\Support\Str::uuid(),'payload_hash'=>str_repeat('0',64),'requester_id'=>1,'entity_id'=>0,'glpi_id'=>123,'kind'=>'incident','category_id'=>1,'urgency'=>2,'title'=>'Water leak','location'=>'QUEUE-A','apartment_id'=>$a,'sync_state'=>'synced','remote_status'=>5,'remote_validation'=>4,'created_at'=>now(),'updated_at'=>now()]);
+        Crm::table('service_requests')->insert(['reference'=>'household:queue','apartment_id'=>$a,'kind'=>'member_invitation','details'=>'{}','created_at'=>now(),'updated_at'=>now()]);
+        $this->getJson(self::ADMIN.'/tickets?apartment_id='.$a)->assertOk()->assertJsonCount(1,'data')->assertJsonPath('data.0.source','helpdesk')->assertJsonPath('data.0.workflow_stage','rejected');
+        $this->getJson(self::ADMIN.'/tickets?stage=rejected&search=%23123')->assertOk()->assertJsonCount(1,'data')->assertJsonPath('data.0.reference','helpdesk:'.$id);
+        $this->getJson(self::ADMIN.'/tickets?stage=done')->assertOk()->assertJsonCount(0,'data');
+        $row=(array)DB::table('helpdesk_tickets')->where('id',$id)->first();
+        $row['id']=(string)\Illuminate\Support\Str::uuid();
+        $row['request_key']=(string)\Illuminate\Support\Str::uuid();
+        $row['glpi_id']=124;
+        $row['kind']='request';
+        DB::table('helpdesk_tickets')->insert($row);
+        Crm::table('service_requests')->insert([
+            ['reference'=>'unlink:queue','apartment_id'=>$a,'kind'=>'member_unlink','details'=>'{}','created_at'=>now(),'updated_at'=>now()],
+            ['reference'=>'checkout:queue','apartment_id'=>$a,'kind'=>'member_removal','details'=>'{}','created_at'=>now(),'updated_at'=>now()],
+        ]);
+        $this->getJson(self::ADMIN.'/tickets?kind=helpdesk&per_page=1')->assertOk()->assertJsonPath('total',2)->assertJsonCount(1,'data');
+        $this->getJson(self::ADMIN.'/tickets?kind=request')->assertOk()->assertJsonCount(1,'data')->assertJsonPath('data.0.ticket_id',124);
+        $this->getJson(self::ADMIN.'/tickets?kind=unlink')->assertOk()->assertJsonCount(2,'data');
+        $this->getJson(self::ADMIN.'/tickets?kind=member_unlink')->assertOk()->assertJsonCount(1,'data');
     }
 
     public function test_verification_scope_includes_only_account_bound_valid_owner_offers(): void

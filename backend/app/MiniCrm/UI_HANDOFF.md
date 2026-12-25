@@ -350,3 +350,14 @@ Form chọn ảnh nằm ngoài vùng dữ liệu tự tải lại khi WebView đ
 - `PATCH verifications/:id/progress` và `PATCH cards/:id/progress` (Admin): `stage=received` hoặc `processing`. Dùng API quyết định/cấp thẻ hiện có để hoàn tất hoặc từ chối. `PATCH service-requests/:id/progress` cho ticket nghiệp vụ còn lại: received, processing, done hoặc rejected (note bắt buộc khi rejected). Quyết định nghiệp vụ và tiến độ ticket là hai trạng thái khác nhau.
 - `GET my-service-requests?page=1` (Mini App): ticket của tài khoản gửi hoặc là đối tượng xác minh/cấp thẻ, không trả lời mời nội bộ, thông tin riêng của người khác. Các nhãn: submitted = Chờ tiếp nhận; received = Tiếp nhận; processing = Đang xử lý; done = Hoàn thành; rejected = Từ chối. Trạng thái đồng bộ GLPI riêng biệt; ticket chờ liên kết không phải hoàn thành.
 - Migration `2026_12_25_000017_ticket_workflow_stage.php` bổ sung tiến độ, giữ lịch sử cũ. Đồng bộ GLPI qua scheduler hiện có, không tự đóng các ticket nghiệp vụ mới chỉ vì thao tác nội bộ đã duyệt.
+
+### Quản lý ticket tập trung (25/12/2026)
+- Admin MiniCRM → `#/tickets`: danh sách hợp nhất xác minh, cấp thẻ, yêu cầu căn hộ và ticket Helpdesk từ Mini App. Lọc theo căn hộ, loại yêu cầu, tiến độ, mã ticket/tên cư dân; hỗ trợ `?reference=verification:5` để mở trực tiếp từ lịch sử căn hộ.
+- `GET /api/v1/minicrm/admin/tickets`: chỉ BQL/Super Admin; phân trang `page`, `per_page`, filter `kind`, `stage`, `apartment_id`, `reference`, `search`. Không tạo thêm bản ghi ticket; loại trừ lời mời và phân loại nội bộ không đồng bộ. Các cột GLPI dùng lại ID có sẵn, trạng thái nghiệp vụ và tiến độ tách riêng.
+- `GET /api/v1/minicrm/admin/tickets/cards/:id` lấy hồ sơ thẻ cho popup cấp thẻ hiện có. Tất cả thao tác dùng API nghiệp vụ đã triển khai: xác minh bị chặn phải xử lý chủ hộ/căn hộ và thử hoàn thành liên kết, không đánh dấu done giả. Ticket helpdesk chung mở trên GLPI qua GLPI_PUBLIC_BASE_URL; đồng bộ trạng thái vẫn do scheduler hiện hành.
+- Không cần migration bổ sung cho màn hình này.
+
+### Gộp menu Xác minh vào Quản lý ticket (25/12/2026)
+- Bỏ màn hình/menu Xác minh riêng ở Admin. Link cũ `#/verifications` tự chuyển sang `#/tickets?kind=verification`; các API xác minh và các quyền vẫn nguyên vẹn.
+- Tab loại nghiệp vụ: Tất cả, Xác minh, Cấp thẻ, Hủy liên kết / trả căn, Hỗ trợ GLPI, Phân loại cư dân. Tiến độ, căn hộ, từ khóa lọc độc lập, phân trang phía server. Dashboard điều hướng tới tab tương ứng.
+- API danh sách ticket giữ nguyên đường dẫn và các bộ lọc cũ; bổ sung giá trị `kind=helpdesk` (incident + request), `kind=unlink` (member_unlink + member_removal) để phân trang đúng toàn bộ nhóm. Trả thêm user_id, note, decision_note, valid_until để bảo toàn thông tin của trang xác minh cũ. Không thay đổi API ghi, phân quyền, dữ liệu hoặc quy tắc nghiệp vụ.

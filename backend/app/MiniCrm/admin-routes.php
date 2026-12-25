@@ -8,6 +8,8 @@ Route::prefix('api/v1/minicrm/admin')->middleware([AuthenticateCrm::class.':staf
     Route::get('me', [A::class, 'me']);
     Route::patch('settings/activation', [A::class, 'setActivation']);
     Route::get('dashboard', [A::class, 'dashboard']);
+    Route::get('tickets', [\App\MiniCrm\Http\TicketController::class, 'index']);
+    Route::get('tickets/cards/{card}', [\App\MiniCrm\Http\TicketController::class, 'card'])->whereNumber('card');
     Route::get('users', [A::class, 'users']);
     Route::get('users/{user}', [A::class, 'user'])->whereNumber('user');
     Route::get('users/{user}/checkout-history', [A::class, 'userHistory'])->whereNumber('user');

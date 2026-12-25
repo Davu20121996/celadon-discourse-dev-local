@@ -189,6 +189,22 @@ pre.audit-context { white-space: pre-wrap; font: .8rem ui-monospace, Consolas, m
 [data-apt-audit-table] td { overflow-wrap: anywhere; }
 [data-apt-audit-pager]:empty { display: none; }
 
+/* Unified ticket queue keeps long status text and actions readable. */
+.ticket-tabs { margin: 0 0 20px; }
+.ticket-table td { vertical-align: top; white-space: normal; overflow-wrap: anywhere; }
+.ticket-table td:last-child { min-width: 185px; width: 1%; white-space: normal; }
+.ticket-table .row-actions.ticket-actions { flex-wrap: wrap; gap: 6px; }
+.ticket-table .ticket-actions .btn { min-height: 36px; white-space: normal; text-align: center; }
+.ticket-block-reason { margin-top: 6px; color: var(--muted); max-width: 240px; }
+.ticket-note { font-size: .82rem; margin-top: 6px; max-width: 240px; }
+.ticket-note summary { cursor: pointer; color: var(--brand-dark); }
+.ticket-note p { margin: 4px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.ticket-panel .toolbar { margin-top: 20px; }
+@media (max-width: 560px) {
+  .ticket-table { min-width: 850px; }
+  .ticket-panel .tabs { gap: 6px; }
+}
+
 /* ---------- Operations guide ---------- */
 .crm-help-button { color: var(--brand-dark); }
 .crm-help-icon { display: grid; place-items: center; width: 1.25rem; height: 1.25rem; border: 1.5px solid currentColor; border-radius: 50%; font-size: .8rem; }

@@ -1,5 +1,5 @@
 // Mini CRM — Admin SPA. Pages: Dashboard, Users, Apartments, Groups,
-// Verifications, Cards, Voting, Audit Logs (UI_HANDOFF.md §3, §6).
+// Ticket queue (including verification), Cards, Voting, Audit Logs.
 // Auth: existing admin/staff session cookie + CSRF; roles come from GET /me.
 // Menu/buttons are hidden per role for UX only — the API re-checks (403).
 
@@ -7,7 +7,7 @@ import { adminClient, ApiError, dataOf, pageOf } from './api.js';
 import {
   CARD_STATUS_BADGE, CARD_STATUS_LABELS, CARD_TYPE_LABELS, ROLE_LABELS, RELATIONSHIP_LABELS,
   STAFF_LABELS, VERIFICATION_STATUS_LABELS, capacityOf, debounce, esc,
-  TICKET_PROGRESS_LABELS, verificationProgress, cardProgress,
+  TICKET_PROGRESS_LABELS, cardProgress,
   fmtDate, fmtDateTime, fromLocalInput, toLocalInput, isPast, membershipEffective,
   roleBadge, tagsHtml, parseApiDate,
 } from './format.js';
@@ -165,7 +165,7 @@ const NAV_ITEMS = [
   { route: 'users', label: 'Người dùng', href: '#/users', visible: () => isBql() || isBqt() },
   { route: 'apartments', label: 'Căn hộ', href: '#/apartments', visible: () => isBql() || isBqt() },
   { route: 'groups', label: 'Nhóm (Group)', href: '#/groups', visible: () => isBql() || isBqt() },
-  { route: 'verifications', label: 'Xác minh', href: '#/verifications', visible: () => isBql() },
+  { route: 'tickets', label: 'Quản lý ticket', href: '#/tickets', visible: () => isBql() },
   { route: 'cards', label: 'Thẻ & phương tiện', href: '#/cards', visible: () => isBql() },
   { route: 'voting', label: 'Biểu quyết', href: '#/voting', visible: () => isBqt() },
   { route: 'audit', label: 'Nhật ký hoạt động', href: '#/audit-logs', visible: () => canSuper() },
@@ -175,7 +175,7 @@ function buildNav() {
   navEl.innerHTML = '';
   const groups = [
     ['Quản lý', ['dashboard', 'apartments', 'users']],
-    ['Nghiệp vụ', ['verifications', 'cards', 'groups', 'voting']],
+    ['Nghiệp vụ', ['tickets', 'cards', 'groups', 'voting']],
     ['Hệ thống', ['audit']],
   ];
   for (const [label, routes] of groups) {
@@ -212,11 +212,11 @@ const GUIDE_STEPS = [
   { route: 'users', title: 'Kiểm tra người dùng', actor: 'BQL / BQT', phase: 'Dữ liệu nền',
     description: 'Người dùng → Tìm tên → Chi tiết. Kiểm tra tài khoản đã đăng ký, tag vai trò, căn hộ liên kết và danh tính. Một người có thể liên kết nhiều căn.',
     next: 'Danh sách chỉ hiện người dùng đã liên kết với tài khoản Active trên Discourse. Người chưa xuất hiện cần hoàn tất đăng ký và đồng bộ diễn đàn.', manage: () => isBql() || isBqt() },
-  { route: 'verifications', title: 'Xác minh và liên kết thành viên', actor: 'BQL', phase: 'Nghiệp vụ cư dân',
-    description: 'Xác minh → kiểm tra hồ sơ → Duyệt/Từ chối yêu cầu. Hoặc Căn hộ → Chi tiết → Thêm thành viên với hồ sơ đã xác minh. Duyệt sẽ tạo hoặc cập nhật vai trò tại căn.',
-    next: 'Căn Active phải có đúng một chủ hộ chính không thời hạn. Tích nếu chủ hộ đang ở; bỏ tích nếu không cư trú. Sau đó Super Admin kích hoạt căn. Khách thuê đại diện phải có thời hạn.', manage: isBql },
+  { route: 'tickets', title: 'Quản lý ticket và xác minh', actor: 'BQL', phase: 'Nghiệp vụ cư dân',
+    description: 'Quản lý ticket → chọn tab nghiệp vụ → tiếp nhận, xử lý, hoàn thành hoặc từ chối. Tab Xác minh kiểm tra hồ sơ và duyệt liên kết thành viên; tab Cấp thẻ xử lý yêu cầu thẻ. Ticket hỗ trợ chung mở trong GLPI.',
+    next: 'Căn Active phải có đúng một chủ hộ chính không thời hạn. Xác minh chỉ hoàn thành khi liên kết hợp lệ; chỉ Super Admin kích hoạt căn. Khách thuê đại diện phải có thời hạn.', manage: isBql },
   { route: 'cards', title: 'Quản lý thẻ và phương tiện', actor: 'BQL', phase: 'Nghiệp vụ cư dân',
-    description: 'Căn hộ → Chi tiết → Yêu cầu cấp thẻ, hoặc Thẻ & phương tiện → xử lý yêu cầu chờ cấp. Nhập mã thẻ khi cấp, biển số cho thẻ xe máy/ô tô; theo dõi khóa, mất, thu hồi.',
+    description: 'Quản lý ticket → Cấp thẻ để xử lý yêu cầu. Thẻ & phương tiện để quản lý hồ sơ thẻ, biển số xe, khóa, báo mất và thu hồi.',
     next: 'Chỉ xử lý cho thành viên có liên kết hiệu lực; thẻ là hồ sơ quản lý, chưa kết nối thiết bị ra vào.', manage: isBql, optional: true },
   { route: 'groups', title: 'Phân nhóm cộng đồng', actor: 'BQT', phase: 'Nghiệp vụ cộng đồng',
     description: 'Nhóm → Tạo nhóm → Thành viên. Thêm hoặc gỡ người dùng theo nhu cầu quản lý. Một tài khoản có thể thuộc nhiều nhóm.',
@@ -415,8 +415,8 @@ async function renderDashboard() {
           ['Căn hộ', d.apartments, '#/apartments', 'Xem danh sách'],
           ['Liên kết đã ghi nhận', d.active_memberships, '', ''],
           ['Liên kết có quyền thực tế', d.effective_memberships, '', ''],
-          ['Xác minh chờ duyệt', d.pending_verifications, isBql() ? '#/verifications' : '', isBql() ? 'Xét duyệt ngay' : ''],
-          ['Thẻ chờ cấp', d.pending_cards, isBql() ? '#/cards' : '', isBql() ? 'Xem thẻ chờ cấp' : ''],
+          ['Xác minh chờ duyệt', d.pending_verifications, isBql() ? '#/tickets?kind=verification' : '', isBql() ? 'Xét duyệt ngay' : ''],
+          ['Thẻ chờ cấp', d.pending_cards, isBql() ? '#/tickets?kind=card_request' : '', isBql() ? 'Xem thẻ chờ cấp' : ''],
         ].map(([label, value, href, linkLabel]) => `
           <div class="stat-card">
             <div class="stat-card__value">${esc(value)}</div>
@@ -1198,7 +1198,6 @@ function openGroupMembers(groupId, groupName) {
 
 /* ---------------- Verifications ---------------- */
 
-const verState = { page: 1 };
 const verificationLinkReasons = {
   apartment_activation_required: 'Cần Super Admin kích hoạt căn hộ sau khi đủ điều kiện.',
   apartment_owner_required: 'Cần chọn chủ hộ chính mới tại màn hình Căn hộ. Vai trò hiện tại được giữ nguyên.',
@@ -1207,66 +1206,7 @@ const verificationLinkReasons = {
   verification_expired: 'Hạn liên kết đã hết. Cập nhật hồ sơ tại màn hình Căn hộ trước khi liên kết.',
 };
 
-async function renderVerifications() {
-  setTitle('Xác minh liên kết căn hộ');
-  setNavActive('verifications');
-  contentEl.innerHTML = `
-    <div class="panel">
-      <div class="panel__head"><h2>Yêu cầu xác minh</h2><button type="button" class="btn btn--secondary" data-action="ver-refresh">Làm mới</button></div>
-      <p class="small muted" data-glpi-workflow>Đang tải trạng thái GLPI...</p>
-      <div class="table-wrap" data-ver-table></div>
-      <div class="pager" data-ver-pager></div>
-    </div>`;
-  await loadVerifications();
-}
-
-async function loadVerifications() {
-  const table = contentEl.querySelector('[data-ver-table]');
-  const pager = contentEl.querySelector('[data-ver-pager]');
-  if (!table) return;
-  showLoading(table);
-  try {
-    const result = await api.get('/verifications', {page:verState.page,per_page:25});
-    const meta = pageOf(result);
-    const glpiEnabled = result.glpi_enabled === true;
-    const info = contentEl.querySelector('[data-glpi-workflow]');
-    if (info) info.textContent = glpiEnabled
-      ? 'Yêu cầu mới tự tạo Ticket và Approval trong GLPI. BQL kiểm tra hồ sơ rồi duyệt hoặc từ chối bằng ghi chú. Chỉ thử đồng bộ lại khi GLPI chưa sẵn sàng.'
-      : 'GLPI chưa bật. Đang xử lý nội bộ; bật MINICRM_GLPI_ENABLED trong Dockhand để tạo ticket GLPI.';
-    if (!meta.items.length) { showEmpty(table, 'Chưa có yêu cầu xác minh nào.'); pager.innerHTML = ''; return; }
-    
-    table.innerHTML = `
-      <table class="data-table">
-        <thead><tr><th>Người dùng</th><th>Căn hộ</th><th>Vai trò xin xác minh</th><th>Hạn</th><th>Trạng thái</th><th>Ticket GLPI</th><th>Ghi chú kiểm tra</th><th></th></tr></thead>
-        <tbody>${meta.items.map((v) => `
-          <tr>
-            <td><a href="#/users/${v.user_id}">${esc(v.user_name ?? `#${v.user_id}`)}</a>
-              <div class="small muted">Tạo ${fmtDateTime(v.created_at)}</div></td>
-            <td>${v.apartment_id ? `<a href="#/apartments/${v.apartment_id}">${esc(v.apartment_code ?? `#${v.apartment_id}`)}</a>` : '—'}</td>
-            <td>${roleBadge(v.role)}</td>
-            <td>${v.valid_until ? fmtDate(v.valid_until) : '<span class="muted">Chưa ghi hạn</span>'}</td>
-            <td><span class="badge ${v.status === 'approved' ? 'badge--approved' : v.status === 'rejected' ? 'badge--rejected' : 'badge--pending'}">${esc(VERIFICATION_STATUS_LABELS[v.status] ?? v.status)}</span>
-              <div class="small muted">Tiến độ: ${esc(TICKET_PROGRESS_LABELS[verificationProgress(v)])}</div>
-              ${v.link_status === 'blocked' ? `<div><span class="badge badge--pending">Chờ xử lý liên kết</span></div><div class="small muted">${esc(verificationLinkReasons[v.link_error] ?? 'Cần kiểm tra hồ sơ căn hộ.')}</div>` : v.link_status === 'linked' ? '<div class="small muted">Đã liên kết</div>' : ''}
-              ${v.decision_note ? `<div class="small muted">${esc(v.decision_note)}</div>` : ''}</td>
-            <td>${v.glpi_ticket_id ? `<strong>#${esc(v.glpi_ticket_id)}</strong><div class="small muted">${v.glpi_approval_id ? `Approval #${esc(v.glpi_approval_id)}` : 'Chờ Approval'}</div>` : `<span class="muted">${glpiEnabled ? 'Chờ đồng bộ' : '—'}</span>`} ${v.glpi_sync_status ? `<div class="small muted">${esc(glpiSyncLabel(v.glpi_sync_status))}</div>` : ''} ${v.glpi_sync_error ? `<div class="small muted">${esc(v.glpi_sync_error)}</div>` : ''}</td>
-            <td>${esc(v.note ?? '—')}</td>
-            <td>${v.status === 'pending' ? `<div class="row-actions">
-              ${verificationProgress(v)==='submitted'||verificationProgress(v)==='received'?`<button type="button" class="btn btn--secondary btn--sm" data-action="ver-progress" data-id="${v.id}" data-stage="${verificationProgress(v)==='submitted'?'received':'processing'}">${verificationProgress(v)==='submitted'?'Tiếp nhận':'Đang xử lý'}</button>`:''}
-              ${glpiEnabled && (!v.glpi_ticket_id || !v.glpi_approval_id) && v.glpi_sync_status !== 'working' ? `<button type="button" class="btn btn--secondary btn--sm" data-action="ver-ticket" data-id="${v.id}">${v.glpi_sync_status?.startsWith('uncertain_') ? 'Đối chiếu GLPI' : 'Thử đồng bộ GLPI'}</button>` : ''}
-              <button type="button" class="btn btn--sm" ${glpiEnabled && (!v.glpi_ticket_id || !v.glpi_approval_id)?'disabled':''} data-action="ver-decide" data-id="${v.id}" data-decision="approved">Duyệt</button>
-              <button type="button" class="btn btn--danger-ghost btn--sm" ${glpiEnabled && (!v.glpi_ticket_id || !v.glpi_approval_id)?'disabled':''} data-action="ver-decide" data-id="${v.id}" data-decision="rejected">Từ chối</button>
-            </div>` : v.status === 'approved' && v.link_status === 'blocked' ? `<div class="row-actions"><a class="btn btn--secondary btn--sm" href="#/apartments/${v.apartment_id}">Xử lý căn hộ</a><button type="button" class="btn btn--sm" data-action="ver-link" data-id="${v.id}">Thử liên kết lại</button></div>` : ''}</td>
-          </tr>`).join('')}</tbody>
-      </table>`;
-    renderPagination(pager, meta, (page) => { verState.page = page; loadVerifications(); });
-
-  } catch (error) {
-    if (!handleAuthError(error)) showError(table, error, loadVerifications);
-  }
-}
-
-async function decideVerification(id, decision) {
+async function decideVerification(id, decision, refresh) {
   let result;
   const values = await formDialog({
     title: decision === 'approved' ? 'Duyệt yêu cầu xác minh' : 'Từ chối yêu cầu xác minh',
@@ -1279,7 +1219,143 @@ async function decideVerification(id, decision) {
       result = dataOf(await api.patch(`/verifications/${id}`, { status: decision, decision_note: v.decision_note.trim() }));
     },
   });
-  if (values) { toast(decision === 'approved' ? (result?.link_status === 'blocked' ? 'Đã duyệt yêu cầu. Vai trò cũ được giữ; chờ xử lý liên kết.' : 'Đã duyệt và liên kết căn hộ.') : 'Đã từ chối yêu cầu.'); loadVerifications(); }
+  if (values) { toast(decision === 'approved' ? (result?.link_status === 'blocked' ? 'Đã duyệt yêu cầu. Vai trò cũ được giữ; chờ xử lý liên kết.' : 'Đã duyệt và liên kết căn hộ.') : 'Đã từ chối yêu cầu.'); await refresh(); }
+}
+
+/* ---------------- Unified ticket queue ---------------- */
+
+const ticketKinds = {
+  verification:'Xác minh căn hộ', card_request:'Cấp thẻ', member_unlink:'Tự hủy liên kết',
+  member_removal:'Trả căn / xóa thành viên', member_change:'Phân loại cư dân',
+  incident:'Báo sự cố', request:'Yêu cầu hỗ trợ',
+};
+const ticketTypeTabs = [
+  ['', 'Tất cả'], ['verification', 'Xác minh'], ['card_request', 'Cấp thẻ'],
+  ['unlink', 'Hủy liên kết / trả căn'], ['helpdesk', 'Hỗ trợ GLPI'], ['member_change', 'Phân loại cư dân'],
+];
+const ticketTabForKind = kind => ({
+  member_unlink:'unlink',member_removal:'unlink',incident:'helpdesk',request:'helpdesk',
+}[kind] ?? kind);
+const ticketBadge = stage => {
+  const cls={submitted:'neutral',received:'pending',processing:'pending',done:'active',rejected:'rejected'}[stage]??'neutral';
+  return `<span class="badge badge--${cls}">${esc(TICKET_PROGRESS_LABELS[stage]??'Chưa xác định')}</span>`;
+};
+function queueActions(row, glpiEnabled, glpiBase) {
+  const btn=(action,label,cls='btn--secondary')=>`<button type="button" class="btn btn--sm ${cls}" data-ticket-action="${action}" data-ticket-ref="${esc(row.reference)}">${esc(label)}</button>`;
+  const openGlpi=glpiBase && row.ticket_id ? `<a class="btn btn--secondary btn--sm" href="${esc(glpiBase+'/front/ticket.form.php?id='+encodeURIComponent(row.ticket_id))}" target="_blank" rel="noopener noreferrer">Mở GLPI</a>` : '';
+  if (row.source==='helpdesk') return openGlpi || '<span class="small muted">Xử lý trên GLPI</span>';
+  if (['done','rejected'].includes(row.workflow_stage)) return openGlpi || '—';
+  if (row.source==='verification' && row.status==='approved') {
+    return `<div class="row-actions ticket-actions"><a class="btn btn--secondary btn--sm" href="#/apartments/${row.apartment_id}">Xử lý căn hộ</a>${row.link_status==='blocked'?btn('link','Hoàn thành liên kết','btn--primary'):''}${openGlpi}</div>`;
+  }
+  const stage=row.workflow_stage;
+  const advance=stage==='submitted'?btn('received','Tiếp nhận'):stage==='received'?btn('processing','Đang xử lý'):'';
+  if (row.source==='service') {
+    return `<div class="row-actions ticket-actions">${advance}${stage==='processing'?btn('done','Hoàn thành','btn--primary'):''}${btn('rejected','Từ chối','btn--danger-ghost')}${openGlpi}</div>`;
+  }
+  if (row.status!=='pending') return openGlpi || '—';
+  const required=row.source==='verification'?glpiEnabled:Boolean(row.sync_status || (glpiEnabled && Number(row.operational)===1));
+  const ready=!required || (row.ticket_id && row.approval_id);
+  return `<div class="row-actions ticket-actions">${advance}
+    ${ready?btn('complete',row.source==='card'?'Cấp thẻ / hoàn thành':'Duyệt / hoàn thành','btn--primary'):''}
+    ${ready?btn('rejected','Từ chối','btn--danger-ghost'):''}
+    ${!ready && row.sync_status!=='working'?btn('sync',row.sync_status?.startsWith('uncertain_')?'Đối chiếu GLPI':'Tạo / đồng bộ GLPI'):''}${openGlpi}</div>`;
+}
+
+async function renderTickets() {
+  setTitle('Quản lý ticket');
+  setNavActive('tickets');
+  const params=new URLSearchParams(window.location.hash.split('?')[1]??'');
+  const reference=params.get('reference')??'';
+  const requestedKind=ticketTabForKind(params.get('kind')??'');
+  const kind=ticketTypeTabs.some(([key])=>key===requestedKind)?requestedKind:'';
+  const stage=Object.hasOwn(TICKET_PROGRESS_LABELS,params.get('stage'))?params.get('stage'):'';
+  const state={page:1,reference,apartment_id:params.get('apartment_id')??'',stage,kind,search:params.get('search')??''};
+  contentEl.innerHTML=`<div class="panel ticket-panel">
+    <div class="panel__head"><h2>Danh sách yêu cầu</h2><button class="btn btn--secondary" type="button" data-ticket-refresh>Làm mới</button></div>
+    <p class="small muted">Xử lý yêu cầu căn hộ tại đây. Ticket hỗ trợ chung xem và xử lý trực tiếp trong GLPI; trạng thái được đồng bộ về Mini App.</p>
+    <nav class="tabs ticket-tabs" aria-label="Loại yêu cầu">${ticketTypeTabs.map(([k,label])=>`<button type="button" data-ticket-filter-kind="${k}" aria-pressed="${k===state.kind}" class="${k===state.kind?'is-active':''}">${esc(label)}</button>`).join('')}</nav>
+    <form class="toolbar" data-ticket-filter>
+      <label class="field">Tìm ticket / cư dân<input name="search" type="search" maxlength="100" value="${esc(state.search)}" placeholder="Mã ticket, tên, căn hộ"></label>
+      <label class="field">Tiến độ<select name="stage"><option value="">Tất cả tiến độ</option>${Object.entries(TICKET_PROGRESS_LABELS).map(([k,v])=>`<option value="${k}" ${k===state.stage?'selected':''}>${esc(v)}</option>`).join('')}</select></label>
+      <label class="field">Căn hộ<select name="apartment_id"><option value="">Tất cả căn hộ</option></select></label>
+      <div class="toolbar-actions"><button class="btn" type="submit">Lọc</button><button class="btn btn--secondary" type="button" data-ticket-reset>Xóa lọc</button></div>
+    </form>
+    ${reference?`<p class="notice notice--info" data-ticket-reference>Đang xem ticket ${esc(reference)}. <a href="#/tickets">Xem tất cả</a></p>`:''}
+    <div class="table-wrap" data-ticket-table></div><div class="pager" data-ticket-pager></div>
+  </div>`;
+  const panel=contentEl.querySelector('.ticket-panel'), form=panel.querySelector('form'), table=panel.querySelector('[data-ticket-table]'), pager=panel.querySelector('[data-ticket-pager]');
+  let rows=new Map(), revision=0;
+  function updateTabs() {panel.querySelectorAll('[data-ticket-filter-kind]').forEach(b=>{const selected=b.dataset.ticketFilterKind===state.kind;b.classList.toggle('is-active',selected);b.setAttribute('aria-pressed',String(selected));});}
+  function updateFilterUrl() {
+    const filters=new URLSearchParams();
+    for(const k of ['kind','stage','search','apartment_id','reference']) if(state[k])filters.set(k,state[k]);
+    const query=filters.toString();
+    window.history.replaceState(window.history.state,'','#/tickets'+(query?'?'+query:''));
+  }
+  function clearReference() {state.reference='';panel.querySelector('[data-ticket-reference]')?.remove();}
+  async function load(page=state.page) {
+    state.page=page; const rev=++revision; showLoading(table);
+    try {
+      const result=await api.get('/tickets',clean({...state,per_page:25}));
+      if(!panel.isConnected || rev!==revision)return;
+      const meta=pageOf(result);rows=new Map(meta.items.map(r=>[r.reference,r]));
+      if(!meta.items.length){showEmpty(table,'Không tìm thấy ticket.');pager.innerHTML='';return;}
+      table.innerHTML=`<table class="data-table ticket-table"><thead><tr><th>Ticket / yêu cầu</th><th>Căn hộ / cư dân</th><th>Nghiệp vụ</th><th>Tiến độ</th><th>Đồng bộ GLPI</th><th>Ngày tạo</th><th>Thao tác</th></tr></thead><tbody>${meta.items.map(r=>{
+        const name=ticketKinds[r.kind]??r.kind;
+        const detail=r.source==='verification'?ROLE_LABELS[r.title]:r.source==='card'?CARD_TYPE_LABELS[r.title]:r.source==='helpdesk'?r.title:'';
+        const status=r.source==='card'?CARD_STATUS_LABELS[r.status]:VERIFICATION_STATUS_LABELS[r.status]??r.status;
+        return `<tr><td><strong>${esc(name)}</strong>${detail?`<div class="small">${esc(detail)}</div>`:''}<div class="small muted">${r.ticket_id?'GLPI #'+esc(r.ticket_id):esc(r.reference)}</div>${r.approval_id?`<div class="small muted">Approval #${esc(r.approval_id)}</div>`:''}</td>
+        <td>${r.apartment_id?`<a href="#/apartments/${r.apartment_id}">${esc(r.apartment_code??'Căn hộ')}</a>`:'—'}<div class="small muted">${r.user_id?`<a href="#/users/${r.user_id}">${esc(r.user_name??'#'+r.user_id)}</a>`:esc(r.user_name??'')}</div></td>
+        <td>${esc(status??'—')}${r.link_status==='blocked'?'<div class="small muted">Chờ xử lý liên kết</div>':''}
+        ${r.source==='verification'?`<div class="small muted">Hạn: ${r.valid_until?fmtDate(r.valid_until):'Chưa ghi hạn'}</div>
+        ${r.note?`<details class="ticket-note" ${r.status==='pending'?'open':''}><summary>Ghi chú yêu cầu</summary><p>${esc(r.note)}</p></details>`:''}
+        ${r.decision_note?`<details class="ticket-note"><summary>Ghi chú quyết định</summary><p>${esc(r.decision_note)}</p></details>`:''}`:''}</td>
+        <td>${ticketBadge(r.workflow_stage)}${r.link_error?`<div class="small ticket-block-reason">${esc(verificationLinkReasons[r.link_error]??'Cần kiểm tra hồ sơ căn hộ.')}</div>`:''}</td>
+        <td>${esc(glpiSyncLabel(r.sync_status))}${r.sync_error?`<div class="small muted">${esc(r.sync_error)}</div>`:''}</td>
+        <td>${fmtDateTime(r.created_at)}</td><td>${queueActions(r,result.glpi_enabled,result.glpi_public_base_url)}</td></tr>`;
+      }).join('')}</tbody></table>`;
+      renderPagination(pager,meta,load);
+    } catch(error){if(panel.isConnected && rev===revision && !handleAuthError(error))showError(table,error,()=>load(page));}
+  }
+  function readFilters() {const values=new FormData(form);for(const k of ['search','stage','apartment_id'])state[k]=values.get(k);}
+  form.addEventListener('submit',e=>{e.preventDefault();readFilters();clearReference();updateFilterUrl();load(1);});
+  panel.addEventListener('click',async e=>{
+    const filter=e.target.closest('[data-ticket-filter-kind]');
+    if(filter){readFilters();state.kind=filter.dataset.ticketFilterKind;clearReference();updateTabs();updateFilterUrl();load(1);return;}
+    if(e.target.closest('[data-ticket-refresh]')){load();return;}
+    if(e.target.closest('[data-ticket-reset]')){form.elements.search.value='';form.elements.stage.value='';form.elements.apartment_id.value='';Object.assign(state,{search:'',kind:'',apartment_id:'',reference:'',stage:''});clearReference();updateTabs();updateFilterUrl();load(1);return;}
+    const b=e.target.closest('[data-ticket-action]');if(!b || b.disabled)return;
+    const row=rows.get(b.dataset.ticketRef), action=b.dataset.ticketAction;if(!row)return;
+    const id=Number(row.id);b.disabled=true;
+    try {
+      if(row.source==='card') {
+        const card=dataOf(await api.get('/tickets/cards/'+id));rememberCards([card]);
+        await cardAction(({complete:'activate',rejected:'reject',sync:'glpi'})[action]??action,id,load);return;
+      }
+      if(row.source==='verification') {
+        if(action==='complete'||action==='rejected'){await decideVerification(id,action==='complete'?'approved':'rejected',load);return;}
+        if(action==='link'){
+          const result=dataOf(await api.post('/verifications/'+id+'/link',{}));
+          toast(result.link_status==='linked'?'Đã hoàn thành liên kết.':(verificationLinkReasons[result.link_error]??'Vẫn chờ xử lý liên kết.'),result.link_status==='linked'?undefined:'error');
+        } else if(action==='sync'){await api.post('/verifications/'+id+'/glpi-ticket',{});toast('Đã đồng bộ GLPI.');}
+        else {await api.patch('/verifications/'+id+'/progress',{stage:action});toast('Đã cập nhật tiến độ.');}
+      } else if(row.source==='service'){
+        if(action==='rejected'){
+          const result=await formDialog({title:'Từ chối ticket',submitLabel:'Từ chối',fields:[{name:'note',label:'Lý do',type:'textarea',required:true}],onSubmit:v=>api.patch('/service-requests/'+id+'/progress',{stage:action,note:v.note.trim()})});
+          if(!result)return;
+        } else {
+          if(action==='done' && !await confirmDialog({title:'Hoàn thành ticket?',message:'Xác nhận yêu cầu đã được xử lý xong.',confirmLabel:'Hoàn thành'}))return;
+          await api.patch('/service-requests/'+id+'/progress',{stage:action});
+        }
+        toast('Đã cập nhật tiến độ ticket.');
+      }
+      await load();
+    } catch(error){if(!handleAuthError(error))toast(error.message,'error');}
+    finally {b.disabled=false;}
+  });
+  fillApartmentSelect(form.elements.apartment_id,{selectedValue:state.apartment_id});
+  await load();
 }
 
 /* ---------------- Voting ---------------- */
@@ -1484,7 +1560,12 @@ function initApartmentHistory(host, apartmentId) {
           if (!meta.items.length) {showEmpty(table,'Chưa có yêu cầu GLPI.'); return;}
           const kinds={member_unlink:'Tự hủy liên kết căn hộ',member_invitation:'Mời cư dân',member_removal:'Trả căn / xóa thành viên',verification:'Xác minh',member_change:'Phân loại cư dân',card_request:'Yêu cầu cấp thẻ'};
           function requestActions(r) {
-            if (['verification','card_request'].includes(r.kind) || r.sync_status==='local_only' || !isBql()) return '';
+            if (r.sync_status==='local_only' || !isBql()) return '';
+            if (['verification','card_request'].includes(r.kind)) {
+              const label=['done','rejected'].includes(r.workflow_stage)?'Xem ticket':'Xử lý / hoàn thành';
+              const verificationId=r.kind==='verification' && r.status==='approved' && r.workflow_stage==='processing' && /^verification:\d+$/.test(r.reference)?Number(r.reference.split(':')[1]):null;
+              return `<div class="row-actions">${verificationId?`<button class="btn btn--sm" type="button" data-history-verification-link="${verificationId}">Hoàn thành liên kết</button>`:''}<a class="btn btn--secondary btn--sm" href="#/tickets?reference=${encodeURIComponent(r.reference)}">${label}</a></div>`;
+            }
             const next={submitted:'received',received:'processing',processing:'done'}[r.workflow_stage];
             if (!next) return '';
             const btn=(stage,label)=>`<button type="button" class="btn btn--secondary btn--sm" data-request-id="${r.id}" data-request-stage="${stage}">${label}</button>`;
@@ -1495,6 +1576,16 @@ function initApartmentHistory(host, apartmentId) {
         } catch(error) {if (panel.isConnected && !handleAuthError(error)) showError(table,error,()=>load(page));}
       }
       table.addEventListener('click',async event=>{
+        const linkButton=event.target.closest('[data-history-verification-link]');
+        if(linkButton){
+          linkButton.disabled=true;
+          try {
+            const result=dataOf(await api.post('/verifications/'+Number(linkButton.dataset.historyVerificationLink)+'/link',{}));
+            toast(result.link_status==='linked'?'Đã hoàn thành liên kết.':(verificationLinkReasons[result.link_error]??'Vẫn chờ xử lý liên kết.'),result.link_status==='linked'?undefined:'error');
+            await load();
+          } catch(error){if(!handleAuthError(error))toast(error.message,'error');} finally{linkButton.disabled=false;}
+          return;
+        }
         const button=event.target.closest('[data-request-stage]');if(!button)return;
         const stage=button.dataset.requestStage,id=Number(button.dataset.requestId);
         button.disabled=true;
@@ -1594,8 +1685,14 @@ async function route() {
     case 'dashboard': return renderDashboard();
     case 'users': return id ? renderUserDetail(id) : renderUsers();
     case 'apartments': return id ? renderApartmentDetail(id) : renderApartments();
+    case 'tickets': return renderTickets();
     case 'groups': return renderGroups();
-    case 'verifications': return renderVerifications();
+    case 'verifications': {
+      const legacyParams=new URLSearchParams(window.location.hash.split('?')[1]??'');
+      legacyParams.set('kind','verification');
+      window.location.replace('#/tickets?'+legacyParams.toString());
+      return;
+    }
     case 'cards': return renderCards();
     case 'voting': return renderVoting();
     case 'audit-logs': return renderAudit();
@@ -1699,28 +1796,6 @@ contentEl.addEventListener('click', async (event) => {
       if (group) await groupForm(group); else toast('Không tìm thấy nhóm.', 'error');
     } else if (action === 'group-members') {
       openGroupMembers(Number(target.dataset.id), target.dataset.name);
-    } else if (action === 'ver-refresh') {
-      await loadVerifications();
-    } else if (action === 'ver-ticket') {
-      target.disabled = true;
-      try {
-        const result = await api.post(`/verifications/${Number(target.dataset.id)}/glpi-ticket`,{});
-        toast('Đã liên kết ticket GLPI #' + (result.data?.ticket_id ?? result.ticket_id));
-      } finally {
-        await loadVerifications();
-      }
-    } else if (action === 'ver-link') {
-      target.disabled = true;
-      try {
-        const row = dataOf(await api.post(`/verifications/${Number(target.dataset.id)}/link`,{}));
-        toast(row.link_status === 'linked' ? 'Đã hoàn tất liên kết, không cần duyệt GLPI lại.' : (verificationLinkReasons[row.link_error] ?? 'Vẫn chờ xử lý liên kết.'));
-      } finally { await loadVerifications(); }
-    } else if (action === 'ver-decide') {
-      await decideVerification(Number(target.dataset.id), target.dataset.decision);
-    } else if (action === 'ver-progress') {
-      target.disabled=true;
-      try { await api.patch(`/verifications/${Number(target.dataset.id)}/progress`,{stage:target.dataset.stage});toast('Đã cập nhật tiến độ.'); }
-      finally { await loadVerifications(); }
     } else if (action === 'voting-create') {
       await createVotingSession();
     } else if (action === 'voting-open') {

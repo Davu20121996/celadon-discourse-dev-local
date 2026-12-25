@@ -1,0 +1,101 @@
+<?php
+
+namespace App\MiniCrm\Http;
+
+use App\MiniCrm\Services\Crm;
+use App\MiniCrm\Services\ServiceRequests;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+
+/** Unified staff queue. Business mutations remain in the existing controllers. */
+final class TicketController
+{
+    public function index(Request $r)
+    {
+        Crm::allow($r,'bql');
+        $f=$r->validate([
+            'kind'=>'nullable|in:verification,card_request,member_unlink,member_removal,member_change,incident,request,helpdesk,unlink',
+            'stage'=>'nullable|in:submitted,received,processing,done,rejected,unknown',
+            'apartment_id'=>'nullable|integer|min:1','reference'=>'nullable|string|max:120',
+            'search'=>'nullable|string|max:100','page'=>'nullable|integer|min:1','per_page'=>'nullable|integer|between:1,100',
+        ]);
+        $v=Crm::verificationRows()->select([])->selectRaw("
+            'verification' as source, CAST(minicrm_verifications.id AS TEXT) as id, 'verification' as kind,
+            'verification:' || minicrm_verifications.id as reference,
+            apartment.id as apartment_id, apartment.code as apartment_code, applicant.name as user_name,
+            minicrm_verifications.role as title, minicrm_verifications.status as status,
+            CASE WHEN minicrm_verifications.status='rejected' THEN 'rejected'
+                 WHEN minicrm_verifications.status='approved' THEN CASE WHEN minicrm_verifications.link_status='linked' THEN 'done' ELSE 'processing' END
+                 ELSE minicrm_verifications.workflow_stage END as workflow_stage,
+            service_request.ticket_id as ticket_id, service_request.approval_id as approval_id,
+            service_request.sync_status as sync_status, service_request.sync_error as sync_error,
+            minicrm_verifications.link_error as link_error, minicrm_verifications.link_status as link_status,
+            minicrm_verifications.created_at as created_at, 1 as operational,
+            applicant.id as user_id, minicrm_verifications.note as note, minicrm_verifications.decision_note as decision_note,
+            CAST(minicrm_verifications.valid_until AS TEXT) as valid_until
+        ");
+        $c=Crm::cardRows()->select([])->selectRaw("
+            'card' as source, CAST(minicrm_cards.id AS TEXT) as id, 'card_request' as kind,
+            'card:' || minicrm_cards.id as reference, apartment.id as apartment_id, apartment.code as apartment_code,
+            COALESCE(card_user.name,household.name) as user_name, minicrm_cards.type as title, minicrm_cards.status as status,
+            CASE WHEN minicrm_cards.status='rejected' OR (minicrm_cards.status='revoked' AND minicrm_cards.issued_at IS NULL) THEN 'rejected'
+                 WHEN minicrm_cards.issued_at IS NOT NULL OR minicrm_cards.status='active' THEN 'done'
+                 ELSE minicrm_cards.workflow_stage END as workflow_stage,
+            card_request.ticket_id as ticket_id, card_request.approval_id as approval_id,
+            card_request.sync_status as sync_status, card_request.sync_error as sync_error,
+            CAST(NULL AS TEXT) as link_error, CAST(NULL AS TEXT) as link_status, minicrm_cards.created_at as created_at,
+            CASE WHEN apartment.is_active AND settings.is_active THEN 1 ELSE 0 END as operational,
+            membership.user_id as user_id, CAST(NULL AS TEXT) as note, CAST(NULL AS TEXT) as decision_note, CAST(NULL AS TEXT) as valid_until
+        ");
+        $g=Crm::table('service_requests as sr')->leftJoin('minicrm_apartments as apt','apt.id','=','sr.apartment_id')
+            ->whereNotIn('sr.kind',['verification','card_request','member_invitation'])
+            ->where(fn ($q)=>$q->where('sr.kind','!=','member_change')->orWhere(fn ($q)=>$q
+                ->where('sr.details','not like','%"action":"membership.assigned"%')
+                ->where('sr.details','not like','%"action":"household.saved"%')))
+            ->selectRaw("
+                'service' as source, CAST(sr.id AS TEXT) as id, sr.kind, sr.reference, sr.apartment_id, apt.code as apartment_code,
+                CAST(NULL AS TEXT) as user_name, sr.kind as title, sr.status, sr.workflow_stage, sr.ticket_id, sr.approval_id,
+                sr.sync_status, sr.sync_error, CAST(NULL AS TEXT) as link_error, CAST(NULL AS TEXT) as link_status, sr.created_at, 1 as operational,
+                CAST(NULL AS BIGINT) as user_id, CAST(NULL AS TEXT) as note, CAST(NULL AS TEXT) as decision_note, CAST(NULL AS TEXT) as valid_until
+            ");
+        $h=DB::table('helpdesk_tickets as ht')->leftJoin('users as u','u.id','=','ht.user_id')
+            ->leftJoin('minicrm_apartments as apt','apt.id','=','ht.apartment_id')
+            ->selectRaw("
+                'helpdesk' as source, CAST(ht.id AS TEXT) as id, ht.kind, 'helpdesk:' || ht.id as reference,
+                ht.apartment_id, apt.code as apartment_code, u.name as user_name, ht.title, CAST(NULL AS TEXT) as status,
+                CASE WHEN ht.sync_state!='synced' THEN 'submitted' WHEN ht.remote_validation=4 THEN 'rejected'
+                     WHEN ht.remote_status=1 THEN 'submitted' WHEN ht.remote_status=3 THEN 'received'
+                     WHEN ht.remote_status IN (2,4) THEN 'processing' WHEN ht.remote_status IN (5,6) THEN 'done' ELSE 'unknown' END as workflow_stage,
+                ht.glpi_id as ticket_id, CAST(NULL AS BIGINT) as approval_id, ht.sync_state as sync_status,
+                CAST(NULL AS TEXT) as sync_error, CAST(NULL AS TEXT) as link_error, CAST(NULL AS TEXT) as link_status, ht.created_at, 1 as operational,
+                ht.user_id as user_id, CAST(NULL AS TEXT) as note, CAST(NULL AS TEXT) as decision_note, CAST(NULL AS TEXT) as valid_until
+            ");
+        $q=DB::query()->fromSub($v->unionAll($c)->unionAll($g)->unionAll($h),'tickets');
+        if (isset($f['kind'])) {
+            if ($f['kind']==='helpdesk') $q->where('source','helpdesk');
+            elseif ($f['kind']==='unlink') $q->whereIn('kind',['member_unlink','member_removal']);
+            else $q->where('kind',$f['kind']);
+        }
+        foreach (['stage','apartment_id','reference'] as $key) {
+            if (isset($f[$key])) $q->where($key==='stage'?'workflow_stage':$key,$f[$key]);
+        }
+        if ($search=trim($f['search']??'')) {
+            $term='%'.mb_strtolower($search).'%';
+            $q->where(fn ($q)=>$q->whereRaw('LOWER(apartment_code) LIKE ?',[$term])->orWhereRaw('LOWER(user_name) LIKE ?',[$term])
+                ->orWhereRaw('LOWER(title) LIKE ?',[$term])->orWhere('reference','like',$term)
+                ->orWhereRaw('CAST(ticket_id AS TEXT) LIKE ?',[ltrim($term,'%#').'%']));
+        }
+        $page=$q->orderByDesc('created_at')->orderBy('reference')->paginate($f['per_page']??25);
+        $public=rtrim((string)config('services.glpi.public_base_url'),'/');
+        $public=filter_var($public,FILTER_VALIDATE_URL) && in_array(parse_url($public,PHP_URL_SCHEME),['http','https'],true)?$public:null;
+        return $page->toArray()+['glpi_enabled'=>ServiceRequests::enabled(),'glpi_public_base_url'=>$public];
+    }
+
+    public function card(Request $r,int $card)
+    {
+        Crm::allow($r,'bql');
+        $row=Crm::cardRows()->where('minicrm_cards.id',$card)->first();
+        abort_unless($row,404);
+        return response()->json(['data'=>Crm::cardView($row)]);
+    }
+}
