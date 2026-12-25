@@ -3,9 +3,15 @@
 .hd-card h2,.hd-card p{margin:0}
 .hd-heading{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
 .hd-heading h2{flex:1;min-width:120px}
-.hd-types{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.hd-types{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;border:0;padding:0;margin:0;min-width:0}
 .hd-type,.hd-ticket,.hd-filter-option{border:1px solid #e2dce6;border-radius:12px;background:white;color:#44204d;padding:12px;text-align:left;min-width:0}
-.hd-type{display:grid;gap:6px}.hd-type span,.hd-ticket small{font-size:12px;color:#746b78}
+.hd-type{display:flex;align-items:flex-start;gap:8px;cursor:pointer;min-height:68px;touch-action:manipulation}
+.hd-type input[type=radio]{flex:0 0 17px;width:17px;height:17px;margin:2px 0 0;accent-color:#67226e;cursor:pointer}
+.hd-type span{display:grid;gap:4px;min-width:0;overflow-wrap:break-word}
+.hd-type strong{font-size:14px;line-height:1.35}
+.hd-type small,.hd-ticket small{font-size:12px;color:#746b78;font-weight:400}
+.hd-type:focus-within{outline:2px solid #67226e;outline-offset:2px}
+.hd-types:disabled{opacity:.65}
 .hd-type.selected,.hd-filters .selected{border-color:#67226e;background:#f3eaf6;font-weight:600}
 .hd-form,.hd-form fieldset{display:grid;gap:14px;min-width:0}
 .hd-form fieldset{border:0;padding:0;margin:0}
