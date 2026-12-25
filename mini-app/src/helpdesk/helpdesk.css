@@ -30,6 +30,7 @@
 .hd-tag{font-size:12px;background:#f0e9f3;color:#64276f;padding:5px 8px;border-radius:20px;white-space:normal}
 .hd-role-summary{display:grid;gap:6px;background:#f8f5fa;border-radius:10px;padding:10px 12px}
 .hd-role-summary small{color:#746b78;font-size:12px}
+.hd-auto-location{color:#176644;font-weight:400;font-size:12px}
 .hd-role-tags{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
 .hd-message{border-top:1px solid #eae4ed;padding:12px 0;display:grid;gap:8px}
 .hd-message p,.hd-description{white-space:pre-wrap;overflow-wrap:anywhere}

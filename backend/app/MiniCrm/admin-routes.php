@@ -9,6 +9,9 @@ Route::prefix('api/v1/minicrm/admin')->middleware([AuthenticateCrm::class.':staf
     Route::patch('settings/activation', [A::class, 'setActivation']);
     Route::get('dashboard', [A::class, 'dashboard']);
     Route::get('tickets', [\App\MiniCrm\Http\TicketController::class, 'index']);
+    Route::get('helpdesk/categories', [\App\Helpdesk\AdminCategoryController::class, 'index']);
+    Route::post('helpdesk/categories', [\App\Helpdesk\AdminCategoryController::class, 'store']);
+    Route::patch('helpdesk/categories/{kind}/{id}', [\App\Helpdesk\AdminCategoryController::class, 'update'])->whereIn('kind',['incident','request'])->whereNumber('id');
     Route::get('tickets/cards/{card}', [\App\MiniCrm\Http\TicketController::class, 'card'])->whereNumber('card');
     Route::get('users', [A::class, 'users']);
     Route::get('users/{user}', [A::class, 'user'])->whereNumber('user');

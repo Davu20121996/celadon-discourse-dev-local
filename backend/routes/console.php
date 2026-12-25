@@ -172,8 +172,7 @@ Artisan::command('helpdesk:check-glpi {--subject= : Exact local bridge_subject f
         $client->check();
         $this->info('GLPI connection OK.');
         foreach (['incident','request'] as $kind) {
-            foreach ((array)config('helpdesk.categories.'.$kind) as $id=>$label) {
-                if (!ctype_digit((string)$id) || (int)$id < 1) { $this->error('Invalid category ID.'); return 1; }
+            foreach (\App\Helpdesk\Categories::active($kind) as ['id'=>$id,'label'=>$label]) {
                 $category = $client->getItem('ITILCategory',(int)$id);
                 $flag = $kind === 'incident' ? 'is_incident' : 'is_request';
                 if (empty($category[$flag])) { $this->error("Category #$id is not available for $kind."); return 1; }

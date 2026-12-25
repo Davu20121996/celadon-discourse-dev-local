@@ -30,6 +30,12 @@ const ERROR_MESSAGES = {
 
 // Server abort() codes with user-facing Vietnamese text (see Crm service).
 const CODE_MESSAGES = {
+  helpdesk_category_duplicate: 'Danh mục này đã tồn tại. Bạn có thể sửa hoặc bật lại danh mục trong danh sách.',
+  helpdesk_category_name_required: 'Vui lòng nhập tên danh mục.',
+  helpdesk_category_busy: 'Đang có thao tác tạo danh mục. Vui lòng chờ.',
+  helpdesk_category_glpi_invalid: 'ID danh mục GLPI không thuộc đúng loại ticket hoặc entity được cấu hình.',
+  helpdesk_category_glpi_unavailable: 'Không tạo hoặc đọc được danh mục GLPI. Kiểm tra kết nối, ID và quyền API GLPI.',
+  helpdesk_category_create_uncertain: 'Chưa xác nhận được kết quả tạo GLPI. Kiểm tra danh mục trong GLPI trước khi thử lại; nếu đã có, nhập ID để liên kết.',
   card_quota_reached: 'Căn hộ đã đủ số lượng thẻ cư dân/xe máy.',
   parking_space_required: 'Cần chọn ô xe thuộc căn hộ.',
   parking_card_quota_reached: 'Ô xe đã đủ 2 thẻ ô tô.',

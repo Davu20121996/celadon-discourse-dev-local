@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 
 import { banners, categories } from './community';
@@ -8,6 +8,7 @@ import { Icon } from './icons';
 import { isZaloWebView, scanMiniAppQr } from './miniapp-api';
 import { Profile } from './Profile';
 import { HelpdeskPage } from './helpdesk/Helpdesk';
+import { withTicketApartment } from './helpdesk/catalog.mjs';
 import { CampaignPopup } from './campaigns/Campaigns';
 import { helpdeskRequest, campaignRequest } from './miniapp-api';
 import { MiniCrmPage } from './minicrm/MiniCrm';
@@ -81,6 +82,8 @@ function AppNavigation({ page, navigate, requestCount }) {
 
 function App() {
   const [route, setRoute] = useState(currentRoute);
+  const apartmentContext=useRef(null);
+  const rememberApartment=useCallback(id=>{apartmentContext.current=/^[1-9]\d*$/.test(String(id??''))?String(id):null;},[]);
   const [calendar, setCalendar] = useState({});
   const [qrError, setQrError] = useState('');
   const [qrContent, setQrContent] = useState('');
@@ -93,6 +96,11 @@ function App() {
   const helpdeskTicket = /^requests\/([a-f0-9-]{36})$/.exec(path)?.[1];
   const page = helpdeskTicket ? 'requests' : crmRoute ? 'minicrm' : category ? 'category' : selector ? 'topic' : path !== 'topic' && Object.prototype.hasOwnProperty.call(titles, path) ? path : 'home';
   const session = useResidentSession();
+  useEffect(()=>{
+    const reset=()=>{if(document.visibilityState==='hidden')apartmentContext.current=null;};
+    document.addEventListener('visibilitychange',reset);
+    return ()=>document.removeEventListener('visibilitychange',reset);
+  },[]);
   const campaignBanners = useCrmResource('banners', page === 'home' && session.status === 'verified', campaignRequest);
   const helpdeskSummary = useCrmResource('summary', !['preview','loading'].includes(session.status), helpdeskRequest);
   const crmHome = useCrmResource('me', page === 'home' && !['preview','loading'].includes(session.status));
@@ -143,6 +151,9 @@ function App() {
 
   function navigate(next) {
     setQrError('');
+    const currentApartment=crmRoute?.section==='apartment'?crmRoute.id:params.get('apartment_id');
+    if (/^[1-9]\d*$/.test(String(currentApartment??''))) rememberApartment(currentApartment);
+    next=withTicketApartment(next,apartmentContext.current);
     if (next !== route) {
       qrScan.current?.controller.abort();
       setRoute(next);
@@ -207,7 +218,7 @@ function App() {
           </header>
           <main className="inner-content" id="main-content">
             {page === 'profile' && <Profile session={session} navigate={navigate} />}
-            {page === 'minicrm' && <MiniCrmPage route={crmRoute} apartmentFilter={params.get('apartment_id')} navigate={navigate} session={session} />}
+            {page === 'minicrm' && <MiniCrmPage route={crmRoute} apartmentFilter={params.get('apartment_id')} navigate={navigate} session={session} onApartmentContext={rememberApartment} />}
             {['service-requests','requests'].includes(page) && <HelpdeskPage key={route} page={page} ticket={helpdeskTicket} apartmentId={params.get('apartment_id')} navigate={navigate} session={session} refreshSummary={helpdeskSummary.reload} />}
             {page === 'qr' && (
               <section className="surface flow-card">

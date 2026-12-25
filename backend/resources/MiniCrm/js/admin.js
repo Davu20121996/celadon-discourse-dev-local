@@ -166,6 +166,7 @@ const NAV_ITEMS = [
   { route: 'apartments', label: 'Căn hộ', href: '#/apartments', visible: () => isBql() || isBqt() },
   { route: 'groups', label: 'Nhóm (Group)', href: '#/groups', visible: () => isBql() || isBqt() },
   { route: 'tickets', label: 'Quản lý ticket', href: '#/tickets', visible: () => isBql() },
+  { route: 'helpdesk-categories', label: 'Danh mục ticket', href: '#/helpdesk-categories', visible: () => isBql() },
   { route: 'cards', label: 'Thẻ & phương tiện', href: '#/cards', visible: () => isBql() },
   { route: 'voting', label: 'Biểu quyết', href: '#/voting', visible: () => isBqt() },
   { route: 'audit', label: 'Nhật ký hoạt động', href: '#/audit-logs', visible: () => canSuper() },
@@ -175,7 +176,7 @@ function buildNav() {
   navEl.innerHTML = '';
   const groups = [
     ['Quản lý', ['dashboard', 'apartments', 'users']],
-    ['Nghiệp vụ', ['tickets', 'cards', 'groups', 'voting']],
+    ['Nghiệp vụ', ['tickets', 'helpdesk-categories', 'cards', 'groups', 'voting']],
     ['Hệ thống', ['audit']],
   ];
   for (const [label, routes] of groups) {
@@ -1262,6 +1263,55 @@ function queueActions(row, glpiEnabled, glpiBase) {
     ${!ready && row.sync_status!=='working'?btn('sync',row.sync_status?.startsWith('uncertain_')?'Đối chiếu GLPI':'Tạo / đồng bộ GLPI'):''}${openGlpi}</div>`;
 }
 
+async function renderHelpdeskCategories() {
+  setTitle('Danh mục ticket');
+  setNavActive('helpdesk-categories');
+  if (!isBql()) { contentEl.textContent='Bạn không có quyền quản lý danh mục ticket.'; return; }
+  contentEl.innerHTML=`<div class="panel"><div class="panel__head"><h2>Danh mục sự cố và yêu cầu dịch vụ</h2><a class="btn btn--secondary" href="#/tickets">Quản lý ticket</a></div>
+    <p class="muted small">Tạo danh mục GLPI mới hoặc liên kết ID danh mục đã có. Chỉ danh mục đang bật mới hiện trên Mini App.</p>
+    <form class="toolbar" data-category-create>
+      <label class="field">Loại ticket<select name="kind"><option value="incident">Báo sự cố</option><option value="request">Yêu cầu dịch vụ</option></select></label>
+      <label class="field">Tên danh mục<input name="label" required maxlength="200" placeholder="Ví dụ: Điện, nước"></label>
+      <label class="field">ID GLPI có sẵn (không bắt buộc)<input name="glpi_id" type="number" min="1" step="1" placeholder="Để trống để tạo mới"></label>
+      <div class="toolbar-actions"><button type="submit" class="btn">+ Thêm danh mục</button></div>
+    </form><div data-category-status role="status"></div><div class="table-wrap" data-category-list></div></div>`;
+  const panel=contentEl.firstElementChild, list=panel.querySelector('[data-category-list]'), status=panel.querySelector('[data-category-status]');
+  const form=panel.querySelector('[data-category-create]');
+  const kinds={incident:'Báo sự cố',request:'Yêu cầu dịch vụ'};
+  const message=(text,error=false)=>{status.className=text?'notice '+(error?'notice--warn':'notice--info'):'';status.textContent=text;};
+  async function load() {
+    list.textContent='Đang tải danh mục…';
+    try {
+      const rows=dataOf(await api.get('/helpdesk/categories'));
+      if (!panel.isConnected) return;
+      list.innerHTML=Object.entries(kinds).map(([kind,label])=>`<h3>${label}</h3><table class="data-table"><thead><tr><th>ID GLPI</th><th>Tên hiển thị</th><th>Trạng thái</th><th>Thao tác</th></tr></thead><tbody>${rows.filter(row=>row.kind===kind).map(row=>`<tr data-category-row data-kind="${kind}" data-id="${Number(row.id)}"><td>#${Number(row.id)}</td><td><label class="field"><input aria-label="Tên danh mục" value="${esc(row.label)}" maxlength="200" required></label></td><td><label><input type="checkbox" ${row.is_active?'checked':''}> Bật trên Mini App</label></td><td><button type="button" class="btn btn--secondary" data-category-save>Lưu</button></td></tr>`).join('')||'<tr><td colspan="4" class="muted">Chưa có danh mục.</td></tr>'}</tbody></table>`).join('');
+    } catch(error) { list.textContent=error.message; }
+  }
+  form.addEventListener('submit',async event=>{
+    event.preventDefault();
+    const button=form.querySelector('button');
+    if(button.disabled)return;
+    const fields=new FormData(form), id=fields.get('glpi_id');
+    button.disabled=true; message('Đang lưu danh mục…');
+    try {
+      await api.post('/helpdesk/categories',{kind:fields.get('kind'),label:fields.get('label').trim(),glpi_id:id?Number(id):null});
+      form.reset(); message('Đã thêm danh mục.'); await load();
+    } catch(error) { message(error.message,true); } finally { button.disabled=false; }
+  });
+  list.addEventListener('click',async event=>{
+    const button=event.target.closest('[data-category-save]');
+    if(!button||button.disabled)return;
+    const row=button.closest('[data-category-row]'), input=row.querySelector('input:not([type=checkbox])');
+    if(!input.reportValidity())return;
+    button.disabled=true; message('Đang cập nhật…');
+    try {
+      await api.patch(`/helpdesk/categories/${row.dataset.kind}/${row.dataset.id}`,{label:input.value.trim(),is_active:row.querySelector('input[type=checkbox]').checked});
+      message('Đã cập nhật danh mục.'); await load();
+    } catch(error) {message(error.message,true);} finally {button.disabled=false;}
+  });
+  await load();
+}
+
 async function renderTickets() {
   setTitle('Quản lý ticket');
   setNavActive('tickets');
@@ -1272,7 +1322,7 @@ async function renderTickets() {
   const stage=Object.hasOwn(TICKET_PROGRESS_LABELS,params.get('stage'))?params.get('stage'):'';
   const state={page:1,reference,apartment_id:params.get('apartment_id')??'',stage,kind,search:params.get('search')??''};
   contentEl.innerHTML=`<div class="panel ticket-panel">
-    <div class="panel__head"><h2>Danh sách yêu cầu</h2><button class="btn btn--secondary" type="button" data-ticket-refresh>Làm mới</button></div>
+    <div class="panel__head"><h2>Danh sách yêu cầu</h2><div class="row-actions"><a class="btn" href="#/helpdesk-categories">Danh mục ticket</a><button class="btn btn--secondary" type="button" data-ticket-refresh>Làm mới</button></div></div>
     <p class="small muted">Xử lý yêu cầu căn hộ tại đây. Ticket hỗ trợ chung xem và xử lý trực tiếp trong GLPI; trạng thái được đồng bộ về Mini App.</p>
     <nav class="tabs ticket-tabs" aria-label="Loại yêu cầu">${ticketTypeTabs.map(([k,label])=>`<button type="button" data-ticket-filter-kind="${k}" aria-pressed="${k===state.kind}" class="${k===state.kind?'is-active':''}">${esc(label)}</button>`).join('')}</nav>
     <form class="toolbar" data-ticket-filter>
@@ -1686,6 +1736,7 @@ async function route() {
     case 'users': return id ? renderUserDetail(id) : renderUsers();
     case 'apartments': return id ? renderApartmentDetail(id) : renderApartments();
     case 'tickets': return renderTickets();
+    case 'helpdesk-categories': return renderHelpdeskCategories();
     case 'groups': return renderGroups();
     case 'verifications': {
       const legacyParams=new URLSearchParams(window.location.hash.split('?')[1]??'');

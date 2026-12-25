@@ -25,11 +25,7 @@ final class Controller
 
     private function categories(string $kind): array
     {
-        $items = [];
-        foreach ((array)config('helpdesk.categories.'.$kind,[]) as $id=>$label) {
-            if (ctype_digit((string)$id) && (int)$id > 0 && is_string($label) && trim($label) !== '') $items[] = ['id'=>(int)$id,'label'=>$label];
-        }
-        return $items;
+        return Categories::active($kind);
     }
 
     /** Apartments where user has a ticket-eligible role. */

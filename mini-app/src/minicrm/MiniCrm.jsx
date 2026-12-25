@@ -694,16 +694,17 @@ function ApartmentInvitations({ id }) {
     </>;
   }}</State>;
 }
-function MembersPage({ profile, navigate }) {
+function MembersPage({ profile, navigate, onApartmentContext }) {
   const managed = crmApartments(profile, true);
   const [selected,setSelected] = useState('');
   const [section,setSection] = useState('members');
   const id = managed.some(a=>String(a.apartment.id)===selected) ? selected : String(managed[0]?.apartment.id ?? '');
+  useEffect(()=>{onApartmentContext?.(id);},[id,onApartmentContext]);
   if (!id) return <Panel><p>Bạn chưa có căn hộ được cấp quyền quản lý thành viên.</p></Panel>;
   return <><Panel title={'Căn hộ ('+managed.length+')'}><nav className="mc-apartment-tabs" aria-label="Chọn căn hộ">{managed.map(a=><button className="mc-apartment-tab" type="button" aria-pressed={String(a.apartment.id)===id} key={a.apartment.id} onClick={()=>setSelected(String(a.apartment.id))}><strong>{a.apartment.code}</strong><small>{ROLE_LABELS[a.membership.role]}</small></button>)}</nav><ApartmentTicketActions id={id} navigate={navigate} role={managed.find(a=>String(a.apartment.id)===id)?.membership?.role}/></Panel><nav className="mc-tabs mc-management-tabs" aria-label="Quản lý căn hộ">{[['members','Thành viên'],['cards','Thẻ cư dân'],['parking','Ô xe ô tô'],['requests','Mời/xác nhận thành viên']].map(([key,label])=><button key={key} type="button" aria-pressed={section===key} onClick={()=>setSection(key)}>{label}</button>)}</nav>{section==='members' ? <MemberSlots key={id} id={id} navigate={navigate}/> : section==='requests' ? <ApartmentInvitations key={id} id={id}/> : <ApartmentCardSection key={id+section} id={id} section={section}/>}</>;
 }
 
-export function MiniCrmPage({ route, apartmentFilter, navigate, session }) {
+export function MiniCrmPage({ route, apartmentFilter, navigate, session, onApartmentContext }) {
   // A single visibility lifecycle: the resource clears on hide and refreshes
   // on resume, rather than also restarting it through a separate state effect.
   const status = useCrmResource('me', crmAvailable(session));
@@ -726,7 +727,7 @@ export function MiniCrmPage({ route, apartmentFilter, navigate, session }) {
     {route.section !== 'members' && <nav className="mc-tabs" aria-label="Quản lý căn hộ">
       {[['apartments','Căn hộ',route.id&&crmApartments(profile).some(a=>String(a.apartment.id)===String(route.id))?apartmentRoute(route.id):'minicrm'],['cards','Thẻ','minicrm/cards'],['verifications',crmApartments(profile).length?'Lịch sử':'Xác minh',route.id?verificationRoute(route.id):'minicrm/verifications'],['voting','Biểu quyết','minicrm/voting']].map(([key,label,path]) => <button key={key} type="button" aria-pressed={selected === key} onClick={() => navigate(path)}>{label}</button>)}
     </nav>}
-    {route.section === 'members' && <MembersPage profile={profile} navigate={navigate}/>}
+    {route.section === 'members' && <MembersPage profile={profile} navigate={navigate} onApartmentContext={onApartmentContext}/>}
     {route.section === 'apartments' && <Apartments navigate={navigate} resource={status}/>}
     {route.section === 'apartment' && <Apartment key={route.id} id={route.id} navigate={navigate}/>}
     {route.section === 'cards' && <PersonalCards navigate={navigate}/>}
