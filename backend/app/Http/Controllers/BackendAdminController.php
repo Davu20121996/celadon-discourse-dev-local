@@ -76,6 +76,9 @@ final class BackendAdminController extends Controller
             if ($service === 'glpi') {
                 $connections[$service]['glpi_status'] = \App\Services\GlpiConnectionStatus::current($settings);
                 $connections[$service]['has_user_token'] = filled($credentials['user_token'] ?? null);
+                $connections[$service]['api_version']=$credentials['api_version']??'v1';
+                $connections[$service]['oauth_fields']=collect(\App\Services\GlpiHighLevelClient::requiredCredentials())->mapWithKeys(fn($env,$key)=>[$env=>filled($credentials[$key]??null)])->all();
+                if($connections[$service]['api_version']==='v2')$connections[$service]['has_token']=filled($baseUrl)&&!in_array(false,$connections[$service]['oauth_fields'],true);
             }
         }
 

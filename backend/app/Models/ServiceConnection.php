@@ -44,9 +44,16 @@ final class ServiceConnection extends Model
                 'api_key' => (string) config('services.discourse.api_key'),
                 'api_username' => (string) config('services.discourse.api_username'),
             ],
-            'glpi' => [
+            'glpi' => config('services.glpi.api_version','v1')==='v1' ? [
                 'user_token' => (string) config('services.glpi.user_token'),
                 'app_token' => (string) config('services.glpi.app_token'),
+            ] : [
+                'api_version' => (string) config('services.glpi.api_version'),
+                'hl_version' => (string) config('services.glpi.hl_version', '3.0'),
+                'oauth_client_id' => (string) config('services.glpi.oauth_client_id'),
+                'oauth_client_secret' => (string) config('services.glpi.oauth_client_secret'),
+                'oauth_username' => (string) config('services.glpi.oauth_username'),
+                'oauth_password' => (string) config('services.glpi.oauth_password'),
             ],
         };
 

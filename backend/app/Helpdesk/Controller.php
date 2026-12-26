@@ -204,6 +204,8 @@ final class Controller
             abort_unless(!$row->glpi_apartment_asset_id||(int)$row->glpi_apartment_asset_id===$asset,409,'helpdesk_key_conflict');
         }
 
+        try{$client->assertTicketCapabilities($requester,$asset);}
+        catch(GlpiApiException $e){return response()->json(['data'=>$this->presentation($q->first())+['sync_message'=>$e->getMessage()]],202);}
         if ((clone $q)->where('sync_state','queued')->whereIn('requester_id',[0,$requester])->update(['sync_state'=>'working','requester_id'=>$requester,'glpi_apartment_asset_id'=>$asset,'updated_at'=>now()])) {
             $row=(clone $q)->first();
             $roleLabels=array_map(fn ($role)=>self::ROLE_LABELS[$role] ?? $role,json_decode($row->resident_roles,true) ?? []);
@@ -276,6 +278,7 @@ final class Controller
                 $q->update(['glpi_id'=>$remote,'sync_state'=>'checking','description'=>null,'updated_at'=>now()]);
             }
             if (!$remote) return null;
+            if(in_array($row->sync_state,['working','uncertain','checking'],true))$client->ensureTicketRequester((int)$remote,(int)$row->requester_id,(int)$row->entity_id,self::remoteTitle($row));
             $snapshot = $client->helpdeskSnapshot((int)$remote,(int)$row->requester_id,(int)$row->entity_id,$timeline);
             if (!$snapshot) {
                 $q->update(['sync_state'=>'blocked','remote_status'=>null,'remote_validation'=>null,'checked_at'=>now(),'updated_at'=>now()]);

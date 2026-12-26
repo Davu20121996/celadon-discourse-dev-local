@@ -11,10 +11,7 @@ final class GlpiConnectionStatus
 
     public static function current(array $settings): array
     {
-        $hasUserToken = filled($settings['credentials']['user_token'] ?? null);
-        $missing = [];
-        if (blank($settings['base_url'])) $missing[] = 'GLPI_BASE_URL';
-        if (! $hasUserToken) $missing[] = 'GLPI_USER_TOKEN';
+        $missing = self::missing($settings);
 
         if ($missing !== []) {
             return [
@@ -39,13 +36,26 @@ final class GlpiConnectionStatus
 
     public static function record(array $settings, ?string $error): void
     {
-        if (blank($settings['base_url']) || blank($settings['credentials']['user_token'] ?? null)) return;
+        if (self::missing($settings)) return;
 
         Cache::put(self::key($settings), [
             'success' => $error === null,
-            'message' => $error ?? 'Xác thực API thành công: đã mở và đóng phiên GLPI.',
+            'message' => $error ?? (($settings['credentials']['api_version']??'v1')==='v2'?'Xác thực GLPI OAuth High-Level API thành công.':'Xác thực API thành công: đã mở và đóng phiên GLPI.'),
             'checked_at' => now()->timezone('Asia/Ho_Chi_Minh')->format('H:i:s d/m/Y'),
         ], now()->addMinutes(self::TTL_MINUTES));
+    }
+
+    private static function missing(array $settings): array
+    {
+        $missing=[];$credentials=$settings['credentials'];
+        if(blank($settings['base_url']))$missing[]='GLPI_BASE_URL';
+        $version=$credentials['api_version']??'v1';
+        if($version==='v2'){
+            foreach(GlpiHighLevelClient::requiredCredentials() as $key=>$env)if(blank($credentials[$key]??null))$missing[]=$env;
+        }elseif($version==='v1'){
+            if(blank($credentials['user_token']??null))$missing[]='GLPI_USER_TOKEN';
+        }else $missing[]='GLPI_API_VERSION (v1/v2)';
+        return $missing;
     }
 
     private static function key(array $settings): string

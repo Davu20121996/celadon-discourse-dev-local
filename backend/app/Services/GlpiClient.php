@@ -14,7 +14,24 @@ use Illuminate\Support\Facades\Http;
  */
 final class GlpiClient
 {
-    public function __construct(private readonly string $baseUrl, private readonly array $credentials) {}
+    private ?GlpiHighLevelClient $highLevel=null;
+
+    public function __construct(private readonly string $baseUrl, private readonly array $credentials)
+    {
+        if(($credentials['api_version']??'v1')==='v2')$this->highLevel=new GlpiHighLevelClient($baseUrl,$credentials);
+        elseif(($credentials['api_version']??'v1')!=='v1')throw new GlpiApiException('GLPI_API_VERSION must be v1 or v2.',true);
+    }
+
+    public function assertTicketCapabilities(int $requester,?int $asset,bool $approval=false): void
+    {
+        $this->highLevel?->assertTicketCapabilities($requester,$asset,$approval);
+    }
+
+
+    public function ensureTicketRequester(int $ticket,int $requester,int $entity,string $title): void
+    {
+        $this->highLevel?->ensureTicketRequester($ticket,$requester,$entity,$title);
+    }
 
     public static function configured(): self
     {
@@ -25,12 +42,14 @@ final class GlpiClient
 
     public function check(): void
     {
+        if($this->highLevel){$this->highLevel->check();return;}
         $this->withSession(fn (PendingRequest $client) => null);
     }
 
     /** Move a verified MiniCRM ticket to GLPI Trash; never purge any item. */
     public function trashTicket(int $id,string $title,int $entity,?int $requester=null): void
     {
+        if($this->highLevel){throw new GlpiApiException('GLPI High-Level trash semantics are not verified; cannot delete ticket.',true);}
         if($id<1)throw new GlpiApiException('Invalid ticket ID.');
         $this->withSession(function(PendingRequest $client)use($id,$title,$entity,$requester){
             $path='Ticket/'.$id;$row=$this->read($client,$path);
@@ -48,6 +67,7 @@ final class GlpiClient
 
     public function getItem(string $type, int $id): array
     {
+        if($this->highLevel){return $this->highLevel->getItem($type,$id);}
         $this->validateType($type);
         if ($id < 1) throw new GlpiApiException('ID GLPI không hợp lệ.');
 
@@ -56,6 +76,7 @@ final class GlpiClient
 
     public function getItems(string $type, int $start = 0, int $limit = 50): array
     {
+        if($this->highLevel){return $this->highLevel->getItems($type,$start,$limit);}
         $this->validateType($type);
         if ($start < 0 || $limit < 1 || $limit > 100) throw new GlpiApiException('Phạm vi dữ liệu GLPI không hợp lệ.');
 
@@ -64,6 +85,7 @@ final class GlpiClient
 
     public function createItem(string $type, array $input): int
     {
+        if($this->highLevel){return $this->highLevel->createItem($type,$input);}
         $this->validateType($type);
         $attempted = false;
         try {
@@ -84,6 +106,7 @@ final class GlpiClient
     /** Read-only recovery: an empty result never proves a ticket was not created. */
     public function findTicketByTitle(string $title, int $entityId): ?int
     {
+        if($this->highLevel){return $this->highLevel->findTicketByTitle($title,$entityId);}
         return $this->withSession(function (PendingRequest $client) use ($title, $entityId) {
             $result = $this->read($client, 'search/Ticket', [
                 'criteria'=>[['field'=>1,'searchtype'=>'contains','value'=>$title]],
@@ -105,6 +128,7 @@ final class GlpiClient
     /** Resolve only an exact, active, provisioned SSO username. */
     public function helpdeskRequester(string $username): int
     {
+        if($this->highLevel){return $this->highLevel->helpdeskRequester($username);}
         return $this->withSession(function (PendingRequest $client) use ($username) {
             $result = $this->read($client, 'search/User', [
                 'criteria'=>[['field'=>1,'searchtype'=>'equals','value'=>$username]],
@@ -126,6 +150,7 @@ final class GlpiClient
     /** Exact name and entity match; multiple candidates are never silently selected. */
     public function matchAssetCode(string $type,string $code,int $entity): array
     {
+        if($this->highLevel){return $this->highLevel->matchAssetCode($type,$code,$entity);}
         // Custom GLPI itemtypes may be PHP-qualified names. Only accept a class
         // name, configured on the server; never an arbitrary URL or path.
         if (!preg_match('/\A[A-Za-z][A-Za-z0-9_]*(?:\\\\[A-Za-z][A-Za-z0-9_]*)*\z/',$type) || strlen($type)>160) throw new GlpiApiException('Invalid GLPI itemtype.');
@@ -148,6 +173,7 @@ final class GlpiClient
     /** Page through custom assets without a separate API session per apartment. */
     public function apartmentAssetPage(string $type,int $offset,int $limit=50): array
     {
+        if($this->highLevel){return $this->highLevel->apartmentAssetPage($type,$offset,$limit);}
         if ($type!==\App\MiniCrm\Services\GlpiAssetSchema::TYPES['apartment'] || $offset<0 || $limit<1 || $limit>100) throw new GlpiApiException('Invalid GLPI apartment page.');
         return $this->withSession(function(PendingRequest $client)use($type,$offset,$limit){
             $endpoint=rawurlencode($type);
@@ -180,6 +206,7 @@ final class GlpiClient
     /** Link the verified asset to a ticket as a real GLPI associated item. */
     public function ensureTicketApartment(int $ticket,int $asset): void
     {
+        if($this->highLevel){$this->highLevel->ensureTicketApartment($ticket,$asset);return;}
         if($ticket<1||$asset<1)throw new GlpiApiException('Invalid GLPI ticket apartment.');
         $type=\App\MiniCrm\Services\GlpiAssetSchema::TYPES['apartment'];
         $lock=\Illuminate\Support\Facades\Cache::lock('glpi-ticket-apartment-'.$ticket,90);
@@ -201,6 +228,7 @@ final class GlpiClient
     /** Read an explicitly selected asset without relying on deployment-specific search option IDs. */
     public function assetById(string $type,int $id,int $entity): array
     {
+        if($this->highLevel){return $this->highLevel->assetById($type,$id,$entity);}
         if (!preg_match('/\A[A-Za-z][A-Za-z0-9_]*(?:\\\\[A-Za-z][A-Za-z0-9_]*)*\z/',$type) || $id<1) throw new GlpiApiException('Invalid GLPI asset.');
         return $this->withSession(function(PendingRequest $client)use($type,$id,$entity){
             $row=$this->read($client,rawurlencode($type).'/'.$id);
@@ -213,6 +241,7 @@ final class GlpiClient
     /** Resolve a known asset only; expanded dropdown labels are display data, never relationship IDs. */
     public function assetLabels(string $type,int $id): array
     {
+        if($this->highLevel){$match=$this->highLevel->assetById($type,$id,(int)config('minicrm.glpi_entity_id'));if($match['state']!=='matched')throw new GlpiApiException('GLPI asset labels unavailable.');return $match['record'];}
         if (!preg_match('/\A[A-Za-z][A-Za-z0-9_]*(?:\\\\[A-Za-z][A-Za-z0-9_]*)*\z/',$type) || $id<1) throw new GlpiApiException('Invalid GLPI asset.');
         return $this->withSession(fn(PendingRequest $client)=>$this->read($client,rawurlencode($type).'/'.$id,['expand_dropdowns'=>true]));
     }
@@ -222,6 +251,7 @@ final class GlpiClient
      */
     public function linkedAssets(string $type,string $field,int $parent,int $entity): array
     {
+        if($this->highLevel){return $this->highLevel->linkedAssets($type,$field,$parent,$entity);}
         if (!preg_match('/\A[A-Za-z][A-Za-z0-9_]*(?:\\\\[A-Za-z][A-Za-z0-9_]*)*\z/',$type)||!in_array($field,['custom_can_ho','custom_o_xe'],true)||$parent<1)throw new GlpiApiException('Invalid GLPI relation.');
         $endpoint=rawurlencode($type);
         return $this->withSession(function(PendingRequest $client) use($endpoint,$field,$parent,$entity){
@@ -253,6 +283,7 @@ final class GlpiClient
     /** Read the group membership relation, not the users from another entity. */
     public function groupMembers(int $group): array
     {
+        if($this->highLevel){throw new GlpiApiException('GLPI High-Level group membership route is not verified.',true);}
         if($group<1) throw new GlpiApiException('Invalid group ID.');
         return $this->withSession(function(PendingRequest $client)use($group){
             $rows=$this->read($client,'Group/'.$group.'/Group_User',['range'=>'0-99']);
@@ -265,6 +296,7 @@ final class GlpiClient
     /** Never return a ticket before checking its remote requester and entity. */
     public function helpdeskSnapshot(int $id, int $requester, int $entity, bool $timeline = false): ?array
     {
+        if($this->highLevel){return $this->highLevel->helpdeskSnapshot($id,$requester,$entity,$timeline);}
         return $this->withSession(function (PendingRequest $client) use ($id,$requester,$entity,$timeline) {
             $ticket = $this->read($client, 'Ticket/'.$id);
             if (!isset($ticket['entities_id']) || (int)$ticket['entities_id'] !== $entity || (int)($ticket['is_deleted'] ?? 0) !== 0) return null;
@@ -283,6 +315,7 @@ final class GlpiClient
 
     public function updateItem(string $type, int $id, array $input): void
     {
+        if($this->highLevel){$this->highLevel->updateItem($type,$id,$input);return;}
         $this->validateType($type);
         if ($id < 1) throw new GlpiApiException('Invalid GLPI item ID.');
         $this->withSession(function (PendingRequest $client) use ($type, $id, $input) {
@@ -292,6 +325,7 @@ final class GlpiClient
 
     public function authenticatedUserId(int $expectedUserId = 0): int
     {
+        if($this->highLevel){return $this->highLevel->authenticatedUserId($expectedUserId);}
         return $this->withSession(function (PendingRequest $client) use ($expectedUserId) {
             $id = $this->sessionUserId($client);
             if ($expectedUserId > 0 && $id !== $expectedUserId) {
@@ -312,6 +346,7 @@ final class GlpiClient
     /** Only the actual authenticated GLPI approver may answer a pending validation. */
     public function decideTicketValidation(int $approvalId, int $ticketId, int $configuredApprover, int $decision, string $comment): void
     {
+        if($this->highLevel){throw new GlpiApiException('GLPI High-Level ticket approval route is not verified.',true);}
         $this->withSession(function (PendingRequest $client) use ($approvalId,$ticketId,$configuredApprover,$decision,$comment) {
             $path = 'TicketValidation/'.$approvalId;
             $approval = $this->read($client,$path);
@@ -350,6 +385,7 @@ final class GlpiClient
 
     private function withSession(callable $operation, bool $preserveWriteResult = false): mixed
     {
+        if($this->highLevel)throw new GlpiApiException('Legacy GLPI operation unavailable in High-Level mode.',true);
         if (! ServiceConnection::validBaseUrl($this->baseUrl, 'glpi')) {
             throw new GlpiApiException('URL API GLPI không hợp lệ hoặc chưa được cấu hình.');
         }

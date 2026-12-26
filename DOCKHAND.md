@@ -201,3 +201,22 @@ GLPI: bật REST API V1, cho phép đăng nhập bằng External token, cấp t�
 GLPI REST API chỉ đọc biến môi trường; bản ghi GLPI cũ trong database được giữ nguyên nhưng không còn được sử dụng, kể cả khi biến môi trường để trống. Admin > Kết nối dịch vụ > GLPI chỉ xem URL và trạng thái cấu hình, kiểm tra kết nối; không được lưu hoặc xem token. Sau khi cập nhật Environment, recreate container Laravel (hoặc cập nhật `.env` và làm mới config cache nếu chạy Laravel trực tiếp). Nút Kiểm tra kết nối thực hiện initSession, sau đó killSession; không tạo ticket hoặc ghi dữ liệu GLPI. Thẻ GLPI phân biệt chưa cấu hình, chưa kiểm tra, kết nối thành công và kết nối lỗi; kết quả xác thực lần cuối được giữ trong cache 15 phút và tự hết hiệu lực khi URL hoặc token thay đổi. Cấu hình đăng nhập Mini App (SSO) độc lập, không thay đổi.
 
 Laravel có App\Services\GlpiClient::configured() cho các chức năng server-side sau này: check(), getItem('Ticket', 123), getItems('Ticket', 0, 50). Client đóng session sau mỗi thao tác, sử dụng token chỉ trong header, không đi theo redirect và không đưa nội dung lỗi upstream/secret ra UI. Chưa cung cấp API public cho Mini App hoặc thao tác ghi dữ liệu GLPI.
+
+
+### GLPI High-Level API (Legacy REST API tắt)
+
+Nếu GLPI đã tắt **Enable Legacy REST API**, không gọi `apirest.php/initSession`. Trong GLPI Setup → OAuth Clients tạo một OAuth Client cho backend, bật Password Grant và scope `api`, cấp tài khoản dịch vụ quyền tối thiểu đọc Custom Assets và các tác vụ ticket thực sự được phép. Cấu hình tại Dockhand Environment (secret cho mật khẩu và client secret):
+
+```dotenv
+GLPI_API_VERSION=v2
+GLPI_HL_VERSION=3.0
+GLPI_BASE_URL=http://glpi_web
+GLPI_OAUTH_CLIENT_ID=
+GLPI_OAUTH_CLIENT_SECRET=
+GLPI_OAUTH_USERNAME=
+GLPI_OAUTH_PASSWORD=
+```
+
+`GLPI_API_VERSION=v2` là chế độ High-Level/OAuth, `GLPI_HL_VERSION` là phiên bản endpoint thực tế từ Swagger của GLPI (ví dụ `3.0` hoặc `2.3`). Không tự fallback về legacy hoặc bật API legacy. Không điền secret vào code, Admin hay chat. Redeploy app, worker và scheduler để nhận ENV. Kiểm tra kết nối tại Backend Admin, sau đó Clone tất cả căn hộ trong MiniCRM.
+
+API V2/V3 không phải mọi phiên bản đều có route `GET/POST /Assistance/Ticket/{id}/Item`. Nếu không có hoặc schema không hỗ trợ liên kết Asset, ticket căn hộ được giữ chờ đồng bộ trước khi POST ticket. Cần GLPI hỗ trợ endpoint liên kết chính thức; không thay bằng ghi chú hoặc gắn sai requester. Xem OpenAPI đang cài ở `/api.php/v3.0/doc` (hoặc `/api.php/v2.3/doc`). Luồng approval, trash và Group_User chưa được chuyển sang các route High-Level đã xác minh. Legacy V1 vẫn được giữ khi cấu hình chọn `v1`.

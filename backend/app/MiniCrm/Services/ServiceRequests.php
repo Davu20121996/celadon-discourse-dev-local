@@ -228,6 +228,8 @@ final class ServiceRequests
                     try{$asset=$row->apartment_id?GlpiSlots::ticketApartment($client,(int)$row->apartment_id,(int)config('minicrm.glpi_entity_id')):null;}
                     catch(GlpiApiException $e){throw new GlpiApiException($e->getMessage(),true);}
                     if($row->glpi_apartment_asset_id&&(int)$row->glpi_apartment_asset_id!==$asset)throw new GlpiApiException('GLPI apartment mapping changed.',true);
+                    if(config('services.glpi.api_version')==='v2'&&$row->apartment_id&&!$asset)throw new GlpiApiException('GLPI apartment mapping missing; sync apartments before creating ticket.',true);
+                    try{$client->assertTicketCapabilities($apiUser,$asset,in_array($row->kind,['verification','card_request'],true));}catch(GlpiApiException $e){throw new GlpiApiException($e->getMessage(),true);}
                     $row->glpi_apartment_asset_id=$asset;
                     $q->update(['glpi_apartment_asset_id'=>$asset]);
 

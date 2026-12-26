@@ -21,6 +21,12 @@ final class AdminServiceConnectionController extends Controller
                 'user_token' => ['prohibited'],
                 'app_token' => ['prohibited'],
                 'clear_app_token' => ['prohibited'],
+                'api_version' => ['prohibited'],
+                'hl_version' => ['prohibited'],
+                'oauth_client_id' => ['prohibited'],
+                'oauth_client_secret' => ['prohibited'],
+                'oauth_username' => ['prohibited'],
+                'oauth_password' => ['prohibited'],
             ]);
 
             $error = $check->run('glpi', $current['base_url'], $current['credentials']);

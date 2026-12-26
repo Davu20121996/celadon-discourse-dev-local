@@ -111,6 +111,12 @@
                                                 <label for="glpi-public-url">GLPI_PUBLIC_BASE_URL (tùy chọn)</label>
                                                 <input id="glpi-public-url" type="text" readonly value="{{ config('services.glpi.public_base_url') }}" placeholder="Chưa có domain public">
                                             </div>
+                                            <div class="field"><label>GLPI_API_VERSION</label><span>{{ $connection['api_version']==='v2'?'High-Level API v'.config('services.glpi.hl_version'):'Legacy REST API' }}</span></div>
+                                            @if($connection['api_version']==='v2')
+                                                @foreach($connection['oauth_fields'] as $env=>$configured)
+                                                    <div class="field"><label>{{ $env }}</label><span class="field-hint">{{ $configured?'Đã nhận cấu hình':'Chưa cấu hình (bắt buộc)' }}</span></div>
+                                                @endforeach
+                                            @else
                                             <div class="field">
                                                 <label>GLPI_USER_TOKEN</label>
                                                 <span class="field-hint">{{ $connection['has_user_token'] ? 'Backend đã nhận token' : 'Backend chưa nhận token (bắt buộc)' }}</span>
@@ -119,6 +125,7 @@
                                                 <label>GLPI_APP_TOKEN (tùy cấu hình)</label>
                                                 <span class="field-hint">{{ $connection['has_app_token'] ? 'Backend đã nhận token' : 'Backend chưa nhận token' }}</span>
                                             </div>
+                                            @endif
                                         @else
                                         <div class="field">
                                             <label for="{{ $service }}-url">URL gốc</label>
