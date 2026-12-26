@@ -22,6 +22,13 @@ final class GlpiSlotsController
         return response()->json(['data'=>GlpiSlots::cloneApartment($r,(int)$d['glpi_asset_id'],$d['code'])]);
     }
 
+    public function cloneAll(Request $r)
+    {
+        Crm::allow($r,'bql');
+        $d=$r->validate(['offset'=>'required|integer|min:0|max:1000000']);
+        return response()->json(['data'=>GlpiSlots::cloneApartmentPage($r,(int)$d['offset'])]);
+    }
+
     public function cloneDev(Request $r)
     {
         Crm::allow($r);

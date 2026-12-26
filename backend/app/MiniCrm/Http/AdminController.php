@@ -129,7 +129,8 @@ final class AdminController
         $localCounts = Crm::table('household_members')->where('status','active')->whereIn('apartment_id', $p->pluck('id'))->selectRaw('apartment_id, count(*) as total')->groupBy('apartment_id')->pluck('total','apartment_id');
         $nonResidentOwners = Crm::nonResidentOwners()->whereIn('apartment_id', $p->pluck('id'))->selectRaw('apartment_id, count(*) as total')->groupBy('apartment_id')->pluck('total', 'apartment_id');
 
-        return $p->through(fn ($a) => array_replace((array) $a, ['is_active' => (bool) $a->is_active] + Crm::capacityStats($a, (int) ($counts[$a->id] ?? 0) + (int) ($localCounts[$a->id] ?? 0), (int) ($nonResidentOwners[$a->id] ?? 0))));
+        $glpi = Crm::table('glpi_apartment_snapshots')->whereIn('apartment_id',$p->pluck('id'))->where('entity_id',(int)config('minicrm.glpi_entity_id'))->get()->keyBy('apartment_id');
+        return $p->through(fn ($a) => array_replace((array) $a, ['is_active' => (bool) $a->is_active, 'glpi_asset_id' => isset($glpi[$a->id]) && $glpi[$a->id]->code===$a->code && $glpi[$a->id]->building===$a->building && $glpi[$a->id]->remote_code===\App\MiniCrm\Services\GlpiAssetSchema::apartmentCode($a) ? (int)$glpi[$a->id]->glpi_asset_id : null] + Crm::capacityStats($a, (int) ($counts[$a->id] ?? 0) + (int) ($localCounts[$a->id] ?? 0), (int) ($nonResidentOwners[$a->id] ?? 0))));
     }
 
     public function apartmentOptions(Request $r)

@@ -224,8 +224,21 @@ final class ServiceRequests
             $row = $q->first();
             try {
                 if (!$row->ticket_id) {
+                    // Clone/compare records provide a trusted GLPI apartment asset; do not guess a relation for legacy records.
+                    try{$asset=$row->apartment_id?GlpiSlots::ticketApartment($client,(int)$row->apartment_id,(int)config('minicrm.glpi_entity_id')):null;}
+                    catch(GlpiApiException $e){throw new GlpiApiException($e->getMessage(),true);}
+                    if($row->glpi_apartment_asset_id&&(int)$row->glpi_apartment_asset_id!==$asset)throw new GlpiApiException('GLPI apartment mapping changed.',true);
+                    $row->glpi_apartment_asset_id=$asset;
+                    $q->update(['glpi_apartment_asset_id'=>$asset]);
+
                     $row->ticket_id = $client->createItem('Ticket',['name'=>self::title($row),'type'=>2,'entities_id'=>config('minicrm.glpi_entity_id'),'content'=>self::content($row),'_users_id_requester'=>$apiUser]+($row->kind==='member_unlink'?['itilcategories_id'=>(int)config('minicrm.glpi_unlink_category_id')]:[]));
                     $q->update(['ticket_id'=>$row->ticket_id]);
+                }
+                if($row->glpi_apartment_asset_id&&!$row->glpi_apartment_linked_at){
+                    $stage='update';
+                    if(GlpiSlots::ticketApartment($client,(int)$row->apartment_id,(int)config('minicrm.glpi_entity_id'))!==(int)$row->glpi_apartment_asset_id)throw new GlpiApiException('GLPI apartment mapping changed.');
+                    $client->ensureTicketApartment((int)$row->ticket_id,(int)$row->glpi_apartment_asset_id);
+                    $q->update(['glpi_apartment_linked_at'=>now()]);
                 }
                 if (in_array($row->kind,['verification','card_request'],true) && !$row->approval_id) {
                     $stage = 'create_approval';

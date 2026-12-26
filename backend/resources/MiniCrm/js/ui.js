@@ -119,7 +119,7 @@ export function confirmDialog({ title, message, confirmLabel = 'Xác nhận', da
       </div>`;
     const dialog = openDialog(wrap);
     const cleanup = () => { dialog.removeEventListener('close', onClose); };
-    const onClose = () => { cleanup(); finish(false); };
+    const onClose = () => { if (dialog.open) return; cleanup(); finish(false); };
     dialog.addEventListener('close', onClose);
     wrap.querySelector('[data-dialog-cancel]').addEventListener('click', () => { cleanup(); closeDialog('cancel'); finish(false); });
     wrap.querySelector('[data-dialog-confirm]').addEventListener('click', () => { cleanup(); closeDialog('confirm'); finish(true); });
@@ -260,7 +260,7 @@ export function formDialog({ title, fields, submitLabel = 'Lưu', onSubmit, rend
     applyVisibility();
 
     const cleanup = () => dialog.removeEventListener('close', onClose);
-    const onClose = () => { cleanup(); finish(null); };
+    const onClose = () => { if (dialog.open) return; cleanup(); finish(null); };
     dialog.addEventListener('close', onClose);
 
     actions.querySelector('[data-dialog-cancel]').addEventListener('click', () => {

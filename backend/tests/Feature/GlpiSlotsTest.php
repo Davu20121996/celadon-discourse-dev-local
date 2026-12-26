@@ -111,4 +111,31 @@ final class GlpiSlotsTest extends TestCase
         DB::table('minicrm_memberships')->where('id',$member)->update(['status'=>'revoked']);
         $this->getJson('/api/v1/minicrm/apartments/'.$apt)->assertForbidden();
     }
+    public function test_bulk_import_projects_pages_and_preserves_existing_apartments(): void
+    {
+        config(['auth.backend_admin.enabled'=>true,'minicrm.glpi_entity_id'=>0,'services.glpi.base_url'=>'http://glpi_web','services.glpi.user_token'=>'fake-user','services.glpi.app_token'=>'fake-app']);
+        $this->actingAs(BackendAdmin::forceCreate(['id'=>1,'email'=>'bulk@example.test','password'=>'password']),'backend_admin');
+        $existing=DB::table('minicrm_apartments')->insertGetId(['code'=>'1503','building'=>'A6','floor'=>'15','bedrooms'=>2,'is_active'=>true,'created_at'=>now(),'updated_at'=>now()]);
+        $rows=[['id'=>775,'name'=>'A6-15-03','entities_id'=>0,'custom_thap'=>'A6','custom_so_phong_ngu'=>'3PN'],['id'=>776,'name'=>'A6-15-04','entities_id'=>0,'custom_thap'=>'A6','custom_so_phong_ngu'=>'2PN'],['id'=>777,'name'=>'A6-15-05','entities_id'=>1,'custom_thap'=>'A6','custom_so_phong_ngu'=>'2PN'],['id'=>778,'name'=>'A6-15-06','entities_id'=>0,'custom_thap'=>'A6','custom_so_phong_ngu'=>0]];
+        Http::preventStrayRequests();Http::fake(function(Request $r)use($rows){
+            $path=rawurldecode(parse_url($r->url(),PHP_URL_PATH));
+            if(str_ends_with($path,'/initSession'))return Http::response(['session_token'=>'fake-session']);
+            if(str_ends_with($path,'/killSession'))return Http::response([]);
+            if(str_ends_with($path,'/Glpi\\CustomAsset\\CanHoAsset')){
+                parse_str(parse_url($r->url(),PHP_URL_QUERY)??'',$query);
+                $offset=(int)explode('-',$query['range'])[0];
+                return Http::response(array_slice($rows,$offset,2),206,['Content-Range'=>$offset.'-'.($offset+1).'/4']);
+            }
+            $this->fail('Unexpected GLPI path: '.$path);
+        });
+        $url='/api/v1/minicrm/admin/apartments/clone-glpi-all';
+        $this->postJson($url,['offset'=>0])->assertOk()->assertJsonPath('data.created',1)->assertJsonPath('data.existing',1)->assertJsonPath('data.skipped',0)->assertJsonPath('data.next',2);
+        $this->postJson($url,['offset'=>2])->assertOk()->assertJsonPath('data.skipped',2)->assertJsonPath('data.next',null);
+        $this->postJson($url,['offset'=>0])->assertOk()->assertJsonPath('data.created',0)->assertJsonPath('data.existing',2);
+        $this->assertDatabaseHas('minicrm_apartments',['id'=>$existing,'code'=>'1503','bedrooms'=>2,'is_active'=>true]);
+        $this->assertDatabaseHas('minicrm_glpi_apartment_snapshots',['apartment_id'=>$existing,'glpi_asset_id'=>775,'remote_code'=>'A6-15-03']);
+        $this->assertDatabaseHas('minicrm_apartments',['code'=>'A6-15-04','is_active'=>false]);
+        $this->assertDatabaseCount('minicrm_apartments',2);
+        Http::assertNotSent(fn(Request $r)=>$r->method()!=='GET');
+    }
 }

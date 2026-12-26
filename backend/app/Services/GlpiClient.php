@@ -145,6 +145,59 @@ final class GlpiClient
         });
     }
 
+    /** Page through custom assets without a separate API session per apartment. */
+    public function apartmentAssetPage(string $type,int $offset,int $limit=50): array
+    {
+        if ($type!==\App\MiniCrm\Services\GlpiAssetSchema::TYPES['apartment'] || $offset<0 || $limit<1 || $limit>100) throw new GlpiApiException('Invalid GLPI apartment page.');
+        return $this->withSession(function(PendingRequest $client)use($type,$offset,$limit){
+            $endpoint=rawurlencode($type);
+            $query=['range'=>$offset.'-'.($offset+$limit-1),'sort'=>'id','order'=>'ASC'];
+            $response=$client->get($this->url($endpoint),$query);
+            $this->ensureSuccess($response,'GLPI apartment list');
+            $raw=$response->json();
+            if(!is_array($raw)||!array_is_list($raw)||count($raw)>$limit)throw new GlpiApiException('Invalid GLPI apartment list.');
+            if(!$raw)return ['rows'=>[],'next'=>null];
+            $expanded=$this->read($client,$endpoint,$query+['expand_dropdowns'=>true]);
+            $labels=[];
+            foreach($expanded as $row)if(is_array($row)&&isset($row['id']))$labels[(int)$row['id']]=$row;
+            $rows=[];
+            foreach($raw as $row){
+                if(!is_array($row)||!isset($row['id'])||(int)$row['id']<1)throw new GlpiApiException('Invalid GLPI apartment ID.');
+                $id=(int)$row['id'];
+                $label=$labels[$id]??[];
+                if(($label['name']??null)!==($row['name']??null))throw new GlpiApiException('GLPI apartment list changed; retry import.');
+                $rows[]=['raw'=>$row,'labels'=>$label];
+            }
+            $next=count($raw)===$limit?$offset+$limit:null;
+            if(preg_match('/(?:items\s+)?(\d+)-(\d+)\/(\d+)/i',(string)$response->header('Content-Range'),$range)){
+                if((int)$range[1]!==$offset||(int)$range[2]!==$offset+count($raw)-1)throw new GlpiApiException('GLPI apartment pagination mismatch.');
+                $next=(int)$range[2]+1<(int)$range[3]?(int)$range[2]+1:null;
+            }
+            return ['rows'=>$rows,'next'=>$next];
+        });
+    }
+
+    /** Link the verified asset to a ticket as a real GLPI associated item. */
+    public function ensureTicketApartment(int $ticket,int $asset): void
+    {
+        if($ticket<1||$asset<1)throw new GlpiApiException('Invalid GLPI ticket apartment.');
+        $type=\App\MiniCrm\Services\GlpiAssetSchema::TYPES['apartment'];
+        $lock=\Illuminate\Support\Facades\Cache::lock('glpi-ticket-apartment-'.$ticket,90);
+        if(!$lock->get())throw new GlpiApiException('GLPI apartment link busy.');
+        try{
+            $this->withSession(function(PendingRequest $client)use($ticket,$asset,$type){
+                $path='Ticket/'.$ticket.'/Item_Ticket';
+                $linked=fn(array $rows)=>collect($rows)->contains(fn($row)=>is_array($row)&&(int)($row['tickets_id']??0)===$ticket&&($row['itemtype']??null)===$type&&(int)($row['items_id']??0)===$asset);
+                $rows=$this->read($client,$path,['range'=>'0-99']);
+                if($linked($rows))return;
+                if(count($rows)>=100||collect($rows)->contains(fn($row)=>($row['itemtype']??null)===$type))throw new GlpiApiException('GLPI ticket has conflicting or incomplete asset associations.');
+                $response=$client->post($this->url('Item_Ticket'),['input'=>['tickets_id'=>$ticket,'itemtype'=>$type,'items_id'=>$asset]]);
+                $this->ensureSuccess($response,'GLPI link apartment');
+                if(!$linked($this->read($client,$path,['range'=>'0-99'])))throw new GlpiApiException('GLPI apartment link not confirmed.');
+            });
+        }finally{$lock->release();}
+    }
+
     /** Read an explicitly selected asset without relying on deployment-specific search option IDs. */
     public function assetById(string $type,int $id,int $entity): array
     {

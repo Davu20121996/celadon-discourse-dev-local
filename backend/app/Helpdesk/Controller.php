@@ -2,6 +2,7 @@
 namespace App\Helpdesk;
 
 use App\MiniCrm\Services\Crm;
+use App\MiniCrm\Services\GlpiSlots;
 use App\Services\GlpiApiException;
 use App\Services\GlpiClient;
 use Illuminate\Http\Request;
@@ -194,7 +195,16 @@ final class Controller
             return response()->json(['data'=>$this->presentation($q->first())],202);
         }
         abort_unless((int)$row->requester_id===0 || (int)$row->requester_id===$requester,409,'helpdesk_key_conflict');
-        if ((clone $q)->where('sync_state','queued')->whereIn('requester_id',[0,$requester])->update(['sync_state'=>'working','requester_id'=>$requester,'updated_at'=>now()])) {
+        // Use only a server-verified apartment mapping. Common-area tickets have no asset.
+        $asset=null;
+        if($row->apartment_id){
+            try{$asset=GlpiSlots::ticketApartment($client,(int)$row->apartment_id,$entity);}
+            catch(GlpiApiException){return response()->json(['data'=>$this->presentation($q->first())],202);}
+            if(!$asset)return response()->json(['data'=>$this->presentation($q->first())],202);
+            abort_unless(!$row->glpi_apartment_asset_id||(int)$row->glpi_apartment_asset_id===$asset,409,'helpdesk_key_conflict');
+        }
+
+        if ((clone $q)->where('sync_state','queued')->whereIn('requester_id',[0,$requester])->update(['sync_state'=>'working','requester_id'=>$requester,'glpi_apartment_asset_id'=>$asset,'updated_at'=>now()])) {
             $row=(clone $q)->first();
             $roleLabels=array_map(fn ($role)=>self::ROLE_LABELS[$role] ?? $role,json_decode($row->resident_roles,true) ?? []);
             $categoryLabel=$row->category_label??$category['label']??null;
@@ -270,6 +280,12 @@ final class Controller
             if (!$snapshot) {
                 $q->update(['sync_state'=>'blocked','remote_status'=>null,'remote_validation'=>null,'checked_at'=>now(),'updated_at'=>now()]);
                 return null;
+            }
+            if($row->glpi_apartment_asset_id&&!$row->glpi_apartment_linked_at){
+                // Verify requester/entity via helpdeskSnapshot before writing the relationship.
+                if(GlpiSlots::ticketApartment($client,(int)$row->apartment_id,(int)$row->entity_id)!==(int)$row->glpi_apartment_asset_id)return null;
+                $client->ensureTicketApartment((int)$remote,(int)$row->glpi_apartment_asset_id);
+                $q->update(['glpi_apartment_linked_at'=>now()]);
             }
             $q->update(['sync_state'=>'synced','remote_status'=>(int)($snapshot['ticket']['status'] ?? 0),'remote_validation'=>isset($snapshot['ticket']['global_validation'])?(int)$snapshot['ticket']['global_validation']:null,'checked_at'=>now(),'updated_at'=>now()]);
             return $snapshot;

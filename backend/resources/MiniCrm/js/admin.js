@@ -600,9 +600,10 @@ async function renderApartments() {
             <input id="af-search" type="search" value="${esc(aptsState.search)}" placeholder="VD: A6-1501"></div>
           <button type="submit" class="btn">Tìm</button>
         </form>
-        ${isBql() ? '<button type="button" class="btn" data-action="apt-create">Tạo căn hộ</button><button type="button" class="btn btn--secondary" data-action="apt-clone-glpi">Clone căn hộ từ GLPI</button>' : ''}
+        ${isBql() ? '<button type="button" class="btn" data-action="apt-create">Tạo căn hộ</button><button type="button" class="btn btn--secondary" data-action="apt-clone-glpi-all">Clone tất cả căn hộ GLPI</button><button type="button" class="btn btn--secondary" data-action="apt-clone-glpi">Clone từng căn</button>' : ''}
         ${canSuper()?'<button type="button" class="btn btn--secondary" data-glpi-setup-dev>Thiết lập căn dev GLPI</button>':''}
       </div>
+      <div data-glpi-import-status aria-live="polite" hidden></div>
       <div class="table-wrap" data-apts-table></div>
       <div class="pager" data-apts-pager></div>
     </div>`;
@@ -626,11 +627,11 @@ async function loadApartments() {
     if (!meta.items.length) { showEmpty(table, 'Chưa có căn hộ nào.'); pager.innerHTML = ''; return; }
     table.innerHTML = `
       <table class="data-table">
-        <thead><tr><th>Mã căn</th><th>Tòa</th><th>Tầng</th><th>Phòng ngủ</th><th>Sức chứa</th><th>Trạng thái căn</th><th></th></tr></thead>
+        <thead><tr><th>Mã căn</th><th>Tòa</th><th>Tầng</th><th>Phòng ngủ</th><th>GLPI Asset</th><th>Sức chứa</th><th>Trạng thái căn</th><th></th></tr></thead>
         <tbody>${meta.items.map((a) => `
           <tr>
             <td><a href="#/apartments/${a.id}"><strong>${esc(a.code)}</strong></a></td>
-            <td>${esc(a.building)}</td><td>${esc(a.floor)}</td><td>${esc(a.bedrooms)}</td>
+            <td>${esc(a.building)}</td><td>${esc(a.floor)}</td><td>${esc(a.bedrooms)}</td><td>${a.glpi_asset_id?`#${esc(a.glpi_asset_id)}`:'<span class="muted">Chưa liên kết</span>'}</td>
             <td>${capacityHtml(a)}</td>
             <td>${activationBadge(Boolean(a.is_active))}${a.is_active && !me.system_active ? '<div class="small muted">Hệ thống đang Inactive</div>' : ''}</td>
             <td><div class="row-actions">
@@ -643,6 +644,33 @@ async function loadApartments() {
   } catch (error) {
     if (!handleAuthError(error)) showError(table, error, loadApartments);
   }
+}
+
+async function cloneAllGlpiApartments(button) {
+  if(!await confirmDialog({title:'Clone tất cả căn hộ từ GLPI?',message:'Đọc toàn bộ căn hộ trong entity GLPI đã cấu hình, cập nhật dữ liệu đối chiếu và tạo căn hộ chưa có. Căn mới Inactive, không sao chép cư dân hoặc thẻ. Không thay đổi GLPI.',confirmLabel:'Bắt đầu clone'}))return;
+  const host=contentEl.querySelector('[data-glpi-import-status]');
+  if(!host)return;
+  button.disabled=true;
+  host.hidden=false;
+  const totals={created:0,existing:0,skipped:0};
+  const errors=[];
+  let offset=0;
+  const status=(message)=>{
+    host.innerHTML=`<div class="notice notice--info"><strong>${esc(message)}</strong><p>Tạo mới: ${totals.created} · Đã có / cập nhật: ${totals.existing} · Bỏ qua: ${totals.skipped}</p>${errors.length?`<details><summary>${errors.length} căn cần kiểm tra</summary><ul>${errors.map(item=>`<li>${esc(item.code)} (#${esc(item.id)}): ${esc(item.reason==='glpi_clone_missing_data'?'Thiếu thông tin tháp, tầng hoặc số phòng ngủ':item.reason==='glpi_clone_duplicate'?'Trùng mã hoặc xung đột liên kết':item.reason)}</li>`).join('')}</ul></details>`:''}</div>`;
+  };
+  try {
+    do {
+      status('Đang đọc GLPI từ vị trí '+offset+'…');
+      const result=dataOf(await api.post('/apartments/clone-glpi-all',{offset}));
+      for(const key of Object.keys(totals))totals[key]+=result[key];
+      errors.push(...result.errors);
+      if(result.next!==null&&(!Number.isInteger(result.next)||result.next<=offset))throw new Error('GLPI trả về phân trang không hợp lệ.');
+      offset=result.next;
+    }while(offset!==null);
+    status('Đã hoàn tất đồng bộ căn hộ GLPI.');
+    toast('Đã đồng bộ '+(totals.created+totals.existing)+' căn hộ.');
+  }catch(error){status('Đồng bộ tạm dừng: '+error.message+'. Có thể chạy lại an toàn.');toast(error.message,'error');}
+  finally{button.disabled=false;apartmentOptionsPromise=null;if(host.isConnected){aptsState.page=1;await loadApartments();}}
 }
 
 async function cloneGlpiApartment() {
@@ -1952,6 +1980,8 @@ contentEl.addEventListener('click', async (event) => {
     if (action === 'users-reset') {
       Object.assign(usersState, { page: 1, search: '', role: '', apartment_id: '', group_id: '' });
       renderUsers();
+    } else if (action === 'apt-clone-glpi-all' && isBql()) {
+      await cloneAllGlpiApartments(target);
     } else if (action === 'apt-clone-glpi' && isBql()) {
       await cloneGlpiApartment();
     } else if (action === 'apt-create') {

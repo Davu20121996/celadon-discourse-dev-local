@@ -30,6 +30,7 @@ final class HelpdeskTest extends TestCase
     private bool $ignoreClose=false;
     private bool $loseCloseResponse=false;
     private bool $glpiUnavailable=false;
+    private array $linkedItems=[];
 
     protected function setUp(): void
     {
@@ -46,6 +47,13 @@ final class HelpdeskTest extends TestCase
             if(str_ends_with($path,'/ITILCategory/19')) return Http::response(['id'=>19,'entities_id'=>99,'is_request'=>1]);
             if(str_ends_with($path,'/search/User')) return Http::response(['totalcount'=>1,'data'=>[['2'=>31]]]);
             if(str_ends_with($path,'/User/31')) return Http::response(['name'=>'zalo-test-subject','is_active'=>1,'is_deleted'=>0]);
+            if(str_ends_with(rawurldecode($path),'/Glpi\\CustomAsset\\CanHoAsset/777'))return Http::response(['id'=>777,'name'=>'AUTO-3','entities_id'=>0,'is_deleted'=>0]);
+            if(str_ends_with($path,'/Ticket/41/Item_Ticket'))return Http::response($this->linkedItems);
+            if(str_ends_with($path,'/Item_Ticket')&&$r->method()==='POST'){
+                $this->assertSame(['tickets_id'=>41,'itemtype'=>\App\MiniCrm\Services\GlpiAssetSchema::TYPES['apartment'],'items_id'=>777],$r['input']);
+                $this->linkedItems[]=$r['input']+['id'=>99];
+                return Http::response(['id'=>99],201);
+            }
             if(str_ends_with($path,'/Ticket') && $r->method()==='POST'){
                 $this->posts++;
                 $this->title=$r['input']['name'];
@@ -231,8 +239,13 @@ final class HelpdeskTest extends TestCase
             DB::table('minicrm_memberships')->insert(['apartment_id'=>$apt,'user_id'=>$user->id,'status'=>'active','role'=>$role,'valid_until'=>$role==='resident'?now()->subDay():null,'created_at'=>now(),'updated_at'=>now()]);
         }
         $this->getJson(self::API.'/catalog')->assertOk()->assertJsonCount(3,'data.apartments')->assertJsonPath('data.resident_roles',['owner','co_owner','tenant_representative'])->assertJsonPath('data.apartments.2.role','tenant_representative');
+        $this->postJson(self::API.'/tickets',$this->payload()+['apartment_id'=>$apartments[2]])->assertAccepted()->assertJsonPath('data.sync_state','queued');
+        $this->assertSame(0,$this->posts);
+        DB::table('minicrm_glpi_apartment_snapshots')->insert(['apartment_id'=>$apartments[2],'code'=>'AUTO-3','remote_code'=>'AUTO-3','building'=>'A6','glpi_asset_id'=>777,'entity_id'=>0,'fields'=>'{}','checked_at'=>now()]);
         $this->postJson(self::API.'/tickets',$this->payload()+['apartment_id'=>$apartments[2],'role'=>'owner','resident_roles'=>['owner']])->assertCreated()->assertJsonPath('data.resident_roles',['tenant_representative']);
         Http::assertSent(fn (Request $r)=>$r->method()==='POST' && str_ends_with($r->url(),'/Ticket') && str_contains($r['input']['content'],'Phân loại cư dân: Khách thuê đại diện'));
+        $this->assertCount(1,$this->linkedItems);
+        $this->assertDatabaseHas('helpdesk_tickets',['user_id'=>$user->id,'glpi_apartment_asset_id'=>777,'sync_state'=>'synced']);
         $this->assertDatabaseHas('helpdesk_tickets',['user_id'=>$user->id,'resident_roles'=>'["tenant_representative"]']);
         $this->postJson(self::API.'/tickets',array_replace($this->payload(),['request_key'=>'e1dac586-4a86-45b2-8588-f756de698e73','apartment_id'=>$apartments[3]]))->assertForbidden();
     }

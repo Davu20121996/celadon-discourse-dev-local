@@ -27,7 +27,7 @@ final class GlpiAssetSchema
     public static function apartmentCode(object $a): string
     {
         $code=trim($a->code);$tower=strtoupper(trim($a->building));$floor=trim($a->floor);
-        if(!in_array($tower,['A5','A6'],true)||!preg_match('/\A\d{1,2}\z/',$floor))return $code;
+        if(!in_array($tower,['A5','A6','A7','A8'],true)||!preg_match('/\A\d{1,2}\z/',$floor))return $code;
         if(preg_match('/\A(?:'.preg_quote($tower,'/').'-)?(\d{1,2})(\d{2})\z/i',$code,$m)&&(int)$m[1]===(int)$floor&&(int)$m[2]>0)return $tower.'-'.(int)$floor.'-'.$m[2];
         return $code;
     }
