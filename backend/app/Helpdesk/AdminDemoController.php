@@ -28,7 +28,7 @@ final class AdminDemoController
 
     private function ticket(string $id,bool $lock=false): object
     {
-        $q=DB::table('helpdesk_tickets')->where('id',$id)->where('sync_state','demo')->whereNull('glpi_id');
+        $q=DB::table('helpdesk_tickets')->where('id',$id)->where('sync_state','demo')->whereNull('glpi_id')->whereNull('deleted_at');
         $row=($lock?$q->lockForUpdate():$q)->first();
         abort_unless($row,404);
         return $row;

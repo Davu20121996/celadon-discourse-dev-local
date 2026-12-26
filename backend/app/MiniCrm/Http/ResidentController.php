@@ -4,6 +4,7 @@ namespace App\MiniCrm\Http;
 
 use App\MiniCrm\Services\Crm;
 use App\MiniCrm\Services\CardPolicy;
+use App\MiniCrm\Services\GlpiSlots;
 use App\MiniCrm\Services\ServiceRequests;
 use App\Models\ExternalIdentity;
 use App\MiniCrm\Services\Checkout;
@@ -91,7 +92,7 @@ final class ResidentController
             }
             return ['id'=>$row->id,'name'=>$row->name,'relationship'=>$row->relationship,'phone_pending'=>$row->phone_lookup_hash !== null,'invitation_status'=>$status,'can_remove'=>$canManage,'phone_offer'=>$row->invitation_expires_at !== null,'invitation_message'=>$canManage ? $row->invitation_message : null,'glpi_request'=>null];
         });
-        return $this->ok((array) $a + Crm::capacityStats($a, Crm::occupancy($apartment), Crm::nonResidentOwners()->where('apartment_id', $apartment)->count()) + ['membership' => array_diff_key((array) $m,['added_by'=>true]), 'can_manage_members' => $manager, 'can_manage_cards'=>$cardManager, 'household_members'=>$household,'pending_invitation_count'=>$household->where('phone_offer',true)->count(),'card_quota'=>CardPolicy::counts($apartment),'parking_spaces'=>CardPolicy::parking($apartment), 'hidden_role_counts'=>$hidden->groupBy('role')->map(fn ($rows) => $rows->count()),
+        return $this->ok((array) $a + Crm::capacityStats($a, Crm::occupancy($apartment), Crm::nonResidentOwners()->where('apartment_id', $apartment)->count()) + ['glpi_apartment'=>GlpiSlots::apartmentSnapshot($a),'membership' => array_diff_key((array) $m,['added_by'=>true]), 'can_manage_members' => $manager, 'can_manage_cards'=>$cardManager, 'household_members'=>$household,'pending_invitation_count'=>$household->where('phone_offer',true)->count(),'card_quota'=>CardPolicy::counts($apartment),'parking_spaces'=>CardPolicy::parking($apartment), 'hidden_role_counts'=>$hidden->groupBy('role')->map(fn ($rows) => $rows->count()),
             'members' => $members->map(fn ($member) => ($cardManager || $member->id === $m->id
                 ? array_diff_key((array) $member, ['added_by'=>true]) : ['id' => $member->id, 'user_id' => $member->user_id, 'role' => $member->role, 'relationship'=>$member->relationship, 'is_residing'=>(bool) $member->is_residing]) + ['name' => $names[$member->user_id], 'can_remove'=>$manager && $member->role === 'resident' && $this->mayManage($m,$member)]),
             'cards' => Crm::cardRows()->where('apartment.id',$apartment)->where(fn ($q) => $q->whereIn('minicrm_cards.membership_id',$cardMembershipIds)->when($cardManager,fn ($q) => $q->orWhere('household.status','active')))->get()->map([Crm::class, 'residentCardView'])]);
@@ -401,7 +402,7 @@ final class ResidentController
     public function serviceRequests(Request $r, int $apartment)
     {
         $actor = Crm::member($apartment,$this->uid($r),true);
-        $q = Crm::table('service_requests')->where('apartment_id',$apartment);
+        $q = Crm::table('service_requests')->where('apartment_id',$apartment)->where('sync_status','!=','trashed');
         // A tenant representative may only see requests they initiated, not the owner's verification/history.
         if ($actor->role === 'tenant_representative') {
             $expression = match (DB::connection()->getDriverName()) {
@@ -430,6 +431,7 @@ final class ResidentController
             default=>"JSON_UNQUOTE(JSON_EXTRACT(sr.details, '$.user_id'))",
         };
         return Crm::table('service_requests as sr')->leftJoin('minicrm_apartments as apt','apt.id','=','sr.apartment_id')
+            ->where('sr.sync_status','!=','trashed')
             ->where(fn ($q)=>$q->whereRaw($actor.' = ?',['user:'.$uid])->orWhere(fn ($q)=>$q->whereRaw($subject.' = ?',[(string)$uid])
                 ->where(fn ($q)=>$q->whereIn('sr.kind',['verification','card_request'])->orWhere(fn ($q)=>$q->where('sr.kind','member_change')->where('sr.details','like','%"action":"membership.updated"%')))))
             ->where('sr.kind','!=','member_invitation')

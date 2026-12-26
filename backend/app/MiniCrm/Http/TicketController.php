@@ -5,6 +5,8 @@ namespace App\MiniCrm\Http;
 use App\MiniCrm\Services\Crm;
 use App\MiniCrm\Services\ServiceRequests;
 use App\Helpdesk\Demo;
+use App\Services\GlpiClient;
+use App\Services\GlpiApiException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 
@@ -72,7 +74,8 @@ final class TicketController
                 CAST(NULL AS TEXT) as sync_error, CAST(NULL AS TEXT) as link_error, CAST(NULL AS TEXT) as link_status, ht.created_at, 1 as operational,
                 ht.user_id as user_id, CAST(NULL AS TEXT) as note, CAST(NULL AS TEXT) as decision_note, CAST(NULL AS TEXT) as valid_until, ht.resident_roles, CAST(ht.category_label AS TEXT) as category_label
             ");
-        $q=DB::query()->fromSub($v->unionAll($c)->unionAll($g)->unionAll($h),'tickets');
+        $q=DB::query()->fromSub($v->unionAll($c)->unionAll($g)->unionAll($h),'tickets')
+            ->whereNotExists(fn($t)=>$t->selectRaw('1')->from('minicrm_ticket_trash')->whereColumn('minicrm_ticket_trash.reference','tickets.reference'));
         if (isset($f['kind'])) {
             if ($f['kind']==='helpdesk') $q->where('source','helpdesk')->where('sync_status','!=','demo');
             elseif ($f['kind']==='demo') $q->where('source','helpdesk')->where('sync_status','demo');
@@ -106,5 +109,50 @@ final class TicketController
         $row=Crm::cardRows()->where('minicrm_cards.id',$card)->first();
         abort_unless($row,404);
         return response()->json(['data'=>Crm::cardView($row)]);
+    }
+
+    public function trash(Request $r)
+    {
+        Crm::allow($r); // super admin only; remote trash is a destructive operation
+        $d=$r->validate(['reference'=>'required|string|max:120']);$ref=$d['reference'];
+        return DB::transaction(function()use($r,$ref){
+            if(Crm::table('ticket_trash')->where('reference',$ref)->exists())return response()->json(['data'=>['deleted'=>true]]);
+            $remote=null;$title=null;$entity=null;$requester=null;
+            if(str_starts_with($ref,'helpdesk:')){
+                $id=substr($ref,9);abort_unless(\Illuminate\Support\Str::isUuid($id),404);
+                $row=DB::table('helpdesk_tickets')->where('id',$id)->lockForUpdate()->first();abort_unless($row,404);
+                abort_if(in_array($row->sync_state,['working','uncertain','checking'],true),409,'ticket_trash_pending');
+                abort_if(DB::table('helpdesk_replies')->where('ticket_id',$id)->whereIn('sync_state',['working','uncertain'])->exists(),409,'ticket_trash_pending');
+                $remote=$row->glpi_id;$title=\App\Helpdesk\Controller::remoteTitle($row);$entity=(int)$row->entity_id;$requester=(int)$row->requester_id;
+                if($remote)abort_unless($requester>0&&$row->sync_state==='synced',409,'ticket_trash_pending');
+            }else{
+                $row=Crm::table('service_requests')->where('reference',$ref)->lockForUpdate()->first();
+                if(str_starts_with($ref,'verification:')){
+                    $id=substr($ref,13);abort_unless(ctype_digit($id),404);
+                    $record=Crm::table('verifications')->where('id',(int)$id)->first();abort_unless($record,404);
+                    abort_unless($record->status==='rejected'||($record->status==='approved'&&$record->link_status==='linked'),409,'ticket_trash_business_pending');
+                }elseif(str_starts_with($ref,'card:')){
+                    $id=substr($ref,5);abort_unless(ctype_digit($id),404);
+                    $record=Crm::table('cards')->where('id',(int)$id)->first();abort_unless($record,404);
+                    abort_unless($record->issued_at||$record->status==='active'||in_array($record->status,['rejected','revoked'],true),409,'ticket_trash_business_pending');
+                }else{
+                    abort_unless($row&&!in_array($row->kind,['verification','card_request','member_invitation'],true)&&!ServiceRequests::isLocalMembershipRequest($row),404);
+                    abort_unless(in_array($row->workflow_stage,['done','rejected'],true),409,'ticket_trash_business_pending');
+                }
+                if($row){
+                    abort_if($row->sync_status==='working'||str_starts_with($row->sync_status,'uncertain'),409,'ticket_trash_pending');
+                    $remote=$row->ticket_id;$title=ServiceRequests::title($row);$entity=(int)config('minicrm.glpi_entity_id');
+                }
+            }
+            if($remote){
+                try{GlpiClient::configured()->trashTicket((int)$remote,$title,$entity,$requester);}
+                catch(GlpiApiException){abort(409,'ticket_trash_glpi_failed');}
+            }
+            if(str_starts_with($ref,'helpdesk:'))DB::table('helpdesk_tickets')->where('id',$id)->update(['deleted_at'=>now(),'updated_at'=>now()]);
+            elseif($row)Crm::table('service_requests')->where('reference',$ref)->update(['sync_status'=>'trashed','updated_at'=>now()]);
+            Crm::table('ticket_trash')->insert(['reference'=>$ref,'glpi_id'=>$remote,'actor'=>$r->attributes->get('crm_actor'),'deleted_at'=>now()]);
+            Crm::audit($r,'ticket.trashed','settings',1,['reference'=>$ref,'glpi_id'=>$remote]);
+            return response()->json(['data'=>['deleted'=>true,'glpi_trashed'=>(bool)$remote]]);
+        });
     }
 }

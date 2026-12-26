@@ -30,6 +30,16 @@ const ERROR_MESSAGES = {
 
 // Server abort() codes with user-facing Vietnamese text (see Crm service).
 const CODE_MESSAGES = {
+  ticket_trash_pending: 'Ticket đang đồng bộ hoặc chưa xác minh được trạng thái GLPI. Vui lòng đối chiếu trước khi xóa.',
+  ticket_trash_business_pending: 'Hồ sơ nghiệp vụ đang xử lý. Hoàn tất hoặc từ chối trước khi xóa ticket.',
+  ticket_trash_glpi_failed: 'Chưa xác nhận đưa ticket vào thùng rác GLPI. MiniCRM giữ nguyên ticket để kiểm tra lại.',
+  glpi_department_write_disabled: 'Chưa bật quyền ghi Department. Hãy đối chiếu mã trước và cấu hình GLPI.',
+  glpi_department_demo_active: 'Đang ở chế độ Demo. Tắt Demo sau khi cấu hình GLPI thật.',
+  glpi_department_busy: 'Department đang được đồng bộ. Vui lòng thử lại sau.',
+  glpi_department_not_matched: 'Chưa khớp duy nhất Department của căn hộ. Không thêm user.',
+  glpi_asset_unavailable: 'Không đọc được quan hệ Asset từ GLPI. Kiểm tra kết nối và quyền API.',
+  glpi_asset_not_matched: 'Chưa xác minh được Asset căn hộ hoặc cấu hình loại Asset. Không nhập ô xe.',
+  glpi_asset_capacity_conflict: 'Hạn mức mới thấp hơn số cư dân hoặc thẻ hiện tại. Cần xử lý trước khi áp dụng số PN.',
   helpdesk_category_duplicate: 'Danh mục này đã tồn tại. Bạn có thể sửa hoặc bật lại danh mục trong danh sách.',
   helpdesk_category_name_required: 'Vui lòng nhập tên danh mục.',
   helpdesk_category_busy: 'Đang có thao tác tạo danh mục. Vui lòng chờ.',

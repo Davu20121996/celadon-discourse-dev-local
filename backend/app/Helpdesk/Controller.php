@@ -14,7 +14,7 @@ final class Controller
     private const ROLE_LABELS = ['owner'=>'Chủ hộ','co_owner'=>'Đồng sở hữu','tenant_representative'=>'Khách thuê đại diện','resident'=>'Cư dân','visitor'=>'Khách vãng lai'];
     /** Roles allowed to create and manage helpdesk tickets. */
     private const TICKET_ROLES = ['owner','co_owner','tenant_representative'];
-    private function tickets() { return DB::table('helpdesk_tickets'); }
+    private function tickets() { return DB::table('helpdesk_tickets')->whereNull('deleted_at'); }
     private function replies() { return DB::table('helpdesk_replies'); }
     private function user(Request $r) { return $r->attributes->get('helpdesk_user'); }
     private function own(Request $r, string $id): object
@@ -151,7 +151,8 @@ final class Controller
         $uid = $this->user($r)->id;
         $key = strtolower($d['request_key']);
         $hash = hash('sha256',json_encode([$d['kind'],(int)$d['category_id'],(int)$d['urgency'],$d['title'],$d['description'],(int)($d['apartment_id'] ?? 0)],JSON_THROW_ON_ERROR));
-        $existing = $this->tickets()->where('user_id',$uid)->where('request_key',$key)->first();
+        $existing = DB::table('helpdesk_tickets')->where('user_id',$uid)->where('request_key',$key)->first();
+        abort_if($existing && $existing->deleted_at,410,'helpdesk_ticket_unavailable');
         if ($existing) {
             abort_unless(hash_equals($existing->payload_hash,$hash),409,'helpdesk_key_conflict');
             if ($existing->sync_state !== 'queued') return response()->json(['data'=>$this->presentation($existing)]);
@@ -255,7 +256,8 @@ final class Controller
     public static function refresh(object $row, GlpiClient $client, bool $timeline = false): ?array
     {
         if ($row->sync_state==='demo') return null;
-        $q = DB::table('helpdesk_tickets')->where('id',$row->id);
+        if($row->deleted_at??null)return null;
+        $q = DB::table('helpdesk_tickets')->where('id',$row->id)->whereNull('deleted_at');
         try {
             $remote = $row->glpi_id;
             if (!$remote && in_array($row->sync_state,['uncertain','working'],true)) {

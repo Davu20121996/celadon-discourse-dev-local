@@ -9,6 +9,7 @@ Route::prefix('api/v1/minicrm/admin')->middleware([AuthenticateCrm::class.':staf
     Route::patch('settings/activation', [A::class, 'setActivation']);
     Route::get('dashboard', [A::class, 'dashboard']);
     Route::get('tickets', [\App\MiniCrm\Http\TicketController::class, 'index']);
+    Route::post('tickets/trash', [\App\MiniCrm\Http\TicketController::class, 'trash']);
     Route::get('helpdesk/demo', [\App\Helpdesk\AdminDemoController::class, 'settings']);
     Route::patch('helpdesk/demo', [\App\Helpdesk\AdminDemoController::class, 'set']);
     Route::get('helpdesk/demo/tickets/{id}', [\App\Helpdesk\AdminDemoController::class, 'show'])->whereUuid('id');
@@ -24,8 +25,14 @@ Route::prefix('api/v1/minicrm/admin')->middleware([AuthenticateCrm::class.':staf
     Route::put('users/{user}/staff', [A::class, 'staff'])->whereNumber('user');
     Route::get('apartments', [A::class, 'apartments']);
     Route::get('apartments/options', [A::class, 'apartmentOptions']);
+    Route::post('apartments/clone-glpi-dev', [\App\MiniCrm\Http\GlpiSlotsController::class,'cloneDev']);
     Route::post('apartments', [A::class, 'saveApartment']);
     Route::get('apartments/{apartment}', [A::class, 'apartment'])->whereNumber('apartment');
+    Route::get('apartments/{apartment}/glpi-slots', [\App\MiniCrm\Http\GlpiSlotsController::class,'index'])->whereNumber('apartment');
+    Route::post('apartments/{apartment}/glpi-slots/compare', [\App\MiniCrm\Http\GlpiSlotsController::class,'compare'])->whereNumber('apartment');
+    Route::post('apartments/{apartment}/glpi-slots/department-members', [\App\MiniCrm\Http\GlpiSlotsController::class,'addDepartmentMembers'])->whereNumber('apartment');
+    Route::post('apartments/{apartment}/glpi-slots/import-parking', [\App\MiniCrm\Http\GlpiSlotsController::class,'importParking'])->whereNumber('apartment');
+    Route::post('apartments/{apartment}/glpi-slots/apply-bedrooms', [\App\MiniCrm\Http\GlpiSlotsController::class,'applyBedrooms'])->whereNumber('apartment');
     Route::get('apartments/{apartment}/checkout-history', [A::class, 'apartmentHistory'])->whereNumber('apartment');
     Route::put('apartments/{apartment}', [A::class, 'saveApartment'])->whereNumber('apartment');
     Route::patch('apartments/{apartment}/activation', [A::class, 'setApartmentActivation'])->whereNumber('apartment');

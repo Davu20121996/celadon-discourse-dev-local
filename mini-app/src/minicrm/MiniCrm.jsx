@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useRef, useState } from 'react';
+import { Fragment, createContext, useContext, useEffect, useRef, useState } from 'react';
 import { isZaloWebView } from '../miniapp-api';
 import { prepareFacePhoto, canSubmitFace } from './face-photo.mjs';
 import { ROLE_LABELS, RELATIONSHIP_LABELS, CARD_TYPE_LABELS, CARD_STATUS_LABELS, VERIFICATION_STATUS_LABELS, verificationProgress, cardProgress, fmtDateTime, fmtDate } from '../../../backend/resources/MiniCrm/js/format.js';
@@ -301,7 +301,7 @@ function RequestCard({ apartment, membership, members, householdMembers = [], al
       <label>Hãng xe<input name="brand" maxLength={100}/></label>
       <label>Dòng xe<input name="model" maxLength={100}/></label>
       <label>Màu xe<input name="color" maxLength={64}/></label>
-      {type === 'car' && <label>Ô xe ô tô<select name="parking_space_id" required defaultValue=""><option value="" disabled>Chọn ô xe thuộc căn hộ</option>{parkingSpaces.map(p=><option key={p.id} value={p.id} disabled={!p.available}>{p.code} ({p.used}/2 thẻ)</option>)}</select></label>}
+      {type === 'car' && (parkingSpaces.filter(p=>p.available>0).length===1 ? <div><strong>Ô xe ô tô:</strong> {parkingSpaces.find(p=>p.available>0).code}<input type="hidden" name="parking_space_id" value={parkingSpaces.find(p=>p.available>0).id}/></div> : <label>Ô xe ô tô<select name="parking_space_id" required defaultValue=""><option value="" disabled>Chọn ô xe thuộc căn hộ</option>{parkingSpaces.map(p=><option key={p.id} value={p.id} disabled={!p.available}>{p.code} ({p.used}/2 thẻ)</option>)}</select></label>)}
     </>}
     <Feedback error={action.error}/>
     <div className="mc-actions"><Button type="submit" disabled={action.busy}>Gửi yêu cầu</Button></div>
@@ -407,6 +407,13 @@ function CardList({ cards, ownMembership, canManageHousehold = false, onChanged 
     </div>)}
   </>;
 }
+const glpiApartmentLabels={layout:'Layout',loai_hinh:'Loại hình',so_phieu_bieu_quyet:'Số phiếu biểu quyết',so_phong_ngu:'Số phòng ngủ',thap:'Tháp',dien_tich_thong_thuy:'Diện tích thông thuỷ (m²)',dien_tich_tim_tuong:'Diện tích tim tường (m²)',tong_dien_tich_o_xe:'Tổng diện tích ô xe (m²)'};
+function GlpiApartmentDetails({ snapshot }) {
+  if(!snapshot)return null;
+  const fields=Object.entries(snapshot.fields??{}).filter(([key,value])=>glpiApartmentLabels[key]&&value!=null&&value!=='');
+  if(!fields.length)return null;
+  return <Panel title="Thông tin căn hộ">{snapshot.remote_code&&snapshot.remote_code!==snapshot.code&&<p className="mc-muted">Mã căn hộ GLPI: {snapshot.remote_code}</p>}<dl className="mc-kv">{fields.map(([key,value])=><Fragment key={key}><dt>{glpiApartmentLabels[key]}</dt><dd>{value}</dd></Fragment>)}</dl><p className="mc-muted">Dữ liệu GLPI · {fmtDateTime(snapshot.checked_at)}</p></Panel>;
+}
 function Apartment({ id, navigate }) {
   const resource = useCrmResource(`apartments/${id}`);
   const action = useCrmAction();
@@ -421,6 +428,7 @@ function Apartment({ id, navigate }) {
       {a.membership.valid_until && <p className="mc-muted">Hạn liên kết: {fmtDate(a.membership.valid_until)}</p>}
       <ApartmentTicketActions id={id} navigate={navigate} role={a.membership.role}/>
     </Panel>
+    <GlpiApartmentDetails snapshot={a.glpi_apartment}/>
     <Panel title={`Thành viên trong căn hộ (${a.total_member_count})`}>
       <Feedback error={action.error}/>
       {a.members.map(m => <div className="mc-row" key={m.id}>

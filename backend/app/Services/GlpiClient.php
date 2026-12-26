@@ -28,6 +28,24 @@ final class GlpiClient
         $this->withSession(fn (PendingRequest $client) => null);
     }
 
+    /** Move a verified MiniCRM ticket to GLPI Trash; never purge any item. */
+    public function trashTicket(int $id,string $title,int $entity,?int $requester=null): void
+    {
+        if($id<1)throw new GlpiApiException('Invalid ticket ID.');
+        $this->withSession(function(PendingRequest $client)use($id,$title,$entity,$requester){
+            $path='Ticket/'.$id;$row=$this->read($client,$path);
+            if(($row['name']??null)!==$title||!isset($row['entities_id'])||(int)$row['entities_id']!==$entity||!array_key_exists('is_deleted',$row))throw new GlpiApiException('GLPI ticket identity mismatch.');
+            if((int)$row['is_deleted']===1)return; // a previous successful trash can be reconciled safely
+            if($requester!==null){
+                $actors=$this->read($client,$path.'/Ticket_User',['range'=>'0-99']);
+                if(!collect($actors)->contains(fn($a)=>is_array($a)&&(int)($a['tickets_id']??0)===$id&&(int)($a['users_id']??0)===$requester&&(int)($a['type']??0)===1))throw new GlpiApiException('GLPI requester mismatch.');
+            }
+            $response=$client->delete($this->url($path).'?force_purge=0');
+            $this->ensureSuccess($response,'GLPI trash ticket');
+            if($response->status()!==204)throw new GlpiApiException('GLPI did not confirm ticket trash.');
+        });
+    }
+
     public function getItem(string $type, int $id): array
     {
         $this->validateType($type);
@@ -102,6 +120,80 @@ final class GlpiClient
                 if (($user['name'] ?? '') === $username && (int)($user['is_active'] ?? 0) === 1 && (int)($user['is_deleted'] ?? 0) === 0) $matches[$id] = $id;
             }
             return count($matches) === 1 ? reset($matches) : 0;
+        });
+    }
+
+    /** Exact name and entity match; multiple candidates are never silently selected. */
+    public function matchAssetCode(string $type,string $code,int $entity): array
+    {
+        // Custom GLPI itemtypes may be PHP-qualified names. Only accept a class
+        // name, configured on the server; never an arbitrary URL or path.
+        if (!preg_match('/\A[A-Za-z][A-Za-z0-9_]*(?:\\\\[A-Za-z][A-Za-z0-9_]*)*\z/',$type) || strlen($type)>160) throw new GlpiApiException('Invalid GLPI itemtype.');
+        $endpoint=rawurlencode($type);
+        return $this->withSession(function(PendingRequest $client)use($endpoint,$code,$entity){
+            $result=$this->read($client,'search/'.$endpoint,['criteria'=>[['field'=>1,'searchtype'=>'contains','value'=>$code]],'forcedisplay'=>[1,2],'range'=>'0-49']);
+            $data=$result['data']??[];
+            if (!is_array($data)||!isset($result['totalcount'])||(int)$result['totalcount']!==count($data)) return ['state'=>'ambiguous','id'=>null];
+            $matches=[];
+            foreach($data as $candidate){
+                $id=(int)($candidate[2]??0);
+                if($id<1) return ['state'=>'ambiguous','id'=>null];
+                $row=$this->read($client,$endpoint.'/'.$id);
+                if(isset($row['entities_id']) && (int)$row['entities_id']===$entity && mb_strtolower(trim((string)($row['name']??'')))===mb_strtolower(trim($code)) && (int)($row['is_deleted']??0)===0) $matches[$id]=$row;
+            }
+            return count($matches)===1?['state'=>'matched','id'=>array_key_first($matches),'record'=>reset($matches)]:['state'=>count($matches)>1?'ambiguous':'not_found','id'=>null];
+        });
+    }
+
+    /** Resolve a known asset only; expanded dropdown labels are display data, never relationship IDs. */
+    public function assetLabels(string $type,int $id): array
+    {
+        if (!preg_match('/\A[A-Za-z][A-Za-z0-9_]*(?:\\\\[A-Za-z][A-Za-z0-9_]*)*\z/',$type) || $id<1) throw new GlpiApiException('Invalid GLPI asset.');
+        return $this->withSession(fn(PendingRequest $client)=>$this->read($client,rawurlencode($type).'/'.$id,['expand_dropdowns'=>true]));
+    }
+
+    /** Read children by the configured relationship, then verify the raw parent ID and entity.
+     * Search option IDs are installation-specific; resolve them from GLPI, never hard-code them.
+     */
+    public function linkedAssets(string $type,string $field,int $parent,int $entity): array
+    {
+        if (!preg_match('/\A[A-Za-z][A-Za-z0-9_]*(?:\\\\[A-Za-z][A-Za-z0-9_]*)*\z/',$type)||!in_array($field,['custom_can_ho','custom_o_xe'],true)||$parent<1)throw new GlpiApiException('Invalid GLPI relation.');
+        $endpoint=rawurlencode($type);
+        return $this->withSession(function(PendingRequest $client) use($endpoint,$field,$parent,$entity){
+            // Query the API's current itemtype-specific search schema.
+            $options=$this->read($client,'listSearchOptions/'.$endpoint);
+            $ids=[];
+            foreach($options as $id=>$option)if(ctype_digit((string)$id)&&is_array($option)&&($option['field']??null)===$field)$ids[]=(int)$id;
+            if(!$ids){
+                $label=$field==='custom_can_ho'?'Căn hộ':'Ô xe';
+                foreach($options as $id=>$option)if(ctype_digit((string)$id)&&is_array($option)&&($option['name']??null)===$label)$ids[]=(int)$id;
+            }
+            if(count($ids)!==1)throw new GlpiApiException('GLPI relation search option not available.');
+            $result=$this->read($client,'search/'.$endpoint,['criteria'=>[['field'=>$ids[0],'searchtype'=>'equals','value'=>$parent]],'forcedisplay'=>[2],'range'=>'0-99']);
+            $data=$result['data']??[];
+            if(!is_array($data)||!isset($result['totalcount'])||(int)$result['totalcount']!==count($data)||count($data)>100)throw new GlpiApiException('Incomplete GLPI relation results.');
+            $rows=[];
+            foreach($data as $candidate){
+                $id=(int)($candidate[2]??0);
+                if($id<1)throw new GlpiApiException('Invalid GLPI asset result.');
+                $row=$this->read($client,$endpoint.'/'.$id);
+                if(!isset($row['entities_id'])||(int)$row['entities_id']!==$entity||(int)($row['is_deleted']??0)!==0)continue;
+                $relation=$row[$field]??null;
+                if((is_int($relation)||is_string($relation)&&ctype_digit($relation))&&(int)$relation===$parent)$rows[$id]=$row;
+            }
+            return $rows;
+        });
+    }
+
+    /** Read the group membership relation, not the users from another entity. */
+    public function groupMembers(int $group): array
+    {
+        if($group<1) throw new GlpiApiException('Invalid group ID.');
+        return $this->withSession(function(PendingRequest $client)use($group){
+            $rows=$this->read($client,'Group/'.$group.'/Group_User',['range'=>'0-99']);
+            if(count($rows)>=100) throw new GlpiApiException('Group membership list exceeds safe comparison limit.');
+            foreach($rows as $row) if(!is_array($row) || (int)($row['groups_id']??0)!==$group || (int)($row['users_id']??0)<1) throw new GlpiApiException('Invalid group membership response.');
+            return $rows;
         });
     }
 

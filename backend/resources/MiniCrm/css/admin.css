@@ -228,6 +228,14 @@ pre.audit-context { white-space: pre-wrap; font: .8rem ui-monospace, Consolas, m
 .guide-current { font-size: .75rem; color: var(--brand); font-weight: 600; white-space: nowrap; }
 .guide-step-action { display: flex; flex-direction: column; align-items: center; justify-content: center; align-self: center; gap: .25rem; text-align: center; }
 .guide-footer { bottom: 0; border-top: 1px solid var(--line); }
+.glpi-slot-panel { margin-bottom: 1.2rem; }
+.glpi-slot-panel h3 { margin: 1.2rem 0 .6rem; }
+.glpi-slot-context,.glpi-slot-grid { display:grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,170px),1fr)); gap:.65rem; }
+.glpi-slot-context { grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr)); }
+.glpi-slot { display:grid; align-content:start; gap:.35rem; min-width:0; padding:.75rem; border:1px solid var(--line); border-radius:10px; overflow-wrap:anywhere; background:var(--surface); }
+.glpi-slot--empty { border-style:dashed; background:var(--surface-muted); }
+.glpi-slot .badge { white-space:normal; font-size:.75rem; }
+.glpi-parking-slot { display:grid; gap:.65rem; padding:.8rem; border:1px solid var(--line); border-radius:12px; margin-bottom:.7rem; }
 
 @media (max-width: 560px) {
   .crm-main { padding-inline: .75rem; }
@@ -248,3 +256,5 @@ pre.audit-context { white-space: pre-wrap; font: .8rem ui-monospace, Consolas, m
   .guide-footer { gap: .5rem; }
   .pager { flex-wrap: wrap; }
 }
+
+.glpi-field-list{font-size:.82rem;display:grid;gap:.35rem;margin:.55rem 0 0}.glpi-field-list div{display:flex;gap:.5rem;justify-content:space-between;flex-wrap:wrap}.glpi-field-list dt{color:var(--muted,#64748b)}.glpi-field-list dd{margin:0;font-weight:600;overflow-wrap:anywhere}
