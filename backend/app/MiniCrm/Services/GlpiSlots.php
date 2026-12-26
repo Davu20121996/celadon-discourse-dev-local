@@ -12,25 +12,74 @@ use Illuminate\Http\Request;
 /** Read-only reconciliation. Slot identity is derived from CRM, not from a UI selection. */
 final class GlpiSlots
 {
+    /** Read, validate and project the selected GLPI apartment; never write to GLPI. */
+    public static function apartmentImportPreview(string $reference): array
+    {
+        $type=GlpiAssetSchema::TYPES['apartment'];
+        abort_unless(config('minicrm.glpi_asset_types.apartment')===$type,409,'glpi_asset_not_matched');
+        $client=GlpiClient::configured();$entity=(int)config('minicrm.glpi_entity_id');
+        try{
+            $match=ctype_digit($reference)
+                ?$client->assetById($type,(int)$reference,$entity)
+                :$client->matchAssetCode($type,$reference,$entity);
+            abort_unless($match['state']==='matched',409,'glpi_clone_not_found');
+            $id=$match['id'];$raw=$match['record'];$code=trim((string)($raw['name']??''));
+            abort_unless($code!==''&&mb_strlen($code)<=64,409,'glpi_clone_missing_data');
+            // Never permit a dev asset to resolve to the live apartment, or vice versa.
+            $dev=strcasecmp($code,GlpiAssetSchema::DEV_ASSET_CODE)===0;
+            abort_if($dev!==($id===GlpiAssetSchema::DEV_ASSET_ID),409,'glpi_asset_not_matched');
+            try{$labels=$client->assetLabels($type,$id);}catch(GlpiApiException $e){if(!$dev)throw $e;$labels=[];}
+            $fields=GlpiAssetSchema::fields('apartment',$raw,$labels);
+            if($dev){
+                if(!isset($fields['thap'])&&in_array($raw['custom_thap']??null,[4,'4'],true))$fields['thap']='A8';
+                if(!isset($fields['so_phong_ngu'])&&in_array($raw['custom_so_phong_ngu']??null,[12,'12'],true))$fields['so_phong_ngu']='2PN';
+            }
+            $tower=$fields['thap']??null;
+            $bedrooms=GlpiAssetSchema::bedroomCount($fields);
+            // GLPI has no floor field: derive only from the structured asset-code convention.
+            $floor=null;
+            if(preg_match('/\A[A-Z]+\d+-([0-9]{1,2})-[0-9]{2,3}(?:-dev)?\z/i',$code,$m))$floor=(string)(int)$m[1];
+            elseif(is_string($tower)&&preg_match('/\A'.preg_quote($tower,'/').'-([0-9]{1,2})[0-9]{2}\z/i',$code,$m))$floor=(string)(int)$m[1];
+            abort_unless(is_string($tower)&&trim($tower)!==''&&mb_strlen($tower)<=64&&$floor!==null&&$bedrooms!==null,409,'glpi_clone_missing_data');
+            if(preg_match('/\A(A[5-8])-/i',$code,$m))abort_unless(strcasecmp($m[1],$tower)===0,409,'glpi_asset_not_matched');
+            return ['glpi_asset_id'=>$id,'entity_id'=>$entity,'code'=>$code,'building'=>$tower,'floor'=>$floor,'bedrooms'=>$bedrooms,'fields'=>$fields];
+        }catch(GlpiApiException $e){
+            // GlpiApiException contains only locally sanitized diagnostics.
+            abort(422,$e->getMessage());
+        }
+    }
+
+    public static function cloneApartment(Request $r,int $id,string $expectedCode): array
+    {
+        $data=self::apartmentImportPreview((string)$id);
+        abort_unless($data['code']===$expectedCode,409,'glpi_asset_not_matched');
+        $lock=Cache::lock('minicrm-glpi-apartment-import',30);
+        abort_unless($lock->get(),409,'glpi_clone_busy');
+        try{
+            return DB::transaction(function()use($r,$data,$id){
+                $entity=$data['entity_id'];
+                $snapshot=Crm::table('glpi_apartment_snapshots')->where('entity_id',$entity)->where('glpi_asset_id',$id)->lockForUpdate()->first();
+                $existing=Crm::table('apartments')->get(['id','code','building','floor','bedrooms'])->filter(fn($a)=>strcasecmp(GlpiAssetSchema::apartmentCode($a),$data['code'])===0||strcasecmp($a->code,$data['code'])===0)->values();
+                abort_if($existing->count()>1,409,'glpi_clone_duplicate');
+                if($snapshot||$existing->isNotEmpty()){
+                    $a=$existing->first();
+                    abort_unless($snapshot&&$a&&(int)$snapshot->apartment_id===(int)$a->id&&$snapshot->remote_code===$data['code'],409,'glpi_clone_duplicate');
+                    return ['id'=>$a->id,'code'=>$a->code,'created'=>false];
+                }
+                $localId=Crm::table('apartments')->insertGetId(array_intersect_key($data,array_flip(['code','building','floor','bedrooms']))+['is_active'=>false,'created_at'=>now(),'updated_at'=>now()]);
+                Crm::table('glpi_apartment_snapshots')->insert(['apartment_id'=>$localId,'code'=>$data['code'],'remote_code'=>$data['code'],'building'=>$data['building'],'glpi_asset_id'=>$id,'entity_id'=>$entity,'fields'=>json_encode($data['fields'],JSON_THROW_ON_ERROR),'checked_at'=>now()]);
+                Crm::audit($r,'glpi.apartment_cloned','apartment',$localId,['glpi_asset_id'=>$id]);
+                return ['id'=>$localId,'code'=>$data['code'],'created'=>true];
+            });
+        }finally{$lock->release();}
+    }
+
     /** Provision the explicitly approved GLPI dev source without copying members or cards. */
     public static function cloneDevApartment(Request $r,int $fallbackBedrooms): array
     {
-        abort_unless(config('minicrm.glpi_asset_types.apartment')===GlpiAssetSchema::TYPES['apartment'],409,'glpi_asset_not_matched');
-        $client=GlpiClient::configured();$entity=(int)config('minicrm.glpi_entity_id');
-        try{
-            $match=$client->matchAssetCode(GlpiAssetSchema::TYPES['apartment'],GlpiAssetSchema::DEV_ASSET_CODE,$entity);
-            abort_unless($match['state']==='matched'&&$match['id']===GlpiAssetSchema::DEV_ASSET_ID,409,'glpi_asset_not_matched');
-            $labels=$client->assetLabels(GlpiAssetSchema::TYPES['apartment'],GlpiAssetSchema::DEV_ASSET_ID);
-            $fields=GlpiAssetSchema::fields('apartment',$match['record'],$labels);
-            // The exact source was inspected: tower A8 has dropdown ID 4.
-            $tower=$fields['thap']??null;
-            if(!$tower&&in_array($match['record']['custom_thap']??null,[4,'4'],true))$tower='A8';
-            abort_unless($tower==='A8',409,'glpi_asset_not_matched');
-            $fields['thap']=$tower;
-            // The separate dev asset uses the verified 2PN dropdown ID 12.
-            if(!isset($fields['so_phong_ngu'])&&in_array($match['record']['custom_so_phong_ngu']??null,[12,'12'],true))$fields['so_phong_ngu']='2PN';
-            abort_unless(GlpiAssetSchema::bedroomCount($fields)===$fallbackBedrooms,409,'glpi_asset_not_matched');
-        }catch(GlpiApiException){abort(409,'glpi_asset_unavailable');}
+        $data=self::apartmentImportPreview((string)GlpiAssetSchema::DEV_ASSET_ID);
+        abort_unless($data['code']===GlpiAssetSchema::DEV_ASSET_CODE&&$data['building']==='A8'&&$data['floor']==='0'&&$data['bedrooms']===$fallbackBedrooms,409,'glpi_asset_not_matched');
+        $entity=$data['entity_id'];$fields=$data['fields'];
         $bedrooms=$fallbackBedrooms; // dev quota explicitly chosen by the admin, not applied to the source GLPI asset
         return DB::transaction(function()use($r,$entity,$fields,$bedrooms){
             $a=Crm::table('apartments')->whereRaw('LOWER(code) = ?',['s2-0-28-dev'])->lockForUpdate()->first();

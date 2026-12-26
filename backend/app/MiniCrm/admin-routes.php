@@ -25,6 +25,8 @@ Route::prefix('api/v1/minicrm/admin')->middleware([AuthenticateCrm::class.':staf
     Route::put('users/{user}/staff', [A::class, 'staff'])->whereNumber('user');
     Route::get('apartments', [A::class, 'apartments']);
     Route::get('apartments/options', [A::class, 'apartmentOptions']);
+    Route::get('apartments/glpi-preview', [\App\MiniCrm\Http\GlpiSlotsController::class,'previewApartment']);
+    Route::post('apartments/clone-glpi', [\App\MiniCrm\Http\GlpiSlotsController::class,'cloneApartment']);
     Route::post('apartments/clone-glpi-dev', [\App\MiniCrm\Http\GlpiSlotsController::class,'cloneDev']);
     Route::post('apartments', [A::class, 'saveApartment']);
     Route::get('apartments/{apartment}', [A::class, 'apartment'])->whereNumber('apartment');

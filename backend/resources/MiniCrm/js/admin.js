@@ -600,7 +600,7 @@ async function renderApartments() {
             <input id="af-search" type="search" value="${esc(aptsState.search)}" placeholder="VD: A6-1501"></div>
           <button type="submit" class="btn">Tìm</button>
         </form>
-        ${isBql() ? '<button type="button" class="btn" data-action="apt-create">Tạo căn hộ</button>' : ''}
+        ${isBql() ? '<button type="button" class="btn" data-action="apt-create">Tạo căn hộ</button><button type="button" class="btn btn--secondary" data-action="apt-clone-glpi">Clone căn hộ từ GLPI</button>' : ''}
         ${canSuper()?'<button type="button" class="btn btn--secondary" data-glpi-setup-dev>Thiết lập căn dev GLPI</button>':''}
       </div>
       <div class="table-wrap" data-apts-table></div>
@@ -642,6 +642,33 @@ async function loadApartments() {
     renderPagination(pager, meta, (page) => { aptsState.page = page; loadApartments(); });
   } catch (error) {
     if (!handleAuthError(error)) showError(table, error, loadApartments);
+  }
+}
+
+async function cloneGlpiApartment() {
+  let preview;
+  const lookup=await formDialog({
+    title:'Clone căn hộ từ GLPI',submitLabel:'Đọc thông tin GLPI',
+    fields:[{name:'reference',label:'Mã căn hộ hoặc Asset ID GLPI',type:'text',required:true,hint:'VD: S2-0-28-dev hoặc 1040. Không cần nhập tòa, tầng, số PN.'}],
+    onSubmit:async v=>{preview=dataOf(await api.get('/apartments/glpi-preview',{reference:v.reference.trim()}));}
+  });
+  if(!lookup||!preview)return;
+  let result;
+  const accepted=await formDialog({
+    title:'Xác nhận clone '+preview.code,submitLabel:'Clone vào MiniCRM',
+    fields:[],
+    renderExtra:host=>{
+      const detail=document.createElement('div');
+      detail.className='notice notice--info';
+      detail.innerHTML=`<strong>${esc(preview.code)} · GLPI #${esc(preview.glpi_asset_id)}</strong><p>Tháp ${esc(preview.building)} · Tầng ${esc(preview.floor)} · ${esc(preview.bedrooms)} PN</p>${glpiFields(preview.fields)}<p>Căn mới ở trạng thái Inactive. Không sửa GLPI, không tự cấp quyền cư dân hoặc sao chép thẻ.</p>`;
+      host.prepend(detail);
+    },
+    onSubmit:async()=>{result=dataOf(await api.post('/apartments/clone-glpi',{glpi_asset_id:preview.glpi_asset_id,code:preview.code}));}
+  });
+  if(accepted&&result){
+    apartmentOptionsPromise=null;
+    toast(result.created?'Đã clone căn hộ '+result.code:'Căn hộ đã có trong MiniCRM.');
+    window.location.hash=`#/apartments/${result.id}`;
   }
 }
 
@@ -1925,6 +1952,8 @@ contentEl.addEventListener('click', async (event) => {
     if (action === 'users-reset') {
       Object.assign(usersState, { page: 1, search: '', role: '', apartment_id: '', group_id: '' });
       renderUsers();
+    } else if (action === 'apt-clone-glpi' && isBql()) {
+      await cloneGlpiApartment();
     } else if (action === 'apt-create') {
       await apartmentForm();
     } else if (action === 'apt-edit') {

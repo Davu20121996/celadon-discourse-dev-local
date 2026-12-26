@@ -8,6 +8,20 @@ use Illuminate\Http\Request;
 
 final class GlpiSlotsController
 {
+    public function previewApartment(Request $r)
+    {
+        Crm::allow($r,'bql');
+        $d=$r->validate(['reference'=>'required|string|max:64']);
+        return response()->json(['data'=>GlpiSlots::apartmentImportPreview(trim($d['reference']))]);
+    }
+
+    public function cloneApartment(Request $r)
+    {
+        Crm::allow($r,'bql');
+        $d=$r->validate(['glpi_asset_id'=>'required|integer|min:1','code'=>'required|string|max:64']);
+        return response()->json(['data'=>GlpiSlots::cloneApartment($r,(int)$d['glpi_asset_id'],$d['code'])]);
+    }
+
     public function cloneDev(Request $r)
     {
         Crm::allow($r);

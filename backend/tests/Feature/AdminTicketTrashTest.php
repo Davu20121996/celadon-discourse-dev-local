@@ -59,7 +59,7 @@ final class AdminTicketTrashTest extends TestCase
             if(str_ends_with($path,'/killSession'))return Http::response([]);
             if(str_ends_with($path,'/search/Glpi\\CustomAsset\\CanHoAsset'))return Http::response(['totalcount'=>1,'data'=>[['2'=>$wrong?1022:1040]]]);
             if(str_ends_with($path,'/Glpi\\CustomAsset\\CanHoAsset/1022'))return Http::response(['name'=>'S2-0-28','id'=>1022,'entities_id'=>0,'custom_thap'=>4,'custom_so_phong_ngu'=>0,'custom_dien_tich_thong_thuy'=>0]);
-            if(str_ends_with($path,'/Glpi\\CustomAsset\\CanHoAsset/1040'))return Http::response(['name'=>'S2-0-28-dev','id'=>1040,'entities_id'=>0,'custom_thap'=>4,'custom_so_phong_ngu'=>12,'custom_dien_tich_thong_thuy'=>0]);
+            if(str_ends_with($path,'/Glpi\\CustomAsset\\CanHoAsset/1040'))return Http::response(['name'=>$wrong?'S2-0-28':'S2-0-28-dev','id'=>$wrong?1022:1040,'entities_id'=>0,'custom_thap'=>4,'custom_so_phong_ngu'=>12,'custom_dien_tich_thong_thuy'=>0]);
             $this->fail('Unexpected GLPI endpoint '.$path);
         });
         $path='/api/v1/minicrm/admin/apartments/clone-glpi-dev';
@@ -76,4 +76,32 @@ final class AdminTicketTrashTest extends TestCase
         foreach(['A6dev-1501','A6dev-1502','A6dev-1503'] as $code)$this->assertDatabaseHas('minicrm_apartments',['code'=>$code,'is_active'=>false]);
         Http::assertNotSent(fn(Request $r)=>$r->method()!=='GET');
     }
+    public function test_clone_apartment_by_id_previews_fields_is_idempotent_and_never_changes_glpi(): void
+    {
+        config(['auth.backend_admin.enabled'=>true,'minicrm.glpi_entity_id'=>0,'minicrm.glpi_asset_types.apartment'=>\App\MiniCrm\Services\GlpiAssetSchema::TYPES['apartment'],'services.glpi.base_url'=>'http://glpi_web','services.glpi.user_token'=>'fake-user','services.glpi.app_token'=>'fake-app']);
+        $this->actingAs(BackendAdmin::forceCreate(['id'=>1,'email'=>'clone@example.test','password'=>'password']),'backend_admin');
+        $valid=true;$apiError=false;
+        Http::preventStrayRequests();Http::fake(function(Request $r)use(&$valid,&$apiError){
+            $path=rawurldecode(parse_url($r->url(),PHP_URL_PATH));
+            if(str_ends_with($path,'/initSession'))return $apiError?Http::response(['ERROR_API_DISABLED','private remote message'],400):Http::response(['session_token'=>'fake-session']);
+            if(str_ends_with($path,'/killSession'))return Http::response([]);
+            if(str_ends_with($path,'/Glpi\\CustomAsset\\CanHoAsset/775'))return Http::response(['name'=>'A6-15-03','id'=>775,'entities_id'=>$valid?0:1,'custom_thap'=>'A6','custom_so_phong_ngu'=>'3PN','custom_dien_tich_thong_thuy'=>90,'users_id'=>999]);
+            $this->fail('Unexpected GLPI endpoint '.$path);
+        });
+        $base='/api/v1/minicrm/admin/apartments';
+        $this->getJson($base.'/glpi-preview?reference=775')->assertOk()->assertJsonPath('data.building','A6')->assertJsonPath('data.floor','15')->assertJsonPath('data.bedrooms',3)->assertJsonMissingPath('data.fields.users_id');
+        $this->assertDatabaseCount('minicrm_apartments',0);
+        $body=['glpi_asset_id'=>775,'code'=>'A6-15-03'];
+        $this->postJson($base.'/clone-glpi',$body)->assertOk()->assertJsonPath('data.created',true);
+        $this->postJson($base.'/clone-glpi',$body)->assertOk()->assertJsonPath('data.created',false);
+        $this->assertDatabaseHas('minicrm_apartments',['code'=>'A6-15-03','building'=>'A6','floor'=>'15','bedrooms'=>3,'is_active'=>false]);
+        $this->assertDatabaseCount('minicrm_apartments',1);
+        $this->assertDatabaseCount('minicrm_memberships',0);
+        $valid=false;
+        $this->postJson($base.'/clone-glpi',$body)->assertConflict();
+        $apiError=true;
+        $this->getJson($base.'/glpi-preview?reference=775')->assertUnprocessable()->assertJsonPath('message','GLPI initSession · GLPI trả HTTP 400 (ERROR_API_DISABLED). REST API V1 GLPI chưa được bật. Kiểm tra cấu hình API của GLPI.');
+        Http::assertNotSent(fn(Request $r)=>$r->method()!=='GET');
+    }
+
 }

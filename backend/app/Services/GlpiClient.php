@@ -145,6 +145,18 @@ final class GlpiClient
         });
     }
 
+    /** Read an explicitly selected asset without relying on deployment-specific search option IDs. */
+    public function assetById(string $type,int $id,int $entity): array
+    {
+        if (!preg_match('/\A[A-Za-z][A-Za-z0-9_]*(?:\\\\[A-Za-z][A-Za-z0-9_]*)*\z/',$type) || $id<1) throw new GlpiApiException('Invalid GLPI asset.');
+        return $this->withSession(function(PendingRequest $client)use($type,$id,$entity){
+            $row=$this->read($client,rawurlencode($type).'/'.$id);
+            if((int)($row['id']??0)!==$id || !isset($row['entities_id']) || (int)$row['entities_id']!==$entity || (int)($row['is_deleted']??0)!==0)
+                return ['state'=>'not_found','id'=>null];
+            return ['state'=>'matched','id'=>$id,'record'=>$row];
+        });
+    }
+
     /** Resolve a known asset only; expanded dropdown labels are display data, never relationship IDs. */
     public function assetLabels(string $type,int $id): array
     {
@@ -347,14 +359,17 @@ final class GlpiClient
             'ERROR_WRONG_APP_TOKEN_PARAMETER' => 'App-Token không khớp với API client của GLPI.',
             'ERROR_GLPI_LOGIN_USER_TOKEN' => 'User Token không hợp lệ. Sao chép lại API token trong tùy chọn tài khoản GLPI.',
             'ERROR_LOGIN_PARAMETERS_MISSING' => 'GLPI chưa nhận được User Token.',
+            'ERROR_API_DISABLED', 'ERROR_API_NOT_ENABLED' => 'REST API V1 GLPI chưa được bật. Kiểm tra cấu hình API của GLPI.',
             'ERROR_LOGIN_WITH_TOKEN_DISABLED' => 'Bật đăng nhập bằng External token trong cấu hình REST API V1 của GLPI.',
             'ERROR_GLPI_ADD', 'ERROR_RIGHT_MISSING' => 'GLPI rejected creation or access. Check the API user profile and entity permissions.',
             default => null,
         };
         $error = $response->redirect()
             ? 'Dịch vụ trả chuyển hướng. Kiểm tra URL API và lớp proxy.'
-            : ($hint === null ? 'Dịch vụ trả HTTP '.$response->status().'. Kiểm tra token, quyền API và URL.'
-                : 'GLPI trả HTTP '.$response->status().' ('.$code.'). '.$hint);
+            : ($response->status()===400 && !is_array($response->json())
+                ? 'Dịch vụ trả HTTP 400 không phải JSON của REST API. Kiểm tra hostname, reverse proxy và GLPI_BASE_URL.'
+                : ($hint === null ? 'Dịch vụ trả HTTP '.$response->status().(is_string($code)&&preg_match('/\AERROR_[A-Z0-9_]{1,100}\z/',$code)?' ('.$code.')':'').'. Kiểm tra token, quyền API và URL.'
+                : 'GLPI trả HTTP '.$response->status().' ('.$code.'). '.$hint));
         // Only explicit GLPI client-error responses are definite rejections.
         $rejected = in_array($response->status(), [400,401,403,404,405,422,429], true)
             && is_string($code) && preg_match('/\AERROR_[A-Z0-9_]+\z/', $code);
