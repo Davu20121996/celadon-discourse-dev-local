@@ -123,7 +123,7 @@ final class AdminController
         Crm::allow($r, 'bql', 'bqt');
         $q = Crm::table('apartments')->orderBy('code');
         $r->boolean('archived')?$q->whereNotNull('archived_at'):$q->whereNull('archived_at');
-        if($r->boolean('bedrooms_defaulted'))$q->where('bedrooms_defaulted',true);
+        if($r->boolean('bedrooms_defaulted'))$q->where(fn($q)=>$q->where('bedrooms_defaulted',true)->orWhere('building_defaulted',true)->orWhere('floor_defaulted',true));
         if ($s = $r->query('search')) {
             $q->where('code', 'like', '%'.substr((string) $s, 0, 100).'%');
         }
@@ -160,15 +160,21 @@ final class AdminController
     public function saveApartment(Request $r, ?int $apartment = null)
     {
         Crm::allow($r, 'bql');
-        $d = $r->validate(['code' => ['required', 'string', 'max:64', Rule::unique('minicrm_apartments')->ignore($apartment)], 'building' => 'required|string|max:64', 'floor' => 'required|string|max:32', 'bedrooms' => 'required|integer|in:2,3','confirm_bedrooms'=>'sometimes|boolean']);
-        $confirm=(bool)($d['confirm_bedrooms']??false);unset($d['confirm_bedrooms']);
-        $id = DB::transaction(function () use ($r, $d, $apartment,$confirm) {
+        $d = $r->validate(['code' => ['required', 'string', 'max:64', Rule::unique('minicrm_apartments')->ignore($apartment)], 'building' => 'required|string|max:64', 'floor' => 'required|string|max:32', 'bedrooms' => 'required|integer|in:2,3','confirm_bedrooms'=>'sometimes|boolean','confirm_location'=>'sometimes|boolean']);
+        $confirm=(bool)($d['confirm_bedrooms']??false);$confirmLocation=(bool)($d['confirm_location']??false);unset($d['confirm_bedrooms'],$d['confirm_location']);
+        $id = DB::transaction(function () use ($r, $d, $apartment,$confirm,$confirmLocation) {
             if ($apartment) {
                 $a=Crm::apartment($apartment, true);
                 abort_if($a->archived_at,409,'apartment_archived');
                 abort_if(Crm::occupancy($apartment) > ($d['bedrooms'] == 2 ? 7 : 10), 409, 'apartment_capacity_reached');
                 abort_if(CardPolicy::counts($apartment)['used'] > ($d['bedrooms']==2?4:7),409,'glpi_asset_capacity_conflict');
-                Crm::table('apartments')->where('id', $apartment)->update($d + ['bedrooms_defaulted'=>$a->bedrooms_defaulted&&!$confirm&&(int)$d['bedrooms']===(int)$a->bedrooms,'updated_at' => now()]);
+                $locationFlags=[];
+                foreach(['building','floor'] as $key){
+                    $flag=$key.'_defaulted';
+                    $unknown=trim($d[$key])===\App\MiniCrm\Services\GlpiSlots::UNKNOWN_LOCATION;
+                    $locationFlags[$flag]=$unknown||($a->$flag&&!$confirmLocation&&strcasecmp((string)$a->$key,(string)$d[$key])===0);
+                }
+                Crm::table('apartments')->where('id', $apartment)->update($d + $locationFlags + ['bedrooms_defaulted'=>$a->bedrooms_defaulted&&!$confirm&&(int)$d['bedrooms']===(int)$a->bedrooms,'updated_at' => now()]);
                 $id = $apartment;
             } else {
                 $id = Crm::table('apartments')->insertGetId($d + ['created_at' => now(), 'updated_at' => now()]);

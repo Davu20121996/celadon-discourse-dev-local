@@ -42,7 +42,7 @@ const CODE_MESSAGES = {
   glpi_department_busy: 'Department đang được đồng bộ. Vui lòng thử lại sau.',
   glpi_department_not_matched: 'Chưa khớp duy nhất Department của căn hộ. Không thêm user.',
   glpi_clone_not_found: 'Không tìm thấy duy nhất căn hộ GLPI trong entity được cấu hình. Thử nhập Asset ID.',
-  glpi_clone_missing_data: 'GLPI thiếu Tháp, số PN hợp lệ (2 hoặc 3) hoặc mã căn không xác định được tầng. Vui lòng cập nhật dữ liệu GLPI.',
+  glpi_clone_missing_data: 'GLPI chưa có mã hoặc ID căn hợp lệ. Vui lòng kiểm tra dữ liệu nguồn; căn thật thiếu tháp, tầng hoặc số PN vẫn được clone với dữ liệu mặc định.',
   glpi_clone_duplicate: 'Căn hộ hoặc Asset đã tồn tại trong MiniCRM. Không ghi đè hoặc tạo trùng.',
   glpi_clone_busy: 'Đang clone căn hộ khác. Vui lòng thử lại.',
   glpi_asset_unavailable: 'Không đọc được quan hệ Asset từ GLPI. Kiểm tra kết nối và quyền API.',

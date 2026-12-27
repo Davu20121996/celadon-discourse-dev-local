@@ -590,6 +590,7 @@ async function renderUserDetail(userId) {
 const aptsState = { page: 1, search: '', archived: 0, bedrooms_defaulted: 0 };
 const isDevApartment=a=>['a6dev-1501','a6dev-1502','a6dev-1503','s2-0-28-dev'].includes(String(a.code).toLowerCase());
 const provisionalBedroomBadge=a=>a.bedrooms_defaulted?'<span class="badge badge--pending" title="Tạm mặc định 2 phòng ngủ. Kiểm tra và xác nhận khi có cư dân.">Dữ liệu mặc định · 2 PN</span>':'';
+const provisionalLocationBadge=a=>a.building_defaulted||a.floor_defaulted?`<span class="badge badge--pending" title="${a.building_defaulted?'Tháp chưa xác minh. ':''}${a.floor_defaulted?'Tầng chưa xác minh.':''}">Vị trí mặc định</span>`:'';
 const devArchiveButton=a=>canSuper()&&isDevApartment(a)?`<button type="button" class="btn btn--secondary btn--sm" data-action="apt-archive-dev" data-id="${a.id}" data-archived="${a.archived_at?'1':'0'}">${a.archived_at?'Khôi phục căn dev':'Xóa căn dev'}</button>`:'';
 
 async function renderApartments() {
@@ -602,25 +603,13 @@ async function renderApartments() {
           <div class="field"><label for="af-search">Tìm theo mã căn</label>
             <input id="af-search" type="search" value="${esc(aptsState.search)}" placeholder="VD: A6-1501"></div>
           <button type="submit" class="btn">Tìm</button>
-          <button type="button" class="btn btn--secondary" data-defaulted-apts aria-pressed="${Boolean(aptsState.bedrooms_defaulted)}">${aptsState.bedrooms_defaulted?'Xem tất cả căn':'Chỉ căn dữ liệu mặc định'}</button>
-          <button type="button" class="btn btn--secondary" data-archived-apts>${aptsState.archived?'Về danh sách căn':'Căn dev đã xóa'}</button>
         </form>
         ${isBql() ? '<button type="button" class="btn" data-action="apt-create">Tạo căn hộ</button><button type="button" class="btn btn--secondary" data-action="apt-clone-glpi-all">Clone tất cả căn hộ GLPI</button><button type="button" class="btn btn--secondary" data-action="apt-clone-glpi">Clone từng căn</button>' : ''}
-        ${canSuper()?'<button type="button" class="btn btn--secondary" data-glpi-setup-dev>Thiết lập căn dev GLPI</button>':''}
       </div>
       <div data-glpi-import-status aria-live="polite" hidden></div>
       <div class="table-wrap" data-apts-table></div>
       <div class="pager" data-apts-pager></div>
     </div>`;
-  contentEl.querySelector('[data-archived-apts]').addEventListener('click',()=>{aptsState.archived=aptsState.archived?0:1;aptsState.page=1;renderApartments();});
-  contentEl.querySelector('[data-defaulted-apts]').addEventListener('click',()=>{aptsState.bedrooms_defaulted=aptsState.bedrooms_defaulted?0:1;aptsState.page=1;renderApartments();});
-  contentEl.querySelector('[data-glpi-setup-dev]')?.addEventListener('click',async e=>{
-    const button=e.currentTarget;
-    if(!await confirmDialog({title:'Thiết lập căn S2-0-28-dev?',message:'Đọc Asset GLPI S2-0-28-dev #1040, tạo căn dev A8 tầng 0 (2 PN), ngừng kích hoạt A6dev-1501/1502/1503. Giữ lịch sử và quyền liên kết cũ nhưng không còn hiệu lực. Không sửa GLPI.',confirmLabel:'Thiết lập căn dev'}))return;
-    button.disabled=true;
-    try{const result=dataOf(await api.post('/apartments/clone-glpi-dev',{bedrooms:2}));apartmentOptionsPromise=null;toast(`Đã thiết lập ${result.code}; ${result.retired.length} căn dev cũ đã ngừng kích hoạt.`);window.location.hash=`#/apartments/${result.id}`;}
-    catch(error){toast(error.message,'error');}finally{button.disabled=false;}
-  });
   await loadApartments();
 }
 
@@ -638,7 +627,7 @@ async function loadApartments() {
         <tbody>${meta.items.map((a) => `
           <tr>
             <td><a href="#/apartments/${a.id}"><strong>${esc(a.code)}</strong></a></td>
-            <td>${esc(a.building)}</td><td>${esc(a.floor)}</td><td>${esc(a.bedrooms)}${a.bedrooms_defaulted?`<div>${provisionalBedroomBadge(a)}</div>`:''}</td><td>${a.glpi_asset_id?`#${esc(a.glpi_asset_id)}`:'<span class="muted">Chưa liên kết</span>'}</td>
+            <td>${esc(a.building)}${a.building_defaulted?'<div class="small muted">Chờ xác minh</div>':''}</td><td>${esc(a.floor)}${a.floor_defaulted?'<div class="small muted">Chờ xác minh</div>':''}</td><td>${esc(a.bedrooms)}${a.bedrooms_defaulted?`<div>${provisionalBedroomBadge(a)}</div>`:''}</td><td>${a.glpi_asset_id?`#${esc(a.glpi_asset_id)}`:'<span class="muted">Chưa liên kết</span>'}${provisionalLocationBadge(a)?`<div>${provisionalLocationBadge(a)}</div>`:''}</td>
             <td>${capacityHtml(a)}</td>
             <td>${a.archived_at?'<span class="badge badge--neutral">Đã xóa mềm</span>':activationBadge(Boolean(a.is_active))}${a.is_active && !me.system_active ? '<div class="small muted">Hệ thống đang Inactive</div>' : ''}</td>
             <td><div class="row-actions">
@@ -659,11 +648,11 @@ async function cloneAllGlpiApartments(button) {
   if(!host)return;
   button.disabled=true;
   host.hidden=false;
-  const totals={created:0,existing:0,skipped:0,skipped_dev:0,defaulted:0};
+  const totals={created:0,existing:0,skipped:0,skipped_dev:0,defaulted:0,location_defaulted:0,location_updated:0};
   const errors=[];
   let offset=0;
   const status=(message)=>{
-    host.innerHTML=`<div class="notice notice--info"><strong>${esc(message)}</strong><p>Tạo mới: ${totals.created} · Đã có / cập nhật: ${totals.existing} · Bỏ qua: ${totals.skipped} (dev: ${totals.skipped_dev}) · 2 PN mặc định: ${totals.defaulted}</p>${totals.defaulted?'<p>Các căn mới có tag Dữ liệu mặc định. Xác nhận số PN khi có cư dân.</p>':''}${errors.length?`<details><summary>${errors.length} căn cần kiểm tra</summary><ul>${errors.map(item=>`<li>${esc(item.code)} (#${esc(item.id)}): ${esc(item.reason==='glpi_clone_missing_data'?'Thiếu tháp hoặc không xác định được tầng':item.reason==='glpi_clone_duplicate'?'Trùng mã hoặc xung đột liên kết':item.reason==='glpi_clone_archived'?'Căn dev đã xóa mềm':item.reason)}</li>`).join('')}</ul></details>`:''}</div>`;
+    host.innerHTML=`<div class="notice notice--info"><strong>${esc(message)}</strong><p>Tạo mới: ${totals.created} · Đã có / cập nhật: ${totals.existing} · Bỏ qua: ${totals.skipped} (dev: ${totals.skipped_dev}) · 2 PN mặc định: ${totals.defaulted} · Vị trí mặc định: ${totals.location_defaulted} · Đã bổ sung vị trí: ${totals.location_updated}</p>${totals.defaulted||totals.location_defaulted?'<p>Các căn có tag dữ liệu mặc định được giữ lại để xác minh; lần đồng bộ sau sẽ bổ sung vị trí đã có từ GLPI.</p>':''}${errors.length?`<details><summary>${errors.length} căn cần kiểm tra</summary><ul>${errors.map(item=>`<li>${esc(item.code)} (#${esc(item.id)}): ${esc(item.reason==='glpi_clone_missing_data'?'Thiếu mã hoặc ID căn hợp lệ':item.reason==='glpi_clone_duplicate'?'Trùng mã hoặc xung đột liên kết':item.reason==='glpi_clone_archived'?'Căn dev đã xóa mềm':item.reason)}</li>`).join('')}</ul></details>`:''}</div>`;
   };
   try {
     do {
@@ -695,7 +684,7 @@ async function cloneGlpiApartment() {
     renderExtra:host=>{
       const detail=document.createElement('div');
       detail.className='notice notice--info';
-      detail.innerHTML=`<strong>${esc(preview.code)} · GLPI #${esc(preview.glpi_asset_id)}</strong><p>Tháp ${esc(preview.building)} · Tầng ${esc(preview.floor)} · ${esc(preview.bedrooms)} PN</p>${preview.bedrooms_defaulted?`<p>${provisionalBedroomBadge(preview)} · Sẽ cập nhật khi có cư dân.</p>`:''}${glpiFields(preview.fields)}<p>Căn mới ở trạng thái Inactive. Không sửa GLPI, không tự cấp quyền cư dân hoặc sao chép thẻ.</p>`;
+      detail.innerHTML=`<strong>${esc(preview.code)} · GLPI #${esc(preview.glpi_asset_id)}</strong><p>Tháp ${esc(preview.building)} · Tầng ${esc(preview.floor)} · ${esc(preview.bedrooms)} PN</p>${preview.bedrooms_defaulted||preview.building_defaulted||preview.floor_defaulted?`<p>${provisionalBedroomBadge(preview)} ${provisionalLocationBadge(preview)} · Chờ xác minh.</p>`:''}${glpiFields(preview.fields)}<p>Căn mới ở trạng thái Inactive. Không sửa GLPI, không tự cấp quyền cư dân hoặc sao chép thẻ.</p>`;
       host.prepend(detail);
     },
     onSubmit:async()=>{result=dataOf(await api.post('/apartments/clone-glpi',{glpi_asset_id:preview.glpi_asset_id,code:preview.code}));}
@@ -716,12 +705,13 @@ async function apartmentForm(apartment = null) {
       { name: 'code', label: 'Mã căn hộ', type: 'text', required: true, value: apartment?.code ?? '', hint: 'VD: A6-1501. Không trùng với căn khác.' },
       { name: 'building', label: 'Tòa nhà', type: 'text', required: true, value: apartment?.building ?? '' },
       { name: 'floor', label: 'Tầng', type: 'text', required: true, value: apartment?.floor ?? '' },
+      ...(apartment?.building_defaulted||apartment?.floor_defaulted?[{name:'confirm_location',label:'Xác minh vị trí',type:'checkboxes',value:[],options:[{value:'yes',label:'Đã xác nhận chính xác tháp và tầng'}],hint:'Nếu chưa xác nhận, hệ thống giữ tag và tiếp tục bổ sung vị trí từ GLPI.'}]:[]),
       { name: 'bedrooms', label: 'Số phòng ngủ', type: 'select', required: true, value: String(apartment?.bedrooms ?? 2), hint: capacityHint,
         options: [{ value: '2', label: '2 phòng ngủ (tối đa 7 người)' }, { value: '3', label: '3 phòng ngủ (tối đa 10 người)' }] },
       ...(apartment?.bedrooms_defaulted?[{name:'confirm_bedrooms',label:'Xác minh số phòng ngủ',type:'checkboxes',value:[],options:[{value:'yes',label:'Đã xác nhận số phòng ngủ thực tế với cư dân'}],hint:'Giữ cảnh báo nếu chưa xác minh.'}]:[]),
     ],
     onSubmit: async (v) => {
-      const body = { code: v.code.trim(), building: v.building.trim(), floor: v.floor.trim(), bedrooms: Number(v.bedrooms),confirm_bedrooms:v.confirm_bedrooms?.includes('yes')??false };
+      const body = { code: v.code.trim(), building: v.building.trim(), floor: v.floor.trim(), bedrooms: Number(v.bedrooms),confirm_bedrooms:v.confirm_bedrooms?.includes('yes')??false,confirm_location:v.confirm_location?.includes('yes')??false };
       if (apartment) await api.put(`/apartments/${apartment.id}`, body);
       else await api.post('/apartments', body);
       apartmentOptionsPromise = null;
@@ -830,6 +820,7 @@ async function renderApartmentDetail(apartmentId) {
           </div>
         </div>
         ${a.bedrooms_defaulted?`<div class="notice notice--info">${provisionalBedroomBadge(a)}<p>Căn clone tạm dùng hạn mức 2 PN. BQL cập nhật số phòng ngủ thực tế khi xác minh cư dân.</p></div>`:''}
+        ${a.building_defaulted||a.floor_defaulted?`<div class="notice notice--info">${provisionalLocationBadge(a)}<p>Tháp hoặc tầng chưa được xác minh. Cập nhật khi có dữ liệu GLPI hoặc xác nhận trong Sửa căn hộ.</p></div>`:''}
         ${a.archived_at?'<div class="notice notice--info">Căn dev đã xóa mềm. Khôi phục trước khi thao tác; không tự kích hoạt lại.</div>':''}
         <dl class="kv">
           <dt>Trạng thái căn</dt><dd>${activationBadge(Boolean(a.is_active))} ${canSuper() ? `<button type="button" class="btn btn--secondary btn--sm" data-action="apt-activation" data-id="${a.id}" data-active="${a.is_active ? '1' : '0'}">${a.is_active ? 'Chuyển Inactive' : 'Kích hoạt căn hộ'}</button>` : ''}<p class="small muted">${me.system_active && a.is_active ? 'Căn hộ đang được phép vận hành.' : 'Chỉ quản lý hồ sơ demo, chưa cấp quyền cư dân.'}</p></dd>
@@ -1533,7 +1524,7 @@ async function renderTickets() {
         const detail=r.source==='verification'?ROLE_LABELS[r.title]:r.source==='card'?CARD_TYPE_LABELS[r.title]:r.source==='helpdesk'?r.title:'';
         const status=r.sync_status==='demo'?demoStatuses[r.status]:r.source==='card'?CARD_STATUS_LABELS[r.status]:VERIFICATION_STATUS_LABELS[r.status]??r.status;
         return `<tr><td><strong>${esc(name)}</strong>${r.demo_number?` <span class="badge badge--pending">DEMO</span>`:''}${detail?`<div class="small">${esc(detail)}</div>`:''}${r.category_label?`<div class="small muted">Danh mục: ${esc(r.category_label)}</div>`:''}<div class="small muted">${r.demo_number?esc(r.demo_number):r.ticket_id?'GLPI #'+esc(r.ticket_id):esc(r.reference)}</div>${r.approval_id?`<div class="small muted">Approval #${esc(r.approval_id)}</div>`:''}</td>
-        <td>${r.apartment_id?`<a href="#/apartments/${r.apartment_id}">${esc(r.apartment_code??'Căn hộ')}</a>`:'-'}${r.asset_kind?`<div class="small">${esc(assetLabels[r.asset_kind]??r.asset_kind)} ${esc(r.asset_code??'')}${r.asset_glpi_id?` · Asset GLPI #${esc(r.asset_glpi_id)}`:r.apartment_id&&r.sync_status==='synced'?' · GLPI chung (chưa gắn asset)':''}</div>`:''}<div class="small muted">${r.user_id?`<a href="#/users/${r.user_id}">${esc(r.user_name??'#'+r.user_id)}</a>`:esc(r.user_name??'')}</div>${r.bedrooms_defaulted?`<div>${provisionalBedroomBadge(r)}</div>`:''}${Array.isArray(r.resident_roles)&&r.resident_roles.length?`<div>${tagsHtml(r.resident_roles)}</div>`:''}</td>
+        <td>${r.apartment_id?`<a href="#/apartments/${r.apartment_id}">${esc(r.apartment_code??'Căn hộ')}</a>`:'-'}${r.asset_kind?`<div class="small">${esc(assetLabels[r.asset_kind]??r.asset_kind)} ${esc(r.asset_code??'')}${r.asset_glpi_id?` · Asset GLPI #${esc(r.asset_glpi_id)}`:r.apartment_id&&r.sync_status==='synced'?' · GLPI chung (chưa gắn asset)':''}</div>`:''}<div class="small muted">${r.user_id?`<a href="#/users/${r.user_id}">${esc(r.user_name??'#'+r.user_id)}</a>`:esc(r.user_name??'')}</div>${r.bedrooms_defaulted?`<div>${provisionalBedroomBadge(r)}</div>`:''}${r.building_defaulted||r.floor_defaulted?`<div>${provisionalLocationBadge(r)}</div>`:''}${Array.isArray(r.resident_roles)&&r.resident_roles.length?`<div>${tagsHtml(r.resident_roles)}</div>`:''}</td>
         <td>${esc(status??'—')}${r.link_status==='blocked'?'<div class="small muted">Chờ xử lý liên kết</div>':''}
         ${r.source==='verification'?`<div class="small muted">Hạn: ${r.valid_until?fmtDate(r.valid_until):'Chưa ghi hạn'}</div>
         ${r.note?`<details class="ticket-note" ${r.status==='pending'?'open':''}><summary>Ghi chú yêu cầu</summary><p>${esc(r.note)}</p></details>`:''}
