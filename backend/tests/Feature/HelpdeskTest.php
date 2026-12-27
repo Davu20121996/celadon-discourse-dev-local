@@ -118,6 +118,19 @@ final class HelpdeskTest extends TestCase
         Http::assertNothingSent();
     }
 
+    public function test_asset_catalog_has_four_types_for_both_ticket_kinds(): void
+    {
+        config(['helpdesk.categories'=>['incident'=>[],'request'=>[]]]);
+        $this->resident();
+        $types=$this->getJson(self::API.'/catalog')->assertOk()->json('data.types');
+        foreach($types as $type){
+            $this->assertSame(['apartment','parking','resident_card','car_card'],array_column($type['categories'],'asset_kind'));
+            $this->assertSame(['Căn hộ','Ô xe ô tô','Thẻ cư dân','Thẻ xe ô tô'],array_column($type['categories'],'label'));
+        }
+        $this->assertDatabaseCount('helpdesk_categories',8);
+        Http::assertNothingSent();
+    }
+
     public function test_admin_manages_glpi_categories_and_mini_app_reads_active_catalog(): void
     {
         $path='/api/v1/minicrm/admin/helpdesk/categories';
@@ -125,7 +138,7 @@ final class HelpdeskTest extends TestCase
         config(['auth.backend_admin.enabled'=>true]);
         $admin=BackendAdmin::forceCreate(['id'=>1,'email'=>'helpdesk@example.test','password'=>'test-password']);
         $this->actingAs($admin,'backend_admin');
-        $this->getJson($path)->assertOk()->assertJsonCount(2,'data');
+        $this->getJson($path)->assertOk()->assertJsonCount(10,'data');
         $this->glpiUnavailable=true;
         $incident=$this->postJson($path,['kind'=>'incident','label'=>'Điện nước'])->assertCreated()->assertJsonPath('data.glpi_id',null)->json('data.id');
         $request=$this->postJson($path,['kind'=>'request','label'=>'Hỗ trợ'])->assertCreated()->assertJsonPath('data.glpi_id',null)->json('data.id');
@@ -136,10 +149,10 @@ final class HelpdeskTest extends TestCase
         $this->postJson($path,['kind'=>'incident','label'=>'Điện nước'])->assertConflict();
         $this->patchJson($path.'/incident/7',['label'=>'Electrical','is_active'=>false])->assertOk();
         $this->patchJson($path.'/incident/'.$incident,['label'=>'Sửa điện nước','is_active'=>true])->assertOk();
-        $this->getJson($path)->assertOk()->assertJsonCount(4,'data');
+        $this->getJson($path)->assertOk()->assertJsonCount(12,'data');
         $this->travel(61)->seconds(); // independent resident request window after staff setup
         $this->resident();
-        $this->getJson(self::API.'/catalog')->assertOk()->assertJsonPath('data.types.0.categories',[['id'=>$incident,'label'=>'Sửa điện nước']])->assertJsonPath('data.types.1.categories.1.id',$request);
+        $this->getJson(self::API.'/catalog')->assertOk()->assertJsonCount(5,'data.types.0.categories')->assertJsonPath('data.types.0.categories.4.id',$incident)->assertJsonPath('data.types.1.categories.5.id',$request);
         $this->postJson(self::API.'/tickets',$this->payload())->assertUnprocessable()->assertJsonPath('message','helpdesk_category_invalid');
         $this->postJson(self::API.'/tickets',array_replace($this->payload(),['category_id'=>$incident]))->assertCreated()->assertJsonPath('data.category_label','Sửa điện nước');
         Http::assertSent(fn (Request $r)=>str_ends_with($r->url(),'/Ticket') && $r->method()==='POST' && $r['input']['itilcategories_id']===0 && str_contains($r['input']['content'],'Danh mục: Sửa điện nước'));
@@ -264,7 +277,10 @@ final class HelpdeskTest extends TestCase
         DB::table('minicrm_memberships')->insert(['apartment_id'=>$apt,'user_id'=>$user->id,'status'=>'active','role'=>'owner','created_at'=>now(),'updated_at'=>now()]);
         DB::table('minicrm_glpi_apartment_snapshots')->insert(['apartment_id'=>$apt,'code'=>'AUTO-3','remote_code'=>'AUTO-3','building'=>'A6','glpi_asset_id'=>777,'entity_id'=>0,'fields'=>'{}','checked_at'=>now()]);
         $space=DB::table('minicrm_parking_spaces')->insertGetId(['apartment_id'=>$apt,'code'=>'P-01','created_at'=>now(),'updated_at'=>now()]);
-        $payload=$this->payload()+['apartment_id'=>$apt,'asset_kind'=>'parking','asset_local_id'=>$space];
+        $category=\App\Helpdesk\Categories::LOCAL_BASE+DB::table('helpdesk_categories')->where('kind','incident')->where('asset_kind','parking')->value('id');
+        $payload=array_replace($this->payload(),['category_id'=>$category,'apartment_id'=>$apt,'asset_kind'=>'parking','asset_local_id'=>$space]);
+        $this->postJson(self::API.'/tickets',array_replace($payload,['asset_kind'=>null,'asset_local_id'=>null]))->assertUnprocessable()->assertJsonPath('message','helpdesk_category_asset_mismatch');
+        $this->postJson(self::API.'/tickets',array_replace($payload,['apartment_id'=>null,'asset_kind'=>null,'asset_local_id'=>null]))->assertUnprocessable()->assertJsonPath('message','helpdesk_asset_requires_apartment');
         $this->getJson(self::API.'/catalog')->assertOk()->assertJsonPath('data.apartments.0.assets.0.code','P-01');
         $this->postJson(self::API.'/tickets',array_replace($payload,['asset_local_id'=>$space+999]))->assertForbidden();
         $this->parkingParent=999;

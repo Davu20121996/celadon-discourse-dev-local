@@ -48,6 +48,7 @@ const CODE_MESSAGES = {
   glpi_asset_unavailable: 'Không đọc được quan hệ Asset từ GLPI. Kiểm tra kết nối và quyền API.',
   glpi_asset_not_matched: 'Chưa xác minh được Asset căn hộ hoặc cấu hình loại Asset. Không nhập ô xe.',
   glpi_asset_capacity_conflict: 'Hạn mức mới thấp hơn số cư dân hoặc thẻ hiện tại. Cần xử lý trước khi áp dụng số PN.',
+  helpdesk_category_asset_mismatch: 'Vui lòng chọn tài sản đúng loại danh mục ticket.',
   helpdesk_category_duplicate: 'Danh mục này đã tồn tại. Bạn có thể sửa hoặc bật lại danh mục trong danh sách.',
   helpdesk_category_name_required: 'Vui lòng nhập tên danh mục.',
   helpdesk_category_busy: 'Đang có thao tác tạo danh mục. Vui lòng chờ.',

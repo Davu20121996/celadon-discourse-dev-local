@@ -177,6 +177,12 @@ final class Controller
             abort_unless($apt,403,'helpdesk_apartment_forbidden');
             $location = 'Căn hộ '.$apt->code;
         }
+        // The four asset-type categories must match the resident's actual selected asset.
+        // Keep retries of older tickets valid even after staff changes the catalog.
+        if(!$existing&&($requiredKind=$category['asset_kind']??null)){
+            abort_unless($apt,422,'helpdesk_asset_requires_apartment');
+            abort_unless($requiredKind===($assetKind??'apartment'),422,'helpdesk_category_asset_mismatch');
+        }
         $entity = (int)config('helpdesk.entity_id');
         $target=null;
         if($assetKind){

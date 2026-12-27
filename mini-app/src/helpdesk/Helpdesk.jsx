@@ -42,15 +42,19 @@ function Catalog({navigate,refreshSummary,apartmentId,kind,setKind}) {
   const canCreate = catalog?.can_create_ticket === true;
   const apartmentValue=ticketApartmentValue(catalog?.apartments,apartmentId,form.apartment_id);
   const selectedApartment=catalog?.apartments?.find(a=>String(a.id)===apartmentValue);
-  const assetTargets=selectedApartment?.assets??[];
-  const selectedAsset=assetTargets.find(a=>`${a.kind}:${a.id}`===form.asset_target);
+  const allAssetTargets=selectedApartment?.assets??[];
   const apartmentAvailable = apartmentValue==='common' || !!selectedApartment;
   const roles=apartmentValue==='common' ? catalog?.resident_roles : (selectedApartment?.role?[selectedApartment.role]:[]);
   const type = ticketType(catalog?.types,kind);
   const categories = ticketCategories(type);
   const categoryValue = ticketCategoryValue(categories,form.category_id);
-  const canSubmit = canCreate && !!type && !!categoryValue && apartmentAvailable && (!form.asset_target||!!selectedAsset);
-  function change(k,v) { setForm(f=>({...f,[k]:v,...(k==='apartment_id'?{asset_target:''}:{})})); }
+  const category=categories.find(c=>String(c.id)===categoryValue);
+  const requiredAssetKind=category?.asset_kind??null;
+  const assetTargets=requiredAssetKind?allAssetTargets.filter(a=>a.kind===requiredAssetKind):allAssetTargets;
+  const selectedAsset=assetTargets.find(a=>`${a.kind}:${a.id}`===form.asset_target);
+  const needsAsset=requiredAssetKind&&requiredAssetKind!=='apartment';
+  const canSubmit = canCreate && !!type && !!categoryValue && apartmentAvailable && (!requiredAssetKind||!!selectedApartment) && (needsAsset?!!selectedAsset:(!form.asset_target||!!selectedAsset));
+  function change(k,v) { setForm(f=>({...f,[k]:v,...(k==='apartment_id'||k==='category_id'?{asset_target:''}:{}),...(k==='category_id'&&f.apartment_id==='common'?{apartment_id:null}:{})})); }
   function submit(e) {
     e.preventDefault();
     if (!canSubmit || action.busy) return;
@@ -84,14 +88,14 @@ function Catalog({navigate,refreshSummary,apartmentId,kind,setKind}) {
           <fieldset disabled={!!attempt.current || action.busy}>
           <label>Danh mục<select required disabled={!categories.length} value={categoryValue} onChange={e=>change('category_id',e.target.value)}><option value="">{categories.length?'Chọn danh mục':'Chưa có danh mục'}</option>{categories.map(c=><option key={c.id} value={c.id}>{c.label}</option>)}</select></label>
           <label>Mức độ khẩn<select value={form.urgency} onChange={e=>change('urgency',e.target.value)}>{catalog.urgencies.map(u=><option key={u} value={u}>{urgencies[u]}</option>)}</select></label>
-          <label>Vị trí<select required value={apartmentValue} onChange={e=>change('apartment_id',e.target.value)}><option value="" disabled>Chọn căn hộ hoặc khu vực chung</option>{apartmentValue&&!apartmentAvailable&&<option value={apartmentValue} disabled>Căn hộ không còn khả dụng</option>}{catalog.apartments.map(a=><option key={a.id} value={String(a.id)}>Căn hộ {a.code}</option>)}<option value="common">Khu vực chung</option></select>{selectedApartment&&form.apartment_id===null&&<small className="hd-auto-location">Đã tự nhận diện căn hộ {selectedApartment.code}</small>}</label>
-          {selectedApartment&&<label>Tài sản liên quan<select value={form.asset_target} onChange={e=>change('asset_target',e.target.value)}><option value="">Căn hộ {selectedApartment.code}</option>{[['parking','Ô xe ô tô'],['resident_card','Thẻ cư dân'],['car_card','Thẻ xe ô tô']].map(([kind,label])=><optgroup key={kind} label={label}>{assetTargets.filter(a=>a.kind===kind).map(a=><option key={`${a.kind}:${a.id}`} value={`${a.kind}:${a.id}`}>{a.label} {a.code}</option>)}</optgroup>)}</select>{!assetTargets.length&&<small>Chưa có ô xe hoặc thẻ được gắn với căn hộ này.</small>}</label>}
+          <label>Vị trí<select required value={apartmentValue} onChange={e=>change('apartment_id',e.target.value)}><option value="" disabled>Chọn căn hộ hoặc khu vực chung</option>{apartmentValue&&!apartmentAvailable&&<option value={apartmentValue} disabled>Căn hộ không còn khả dụng</option>}{catalog.apartments.map(a=><option key={a.id} value={String(a.id)}>Căn hộ {a.code}</option>)}{!requiredAssetKind&&<option value="common">Khu vực chung</option>}</select>{selectedApartment&&form.apartment_id===null&&<small className="hd-auto-location">Đã tự nhận diện căn hộ {selectedApartment.code}</small>}</label>
+          {selectedApartment&&requiredAssetKind!=='apartment'&&<label>Tài sản liên quan<select required={!!needsAsset} value={form.asset_target} onChange={e=>change('asset_target',e.target.value)}><option value="">{needsAsset?'Chọn tài sản tương ứng':`Căn hộ ${selectedApartment.code}`}</option>{[['parking','Ô xe ô tô'],['resident_card','Thẻ cư dân'],['car_card','Thẻ xe ô tô']].filter(([kind])=>!requiredAssetKind||kind===requiredAssetKind).map(([kind,label])=><optgroup key={kind} label={label}>{assetTargets.filter(a=>a.kind===kind).map(a=><option key={`${a.kind}:${a.id}`} value={`${a.kind}:${a.id}`}>{a.label} {a.code}</option>)}</optgroup>)}</select>{!assetTargets.length&&<small>Chưa có ô xe hoặc thẻ được gắn với căn hộ này.</small>}</label>}
           {!!roles?.length&&<div className="hd-role-summary"><small>Phân loại cư dân (tự động)</small><ResidentRoles roles={roles}/></div>}
           <label>Tiêu đề<input required maxLength={140} value={form.title} onChange={e=>change('title',e.target.value)} /></label>
           <label>Mô tả<textarea required maxLength={5000} rows={5} value={form.description} onChange={e=>change('description',e.target.value)} /></label>
           </fieldset>
           {(notice||action.error)&&<p className="hd-error" role="alert">{notice||action.error}</p>}
-          <button className="hd-primary" type="submit" disabled={action.busy||!apartmentAvailable||!categories.length}>{action.busy?'Đang gửi…':attempt.current?'Gửi lại yêu cầu này':'Gửi yêu cầu'}</button>
+          <button className="hd-primary" type="submit" disabled={action.busy||!canSubmit}>{action.busy?'Đang gửi…':attempt.current?'Gửi lại yêu cầu này':'Gửi yêu cầu'}</button>
         </form>
       </section>}
     </State>

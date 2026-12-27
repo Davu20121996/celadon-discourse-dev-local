@@ -29,10 +29,10 @@ final class AdminCategoryController
     public function store(Request $r)
     {
         Crm::allow($r,'bql');
-        $d=$r->validate(['kind'=>'required|in:incident,request','label'=>'required|string|max:200','glpi_id'=>'nullable|integer|min:1|max:999999999999']);
+        $d=$r->validate(['kind'=>'required|in:incident,request','label'=>'required|string|max:200','glpi_id'=>'nullable|integer|min:1|max:999999999999','asset_kind'=>'nullable|in:'.implode(',',array_keys(Categories::ASSET_LABELS))]);
         $label=trim($d['label']);
         abort_if($label==='',422,'helpdesk_category_name_required');
-        $kind=$d['kind'];
+        $kind=$d['kind'];$assetKind=$d['asset_kind']??null;
         $lock=Cache::lock('helpdesk-category-create',90);
         abort_unless($lock->get(),409,'helpdesk_category_busy');
         try {
@@ -40,9 +40,9 @@ final class AdminCategoryController
             $remote=isset($d['glpi_id'])?(int)$d['glpi_id']:null;
             abort_if(collect($existing)->contains(fn ($item)=>($remote && $item['glpi_id']===$remote) || mb_strtolower($item['label'])===mb_strtolower($label)),409,'helpdesk_category_duplicate');
             if ($remote) $this->validateMapping($kind,$remote);
-            $id=DB::transaction(function () use ($r,$kind,$remote,$label) {
-                $id=Categories::LOCAL_BASE+DB::table('helpdesk_categories')->insertGetId(['kind'=>$kind,'glpi_id'=>$remote,'is_local'=>true,'label'=>$label,'is_active'=>true,'created_at'=>now(),'updated_at'=>now()]);
-                Crm::audit($r,'helpdesk.category_created','helpdesk_category',$id,['kind'=>$kind,'label'=>$label,'glpi_id'=>$remote]);
+            $id=DB::transaction(function () use ($r,$kind,$remote,$label,$assetKind) {
+                $id=Categories::LOCAL_BASE+DB::table('helpdesk_categories')->insertGetId(['kind'=>$kind,'glpi_id'=>$remote,'is_local'=>true,'asset_kind'=>$assetKind,'label'=>$label,'is_active'=>true,'created_at'=>now(),'updated_at'=>now()]);
+                Crm::audit($r,'helpdesk.category_created','helpdesk_category',$id,['kind'=>$kind,'label'=>$label,'glpi_id'=>$remote,'asset_kind'=>$assetKind]);
                 return $id;
             });
             return response()->json(['data'=>Categories::find($kind,$id)],201);

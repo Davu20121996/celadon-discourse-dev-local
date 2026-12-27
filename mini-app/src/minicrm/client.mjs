@@ -25,6 +25,8 @@ const codes = {
   helpdesk_close_unconfirmed: 'Chưa xác nhận được ticket đã đóng trên GLPI. Vui lòng làm mới trước khi thử lại hoặc liên hệ BQL.',
   ticket_not_ready_to_close: 'Ticket chưa hoàn thành trên GLPI hoặc đang chờ đồng bộ. Vui lòng làm mới.',
   glpi_workflow_disabled: 'Chức năng GLPI đang tạm ngưng. Vui lòng liên hệ BQL.',
+  helpdesk_category_asset_mismatch: 'Vui lòng chọn tài sản đúng loại danh mục.',
+  helpdesk_asset_requires_apartment: 'Vui lòng chọn căn hộ trước khi gửi yêu cầu.',
   helpdesk_category_invalid: 'Danh mục chưa được cấp. Vui lòng làm mới.',
   helpdesk_apartment_forbidden: 'Bạn không có quyền gửi yêu cầu cho căn hộ này.',
   helpdesk_key_conflict: 'Nội dung đã thay đổi sau khi gửi. Hãy kiểm tra Yêu cầu của tôi.',

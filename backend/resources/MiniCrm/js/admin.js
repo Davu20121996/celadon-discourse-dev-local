@@ -832,6 +832,28 @@ async function renderApartmentDetail(apartmentId) {
       </div>
 
       ${isBql()?`<section class="panel glpi-slot-panel" data-glpi-slots><div class="panel__head"><div><h2>GLPI Asset &amp; Department</h2><p class="small muted">Slot tự nhận theo căn hộ ${esc(a.code)}; không cần chọn lại tài sản hay người dùng.</p></div><button type="button" class="btn btn--secondary" data-glpi-compare>Đối chiếu mã GLPI</button></div><div data-glpi-slot-body><p class="muted">Đang tải slot…</p></div></section>`:''}
+      ${isBql()? `<div class="panel" style="margin-bottom:20px"><div class="panel__head"><h2>Ô xe ô tô</h2><button class="btn btn--sm" data-parking-add>Thêm ô xe</button></div><p class="muted">Mỗi ô xe tối đa 2 thẻ.</p>${(a.parking_spaces??[]).map(space=>`<div class="row-actions" style="margin:10px 0"><strong>${esc(space.code)}</strong><span>${space.used}/2 thẻ</span><button class="btn btn--secondary btn--sm" data-parking-edit="${space.id}">Sửa</button></div>`).join('')||'<p>Chưa có ô xe.</p>'}</div>`:''}
+      <div class="panel" style="margin-bottom:20px"><p>Thẻ cư dân / xe máy: <strong>${a.card_quota?.used??0}/${a.card_quota?.limit??0}</strong> · Tích hợp xe máy tính 1 thẻ.</p></div>
+      <div class="panel">
+        <div class="panel__head">
+          <h2>Thẻ của căn hộ</h2>
+          ${isBql() ? `<button type="button" class="btn btn--sm" data-action="card-create" data-apt="${a.id}">Yêu cầu cấp thẻ</button>` : ''}
+        </div>
+        ${isBql()
+          ? (a.cards?.length ? `<div class="table-wrap"><table class="data-table">
+              <thead><tr><th>Mã thẻ</th><th>Loại</th><th>Phương tiện</th><th>Người dùng</th><th>Trạng thái</th><th></th></tr></thead>
+              <tbody>${a.cards.map((c) => `
+                <tr>
+                  <td><code>${esc(c.code ?? 'Chưa cấp mã')}</code></td>
+                  <td>${esc(CARD_TYPE_LABELS[c.type] ?? c.type)}</td>
+                  <td>${vehicleText(c)}</td>
+                  <td>${c.user_id ? `<a href="#/users/${c.user_id}">${esc(c.user_name ?? `#${c.user_id}`)}</a>` : `${esc(c.user_name ?? '—')} <span class="small muted">· Chưa có Zalo</span>`}</td>
+                  <td>${cardStatusHtml(c)}</td>
+                  <td><div class="row-actions">${cardActionsHtml(c)}</div></td>
+                </tr>`).join('')}</tbody>
+            </table></div>` : '<p class="muted">Căn hộ chưa có thẻ nào.</p>')
+          : '<p class="muted">Danh sách thẻ chỉ hiển thị cho BQL/Super Admin theo phân quyền máy chủ.</p>'}
+      </div>${isBql() ? '<section class="panel" data-apartment-history></section>' : ''}
       <div class="panel" style="margin-bottom:1.2rem">
         <div class="panel__head">
           <h2>Thành viên căn hộ</h2>
@@ -859,28 +881,7 @@ async function renderApartmentDetail(apartmentId) {
         <p class="small muted">Hồ sơ không có tài khoản vẫn tính vào sức chứa nhưng không có quyền đăng nhập hay bỏ phiếu.</p>
       </div>
 
-      ${isBql()? `<div class="panel" style="margin-bottom:20px"><div class="panel__head"><h2>Ô xe ô tô</h2><button class="btn btn--sm" data-parking-add>Thêm ô xe</button></div><p class="muted">Mỗi ô xe tối đa 2 thẻ.</p>${(a.parking_spaces??[]).map(space=>`<div class="row-actions" style="margin:10px 0"><strong>${esc(space.code)}</strong><span>${space.used}/2 thẻ</span><button class="btn btn--secondary btn--sm" data-parking-edit="${space.id}">Sửa</button></div>`).join('')||'<p>Chưa có ô xe.</p>'}</div>`:''}
-      <div class="panel" style="margin-bottom:20px"><p>Thẻ cư dân / xe máy: <strong>${a.card_quota?.used??0}/${a.card_quota?.limit??0}</strong> · Tích hợp xe máy tính 1 thẻ.</p></div>
-      <div class="panel">
-        <div class="panel__head">
-          <h2>Thẻ của căn hộ</h2>
-          ${isBql() ? `<button type="button" class="btn btn--sm" data-action="card-create" data-apt="${a.id}">Yêu cầu cấp thẻ</button>` : ''}
-        </div>
-        ${isBql()
-          ? (a.cards?.length ? `<div class="table-wrap"><table class="data-table">
-              <thead><tr><th>Mã thẻ</th><th>Loại</th><th>Phương tiện</th><th>Người dùng</th><th>Trạng thái</th><th></th></tr></thead>
-              <tbody>${a.cards.map((c) => `
-                <tr>
-                  <td><code>${esc(c.code ?? 'Chưa cấp mã')}</code></td>
-                  <td>${esc(CARD_TYPE_LABELS[c.type] ?? c.type)}</td>
-                  <td>${vehicleText(c)}</td>
-                  <td>${c.user_id ? `<a href="#/users/${c.user_id}">${esc(c.user_name ?? `#${c.user_id}`)}</a>` : `${esc(c.user_name ?? '—')} <span class="small muted">· Chưa có Zalo</span>`}</td>
-                  <td>${cardStatusHtml(c)}</td>
-                  <td><div class="row-actions">${cardActionsHtml(c)}</div></td>
-                </tr>`).join('')}</tbody>
-            </table></div>` : '<p class="muted">Căn hộ chưa có thẻ nào.</p>')
-          : '<p class="muted">Danh sách thẻ chỉ hiển thị cho BQL/Super Admin theo phân quyền máy chủ.</p>'}
-      </div>${isBql() ? '<section class="panel" data-apartment-history></section>' : ''}`;
+      `;
     if (isBql()) {
       initGlpiSlots(host.querySelector('[data-glpi-slots]'),a.id);
       const history = host.querySelector('[data-apartment-history]');
@@ -1412,23 +1413,27 @@ async function renderHelpdeskCategories() {
   setTitle('Danh mục ticket');
   setNavActive('helpdesk-categories');
   if (!isBql()) { contentEl.textContent='Bạn không có quyền quản lý danh mục ticket.'; return; }
-  contentEl.innerHTML=`<div class="panel"><div class="panel__head"><h2>Danh mục sự cố và yêu cầu dịch vụ</h2><a class="btn btn--secondary" href="#/tickets">Quản lý ticket</a></div>
-    <p class="muted small">Danh mục được lưu nội bộ và dùng ngay trên Mini App. Nếu chưa liên kết GLPI, ticket được gửi vào danh mục chung. Có thể nhập ID GLPI sau khi đã cấu hình.</p>
+  contentEl.innerHTML=`<div class="panel"><div class="panel__head"><h2>Danh mục ticket theo tài sản GLPI</h2><a class="btn btn--secondary" href="#/tickets">Quản lý ticket</a></div>
+    <p class="muted small">Chọn loại tài sản tương ứng với GLPI. ID danh mục ITIL là liên kết tùy chọn, không phải ID tài sản. Nếu chưa cấu hình ITIL, ticket vẫn gửi vào GLPI chung.</p>
     <form class="toolbar" data-category-create>
       <label class="field">Loại ticket<select name="kind"><option value="incident">Báo sự cố</option><option value="request">Yêu cầu dịch vụ</option></select></label>
-      <label class="field">Tên danh mục<input name="label" required maxlength="200" placeholder="Ví dụ: Điện, nước"></label>
+      <label class="field">Loại tài sản<select name="asset_kind"><option value="apartment">Căn hộ</option><option value="parking">Ô xe ô tô</option><option value="resident_card">Thẻ cư dân</option><option value="car_card">Thẻ xe ô tô</option><option value="">Khác</option></select></label>
+      <label class="field">Tên danh mục<input name="label" required maxlength="200" placeholder="Tên danh mục"></label>
       <div class="toolbar-actions"><button type="submit" class="btn">+ Thêm danh mục</button></div>
     </form><div data-category-status role="status"></div><div class="table-wrap" data-category-list></div></div>`;
   const panel=contentEl.firstElementChild, list=panel.querySelector('[data-category-list]'), status=panel.querySelector('[data-category-status]');
   const form=panel.querySelector('[data-category-create]');
   const kinds={incident:'Báo sự cố',request:'Yêu cầu dịch vụ'};
+  const assetGroups={apartment:'Căn hộ',parking:'Ô xe ô tô',resident_card:'Thẻ cư dân',car_card:'Thẻ xe ô tô'};
   const message=(text,error=false)=>{status.className=text?'notice '+(error?'notice--warn':'notice--info'):'';status.textContent=text;};
   async function load() {
     list.textContent='Đang tải danh mục…';
     try {
       const rows=dataOf(await api.get('/helpdesk/categories'));
       if (!panel.isConnected) return;
-      list.innerHTML=Object.entries(kinds).map(([kind,label])=>`<h3>${label}</h3><table class="data-table"><thead><tr><th>Tên hiển thị</th><th>Liên kết GLPI (tùy chọn)</th><th>Trạng thái</th><th>Thao tác</th></tr></thead><tbody>${rows.filter(row=>row.kind===kind).map(row=>`<tr data-category-row data-kind="${kind}" data-id="${Number(row.id)}"><td><label class="field"><input data-category-label aria-label="Tên danh mục" value="${esc(row.label)}" maxlength="200" required></label></td><td>${row.is_local?`<label class="field"><input data-category-glpi aria-label="ID GLPI" type="number" min="1" max="999999999999" step="1" value="${row.glpi_id?Number(row.glpi_id):''}" placeholder="Chưa liên kết"></label>`:`#${Number(row.glpi_id)}`}<div class="small muted">${row.glpi_id?'Đã liên kết':'GLPI chung'}</div></td><td><label><input type="checkbox" ${row.is_active?'checked':''}> Bật trên Mini App</label></td><td><button type="button" class="btn btn--secondary" data-category-save>Lưu</button></td></tr>`).join('')||'<tr><td colspan="4" class="muted">Chưa có danh mục.</td></tr>'}</tbody></table>`).join('');
+      const table=items=>`<table class="data-table"><thead><tr><th>Loại ticket</th><th>Tên hiển thị</th><th>Liên kết ITIL GLPI (tùy chọn)</th><th>Trạng thái</th><th>Thao tác</th></tr></thead><tbody>${items.map(row=>`<tr data-category-row data-kind="${esc(row.kind)}" data-id="${Number(row.id)}"><td>${esc(kinds[row.kind]??row.kind)}</td><td><label class="field"><input data-category-label aria-label="Tên danh mục" value="${esc(row.label)}" maxlength="200" required></label></td><td>${row.is_local?`<label class="field"><input data-category-glpi aria-label="ID danh mục ITIL GLPI" type="number" min="1" max="999999999999" step="1" value="${row.glpi_id?Number(row.glpi_id):''}" placeholder="Chưa liên kết"></label>`:`#${Number(row.glpi_id)}`}<div class="small muted">${row.glpi_id?'Đã liên kết ITIL':'GLPI chung'}</div></td><td><label><input type="checkbox" ${row.is_active?'checked':''}> Bật trên Mini App</label></td><td><button type="button" class="btn btn--secondary" data-category-save>Lưu</button></td></tr>`).join('')||'<tr><td colspan="5" class="muted">Chưa có danh mục.</td></tr>'}</tbody></table>`;
+      const legacy=rows.filter(row=>!assetGroups[row.asset_kind]);
+      list.innerHTML=Object.entries(assetGroups).map(([kind,label])=>`<h3>${esc(label)}</h3>${table(rows.filter(row=>row.asset_kind===kind))}`).join('')+(legacy.length?`<details><summary>Danh mục khác / cũ (${legacy.length})</summary>${table(legacy)}</details>`:'');
     } catch(error) { list.textContent=error.message; }
   }
   form.addEventListener('submit',async event=>{
@@ -1438,7 +1443,7 @@ async function renderHelpdeskCategories() {
     const fields=new FormData(form);
     button.disabled=true; message('Đang lưu danh mục…');
     try {
-      await api.post('/helpdesk/categories',{kind:fields.get('kind'),label:fields.get('label').trim()});
+      await api.post('/helpdesk/categories',{kind:fields.get('kind'),asset_kind:fields.get('asset_kind')||null,label:fields.get('label').trim()});
       form.reset(); message('Đã thêm danh mục.'); await load();
     } catch(error) { message(error.message,true); } finally { button.disabled=false; }
   });
