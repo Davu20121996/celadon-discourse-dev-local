@@ -97,6 +97,25 @@ Artisan::command('minicrm:check-glpi', function (): int {
     }
 })->purpose('Check the configured GLPI token identity and Ticket read access without creating data');
 
+Artisan::command('minicrm:check-glpi-apartments', function (): int {
+    $this->line('API mode: '.(config('services.glpi.api_version')==='v2'?'High-Level':'Legacy'));
+    $this->line('Configured entity ID: '.(int) config('minicrm.glpi_entity_id'));
+    $profile=(string) config('services.glpi.hl_profile_id', '');
+    $this->line('Configured High-Level profile: '.($profile===''?'default':(preg_match('/\A[1-9][0-9]{0,9}\z/',$profile)?$profile:'invalid')));
+    try {
+        $client=\App\Services\GlpiClient::configured();
+        $page=$client->apartmentAssetPage(\App\MiniCrm\Services\GlpiAssetSchema::TYPES['apartment'],0,1);
+        $this->info('Apartment read OK. Returned '.count($page['rows']).' item(s) without creating or displaying data.');
+        return 0;
+    } catch (\App\Services\GlpiApiException $error) {
+        $this->error($error->getMessage());
+        return 1;
+    } catch (Throwable) {
+        $this->error('GLPI apartment check failed. Check backend configuration.');
+        return 1;
+    }
+})->purpose('Read up to one configured GLPI apartment without importing or displaying resident data');
+
 Artisan::command('minicrm:reconcile-glpi {reference} {--ticket=} {--approval=} {--retry : Confirm manually no remote item was created}', function (): int {
     $q = \App\MiniCrm\Services\Crm::table('service_requests')->where('reference',$this->argument('reference'));
     $row = $q->first();

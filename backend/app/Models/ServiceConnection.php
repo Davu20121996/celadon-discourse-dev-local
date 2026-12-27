@@ -50,6 +50,7 @@ final class ServiceConnection extends Model
             ] : [
                 'api_version' => (string) config('services.glpi.api_version'),
                 'hl_version' => (string) config('services.glpi.hl_version', '3.0'),
+                'hl_profile_id' => (string) config('services.glpi.hl_profile_id', ''),
                 'oauth_client_id' => (string) config('services.glpi.oauth_client_id'),
                 'oauth_client_secret' => (string) config('services.glpi.oauth_client_secret'),
                 'oauth_username' => (string) config('services.glpi.oauth_username'),

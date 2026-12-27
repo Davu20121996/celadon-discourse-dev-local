@@ -77,6 +77,7 @@ return [
         'handoff_key' => env('GLPI_ZALO_HANDOFF_KEY'),
         'api_version' => env('GLPI_API_VERSION', 'v1'),
         'hl_version' => env('GLPI_HL_VERSION', '3.0'),
+        'hl_profile_id' => env('GLPI_HL_PROFILE_ID', ''),
         'oauth_client_id' => env('GLPI_OAUTH_CLIENT_ID'),
         'oauth_client_secret' => env('GLPI_OAUTH_CLIENT_SECRET'),
         'oauth_username' => env('GLPI_OAUTH_USERNAME'),

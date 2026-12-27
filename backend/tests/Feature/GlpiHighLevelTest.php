@@ -69,6 +69,25 @@ final class GlpiHighLevelTest extends TestCase
         Http::assertNotSent(fn(Request $r)=>$r->method()==='POST'&&!str_ends_with($r->url(),'/token'));
     }
 
+    public function test_explicit_assigned_profile_and_entity_are_sent_and_403_is_sanitized(): void
+    {
+        config(['services.glpi.hl_profile_id'=>'9','minicrm.glpi_entity_id'=>0]);
+        Http::fake(function(Request $r){
+            $path=parse_url($r->url(),PHP_URL_PATH);
+            if($path==='/api.php/token')return $this->token($r);
+            $this->assertSame('/api.php/v3.0/Assets/Custom/CanHo',$path);
+            $this->assertTrue($r->hasHeader('GLPI-Profile','9'));
+            $this->assertTrue($r->hasHeader('GLPI-Entity','0'));
+            return Http::response(['status'=>'ERROR_RIGHT_MISSING','detail'=>'private-password fake-oauth-token'],403);
+        });
+        $this->artisan('minicrm:check-glpi-apartments')
+            ->expectsOutput('Configured entity ID: 0')
+            ->expectsOutput('Configured High-Level profile: 9')
+            ->expectsOutput('GLPI High-Level GET /Assets/Custom/CanHo HTTP 403 ERROR_RIGHT_MISSING (profile 9, entity 0). Check API endpoint, profile and entity permissions.')
+            ->assertExitCode(1);
+        Http::assertNotSent(fn(Request $r)=>str_contains($r->url(),'apirest.php'));
+    }
+
     public function test_oauth_requester_and_ticket_link_use_documented_capabilities_when_available(): void
     {
         $team=[];$items=[];$title='Test ticket';

@@ -210,12 +210,15 @@ Nếu GLPI đã tắt **Enable Legacy REST API**, không gọi `apirest.php/init
 ```dotenv
 GLPI_API_VERSION=v2
 GLPI_HL_VERSION=3.0
+GLPI_HL_PROFILE_ID=
 GLPI_BASE_URL=http://glpi_web
 GLPI_OAUTH_CLIENT_ID=
 GLPI_OAUTH_CLIENT_SECRET=
 GLPI_OAUTH_USERNAME=
 GLPI_OAUTH_PASSWORD=
 ```
+
+Nếu tài khoản đã được gán profile riêng nhưng vẫn lỗi HTTP 403, đặt `GLPI_HL_PROFILE_ID` bằng ID profile đã được cấp hợp lệ (ví dụ `9`), và `MINICRM_GLPI_ENTITY_ID` đúng entity chứa căn hộ. Không cấp Super-Admin hoặc mở quyền recursive để thử lỗi. Sau khi triển khai, chạy `php artisan minicrm:check-glpi-apartments` trong container app để kiểm tra tối đa 1 bản ghi, không ghi dữ liệu. Thông báo 403 có mã lỗi GLPI đã lọc (nếu có), profile và entity; không hiển thị token, secret, mật khẩu hoặc nội dung căn hộ.
 
 `GLPI_API_VERSION=v2` là chế độ High-Level/OAuth, `GLPI_HL_VERSION` là phiên bản endpoint thực tế từ Swagger của GLPI (ví dụ `3.0` hoặc `2.3`). Không tự fallback về legacy hoặc bật API legacy. Không điền secret vào code, Admin hay chat. Redeploy app, worker và scheduler để nhận ENV. Kiểm tra kết nối tại Backend Admin, sau đó Clone tất cả căn hộ trong MiniCRM.
 

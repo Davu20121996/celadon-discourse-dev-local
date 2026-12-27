@@ -57,11 +57,21 @@ final class GlpiHighLevelClient
 
     private function request(string $method,string $path,array $data=[],?int $entity=null): Response
     {
+        $profile=(string)($this->credentials['hl_profile_id']??'');
+        if($profile!==''&&!preg_match('/\A[1-9][0-9]{0,9}\z/',$profile))throw new GlpiApiException('Invalid GLPI_HL_PROFILE_ID; use an assigned profile ID.',true);
         $client=$this->http()->withToken($this->authenticate());
+        // Explicit selection of an already authorized profile; GLPI enforces its assignment.
+        if($profile!=='')$client->withHeaders(['GLPI-Profile'=>$profile]);
         if($entity!==null)$client->withHeaders(['GLPI-Entity'=>(string)$entity]);
         try{$response=match($method){'GET'=>$client->get($this->url($path),$data),'POST'=>$client->post($this->url($path),$data),'PATCH'=>$client->patch($this->url($path),$data),default=>throw new GlpiApiException('Unsupported GLPI HL method.',true)};}
         catch(ConnectionException){throw new GlpiApiException('GLPI High-Level API network failure.');}
-        if(!$response->successful())throw new GlpiApiException('GLPI High-Level '.$method.' '.$path.' HTTP '.$response->status().'. Check API endpoint, profile and entity permissions.',in_array($response->status(),[400,401,403,404,405,422,429],true));
+        if(!$response->successful()){
+            // Do not expose raw bodies, titles, details, headers, or OAuth credentials.
+            $status=$response->json('status');
+            $code=is_string($status)&&preg_match('/\AERROR_[A-Z_]{1,64}\z/',$status)?' '.$status:'';
+            $context=$response->status()===403?' (profile '.($profile!==''?$profile:'default').', entity '.($entity!==null?(string)$entity:'default').')':'';
+            throw new GlpiApiException('GLPI High-Level '.$method.' '.$path.' HTTP '.$response->status().$code.$context.'. Check API endpoint, profile and entity permissions.',in_array($response->status(),[400,401,403,404,405,422,429],true));
+        }
         return $response;
     }
 
