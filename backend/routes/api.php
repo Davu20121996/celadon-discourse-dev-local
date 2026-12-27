@@ -80,6 +80,8 @@ require app_path('Helpdesk/api-routes.php');
 
 Route::prefix('v1/miniapp/campaigns')->middleware('throttle:miniapp')->group(function(){
     Route::get('banners',[\App\MiniAppContent\CampaignController::class,'banners']);
+    Route::get('banners/summary',[\App\MiniAppContent\CampaignController::class,'bannerSummary']);
+    Route::get('images/{campaign}',[\App\MiniAppContent\CampaignController::class,'image'])->whereNumber('campaign');
     Route::post('popup/claim',[\App\MiniAppContent\CampaignController::class,'claim']);
     Route::post('impressions/{impression}',[\App\MiniAppContent\CampaignController::class,'event'])->whereNumber('impression');
 });

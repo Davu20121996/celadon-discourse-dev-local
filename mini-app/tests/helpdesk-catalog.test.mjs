@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ticketType, ticketCategories, ticketCategoryValue, ticketApartmentValue, withTicketApartment } from '../src/helpdesk/catalog.mjs';
+import { ticketType, ticketCategories, ticketCategoryValue, ticketApartmentValue, withTicketApartment, ticketCategorySlots, ticketSlotChoice } from '../src/helpdesk/catalog.mjs';
 
 const incident = {id:'incident',categories:[{id:7,label:'Electrical'}]};
 const request = {id:'request',categories:[{id:8,label:'Service'},{id:9,label:'Other'}]};
@@ -35,4 +35,14 @@ test('opening ticket from apartment 1503 preserves the selected apartment, not t
   assert.equal(withTicketApartment('service-requests',3),'service-requests?apartment_id=3');
   assert.equal(withTicketApartment('service-requests?apartment_id=2',3),'service-requests?apartment_id=2');
   assert.equal(ticketApartmentValue(apartments,'999',null),'999'); // revoked context is blocked by the form, never silently replaced
+});
+
+ test('asset categories display once as tiles with distinct incident and request IDs',()=>{
+  const types=[{id:'incident',categories:[{id:11,label:'Căn hộ',asset_kind:'apartment'},{id:12,label:'Ô xe ô tô',asset_kind:'parking'},{id:14,label:'Thẻ xe ô tô',asset_kind:'car_card'}]},{id:'request',categories:[{id:21,label:'Căn hộ',asset_kind:'apartment'},{id:22,label:'Ô xe ô tô',asset_kind:'parking'},{id:23,label:'Thẻ cư dân',asset_kind:'resident_card'},{id:24,label:'Thẻ xe ô tô',asset_kind:'car_card'}]}];
+  const slots=ticketCategorySlots(types);
+  assert.deepEqual(slots.map(s=>s.assetKind),['apartment','parking','resident_card','car_card']);
+  assert.deepEqual(ticketSlotChoice(slots[0],'incident'),{kind:'incident',id:'11'});
+  assert.deepEqual(ticketSlotChoice(slots[0],'request'),{kind:'request',id:'21'});
+  assert.deepEqual(ticketSlotChoice(slots[2],'incident'),{kind:'request',id:'23'});
+  assert.deepEqual(ticketCategorySlots([]),[]);
 });

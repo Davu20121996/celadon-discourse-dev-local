@@ -1282,6 +1282,30 @@ final class MiniCrmTest extends TestCase
         $this->getJson('/api/v1/miniapp/campaigns/banners')->assertOk()->assertJsonPath('data.items.0.badge','Sự kiện cư dân');
     }
 
+    public function test_compact_campaign_payloads_load_images_separately_without_leaking_targets(): void
+    {
+        $this->admin();
+        $u=User::factory()->create();$other=User::factory()->create();
+        $base='/api/v1/miniapp/campaigns';
+        $image=base64_encode('test-image-bytes');
+        $row=['title'=>'Fast campaign','target_type'=>'user','target_value'=>(string)$u->id,'status'=>'active','frequency'=>'once','sort_order'=>0,'max_views'=>1,'image_mime'=>'image/png','image_base64'=>$image,'created_at'=>now(),'updated_at'=>now()];
+        $banner=DB::table('miniapp_campaigns')->insertGetId($row+['kind'=>'banner']);
+        $popup=DB::table('miniapp_campaigns')->insertGetId($row+['kind'=>'popup']);
+        $this->asResident($other);
+        $this->getJson($base.'/banners/summary')->assertOk()->assertJsonCount(0,'data.items');
+        $this->getJson($base.'/images/'.$banner)->assertNotFound();
+        $this->asResident($u);
+        $this->getJson($base.'/banners/summary')->assertOk()->assertJsonPath('data.items.0.image',null)->assertJsonPath('data.items.0.image_ref',$banner);
+        $this->getJson($base.'/banners')->assertOk()->assertJsonPath('data.items.0.image','data:image/png;base64,'.$image);
+        $this->getJson($base.'/images/'.$banner)->assertOk()->assertJsonPath('data.image','data:image/png;base64,'.$image);
+        $this->getJson($base.'/images/'.$popup)->assertNotFound();
+        $this->postJson($base.'/popup/claim',['session_key'=>(string)\Illuminate\Support\Str::uuid(),'compact'=>true])->assertOk()->assertJsonPath('data.popup.image',null)->assertJsonPath('data.popup.image_ref',$popup);
+        $this->getJson($base.'/images/'.$popup)->assertOk()->assertJsonPath('data.image','data:image/png;base64,'.$image);
+        $this->asResident($other);
+        $this->getJson($base.'/images/'.$popup)->assertNotFound();
+        $this->assertDatabaseCount('miniapp_campaign_impressions',1);
+    }
+
     private function admin(bool $activate = true): void
     {
         config(['auth.backend_admin.enabled' => true, 'bridge.mock_mode' => false]);

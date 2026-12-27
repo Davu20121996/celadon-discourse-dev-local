@@ -2,13 +2,15 @@ import { useState, useRef, useEffect } from 'react';
 import { helpdeskRequest } from '../miniapp-api';
 import { useCrmResource, useCrmAction } from '../minicrm/hooks';
 import { TicketProgress } from '../TicketProgress';
+import { Icon } from '../icons';
 import { ROLE_LABELS, TICKET_PROGRESS_LABELS } from '../../../backend/resources/MiniCrm/js/format.js';
-import { ticketType, ticketCategories, ticketCategoryValue, ticketApartmentValue, withTicketApartment } from './catalog.mjs';
+import { ticketType, ticketCategories, ticketCategoryValue, ticketApartmentValue, withTicketApartment, ticketCategorySlots, ticketSlotChoice } from './catalog.mjs';
 import './helpdesk.css';
 
 const status = {1:'Mới',2:'Đang xử lý',3:'Đã lên kế hoạch',4:'Đang chờ',5:'Đã giải quyết',6:'Đã đóng'};
 const sync = {queued:'Chờ gửi GLPI',working:'Đang gửi',uncertain:'Chờ đối chiếu GLPI',checking:'Chờ xác nhận ticket',blocked:'BQL cần kiểm tra quyền liên kết'};
 const kinds = {incident:'Báo sự cố', request:'Yêu cầu dịch vụ'};
+const categoryIcons={apartment:'home',parking:'parking',resident_card:'residentCard',car_card:'carCard'};
 const urgencies = ['','Rất thấp','Thấp','Bình thường','Cao','Rất cao'];
 function key() {
   const bytes = crypto.getRandomValues(new Uint8Array(16));
@@ -47,7 +49,9 @@ function Catalog({navigate,refreshSummary,apartmentId,kind,setKind}) {
   const roles=apartmentValue==='common' ? catalog?.resident_roles : (selectedApartment?.role?[selectedApartment.role]:[]);
   const type = ticketType(catalog?.types,kind);
   const categories = ticketCategories(type);
+  const slots=ticketCategorySlots(catalog?.types);
   const categoryValue = ticketCategoryValue(categories,form.category_id);
+  const selectedSlot=slots.find(slot=>slot.choices.some(choice=>choice.kind===type?.id&&choice.id===categoryValue));
   const category=categories.find(c=>String(c.id)===categoryValue);
   const requiredAssetKind=category?.asset_kind??null;
   const assetTargets=requiredAssetKind?allAssetTargets.filter(a=>a.kind===requiredAssetKind):allAssetTargets;
@@ -55,6 +59,11 @@ function Catalog({navigate,refreshSummary,apartmentId,kind,setKind}) {
   const needsAsset=requiredAssetKind&&requiredAssetKind!=='apartment';
   const canSubmit = canCreate && !!type && !!categoryValue && apartmentAvailable && (!requiredAssetKind||!!selectedApartment) && (needsAsset?!!selectedAsset:(!form.asset_target||!!selectedAsset));
   function change(k,v) { setForm(f=>({...f,[k]:v,...(k==='apartment_id'||k==='category_id'?{asset_target:''}:{}),...(k==='category_id'&&f.apartment_id==='common'?{apartment_id:null}:{})})); }
+  function selectSlot(slot,kindOverride=type?.id) {
+    const choice=ticketSlotChoice(slot,kindOverride);
+    if(!choice)return;
+    setKind(choice.kind);change('category_id',choice.id);action.clearError();
+  }
   function submit(e) {
     e.preventDefault();
     if (!canSubmit || action.busy) return;
@@ -76,26 +85,26 @@ function Catalog({navigate,refreshSummary,apartmentId,kind,setKind}) {
         <button className="secondary-button" onClick={()=>navigate(withTicketApartment('requests',apartmentId))}>Yêu cầu của tôi</button>
       </section>}
       {catalog && canCreate && <section className="surface flow-card hd-card">
-        <div className="hd-heading"><h2>Tạo yêu cầu</h2><button className="secondary-button" onClick={()=>navigate(withTicketApartment('requests',apartmentId))}>Yêu cầu của tôi</button></div>
         {catalog.demo_enabled&&<p className="hd-demo-notice" role="status">DEMO · Yêu cầu thử nghiệm, không gửi GLPI.</p>}
-        <fieldset className="hd-types" aria-label="Loại yêu cầu" disabled={!!attempt.current||action.busy}>{(catalog.types??[]).map(t=><label key={t.id} className={'hd-type'+(type?.id===t.id?' selected':'')}><input type="radio" name="helpdesk-type" value={t.id} checked={type?.id===t.id} onChange={()=>{setKind(t.id);change('category_id','');action.clearError();}}/><span><strong>{t.label}</strong><small>{t.id==='incident'?'Báo hỏng, sự cố cần xử lý':'Đăng ký hỗ trợ hoặc dịch vụ'}</small></span></label>)}</fieldset>
-        {!type&&<p className="hd-error" role="alert">Chưa tải được loại yêu cầu. <button type="button" className="secondary-button" onClick={resource.reload}>Thử lại</button></p>}
-      </section>}
-      {type && canCreate && <section className="surface flow-card hd-card">
-        <h2>{type.label}</h2>
-        {!categories.length && <div className="hd-error" role="alert"><p>BQL chưa cấu hình danh mục cho loại yêu cầu này. Vui lòng chọn loại khác hoặc liên hệ BQL.</p><button type="button" className="secondary-button" onClick={resource.reload}>Làm mới danh mục</button></div>}
         <form className="hd-form" onSubmit={submit}>
           <fieldset disabled={!!attempt.current || action.busy}>
-          <label>Danh mục<select required disabled={!categories.length} value={categoryValue} onChange={e=>change('category_id',e.target.value)}><option value="">{categories.length?'Chọn danh mục':'Chưa có danh mục'}</option>{categories.map(c=><option key={c.id} value={c.id}>{c.label}</option>)}</select></label>
+          <div className="hd-categories" role="group" aria-labelledby="hd-category-title">
+            <h2 id="hd-category-title">Chọn danh mục</h2>
+            <div className="hd-category-grid">{slots.map(slot=><button key={slot.key} type="button" className={'hd-category-slot'+(selectedSlot?.key===slot.key?' selected':'')} aria-pressed={selectedSlot?.key===slot.key} onClick={()=>selectSlot(slot)}><span className="hd-category-icon"><Icon name={categoryIcons[slot.assetKind]??'serviceRequest'}/></span><strong>{slot.label}</strong>{selectedSlot?.key===slot.key&&<span className="hd-category-check"><Icon name="check"/></span>}</button>)}</div>
+          </div>
+          {!slots.length&&<div className="hd-error" role="alert"><p>BQL chưa cấu hình danh mục. Vui lòng liên hệ BQL.</p><button type="button" className="secondary-button" onClick={resource.reload}>Làm mới danh mục</button></div>}
+          {selectedSlot&&<>
+          {selectedSlot.choices.length>1&&<label>Loại yêu cầu<select value={type.id} onChange={e=>selectSlot(selectedSlot,e.target.value)}>{selectedSlot.choices.map(choice=><option key={choice.kind} value={choice.kind}>{kinds[choice.kind]}</option>)}</select></label>}
           <label>Mức độ khẩn<select value={form.urgency} onChange={e=>change('urgency',e.target.value)}>{catalog.urgencies.map(u=><option key={u} value={u}>{urgencies[u]}</option>)}</select></label>
           <label>Vị trí<select required value={apartmentValue} onChange={e=>change('apartment_id',e.target.value)}><option value="" disabled>Chọn căn hộ hoặc khu vực chung</option>{apartmentValue&&!apartmentAvailable&&<option value={apartmentValue} disabled>Căn hộ không còn khả dụng</option>}{catalog.apartments.map(a=><option key={a.id} value={String(a.id)}>Căn hộ {a.code}</option>)}{!requiredAssetKind&&<option value="common">Khu vực chung</option>}</select>{selectedApartment&&form.apartment_id===null&&<small className="hd-auto-location">Đã tự nhận diện căn hộ {selectedApartment.code}</small>}</label>
           {selectedApartment&&requiredAssetKind!=='apartment'&&<label>Tài sản liên quan<select required={!!needsAsset} value={form.asset_target} onChange={e=>change('asset_target',e.target.value)}><option value="">{needsAsset?'Chọn tài sản tương ứng':`Căn hộ ${selectedApartment.code}`}</option>{[['parking','Ô xe ô tô'],['resident_card','Thẻ cư dân'],['car_card','Thẻ xe ô tô']].filter(([kind])=>!requiredAssetKind||kind===requiredAssetKind).map(([kind,label])=><optgroup key={kind} label={label}>{assetTargets.filter(a=>a.kind===kind).map(a=><option key={`${a.kind}:${a.id}`} value={`${a.kind}:${a.id}`}>{a.label} {a.code}</option>)}</optgroup>)}</select>{!assetTargets.length&&<small>Chưa có ô xe hoặc thẻ được gắn với căn hộ này.</small>}</label>}
           {!!roles?.length&&<div className="hd-role-summary"><small>Phân loại cư dân (tự động)</small><ResidentRoles roles={roles}/></div>}
           <label>Tiêu đề<input required maxLength={140} value={form.title} onChange={e=>change('title',e.target.value)} /></label>
           <label>Mô tả<textarea required maxLength={5000} rows={5} value={form.description} onChange={e=>change('description',e.target.value)} /></label>
+          </>}
           </fieldset>
           {(notice||action.error)&&<p className="hd-error" role="alert">{notice||action.error}</p>}
-          <button className="hd-primary" type="submit" disabled={action.busy||!canSubmit}>{action.busy?'Đang gửi…':attempt.current?'Gửi lại yêu cầu này':'Gửi yêu cầu'}</button>
+          {selectedSlot&&<button className="hd-primary" type="submit" disabled={action.busy||!canSubmit}>{action.busy?'Đang gửi…':attempt.current?'Gửi lại yêu cầu này':'Gửi yêu cầu'}</button>}
         </form>
       </section>}
     </State>

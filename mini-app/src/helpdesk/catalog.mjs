@@ -33,3 +33,23 @@ export function withTicketApartment(path, apartmentId) {
   if (!params.has('apartment_id')) params.set('apartment_id',String(apartmentId));
   return name+'?'+params.toString();
 }
+
+// Show a single tile per category even when it is configured for both ticket types.
+// Keep the actual category IDs distinct, and offer only types available for that tile.
+export function ticketCategorySlots(types) {
+  const slots=new Map();
+  for(const type of Array.isArray(types)?types:[]) {
+    if(!['incident','request'].includes(type?.id))continue;
+    for(const category of ticketCategories(type)) {
+      const key=JSON.stringify([category.asset_kind??null,category.label]);
+      if(!slots.has(key))slots.set(key,{key,label:category.label,assetKind:category.asset_kind??null,choices:[]});
+      slots.get(key).choices.push({kind:type.id,id:String(category.id)});
+    }
+  }
+  const order=['apartment','parking','resident_card','car_card'];
+  const rank=slot=>order.includes(slot.assetKind)?order.indexOf(slot.assetKind):order.length;
+  return [...slots.values()].sort((a,b)=>rank(a)-rank(b));
+}
+export function ticketSlotChoice(slot,kind) {
+  return slot?.choices.find(choice=>choice.kind===kind)??slot?.choices[0]??null;
+}

@@ -41,34 +41,40 @@ final class CampaignController
             default=>false,
         };
     }
-    private function view(object $row): array
+    private function view(object $row,bool $compact=false): array
     {
         return ['id'=>$row->id,'title'=>$row->title,'body'=>$row->body,'destination'=>$row->destination,'topic_id'=>$row->topic_id,
-            'image'=>$row->image_base64?'data:'.$row->image_mime.';base64,'.$row->image_base64:null]
+            'image'=>$compact?null:(($row->image_base64??null)?'data:'.$row->image_mime.';base64,'.$row->image_base64:null)]
+            + ($compact?['image_ref'=>$row->image_mime?(int)$row->id:null]:[])
             + ($row->kind==='banner' ? ['badge'=>$row->badge ?? CampaignText::DEFAULT_BANNER_BADGE] : []);
     }
     private function json($data){return response()->json(['data'=>$data])->header('Cache-Control','private, no-store');}
 
-    public function banners(Request $r)
+    public function banners(Request $r) { return $this->bannerData($r,false); }
+    public function bannerSummary(Request $r) { return $this->bannerData($r,true); }
+    private function bannerData(Request $r,bool $compact)
     {
         $uid=$this->user($r);
         $configured=$this->table()->where('kind','banner')->where('status','!=','draft')->exists();
         // Select metadata first; only load images for authorized active banners.
         $rows=$this->live($this->table()->where('kind','banner'))->orderBy('sort_order')->orderBy('id')->get(['id','target_type','target_value']);
         $ids=$rows->filter(fn($row)=>$this->eligible($row,$uid))->take(8)->pluck('id');
-        $items=$this->live($this->table()->whereIn('id',$ids))->orderBy('sort_order')->orderBy('id')->get()->filter(fn($row)=>$this->eligible($row,$uid))->map($this->view(...))->values();
+        $columns=$compact?['id','kind','title','body','badge','destination','topic_id','target_type','target_value','image_mime']:['*'];
+        $items=$this->live($this->table()->whereIn('id',$ids))->orderBy('sort_order')->orderBy('id')->get($columns)->filter(fn($row)=>$this->eligible($row,$uid))->map(fn($row)=>$this->view($row,$compact))->values();
         return $this->json(['configured'=>$configured,'items'=>$items]);
     }
     public function claim(Request $r)
     {
         $uid=$this->user($r);
-        $d=$r->validate(['session_key'=>'required|uuid']);
+        $d=$r->validate(['session_key'=>'required|uuid','compact'=>'sometimes|boolean']);
         return DB::transaction(function()use($uid,$d){
             // Lock user so concurrent devices cannot both claim the same campaign.
             DB::table('users')->where('id',$uid)->lockForUpdate()->first();
             $ids=$this->live($this->table()->where('kind','popup'))->orderBy('sort_order')->orderBy('id')->pluck('id');
             foreach($ids as $id){
-                $row=$this->live($this->table()->where('id',$id))->lockForUpdate()->first();
+                $compact=(bool)($d['compact']??false);
+                $columns=$compact?['id','kind','title','body','destination','topic_id','target_type','target_value','image_mime','frequency','max_views']:['*'];
+                $row=$this->live($this->table()->where('id',$id))->lockForUpdate()->first($columns);
                 if(!$row||!$this->eligible($row,$uid))continue;
                 $key=match($row->frequency){
                     'once'=>'once','daily'=>'day:'.now('Asia/Ho_Chi_Minh')->format('Y-m-d'),
@@ -80,11 +86,21 @@ final class CampaignController
                 // Once remains lifetime-once even if the admin changes frequency.
                 if($row->frequency==='once' && (clone $q)->exists())continue;
                 $impression=$this->impressions()->insertGetId(['campaign_id'=>$id,'user_id'=>$uid,'delivery_key'=>$key,'created_at'=>now()]);
-                return $this->json(['popup'=>$this->view($row)+['impression_id'=>$impression]]);
+                return $this->json(['popup'=>$this->view($row,$compact)+['impression_id'=>$impression]]);
             }
             return $this->json(['popup'=>null]);
         },3);
     }
+    /** Fetch an image separately only after the caller is authorized for its live campaign. */
+    public function image(Request $r,int $campaign)
+    {
+        $uid=$this->user($r);
+        $row=$this->live($this->table()->where('id',$campaign))->first();
+        abort_unless($row&&$this->eligible($row,$uid),404);
+        if($row->kind==='popup')abort_unless($this->impressions()->where('campaign_id',$campaign)->where('user_id',$uid)->exists(),404);
+        return $this->json(['image'=>$row->image_base64?'data:'.$row->image_mime.';base64,'.$row->image_base64:null]);
+    }
+
     public function event(Request $r,int $impression)
     {
         $uid=$this->user($r);

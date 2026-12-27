@@ -101,7 +101,8 @@ function App() {
     document.addEventListener('visibilitychange',reset);
     return ()=>document.removeEventListener('visibilitychange',reset);
   },[]);
-  const campaignBanners = useCrmResource('banners', page === 'home' && session.status === 'verified', campaignRequest);
+  // Campaign APIs validate the Zalo token independently. Do not wait for the slower forum profile reconciliation.
+  const campaignBanners = useCrmResource('banners/summary', isZaloWebView(), campaignRequest);
   const helpdeskSummary = useCrmResource('summary', !['preview','loading'].includes(session.status), helpdeskRequest);
   const crmHome = useCrmResource('me', page === 'home' && !['preview','loading'].includes(session.status));
   const showMembers = crmHome.payload?.data?.system_active === true && crmHome.payload.data.apartments?.some(a => a.can_manage_members);
@@ -266,7 +267,7 @@ function App() {
         <span className="forum-sync-toast__icon" aria-hidden="true"><Icon name="check" /></span>
         <div><strong>Đã cập nhật thông tin</strong><p>Hồ sơ của bạn đã đồng bộ với diễn đàn.</p></div>
       </div>}
-      <CampaignPopup enabled={session.status==='verified'} navigate={navigate} onTopic={showTopic}/>
+      <CampaignPopup enabled={isZaloWebView()} home={page==='home'} navigate={navigate} onTopic={showTopic}/>
       <AppNavigation page={activeTab} navigate={navigate} requestCount={helpdeskSummary.payload?.data?.open_count ?? 0} />
     </div>
   );
