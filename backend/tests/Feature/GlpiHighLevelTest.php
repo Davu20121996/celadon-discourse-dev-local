@@ -48,11 +48,16 @@ final class GlpiHighLevelTest extends TestCase
             $start=(int)$query['start'];return Http::response([$rows[$start]],206,['Content-Range'=>$start.'-'.$start.'/2']);
         });
         $base='/api/v1/minicrm/admin/apartments';
-        $this->postJson($base.'/clone-glpi-all',['offset'=>0])->assertOk()->assertJsonPath('data.created',1)->assertJsonPath('data.next',1);
-        $this->postJson($base.'/clone-glpi-all',['offset'=>1])->assertOk()->assertJsonPath('data.created',1)->assertJsonPath('data.next',null);
+        $this->postJson($base.'/clone-glpi-all',['offset'=>0])->assertOk()->assertJsonPath('data.created',1)->assertJsonPath('data.defaulted',1)->assertJsonPath('data.next',1);
+        $this->postJson($base.'/clone-glpi-all',['offset'=>1])->assertOk()->assertJsonPath('data.created',1)->assertJsonPath('data.defaulted',1)->assertJsonPath('data.next',null);
         $this->getJson($base.'/glpi-preview?reference=775')->assertOk()->assertJsonPath('data.code','A6-15-03')->assertJsonPath('data.bedrooms',2);
         $this->assertDatabaseHas('minicrm_glpi_apartment_snapshots',['glpi_asset_id'=>775,'entity_id'=>4]);
-        $this->assertDatabaseHas('minicrm_apartments',['code'=>'A6-15-04','bedrooms'=>3,'is_active'=>false]);
+        $this->assertDatabaseHas('minicrm_apartments',['code'=>'A6-15-04','bedrooms'=>2,'bedrooms_defaulted'=>true,'is_active'=>false]);
+        $apt=DB::table('minicrm_apartments')->where('code','A6-15-04')->first();
+        $this->assertSame('3PN',json_decode(DB::table('minicrm_glpi_apartment_snapshots')->where('apartment_id',$apt->id)->value('fields'),true)['so_phong_ngu']);
+        $this->putJson($base.'/'.$apt->id,['code'=>$apt->code,'building'=>'A6','floor'=>'15','bedrooms'=>3,'confirm_bedrooms'=>true])->assertOk();
+        $this->postJson($base.'/clone-glpi-all',['offset'=>1])->assertOk()->assertJsonPath('data.existing',1)->assertJsonPath('data.defaulted',0);
+        $this->assertDatabaseHas('minicrm_apartments',['id'=>$apt->id,'bedrooms'=>3,'bedrooms_defaulted'=>false]);
         Http::assertNotSent(fn(Request $r)=>str_contains($r->url(),'apirest.php'));
     }
 
@@ -67,6 +72,62 @@ final class GlpiHighLevelTest extends TestCase
         try{GlpiClient::configured()->assertTicketCapabilities(31,775);$this->fail('Expected missing asset capability.');}
         catch(GlpiApiException $e){$this->assertTrue($e->createRejected);$this->assertStringContainsString('associated-item endpoint',$e->getMessage());}
         Http::assertNotSent(fn(Request $r)=>$r->method()==='POST'&&!str_ends_with($r->url(),'/token'));
+    }
+
+    public function test_bulk_clone_skips_dev_and_uses_provisional_bedrooms_for_numeric_dropdowns(): void
+    {
+        $this->actingAs(BackendAdmin::forceCreate(['id'=>1,'email'=>'default@example.test','password'=>'password']),'backend_admin');
+        Http::fake(function(Request $r){
+            $path=parse_url($r->url(),PHP_URL_PATH);
+            if($path==='/api.php/token')return $this->token($r);
+            return Http::response([
+                ['id'=>775,'name'=>'A6-15-03','entity'=>['id'=>4],'custom_thap'=>'4','custom_so_phong_ngu'=>'12'],
+                ['id'=>1040,'name'=>'S2-0-28-dev','entity'=>['id'=>4],'custom_thap'=>'4','custom_so_phong_ngu'=>'12'],
+            ],206,['Content-Range'=>'0-1/2']);
+        });
+        $base='/api/v1/minicrm/admin/apartments';
+        $this->postJson($base.'/clone-glpi-all',['offset'=>0])->assertOk()->assertJsonPath('data.created',1)->assertJsonPath('data.defaulted',1)->assertJsonPath('data.skipped_dev',1);
+        $this->assertDatabaseMissing('minicrm_apartments',['code'=>'S2-0-28-dev']);
+        $apt=DB::table('minicrm_apartments')->where('code','A6-15-03')->first();
+        $this->assertEquals(2,$apt->bedrooms);$this->assertTrue((bool)$apt->bedrooms_defaulted);
+        $data=['code'=>$apt->code,'building'=>'A6','floor'=>'15','bedrooms'=>2];
+        $this->putJson($base.'/'.$apt->id,$data)->assertOk();
+        $this->assertDatabaseHas('minicrm_apartments',['id'=>$apt->id,'bedrooms_defaulted'=>true]);
+        $this->putJson($base.'/'.$apt->id,$data+['confirm_bedrooms'=>true])->assertOk();
+        $this->assertDatabaseHas('minicrm_apartments',['id'=>$apt->id,'bedrooms_defaulted'=>false]);
+    }
+
+    public function test_general_helpdesk_ticket_can_send_without_asset_route_but_keeps_location(): void
+    {
+        config(['helpdesk.enabled'=>true,'helpdesk.entity_id'=>4,'helpdesk.categories'=>['incident'=>[7=>'Electrical']],'bridge.mock_mode'=>false]);
+        $user=\App\Models\User::factory()->create();$user->forceFill(['bridge_subject'=>'test-subject']);
+        $this->mock(\App\Services\ZaloMiniAppService::class,fn($m)=>$m->shouldReceive('authenticate')->with('test-zalo-token',null,true)->andReturn(new \App\Services\IdentityLinkResult($user,new \App\Models\ExternalIdentity,false)));
+        $this->withToken('test-zalo-token');
+        DB::table('minicrm_settings')->where('id',1)->update(['is_active'=>true]);
+        $apt=DB::table('minicrm_apartments')->insertGetId(['code'=>'A6-15-03','building'=>'A6','floor'=>'15','bedrooms'=>2,'is_active'=>true,'created_at'=>now(),'updated_at'=>now()]);
+        DB::table('minicrm_memberships')->insert(['apartment_id'=>$apt,'user_id'=>$user->id,'role'=>'owner','status'=>'active','created_at'=>now(),'updated_at'=>now()]);
+        $title='';$team=[];$posts=0;
+        $schema=fn($fields)=>['requestBody'=>['content'=>['application/json'=>['schema'=>['properties'=>array_fill_keys($fields,['type'=>'string'])]]]]];
+        Http::fake(function(Request $r)use(&$title,&$team,&$posts,$schema){
+            $path=parse_url($r->url(),PHP_URL_PATH);
+            if($path==='/api.php/token')return $this->token($r);
+            if($path==='/api.php/v3.0/Administration/User/Me')return Http::response(['id'=>42]);
+            if($path==='/api.php/v3.0/Administration/User')return Http::response([['id'=>31,'name'=>'zalo-test-subject','is_active'=>true]],206,['Content-Range'=>'0-0/1']);
+            if($path==='/api.php/v3.0/doc.json')return Http::response(['paths'=>['/Assistance/Ticket'=>['post'=>$schema(['name','content','entity','type','urgency'])],'/Assistance/Ticket/{id}/TeamMember'=>['get'=>[],'post'=>$schema(['type','id','role'])]]]);
+            if($path==='/api.php/v3.0/Assistance/Ticket'&&$r->method()==='POST'){
+                $posts++;$title=$r['name'];$this->assertStringContainsString('A6-15-03',$r['content']);$this->assertStringContainsString('GLPI chung',$r['content']);$this->assertTrue(!isset($r['category']));return Http::response(['id'=>41],201);
+            }
+            if($path==='/api.php/v3.0/Assistance/Ticket/41')return Http::response(['id'=>41,'name'=>$title,'entity'=>['id'=>4],'status'=>1]);
+            if($path==='/api.php/v3.0/Assistance/Ticket/41/TeamMember'){
+                if($r->method()==='POST'){$team[]=['id'=>31,'type'=>'User','role'=>'requester'];return Http::response(null,201);}return Http::response($team);
+            }
+            $this->fail('Unexpected route '.$path);
+        });
+        $category=DB::table('helpdesk_categories')->insertGetId(['kind'=>'incident','glpi_id'=>null,'is_local'=>true,'label'=>'Electrical','is_active'=>true,'created_at'=>now(),'updated_at'=>now()]);
+        $payload=['request_key'=>(string)\Illuminate\Support\Str::uuid(),'kind'=>'incident','category_id'=>\App\Helpdesk\Categories::LOCAL_BASE+$category,'urgency'=>3,'title'=>'Leak','description'=>'Water leak','apartment_id'=>$apt];
+        $this->postJson('/api/v1/helpdesk/tickets',$payload)->assertCreated()->assertJsonPath('data.sync_state','synced')->assertJsonPath('data.ticket_number',41);
+        $this->postJson('/api/v1/helpdesk/tickets',$payload)->assertOk();$this->assertSame(1,$posts);
+        $this->assertDatabaseHas('helpdesk_tickets',['apartment_id'=>$apt,'glpi_id'=>41,'glpi_apartment_asset_id'=>null,'sync_state'=>'synced']);
     }
 
     public function test_explicit_assigned_profile_and_entity_are_sent_and_403_is_sanitized(): void

@@ -39,6 +39,7 @@ Route::prefix('api/v1/minicrm/admin')->middleware([AuthenticateCrm::class.':staf
     Route::get('apartments/{apartment}/checkout-history', [A::class, 'apartmentHistory'])->whereNumber('apartment');
     Route::put('apartments/{apartment}', [A::class, 'saveApartment'])->whereNumber('apartment');
     Route::patch('apartments/{apartment}/activation', [A::class, 'setApartmentActivation'])->whereNumber('apartment');
+    Route::patch('apartments/{apartment}/archive-dev', [A::class,'archiveDevApartment'])->whereNumber('apartment');
     Route::post('apartments/{apartment}/members', [A::class, 'assign'])->whereNumber('apartment');
     Route::patch('apartments/{apartment}/members/{membership}', [A::class, 'updateMembership'])->whereNumber(['apartment', 'membership']);
     Route::delete('apartments/{apartment}/members/{membership}', [A::class, 'revoke'])->whereNumber(['apartment', 'membership']);

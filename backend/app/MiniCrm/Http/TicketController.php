@@ -19,7 +19,7 @@ final class TicketController
         $f=$r->validate([
             'kind'=>'nullable|in:verification,card_request,member_unlink,member_removal,member_change,incident,request,helpdesk,unlink,demo',
             'stage'=>'nullable|in:submitted,received,processing,done,rejected,unknown',
-            'apartment_id'=>'nullable|integer|min:1','reference'=>'nullable|string|max:120',
+            'asset_kind'=>'nullable|in:apartment,parking,resident_card,car_card,common','apartment_id'=>'nullable|integer|min:1','reference'=>'nullable|string|max:120',
             'search'=>'nullable|string|max:100','page'=>'nullable|integer|min:1','per_page'=>'nullable|integer|between:1,100',
         ]);
         $v=Crm::verificationRows()->select([])->selectRaw("
@@ -35,7 +35,7 @@ final class TicketController
             minicrm_verifications.link_error as link_error, minicrm_verifications.link_status as link_status,
             minicrm_verifications.created_at as created_at, 1 as operational,
             applicant.id as user_id, minicrm_verifications.note as note, minicrm_verifications.decision_note as decision_note,
-            CAST(minicrm_verifications.valid_until AS TEXT) as valid_until, CAST(NULL AS TEXT) as resident_roles, CAST(NULL AS TEXT) as category_label
+            CAST(minicrm_verifications.valid_until AS TEXT) as valid_until, CAST(NULL AS TEXT) as resident_roles, CAST(NULL AS TEXT) as category_label, CAST(NULL AS TEXT) as asset_kind, CAST(NULL AS TEXT) as asset_code, CAST(NULL AS BIGINT) as asset_glpi_id, apartment.bedrooms_defaulted as bedrooms_defaulted
         ");
         $c=Crm::cardRows()->select([])->selectRaw("
             'card' as source, CAST(minicrm_cards.id AS TEXT) as id, 'card_request' as kind,
@@ -48,7 +48,7 @@ final class TicketController
             card_request.sync_status as sync_status, card_request.sync_error as sync_error,
             CAST(NULL AS TEXT) as link_error, CAST(NULL AS TEXT) as link_status, minicrm_cards.created_at as created_at,
             CASE WHEN apartment.is_active AND settings.is_active THEN 1 ELSE 0 END as operational,
-            membership.user_id as user_id, CAST(NULL AS TEXT) as note, CAST(NULL AS TEXT) as decision_note, CAST(NULL AS TEXT) as valid_until, CAST(NULL AS TEXT) as resident_roles, CAST(NULL AS TEXT) as category_label
+            membership.user_id as user_id, CAST(NULL AS TEXT) as note, CAST(NULL AS TEXT) as decision_note, CAST(NULL AS TEXT) as valid_until, CAST(NULL AS TEXT) as resident_roles, CAST(NULL AS TEXT) as category_label, CAST(NULL AS TEXT) as asset_kind, CAST(NULL AS TEXT) as asset_code, CAST(NULL AS BIGINT) as asset_glpi_id, apartment.bedrooms_defaulted as bedrooms_defaulted
         ");
         $g=Crm::table('service_requests as sr')->leftJoin('minicrm_apartments as apt','apt.id','=','sr.apartment_id')
             ->whereNotIn('sr.kind',['verification','card_request','member_invitation'])
@@ -59,7 +59,7 @@ final class TicketController
                 'service' as source, CAST(sr.id AS TEXT) as id, sr.kind, sr.reference, sr.apartment_id, apt.code as apartment_code,
                 CAST(NULL AS TEXT) as user_name, sr.kind as title, sr.status, sr.workflow_stage, sr.ticket_id, sr.approval_id,
                 sr.sync_status, sr.sync_error, CAST(NULL AS TEXT) as link_error, CAST(NULL AS TEXT) as link_status, sr.created_at, 1 as operational,
-                CAST(NULL AS BIGINT) as user_id, CAST(NULL AS TEXT) as note, CAST(NULL AS TEXT) as decision_note, CAST(NULL AS TEXT) as valid_until, CAST(NULL AS TEXT) as resident_roles, CAST(NULL AS TEXT) as category_label
+                CAST(NULL AS BIGINT) as user_id, CAST(NULL AS TEXT) as note, CAST(NULL AS TEXT) as decision_note, CAST(NULL AS TEXT) as valid_until, CAST(NULL AS TEXT) as resident_roles, CAST(NULL AS TEXT) as category_label, CAST(NULL AS TEXT) as asset_kind, CAST(NULL AS TEXT) as asset_code, CAST(NULL AS BIGINT) as asset_glpi_id, apt.bedrooms_defaulted as bedrooms_defaulted
             ");
         $h=DB::table('helpdesk_tickets as ht')->leftJoin('users as u','u.id','=','ht.user_id')
             ->leftJoin('minicrm_apartments as apt','apt.id','=','ht.apartment_id')
@@ -72,7 +72,7 @@ final class TicketController
                      WHEN ht.remote_status IN (2,4) THEN 'processing' WHEN ht.remote_status IN (5,6) THEN 'done' ELSE 'unknown' END as workflow_stage,
                 ht.glpi_id as ticket_id, CAST(NULL AS BIGINT) as approval_id, ht.sync_state as sync_status,
                 CAST(NULL AS TEXT) as sync_error, CAST(NULL AS TEXT) as link_error, CAST(NULL AS TEXT) as link_status, ht.created_at, 1 as operational,
-                ht.user_id as user_id, CAST(NULL AS TEXT) as note, CAST(NULL AS TEXT) as decision_note, CAST(NULL AS TEXT) as valid_until, ht.resident_roles, CAST(ht.category_label AS TEXT) as category_label
+                ht.user_id as user_id, CAST(NULL AS TEXT) as note, CAST(NULL AS TEXT) as decision_note, CAST(NULL AS TEXT) as valid_until, ht.resident_roles, CAST(ht.category_label AS TEXT) as category_label, COALESCE(ht.asset_kind, CASE WHEN ht.apartment_id IS NOT NULL THEN 'apartment' ELSE 'common' END) as asset_kind, COALESCE(ht.asset_code,apt.code) as asset_code, COALESCE(ht.glpi_target_asset_id,ht.glpi_apartment_asset_id) as asset_glpi_id, apt.bedrooms_defaulted as bedrooms_defaulted
             ");
         $q=DB::query()->fromSub($v->unionAll($c)->unionAll($g)->unionAll($h),'tickets')
             ->whereNotExists(fn($t)=>$t->selectRaw('1')->from('minicrm_ticket_trash')->whereColumn('minicrm_ticket_trash.reference','tickets.reference'));
@@ -82,13 +82,13 @@ final class TicketController
             elseif ($f['kind']==='unlink') $q->whereIn('kind',['member_unlink','member_removal']);
             else $q->where('kind',$f['kind']);
         }
-        foreach (['stage','apartment_id','reference'] as $key) {
+        foreach (['stage','apartment_id','reference','asset_kind'] as $key) {
             if (isset($f[$key])) $q->where($key==='stage'?'workflow_stage':$key,$f[$key]);
         }
         if ($search=trim($f['search']??'')) {
             $term='%'.mb_strtolower($search).'%';
             $q->where(function($q)use($term,$search){$q->whereRaw('LOWER(apartment_code) LIKE ?',[$term])->orWhereRaw('LOWER(user_name) LIKE ?',[$term])
-                ->orWhereRaw('LOWER(title) LIKE ?',[$term])->orWhere('reference','like',$term)
+                ->orWhereRaw('LOWER(asset_code) LIKE ?',[$term])->orWhereRaw('LOWER(title) LIKE ?',[$term])->orWhere('reference','like',$term)
                 ->orWhereRaw('CAST(ticket_id AS TEXT) LIKE ?',[ltrim($term,'%#').'%']);
                 if(preg_match('/^#?demo-([a-f0-9]{1,8})$/i',$search,$match)) $q->orWhere(fn($demo)=>$demo->where('sync_status','demo')->whereRaw('LOWER(id) LIKE ?',[strtolower($match[1]).'%']));
             });
@@ -114,9 +114,9 @@ final class TicketController
     public function trash(Request $r)
     {
         Crm::allow($r); // super admin only; remote trash is a destructive operation
-        $d=$r->validate(['reference'=>'required|string|max:120']);$ref=$d['reference'];
-        return DB::transaction(function()use($r,$ref){
-            if(Crm::table('ticket_trash')->where('reference',$ref)->exists())return response()->json(['data'=>['deleted'=>true]]);
+        $d=$r->validate(['reference'=>'required|string|max:120','local_only'=>'sometimes|boolean']);$ref=$d['reference'];$localOnly=(bool)($d['local_only']??false);
+        return DB::transaction(function()use($r,$ref,$localOnly){
+            if($previous=Crm::table('ticket_trash')->where('reference',$ref)->first())return response()->json(['data'=>['deleted'=>true,'glpi_trashed'=>(bool)$previous->glpi_trashed]]);
             $remote=null;$title=null;$entity=null;$requester=null;
             if(str_starts_with($ref,'helpdesk:')){
                 $id=substr($ref,9);abort_unless(\Illuminate\Support\Str::isUuid($id),404);
@@ -144,15 +144,16 @@ final class TicketController
                     $remote=$row->ticket_id;$title=ServiceRequests::title($row);$entity=(int)config('minicrm.glpi_entity_id');
                 }
             }
-            if($remote){
+            if($remote&&!$localOnly){
                 try{GlpiClient::configured()->trashTicket((int)$remote,$title,$entity,$requester);}
-                catch(GlpiApiException){abort(409,'ticket_trash_glpi_failed');}
+                catch(GlpiApiException $e){abort(409,'ticket_trash_glpi_failed: '.$e->getMessage());}
             }
             if(str_starts_with($ref,'helpdesk:'))DB::table('helpdesk_tickets')->where('id',$id)->update(['deleted_at'=>now(),'updated_at'=>now()]);
-            elseif($row)Crm::table('service_requests')->where('reference',$ref)->update(['sync_status'=>'trashed','updated_at'=>now()]);
-            Crm::table('ticket_trash')->insert(['reference'=>$ref,'glpi_id'=>$remote,'actor'=>$r->attributes->get('crm_actor'),'deleted_at'=>now()]);
-            Crm::audit($r,'ticket.trashed','settings',1,['reference'=>$ref,'glpi_id'=>$remote]);
-            return response()->json(['data'=>['deleted'=>true,'glpi_trashed'=>(bool)$remote]]);
+            elseif($row)Crm::table('service_requests')->where('reference',$ref)->update(['sync_status'=>$localOnly&&$remote?'archived':'trashed','updated_at'=>now()]);
+            $remoteTrashed=(bool)$remote&&!$localOnly;
+            Crm::table('ticket_trash')->insert(['reference'=>$ref,'glpi_id'=>$remote,'glpi_trashed'=>$remoteTrashed,'actor'=>$r->attributes->get('crm_actor'),'deleted_at'=>now()]);
+            Crm::audit($r,'ticket.trashed','settings',1,['reference'=>$ref,'glpi_id'=>$remote,'glpi_trashed'=>$remoteTrashed]);
+            return response()->json(['data'=>['deleted'=>true,'glpi_trashed'=>$remoteTrashed]]);
         });
     }
 }

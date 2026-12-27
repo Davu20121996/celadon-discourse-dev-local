@@ -33,6 +33,10 @@ const CODE_MESSAGES = {
   ticket_trash_pending: 'Ticket đang đồng bộ hoặc chưa xác minh được trạng thái GLPI. Vui lòng đối chiếu trước khi xóa.',
   ticket_trash_business_pending: 'Hồ sơ nghiệp vụ đang xử lý. Hoàn tất hoặc từ chối trước khi xóa ticket.',
   ticket_trash_glpi_failed: 'Chưa xác nhận đưa ticket vào thùng rác GLPI. MiniCRM giữ nguyên ticket để kiểm tra lại.',
+  apartment_archived: 'Căn dev đã xóa mềm. Khôi phục trước khi thay đổi thông tin.',
+  apartment_bedrooms_already_verified: 'Số phòng ngủ đã được admin khác xác nhận. Làm mới dữ liệu căn hộ trước khi thay đổi.',
+  apartment_not_dev: 'Chỉ được xóa mềm các căn dev đã xác định; không xóa căn thật.',
+  glpi_clone_archived: 'Căn dev đã xóa mềm. Khôi phục trong danh sách căn dev đã xóa trước khi clone lại.',
   glpi_department_write_disabled: 'Chưa bật quyền ghi Department. Hãy đối chiếu mã trước và cấu hình GLPI.',
   glpi_department_demo_active: 'Đang ở chế độ Demo. Tắt Demo sau khi cấu hình GLPI thật.',
   glpi_department_busy: 'Department đang được đồng bộ. Vui lòng thử lại sau.',
@@ -138,10 +142,11 @@ async function request(base, { method = 'GET', path, query, body, token, signal 
   const payload = await response.json().catch(() => null);
   if (!response.ok) {
     const serverMessage = typeof payload?.message === 'string' ? payload.message : '';
-    const message = CODE_MESSAGES[serverMessage] ?? (ERROR_MESSAGES[response.status]
+    const trashFailure=serverMessage.startsWith('ticket_trash_glpi_failed: ');
+    const message = trashFailure?CODE_MESSAGES.ticket_trash_glpi_failed+' '+serverMessage.slice('ticket_trash_glpi_failed: '.length):CODE_MESSAGES[serverMessage] ?? (ERROR_MESSAGES[response.status]
       ? (response.status === 422 && serverMessage ? serverMessage : ERROR_MESSAGES[response.status])
       : serverMessage || 'Đã xảy ra lỗi. Vui lòng thử lại.');
-    throw new ApiError(response.status, message, payload?.errors ?? null);
+    const error=new ApiError(response.status, message, payload?.errors ?? null);error.code=trashFailure?'ticket_trash_glpi_failed':serverMessage;throw error;
   }
   if (payload === null) throw new ApiError(502, 'API không trả về JSON hợp lệ.');
   return payload;

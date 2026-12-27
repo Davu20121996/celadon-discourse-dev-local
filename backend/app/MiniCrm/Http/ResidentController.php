@@ -616,7 +616,7 @@ final class ResidentController
             ->where(fn ($q) => $q->whereNull('i.household_member_id')->orWhereExists(Crm::table('household_members as h')->where('h.status','active')->whereColumn('h.id','i.household_member_id')->whereColumn('h.apartment_id','i.apartment_id')->selectRaw('1')));
         $phone = $this->phoneOffers($uid)->whereExists((clone $ownerIds)->whereColumn('apartment_id','h.apartment_id')->whereColumn('user_id','h.added_by')->selectRaw('1'));
         // Pre-assigned memberships may request activation even though they cannot manage the apartment yet.
-        return Crm::table('apartments')->where(fn ($q) => $q
+        return Crm::table('apartments')->whereNull('archived_at')->where(fn ($q) => $q
             ->whereIn('id',Crm::active(Crm::table('memberships'))->where('user_id',$uid)->select('apartment_id'))
             ->orWhereIn('id',$direct->select('i.apartment_id'))
             ->orWhereIn('id',$phone->select('h.apartment_id')));

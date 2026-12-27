@@ -31,6 +31,9 @@ final class HelpdeskTest extends TestCase
     private bool $loseCloseResponse=false;
     private bool $glpiUnavailable=false;
     private array $linkedItems=[];
+    private string $expectedAssetKind='apartment';
+    private int $expectedAssetId=777;
+    private int $parkingParent=777;
 
     protected function setUp(): void
     {
@@ -48,9 +51,11 @@ final class HelpdeskTest extends TestCase
             if(str_ends_with($path,'/search/User')) return Http::response(['totalcount'=>1,'data'=>[['2'=>31]]]);
             if(str_ends_with($path,'/User/31')) return Http::response(['name'=>'zalo-test-subject','is_active'=>1,'is_deleted'=>0]);
             if(str_ends_with(rawurldecode($path),'/Glpi\\CustomAsset\\CanHoAsset/777'))return Http::response(['id'=>777,'name'=>'AUTO-3','entities_id'=>0,'is_deleted'=>0]);
+            if(str_ends_with(rawurldecode($path),'/search/Glpi\\CustomAsset\\OXeOtoAsset'))return Http::response(['totalcount'=>1,'data'=>[['2'=>778]]]);
+            if(str_ends_with(rawurldecode($path),'/Glpi\\CustomAsset\\OXeOtoAsset/778'))return Http::response(['id'=>778,'name'=>'P-01','entities_id'=>0,'is_deleted'=>0,'custom_can_ho'=>$this->parkingParent]);
             if(str_ends_with($path,'/Ticket/41/Item_Ticket'))return Http::response($this->linkedItems);
             if(str_ends_with($path,'/Item_Ticket')&&$r->method()==='POST'){
-                $this->assertSame(['tickets_id'=>41,'itemtype'=>\App\MiniCrm\Services\GlpiAssetSchema::TYPES['apartment'],'items_id'=>777],$r['input']);
+                $this->assertSame(['tickets_id'=>41,'itemtype'=>\App\MiniCrm\Services\GlpiAssetSchema::TYPES[$this->expectedAssetKind],'items_id'=>$this->expectedAssetId],$r['input']);
                 $this->linkedItems[]=$r['input']+['id'=>99];
                 return Http::response(['id'=>99],201);
             }
@@ -248,6 +253,29 @@ final class HelpdeskTest extends TestCase
         $this->assertDatabaseHas('helpdesk_tickets',['user_id'=>$user->id,'glpi_apartment_asset_id'=>777,'sync_state'=>'synced']);
         $this->assertDatabaseHas('helpdesk_tickets',['user_id'=>$user->id,'resident_roles'=>'["tenant_representative"]']);
         $this->postJson(self::API.'/tickets',array_replace($this->payload(),['request_key'=>'e1dac586-4a86-45b2-8588-f756de698e73','apartment_id'=>$apartments[3]]))->assertForbidden();
+    }
+
+    public function test_parking_ticket_links_only_verified_parking_asset(): void
+    {
+        $user=$this->resident();
+        config(['minicrm.glpi_asset_types.parking'=>\App\MiniCrm\Services\GlpiAssetSchema::TYPES['parking']]);
+        DB::table('minicrm_settings')->where('id',1)->update(['is_active'=>true]);
+        $apt=DB::table('minicrm_apartments')->insertGetId(['code'=>'AUTO-3','building'=>'A6','floor'=>'15','bedrooms'=>2,'is_active'=>true,'created_at'=>now(),'updated_at'=>now()]);
+        DB::table('minicrm_memberships')->insert(['apartment_id'=>$apt,'user_id'=>$user->id,'status'=>'active','role'=>'owner','created_at'=>now(),'updated_at'=>now()]);
+        DB::table('minicrm_glpi_apartment_snapshots')->insert(['apartment_id'=>$apt,'code'=>'AUTO-3','remote_code'=>'AUTO-3','building'=>'A6','glpi_asset_id'=>777,'entity_id'=>0,'fields'=>'{}','checked_at'=>now()]);
+        $space=DB::table('minicrm_parking_spaces')->insertGetId(['apartment_id'=>$apt,'code'=>'P-01','created_at'=>now(),'updated_at'=>now()]);
+        $payload=$this->payload()+['apartment_id'=>$apt,'asset_kind'=>'parking','asset_local_id'=>$space];
+        $this->getJson(self::API.'/catalog')->assertOk()->assertJsonPath('data.apartments.0.assets.0.code','P-01');
+        $this->postJson(self::API.'/tickets',array_replace($payload,['asset_local_id'=>$space+999]))->assertForbidden();
+        $this->parkingParent=999;
+        $this->postJson(self::API.'/tickets',$payload)->assertAccepted()->assertJsonPath('data.sync_state','queued');
+        $this->assertSame(0,$this->posts);
+        $this->parkingParent=777;$this->expectedAssetKind='parking';$this->expectedAssetId=778;
+        $this->postJson(self::API.'/tickets',$payload)->assertCreated()->assertJsonPath('data.sync_state','synced');
+        $this->assertCount(1,$this->linkedItems);
+        $this->assertDatabaseHas('helpdesk_tickets',['user_id'=>$user->id,'asset_kind'=>'parking','asset_local_id'=>$space,'asset_code'=>'P-01','glpi_target_asset_id'=>778,'glpi_apartment_asset_id'=>null,'sync_state'=>'synced']);
+        $this->postJson(self::API.'/tickets',$payload)->assertOk();
+        $this->assertSame(1,$this->posts);
     }
 
     public function test_service_request_and_definite_rejection_can_retry_same_record(): void

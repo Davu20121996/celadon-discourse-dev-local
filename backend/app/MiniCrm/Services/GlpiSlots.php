@@ -45,13 +45,19 @@ final class GlpiSlots
         }
         $tower=$fields['thap']??null;
         $bedrooms=GlpiAssetSchema::bedroomCount($fields);
+        // A structured A5-A8 apartment code identifies the tower even when HL returns only a dropdown ID.
+        if(!$tower&&preg_match('/\A(A[5-8])-(?:\d{1,2}-\d{2,3}|\d{3,4})\z/i',$code,$m))$tower=strtoupper($m[1]);
+        // All newly cloned real apartments start at 2 PN until a resident's data is verified.
+        // Preserve the authoritative GLPI fields separately; do not overwrite a previously saved local quota.
+        $defaulted=!$dev;
+        if($defaulted)$bedrooms=2;
         // GLPI has no floor field: derive only from the structured asset-code convention.
         $floor=null;
         if(preg_match('/\A[A-Z]+\d+-([0-9]{1,2})-[0-9]{2,3}(?:-dev)?\z/i',$code,$m))$floor=(string)(int)$m[1];
         elseif(is_string($tower)&&preg_match('/\A'.preg_quote($tower,'/').'-([0-9]{1,2})[0-9]{2}\z/i',$code,$m))$floor=(string)(int)$m[1];
         abort_unless(is_string($tower)&&trim($tower)!==''&&mb_strlen($tower)<=64&&$floor!==null&&$bedrooms!==null,409,'glpi_clone_missing_data');
         if(preg_match('/\A(A[5-8])-/i',$code,$m))abort_unless(strcasecmp($m[1],$tower)===0,409,'glpi_asset_not_matched');
-        return ['glpi_asset_id'=>$id,'entity_id'=>$entity,'code'=>$code,'building'=>$tower,'floor'=>$floor,'bedrooms'=>$bedrooms,'fields'=>$fields];
+        return ['glpi_asset_id'=>$id,'entity_id'=>$entity,'code'=>$code,'building'=>$tower,'floor'=>$floor,'bedrooms'=>$bedrooms,'bedrooms_defaulted'=>$defaulted,'fields'=>$fields];
     }
 
     public static function cloneApartmentPage(Request $r,int $offset): array
@@ -59,17 +65,19 @@ final class GlpiSlots
         $type=GlpiAssetSchema::TYPES['apartment'];$entity=(int)config('minicrm.glpi_entity_id');
         abort_unless(config('minicrm.glpi_asset_types.apartment')===$type,409,'glpi_asset_not_matched');
         try{$page=GlpiClient::configured()->apartmentAssetPage($type,$offset);}catch(GlpiApiException $e){abort(422,$e->getMessage());}
-        $result=['created'=>0,'existing'=>0,'skipped'=>0,'errors'=>[],'next'=>$page['next']];
+        $result=['created'=>0,'existing'=>0,'skipped'=>0,'skipped_dev'=>0,'defaulted'=>0,'errors'=>[],'next'=>$page['next']];
         $lock=Cache::lock('minicrm-glpi-apartment-import',60);
         abort_unless($lock->get(),409,'glpi_clone_busy');
         try{
             foreach($page['rows'] as $row){
                 $raw=$row['raw'];
                 if(!isset($raw['entities_id'])||(int)$raw['entities_id']!==$entity||(int)($raw['is_deleted']??0)!==0){$result['skipped']++;continue;}
+                if((int)($raw['id']??0)===GlpiAssetSchema::DEV_ASSET_ID||preg_match('/(?:^|[-_\s])dev(?:$|[-_\s])|\A[A-Z]+\d+dev-/i',trim((string)($raw['name']??'')))){$result['skipped']++;$result['skipped_dev']++;continue;}
                 try{
                     $data=self::projectApartment($raw,$row['labels'],$entity);
                     $saved=self::storeApartment($r,$data);
                     $result[$saved['created']?'created':'existing']++;
+                    if($saved['bedrooms_defaulted'])$result['defaulted']++;
                 }catch(\Symfony\Component\HttpKernel\Exception\HttpExceptionInterface $e){
                     $result['skipped']++;$result['errors'][]=['id'=>(int)$raw['id'],'code'=>mb_substr((string)($raw['name']??''),0,64),'reason'=>$e->getMessage()];
                 }
@@ -95,6 +103,43 @@ final class GlpiSlots
         return $id;
     }
 
+    /** Only physical, coded local assets belonging to the chosen apartment. */
+    public static function ticketTargets(int $apartment): array
+    {
+        $view=self::view($apartment);$targets=[];
+        $add=function(array $slot,?array $parent=null)use(&$targets){
+            if(!$slot['record_id']||!$slot['code']||$slot['glpi_type']!==(GlpiAssetSchema::TYPES[$slot['kind']]??null))return;
+            $targets[]=['kind'=>$slot['kind'],'id'=>(int)$slot['record_id'],'code'=>$slot['code'],'parent'=>$parent];
+        };
+        foreach($view['resident_cards'] as $slot)$add($slot);
+        foreach($view['parking'] as $space){
+            $add($space);
+            foreach($space['cards'] as $card)$add($card,['id'=>(int)$space['record_id'],'code'=>$space['code']]);
+        }
+        return $targets;
+    }
+
+    /** Resolve by unique code and verify the complete GLPI parent chain before linking. */
+    public static function ticketTarget(GlpiClient $client,int $apartment,string $kind,int $localId,string $code,int $entity): ?int
+    {
+        if($entity!==(int)config('minicrm.glpi_entity_id'))return null;
+        $target=collect(self::ticketTargets($apartment))->first(fn($t)=>$t['kind']===$kind&&$t['id']===$localId&&$t['code']===$code);
+        if(!$target)return null;
+        $parent=self::ticketApartment($client,$apartment,$entity);
+        if(!$parent)return null;
+        $resolve=function(string $type,string $code,string $relation,int $parent)use($client,$entity){
+            if(config('minicrm.glpi_asset_types.'.$type)!==GlpiAssetSchema::TYPES[$type])return null;
+            $match=$client->matchAssetCode(GlpiAssetSchema::TYPES[$type],$code,$entity);
+            if($match['state']!=='matched'||(GlpiAssetSchema::fields($type,$match['record'])[$relation]??null)!==$parent)return null;
+            return (int)$match['id'];
+        };
+        if($kind==='car_card'){
+            $parent=$resolve('parking',$target['parent']['code'],'can_ho',$parent);
+            if(!$parent)return null;
+        }
+        return $resolve($kind,$code,$kind==='car_card'?'o_xe':'can_ho',$parent);
+    }
+
     public static function cloneApartment(Request $r,int $id,string $expectedCode): array
     {
         $data=self::apartmentImportPreview((string)$id);
@@ -113,20 +158,21 @@ final class GlpiSlots
             $snapshots=Crm::table('glpi_apartment_snapshots')->where('entity_id',$entity)->where('glpi_asset_id',$id)->lockForUpdate()->get();
             abort_if($snapshots->count()>1,409,'glpi_clone_duplicate');
             $snapshot=$snapshots->first();
-            $existing=Crm::table('apartments')->get(['id','code','building','floor','bedrooms'])->filter(fn($a)=>strcasecmp(GlpiAssetSchema::apartmentCode($a),$data['code'])===0||strcasecmp($a->code,$data['code'])===0)->values();
+            $existing=Crm::table('apartments')->get(['id','code','building','floor','bedrooms','bedrooms_defaulted','archived_at'])->filter(fn($a)=>strcasecmp(GlpiAssetSchema::apartmentCode($a),$data['code'])===0||strcasecmp($a->code,$data['code'])===0)->values();
             abort_if($existing->count()>1,409,'glpi_clone_duplicate');
             $a=$existing->first();
             abort_if($snapshot&&(!$a||(int)$snapshot->apartment_id!==(int)$a->id||$snapshot->remote_code!==$data['code']),409,'glpi_clone_duplicate');
             if($a){
+                abort_if($a->archived_at,409,'glpi_clone_archived');
                 abort_unless(strcasecmp($a->building,$data['building'])===0&&(string)$a->floor===$data['floor'],409,'glpi_clone_duplicate');
                 abort_if(Crm::table('glpi_apartment_snapshots')->where('apartment_id',$a->id)->where(fn($q)=>$q->where('entity_id','!=',$entity)->orWhere('glpi_asset_id','!=',$id))->exists(),409,'glpi_clone_duplicate');
                 $localId=$a->id;
             }else{
-                $localId=Crm::table('apartments')->insertGetId(array_intersect_key($data,array_flip(['code','building','floor','bedrooms']))+['is_active'=>false,'created_at'=>now(),'updated_at'=>now()]);
+                $localId=Crm::table('apartments')->insertGetId(array_intersect_key($data,array_flip(['code','building','floor','bedrooms','bedrooms_defaulted']))+['is_active'=>false,'created_at'=>now(),'updated_at'=>now()]);
             }
             Crm::table('glpi_apartment_snapshots')->updateOrInsert(['apartment_id'=>$localId],['code'=>$a->code??$data['code'],'remote_code'=>$data['code'],'building'=>$a->building??$data['building'],'glpi_asset_id'=>$id,'entity_id'=>$entity,'fields'=>json_encode($data['fields'],JSON_THROW_ON_ERROR),'checked_at'=>now()]);
             if(!$a||!$snapshot)Crm::audit($r,'glpi.apartment_cloned','apartment',$localId,['glpi_asset_id'=>$id]);
-            return ['id'=>$localId,'code'=>$a->code??$data['code'],'created'=>!$a];
+            return ['id'=>$localId,'code'=>$a->code??$data['code'],'created'=>!$a,'bedrooms_defaulted'=>(bool)($a->bedrooms_defaulted??$data['bedrooms_defaulted'])];
         });
     }
 
@@ -142,7 +188,7 @@ final class GlpiSlots
         try{
         return DB::transaction(function()use($r,$entity,$fields,$bedrooms){
             $a=Crm::table('apartments')->whereRaw('LOWER(code) = ?',['s2-0-28-dev'])->lockForUpdate()->first();
-            if($a){abort_unless($a->building==='A8'&&(string)$a->floor==='0',409,'glpi_asset_not_matched');$id=$a->id;}
+            if($a){abort_if($a->archived_at,409,'glpi_clone_archived');abort_unless($a->building==='A8'&&(string)$a->floor==='0',409,'glpi_asset_not_matched');$id=$a->id;}
             else{
                 $id=Crm::table('apartments')->insertGetId(['code'=>'S2-0-28-dev','building'=>'A8','floor'=>'0','bedrooms'=>$bedrooms,'is_active'=>false,'created_at'=>now(),'updated_at'=>now()]);
                 Crm::audit($r,'glpi.dev_apartment_cloned','apartment',$id,['glpi_asset_id'=>GlpiAssetSchema::DEV_ASSET_ID]);
@@ -162,7 +208,7 @@ final class GlpiSlots
     }
     private static function apartmentSlot(object $a): array
     {
-        $slot=self::asset('apartment',$a,$a->code)+['building'=>$a->building,'floor'=>$a->floor,'local_bedrooms'=>(int)$a->bedrooms];
+        $slot=self::asset('apartment',$a,$a->code)+['building'=>$a->building,'floor'=>$a->floor,'local_bedrooms'=>(int)$a->bedrooms,'local_bedrooms_defaulted'=>(bool)$a->bedrooms_defaulted];
         if($slot['glpi_type']!==GlpiAssetSchema::TYPES['apartment'])return $slot;
         $slot['lookup_code']=GlpiAssetSchema::apartmentCode($a);
         // Two local records must never point at the same canonical asset.
@@ -338,8 +384,8 @@ final class GlpiSlots
             $locked=Crm::apartment($apartment,true);
             abort_unless($locked->code===$a->code&&$locked->building===$a->building&&$locked->floor===$a->floor,409,'glpi_asset_not_matched');
             abort_if(Crm::occupancy($apartment)>($bedrooms===2?7:10)||CardPolicy::counts($apartment)['used']>($bedrooms===2?4:7),409,'glpi_asset_capacity_conflict');
-            if((int)$locked->bedrooms!==$bedrooms){
-                Crm::table('apartments')->where('id',$apartment)->update(['bedrooms'=>$bedrooms,'updated_at'=>now()]);
+            if((int)$locked->bedrooms!==$bedrooms||$locked->bedrooms_defaulted){
+                Crm::table('apartments')->where('id',$apartment)->update(['bedrooms'=>$bedrooms,'bedrooms_defaulted'=>false,'updated_at'=>now()]);
                 Crm::audit($r,'glpi.bedrooms_applied','apartment',$apartment,['previous_bedrooms'=>(int)$locked->bedrooms,'bedrooms'=>$bedrooms]);
             }
             return ['bedrooms'=>$bedrooms];

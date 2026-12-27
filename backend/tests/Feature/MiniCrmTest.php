@@ -1352,6 +1352,7 @@ final class MiniCrmTest extends TestCase
     {
         $this->admin();
         $a=$this->apartment('PENDING-ACTIVATION',2,false);
+        Crm::table('apartments')->where('id',$a)->update(['bedrooms_defaulted'=>true]);
         $u=User::factory()->create();
         $membership=$this->member($a,$u,'owner');
         $this->asResident($u);
@@ -1364,7 +1365,8 @@ final class MiniCrmTest extends TestCase
         $this->patchJson($path.'/progress',['stage'=>'received'])->assertOk()->assertJsonPath('data.status','pending')->assertJsonPath('data.workflow_stage','received');
         $this->patchJson($path.'/progress',['stage'=>'processing'])->assertOk()->assertJsonPath('data.status','pending')->assertJsonPath('data.workflow_stage','processing');
         $this->getJson(self::API."/apartments/$a")->assertForbidden();
-        $this->patchJson($path,['status'=>'approved','decision_note'=>'Owner verified'])->assertOk()->assertJsonPath('data.link_status','linked');
+        $this->patchJson($path,['status'=>'approved','decision_note'=>'Owner verified','confirmed_bedrooms'=>3])->assertOk()->assertJsonPath('data.link_status','linked');
+        $this->assertDatabaseHas('minicrm_apartments',['id'=>$a,'bedrooms'=>3,'bedrooms_defaulted'=>false,'is_active'=>true]);
         $this->getJson(self::ADMIN.'/tickets?stage=done&kind=verification&apartment_id='.$a)->assertOk()->assertJsonCount(1,'data')->assertJsonPath('data.0.reference','verification:'.$id)->assertJsonPath('data.0.decision_note','Owner verified');
         $this->getJson(self::API."/apartments/$a")->assertOk();
         $this->patchJson($path.'/progress',['stage'=>'received'])->assertConflict();

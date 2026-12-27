@@ -50,7 +50,8 @@ final class AdminController
         Crm::allow($r);
         $d = $r->validate(['is_active' => 'required|boolean']);
         DB::transaction(function () use ($r, $apartment, $d) {
-            Crm::apartment($apartment, true);
+            $a=Crm::apartment($apartment, true);
+            abort_if($a->archived_at,409,'apartment_archived');
             if ($d['is_active']) Crm::requirePrimaryOwner($apartment);
             Crm::table('apartments')->where('id', $apartment)->update(['is_active' => (bool) $d['is_active'], 'updated_at' => now()]);
             Crm::audit($r, 'apartment.activation', 'apartment', $apartment, ['is_active' => (bool) $d['is_active']]);
@@ -121,6 +122,8 @@ final class AdminController
     {
         Crm::allow($r, 'bql', 'bqt');
         $q = Crm::table('apartments')->orderBy('code');
+        $r->boolean('archived')?$q->whereNotNull('archived_at'):$q->whereNull('archived_at');
+        if($r->boolean('bedrooms_defaulted'))$q->where('bedrooms_defaulted',true);
         if ($s = $r->query('search')) {
             $q->where('code', 'like', '%'.substr((string) $s, 0, 100).'%');
         }
@@ -136,7 +139,7 @@ final class AdminController
     public function apartmentOptions(Request $r)
     {
         Crm::allow($r, 'bql', 'bqt');
-        return $this->ok(Crm::table('apartments')->orderBy('code')->get(['id', 'code']));
+        return $this->ok(Crm::table('apartments')->whereNull('archived_at')->orderBy('code')->get(['id', 'code']));
     }
 
     public function apartment(Request $r, int $apartment)
@@ -157,12 +160,15 @@ final class AdminController
     public function saveApartment(Request $r, ?int $apartment = null)
     {
         Crm::allow($r, 'bql');
-        $d = $r->validate(['code' => ['required', 'string', 'max:64', Rule::unique('minicrm_apartments')->ignore($apartment)], 'building' => 'required|string|max:64', 'floor' => 'required|string|max:32', 'bedrooms' => 'required|integer|in:2,3']);
-        $id = DB::transaction(function () use ($r, $d, $apartment) {
+        $d = $r->validate(['code' => ['required', 'string', 'max:64', Rule::unique('minicrm_apartments')->ignore($apartment)], 'building' => 'required|string|max:64', 'floor' => 'required|string|max:32', 'bedrooms' => 'required|integer|in:2,3','confirm_bedrooms'=>'sometimes|boolean']);
+        $confirm=(bool)($d['confirm_bedrooms']??false);unset($d['confirm_bedrooms']);
+        $id = DB::transaction(function () use ($r, $d, $apartment,$confirm) {
             if ($apartment) {
-                Crm::apartment($apartment, true);
+                $a=Crm::apartment($apartment, true);
+                abort_if($a->archived_at,409,'apartment_archived');
                 abort_if(Crm::occupancy($apartment) > ($d['bedrooms'] == 2 ? 7 : 10), 409, 'apartment_capacity_reached');
-                Crm::table('apartments')->where('id', $apartment)->update($d + ['updated_at' => now()]);
+                abort_if(CardPolicy::counts($apartment)['used'] > ($d['bedrooms']==2?4:7),409,'glpi_asset_capacity_conflict');
+                Crm::table('apartments')->where('id', $apartment)->update($d + ['bedrooms_defaulted'=>$a->bedrooms_defaulted&&!$confirm&&(int)$d['bedrooms']===(int)$a->bedrooms,'updated_at' => now()]);
                 $id = $apartment;
             } else {
                 $id = Crm::table('apartments')->insertGetId($d + ['created_at' => now(), 'updated_at' => now()]);
@@ -173,6 +179,22 @@ final class AdminController
         });
 
         return $this->ok(Crm::apartment($id), $apartment ? 200 : 201);
+    }
+
+    /** Explicit test apartments only; keep all references/history, never delete the GLPI asset. */
+    public function archiveDevApartment(Request $r,int $apartment)
+    {
+        Crm::allow($r);
+        $d=$r->validate(['archived'=>'required|boolean']);
+        DB::transaction(function()use($r,$apartment,$d){
+            $a=Crm::table('apartments')->where('id',$apartment)->lockForUpdate()->first();
+            abort_unless($a,404);
+            abort_unless(in_array(strtolower($a->code),['a6dev-1501','a6dev-1502','a6dev-1503','s2-0-28-dev'],true),409,'apartment_not_dev');
+            if((bool)$a->archived_at===(bool)$d['archived'])return;
+            Crm::table('apartments')->where('id',$apartment)->update(['archived_at'=>$d['archived']?now():null,'is_active'=>false,'updated_at'=>now()]);
+            Crm::audit($r,$d['archived']?'apartment.dev_archived':'apartment.dev_restored','apartment',$apartment,['code'=>$a->code]);
+        });
+        return $this->ok(Crm::apartment($apartment));
     }
 
     public function assign(Request $r, int $apartment)
@@ -449,7 +471,7 @@ final class AdminController
     public function decideVerification(Request $r, int $verification)
     {
         Crm::allow($r, 'bql');
-        $d = $r->validate(['status' => 'required|in:approved,rejected', 'decision_note' => 'required|string|max:1000','is_residing'=>'sometimes|boolean','relationship'=>'nullable|in:'.implode(',',Crm::RELATIONSHIPS),'valid_until'=>'nullable|date|after:now'],[
+        $d = $r->validate(['status' => 'required|in:approved,rejected', 'decision_note' => 'required|string|max:1000','is_residing'=>'sometimes|boolean','relationship'=>'nullable|in:'.implode(',',Crm::RELATIONSHIPS),'valid_until'=>'nullable|date|after:now','confirmed_bedrooms'=>'nullable|integer|in:2,3|prohibited_if:status,rejected'],[
             'valid_until.after'=>'Hạn đại diện phải sau thời điểm hiện tại.',
             'valid_until.date'=>'Hạn đại diện không hợp lệ.',
         ]);
@@ -460,6 +482,16 @@ final class AdminController
             if (\App\MiniCrm\Services\ServiceRequests::enabled()) {
                 abort_unless(Crm::systemActive(true),403,'minicrm_inactive');
                 Crm::apartment($v->apartment_id,true);
+            }
+            if(isset($d['confirmed_bedrooms'])){
+                $a=Crm::apartment($v->apartment_id,true);$bedrooms=(int)$d['confirmed_bedrooms'];
+                // Do not overwrite a different count that another administrator has already verified.
+                abort_unless($a->bedrooms_defaulted||(int)$a->bedrooms===$bedrooms,409,'apartment_bedrooms_already_verified');
+                if($a->bedrooms_defaulted){
+                    abort_if(Crm::occupancy($a->id)>($bedrooms===2?7:10)||CardPolicy::counts($a->id)['used']>($bedrooms===2?4:7),409,'glpi_asset_capacity_conflict');
+                    Crm::table('apartments')->where('id',$a->id)->update(['bedrooms'=>$bedrooms,'bedrooms_defaulted'=>false,'updated_at'=>now()]);
+                    Crm::audit($r,'apartment.bedrooms_verified','apartment',$a->id,['previous_bedrooms'=>(int)$a->bedrooms,'bedrooms'=>$bedrooms,'verification_id'=>$verification]);
+                }
             }
             $options = array_intersect_key($d,array_flip(['is_residing','relationship','valid_until']));
             $link = $d['status'] === 'approved' ? $this->attemptVerificationLink($r,$v,$options) : ['link_status'=>'not_required','link_error'=>null,'valid_until'=>$v->valid_until];
@@ -505,6 +537,7 @@ final class AdminController
 
     private function activateVerifiedApartment(Request $r, object $apartment): void
     {
+        abort_if($apartment->archived_at,409,'apartment_archived');
         if ($apartment->is_active) return;
         // Preserve the existing Super Admin activation permission and exactly-one-owner rule.
         abort_unless(Crm::systemActive(true) && in_array('super_admin',$r->attributes->get('crm_roles',[]),true),409,'apartment_activation_required');

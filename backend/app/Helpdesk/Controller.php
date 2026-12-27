@@ -12,6 +12,7 @@ use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 
 final class Controller
 {
+    public const ASSET_LABELS=['parking'=>'Ô xe ô tô','resident_card'=>'Thẻ cư dân','car_card'=>'Thẻ xe ô tô'];
     private const ROLE_LABELS = ['owner'=>'Chủ hộ','co_owner'=>'Đồng sở hữu','tenant_representative'=>'Khách thuê đại diện','resident'=>'Cư dân','visitor'=>'Khách vãng lai'];
     /** Roles allowed to create and manage helpdesk tickets. */
     private const TICKET_ROLES = ['owner','co_owner','tenant_representative'];
@@ -55,6 +56,7 @@ final class Controller
     {
         $uid=$this->user($r)->id;
         $apartments=$this->apartments($uid);
+        foreach($apartments as $apt)$apt->assets=array_map(fn($target)=>['kind'=>$target['kind'],'id'=>$target['id'],'code'=>$target['code'],'label'=>self::ASSET_LABELS[$target['kind']]],GlpiSlots::ticketTargets((int)$apt->id));
         return response()->json(['data'=>[
             'types'=>[
                 ['id'=>'incident','label'=>'Báo sự cố','categories'=>$this->categories('incident')],
@@ -148,10 +150,15 @@ final class Controller
             'category_id'=>'required|integer|min:1','urgency'=>'required|integer|between:1,5',
             'title'=>'required|string|max:140','description'=>'required|string|max:5000',
             'apartment_id'=>'nullable|integer|min:1',
+            'asset_kind'=>'nullable|required_with:asset_local_id|in:parking,resident_card,car_card',
+            'asset_local_id'=>'nullable|required_with:asset_kind|integer|min:1',
         ]);
         $uid = $this->user($r)->id;
         $key = strtolower($d['request_key']);
-        $hash = hash('sha256',json_encode([$d['kind'],(int)$d['category_id'],(int)$d['urgency'],$d['title'],$d['description'],(int)($d['apartment_id'] ?? 0)],JSON_THROW_ON_ERROR));
+        $fingerprint=[$d['kind'],(int)$d['category_id'],(int)$d['urgency'],$d['title'],$d['description'],(int)($d['apartment_id'] ?? 0)];
+        $assetKind=$d['asset_kind']??null;$assetLocalId=isset($d['asset_local_id'])?(int)$d['asset_local_id']:null;
+        if($assetKind)$fingerprint=array_merge($fingerprint,[$assetKind,$assetLocalId]);
+        $hash = hash('sha256',json_encode($fingerprint,JSON_THROW_ON_ERROR));
         $existing = DB::table('helpdesk_tickets')->where('user_id',$uid)->where('request_key',$key)->first();
         abort_if($existing && $existing->deleted_at,410,'helpdesk_ticket_unavailable');
         if ($existing) {
@@ -171,12 +178,20 @@ final class Controller
             $location = 'Căn hộ '.$apt->code;
         }
         $entity = (int)config('helpdesk.entity_id');
+        $target=null;
+        if($assetKind){
+            abort_unless($apt,422,'helpdesk_asset_requires_apartment');
+            $target=collect(GlpiSlots::ticketTargets((int)$apt->id))->first(fn($t)=>$t['kind']===$assetKind&&$t['id']===$assetLocalId);
+            abort_unless($target,403,'helpdesk_asset_forbidden');
+            abort_unless(!$existing||$existing->asset_code===$target['code'],409,'helpdesk_asset_changed');
+            $location.=' · '.self::ASSET_LABELS[$assetKind].' '.$target['code'];
+        }
         $residentRoles=json_encode($this->roles($apartments,$apt),JSON_THROW_ON_ERROR);
         $this->tickets()->insertOrIgnore([
             'id'=>(string)Str::uuid(),'user_id'=>$uid,'request_key'=>$key,'payload_hash'=>$hash,
             'requester_id'=>0,'entity_id'=>$entity,'kind'=>$d['kind'],'category_id'=>$d['category_id'],'category_label'=>$category['label']??null,
             'urgency'=>$d['urgency'],'title'=>$d['title'],'description'=>$d['description'],'location'=>$location,'resident_roles'=>$residentRoles,
-            'apartment_id'=>$d['apartment_id'] ?? null,'sync_state'=>$demo?'demo':'queued','demo_status'=>$demo?1:null,'created_at'=>now(),'updated_at'=>now(),
+            'apartment_id'=>$d['apartment_id'] ?? null,'asset_kind'=>$assetKind,'asset_local_id'=>$assetLocalId,'asset_code'=>$target['code']??null,'sync_state'=>$demo?'demo':'queued','demo_status'=>$demo?1:null,'created_at'=>now(),'updated_at'=>now(),
         ]);
         $row = $this->tickets()->where('user_id',$uid)->where('request_key',$key)->first();
         abort_unless($row && hash_equals($row->payload_hash,$hash) && (int)$row->entity_id === $entity,409,'helpdesk_key_conflict');
@@ -196,17 +211,25 @@ final class Controller
         }
         abort_unless((int)$row->requester_id===0 || (int)$row->requester_id===$requester,409,'helpdesk_key_conflict');
         // Use only a server-verified apartment mapping. Common-area tickets have no asset.
-        $asset=null;
+        $asset=null;$generalWithoutLink=false;
         if($row->apartment_id){
-            try{$asset=GlpiSlots::ticketApartment($client,(int)$row->apartment_id,$entity);}
+            // General category may be sent with the server-validated location in content when
+            // the live High-Level contract does not expose an associated-item endpoint.
+            // A specifically mapped GLPI category or a previously pinned asset is never downgraded.
+            try{$generalWithoutLink=empty($category['glpi_id'])&&!$row->glpi_apartment_asset_id&&!$row->glpi_target_asset_id&&!$client->supportsTicketAssetLinks();}
+            catch(GlpiApiException $e){return response()->json(['data'=>$this->presentation($q->first())+['sync_message'=>$e->getMessage()]],202);}
+        }
+        if($row->apartment_id&&!$generalWithoutLink){
+            try{$asset=$row->asset_kind?GlpiSlots::ticketTarget($client,(int)$row->apartment_id,$row->asset_kind,(int)$row->asset_local_id,$row->asset_code,$entity):GlpiSlots::ticketApartment($client,(int)$row->apartment_id,$entity);}
             catch(GlpiApiException){return response()->json(['data'=>$this->presentation($q->first())],202);}
             if(!$asset)return response()->json(['data'=>$this->presentation($q->first())],202);
-            abort_unless(!$row->glpi_apartment_asset_id||(int)$row->glpi_apartment_asset_id===$asset,409,'helpdesk_key_conflict');
+            $previousAsset=$row->asset_kind?$row->glpi_target_asset_id:$row->glpi_apartment_asset_id;
+            abort_unless(!$previousAsset||(int)$previousAsset===$asset,409,'helpdesk_key_conflict');
         }
 
         try{$client->assertTicketCapabilities($requester,$asset);}
         catch(GlpiApiException $e){return response()->json(['data'=>$this->presentation($q->first())+['sync_message'=>$e->getMessage()]],202);}
-        if ((clone $q)->where('sync_state','queued')->whereIn('requester_id',[0,$requester])->update(['sync_state'=>'working','requester_id'=>$requester,'glpi_apartment_asset_id'=>$asset,'updated_at'=>now()])) {
+        if ((clone $q)->where('sync_state','queued')->whereIn('requester_id',[0,$requester])->update(['sync_state'=>'working','requester_id'=>$requester,($row->asset_kind?'glpi_target_asset_id':'glpi_apartment_asset_id')=>$asset,'updated_at'=>now()])) {
             $row=(clone $q)->first();
             $roleLabels=array_map(fn ($role)=>self::ROLE_LABELS[$role] ?? $role,json_decode($row->resident_roles,true) ?? []);
             $categoryLabel=$row->category_label??$category['label']??null;
@@ -214,7 +237,7 @@ final class Controller
             // category 0 (general) until an explicit remote mapping is added.
             try {
                 $remote = $client->createItem('Ticket',[
-                    'name'=>self::remoteTitle($row),'content'=>self::html($row->description."\n\nVị trí: ".$row->location."\nPhân loại cư dân: ".implode(', ',$roleLabels).($categoryLabel?"\nDanh mục: ".$categoryLabel:'')),
+                    'name'=>self::remoteTitle($row),'content'=>self::html($row->description."\n\nVị trí: ".$row->location."\nPhân loại cư dân: ".implode(', ',$roleLabels).($categoryLabel?"\nDanh mục: ".$categoryLabel:'').($generalWithoutLink?"\nGLPI chung: thông tin tài sản được ghi trong nội dung, chưa có quan hệ asset qua API.":'')),
                     'type'=>$row->kind === 'incident' ? 1 : 2,'urgency'=>(int)$row->urgency,
                     'itilcategories_id'=>(int)($category['glpi_id']??0),'entities_id'=>$entity,
                     '_users_id_requester'=>$requester,
@@ -237,6 +260,7 @@ final class Controller
             'request_key'=>$row->request_key,'kind'=>$row->kind,'category_id'=>(int)$row->category_id,
             'urgency'=>(int)$row->urgency,'title'=>$row->title,'description'=>$row->description,
             'apartment_id'=>$row->apartment_id === null ? null : (int)$row->apartment_id,
+            'asset_kind'=>$row->asset_kind,'asset_local_id'=>$row->asset_local_id,
         ]);
         return $this->create($r);
     }
@@ -289,6 +313,11 @@ final class Controller
                 if(GlpiSlots::ticketApartment($client,(int)$row->apartment_id,(int)$row->entity_id)!==(int)$row->glpi_apartment_asset_id)return null;
                 $client->ensureTicketApartment((int)$remote,(int)$row->glpi_apartment_asset_id);
                 $q->update(['glpi_apartment_linked_at'=>now()]);
+            }
+            if($row->asset_kind&&$row->glpi_target_asset_id&&!$row->glpi_target_linked_at){
+                if(!$row->glpi_target_asset_id||GlpiSlots::ticketTarget($client,(int)$row->apartment_id,$row->asset_kind,(int)$row->asset_local_id,$row->asset_code,(int)$row->entity_id)!==(int)$row->glpi_target_asset_id)return null;
+                $client->ensureTicketAsset((int)$remote,$row->asset_kind,(int)$row->glpi_target_asset_id);
+                $q->update(['glpi_target_linked_at'=>now()]);
             }
             $q->update(['sync_state'=>'synced','remote_status'=>(int)($snapshot['ticket']['status'] ?? 0),'remote_validation'=>isset($snapshot['ticket']['global_validation'])?(int)$snapshot['ticket']['global_validation']:null,'checked_at'=>now(),'updated_at'=>now()]);
             return $snapshot;

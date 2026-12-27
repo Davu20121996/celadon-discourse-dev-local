@@ -63,7 +63,7 @@ final class GlpiHighLevelClient
         // Explicit selection of an already authorized profile; GLPI enforces its assignment.
         if($profile!=='')$client->withHeaders(['GLPI-Profile'=>$profile]);
         if($entity!==null)$client->withHeaders(['GLPI-Entity'=>(string)$entity]);
-        try{$response=match($method){'GET'=>$client->get($this->url($path),$data),'POST'=>$client->post($this->url($path),$data),'PATCH'=>$client->patch($this->url($path),$data),default=>throw new GlpiApiException('Unsupported GLPI HL method.',true)};}
+        try{$response=match($method){'GET'=>$client->get($this->url($path),$data),'POST'=>$client->post($this->url($path),$data),'PATCH'=>$client->patch($this->url($path),$data),'DELETE'=>$client->delete($this->url($path).'?force=false'),default=>throw new GlpiApiException('Unsupported GLPI HL method.',true)};}
         catch(ConnectionException){throw new GlpiApiException('GLPI High-Level API network failure.');}
         if(!$response->successful()){
             // Do not expose raw bodies, titles, details, headers, or OAuth credentials.
@@ -245,11 +245,19 @@ final class GlpiHighLevelClient
         return $schema['properties']??[];
     }
 
+    public function supportsTicketAssetLinks(): bool
+    {
+        $op=$this->operation('/Assistance/Ticket/{}/Item','post');
+        if($op===null||$this->operation('/Assistance/Ticket/{}/Item','get')===null)return false;
+        $props=$this->props($op);
+        return isset($props['itemtype'],$props['items_id'])&&!($props['itemtype']['readOnly']??false)&&!($props['items_id']['readOnly']??false);
+    }
+
     public function assertTicketCapabilities(int $requester,?int $asset,bool $approval=false): void
     {
         if($asset!==null){
             $op=$this->operation('/Assistance/Ticket/{}/Item','post');
-            if($op===null||$this->operation('/Assistance/Ticket/{}/Item','get')===null)throw new GlpiApiException('GLPI High-Level API has no Ticket associated-item endpoint. Apartment ticket remains queued; GLPI needs a version exposing this route.',true);
+            if($op===null||$this->operation('/Assistance/Ticket/{}/Item','get')===null)throw new GlpiApiException('GLPI High-Level API has no Ticket associated-item endpoint. Asset ticket remains queued; GLPI needs a version exposing this route.',true);
             $props=$this->props($op);
             if(!isset($props['itemtype'],$props['items_id']))throw new GlpiApiException('GLPI High-Level ticket asset payload is not supported by this adapter.',true);
         }
@@ -286,17 +294,24 @@ final class GlpiHighLevelClient
 
     public function ensureTicketApartment(int $ticket,int $asset): void
     {
+        $this->ensureTicketAsset($ticket,'apartment',$asset);
+    }
+
+    public function ensureTicketAsset(int $ticket,string $kind,int $asset): void
+    {
+        $type=GlpiAssetSchema::TYPES[$kind]??null;
+        if(!$type||$ticket<1||$asset<1)throw new GlpiApiException('Invalid GLPI ticket asset.');
         $lock=\Illuminate\Support\Facades\Cache::lock('glpi-hl-ticket-apartment-'.$ticket,90);
-        if(!$lock->get())throw new GlpiApiException('GLPI ticket apartment sync busy.');
+        if(!$lock->get())throw new GlpiApiException('GLPI ticket asset sync busy.');
         try{
             $this->assertTicketCapabilities($this->authenticatedUserId(),$asset);
-            $path='/Assistance/Ticket/'.$ticket.'/Item';$type=GlpiAssetSchema::TYPES['apartment'];
+            $path='/Assistance/Ticket/'.$ticket.'/Item';
             $rows=$this->read($path);if(!array_is_list($rows)||count($rows)>=100)throw new GlpiApiException('Incomplete GLPI ticket associated items.');
             $found=fn($r)=>($r['itemtype']??null)===$type&&$this->id($r['items_id']??null)===$asset;
             if(collect($rows)->contains($found))return;
-            if(collect($rows)->contains(fn($r)=>($r['itemtype']??null)===$type))throw new GlpiApiException('Conflicting GLPI ticket apartment.');
+            if(collect($rows)->contains(fn($r)=>($r['itemtype']??null)===$type))throw new GlpiApiException('Conflicting GLPI ticket asset.');
             $this->request('POST',$path,['itemtype'=>$type,'items_id'=>$asset]);
-            if(!collect($this->read($path))->contains($found))throw new GlpiApiException('GLPI ticket apartment link was not confirmed.');
+            if(!collect($this->read($path))->contains($found))throw new GlpiApiException('GLPI ticket asset link was not confirmed.');
         }finally{$lock->release();}
     }
 
@@ -337,6 +352,22 @@ final class GlpiHighLevelClient
             }
         }
         return ['ticket'=>$ticket,'followups'=>$followups];
+    }
+
+    /** GLPI HL deleteBySchema uses force=false for trash. Require the live contract to advertise it. */
+    public function trashTicket(int $id,string $title,int $entity,?int $requester=null): void
+    {
+        if($id<1)throw new GlpiApiException('Invalid ticket ID.',true);
+        $op=$this->operation('/Assistance/Ticket/{}','delete');
+        $parameters=$op['parameters']??[];
+        if(!$op||!collect($parameters)->contains(fn($p)=>($p['name']??null)==='force'&&($p['in']??null)==='query'&&($p['schema']['type']??null)==='boolean'))throw new GlpiApiException('GLPI High-Level ticket trash endpoint (force=false) is unavailable.',true);
+        $path='/Assistance/Ticket/'.$id;
+        $ticket=$this->project('Ticket',$this->read($path,[],$entity));
+        if((int)($ticket['id']??0)!==$id||($ticket['name']??null)!==$title||!isset($ticket['entities_id'])||(int)$ticket['entities_id']!==$entity)throw new GlpiApiException('GLPI ticket identity mismatch.',true);
+        if($requester!==null&&!$this->hasRequester($this->read($path.'/TeamMember',[],$entity),$requester))throw new GlpiApiException('GLPI requester mismatch.',true);
+        if((int)$ticket['is_deleted']===1)return;
+        $response=$this->request('DELETE',$path,[],$entity);
+        if($response->status()!==204)throw new GlpiApiException('GLPI did not confirm ticket trash.');
     }
 
     public function updateItem(string $type,int $id,array $input): void

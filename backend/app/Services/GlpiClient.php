@@ -27,6 +27,11 @@ final class GlpiClient
         $this->highLevel?->assertTicketCapabilities($requester,$asset,$approval);
     }
 
+    public function supportsTicketAssetLinks(): bool
+    {
+        return $this->highLevel?->supportsTicketAssetLinks()??true;
+    }
+
 
     public function ensureTicketRequester(int $ticket,int $requester,int $entity,string $title): void
     {
@@ -49,7 +54,7 @@ final class GlpiClient
     /** Move a verified MiniCRM ticket to GLPI Trash; never purge any item. */
     public function trashTicket(int $id,string $title,int $entity,?int $requester=null): void
     {
-        if($this->highLevel){throw new GlpiApiException('GLPI High-Level trash semantics are not verified; cannot delete ticket.',true);}
+        if($this->highLevel){$this->highLevel->trashTicket($id,$title,$entity,$requester);return;}
         if($id<1)throw new GlpiApiException('Invalid ticket ID.');
         $this->withSession(function(PendingRequest $client)use($id,$title,$entity,$requester){
             $path='Ticket/'.$id;$row=$this->read($client,$path);
@@ -206,11 +211,16 @@ final class GlpiClient
     /** Link the verified asset to a ticket as a real GLPI associated item. */
     public function ensureTicketApartment(int $ticket,int $asset): void
     {
-        if($this->highLevel){$this->highLevel->ensureTicketApartment($ticket,$asset);return;}
-        if($ticket<1||$asset<1)throw new GlpiApiException('Invalid GLPI ticket apartment.');
-        $type=\App\MiniCrm\Services\GlpiAssetSchema::TYPES['apartment'];
+        $this->ensureTicketAsset($ticket,'apartment',$asset);
+    }
+
+    public function ensureTicketAsset(int $ticket,string $kind,int $asset): void
+    {
+        $type=\App\MiniCrm\Services\GlpiAssetSchema::TYPES[$kind]??null;
+        if($ticket<1||$asset<1||!$type)throw new GlpiApiException('Invalid GLPI ticket asset.');
+        if($this->highLevel){$this->highLevel->ensureTicketAsset($ticket,$kind,$asset);return;}
         $lock=\Illuminate\Support\Facades\Cache::lock('glpi-ticket-apartment-'.$ticket,90);
-        if(!$lock->get())throw new GlpiApiException('GLPI apartment link busy.');
+        if(!$lock->get())throw new GlpiApiException('GLPI asset link busy.');
         try{
             $this->withSession(function(PendingRequest $client)use($ticket,$asset,$type){
                 $path='Ticket/'.$ticket.'/Item_Ticket';
@@ -219,8 +229,8 @@ final class GlpiClient
                 if($linked($rows))return;
                 if(count($rows)>=100||collect($rows)->contains(fn($row)=>($row['itemtype']??null)===$type))throw new GlpiApiException('GLPI ticket has conflicting or incomplete asset associations.');
                 $response=$client->post($this->url('Item_Ticket'),['input'=>['tickets_id'=>$ticket,'itemtype'=>$type,'items_id'=>$asset]]);
-                $this->ensureSuccess($response,'GLPI link apartment');
-                if(!$linked($this->read($client,$path,['range'=>'0-99'])))throw new GlpiApiException('GLPI apartment link not confirmed.');
+                $this->ensureSuccess($response,'GLPI link ticket asset');
+                if(!$linked($this->read($client,$path,['range'=>'0-99'])))throw new GlpiApiException('GLPI asset link not confirmed.');
             });
         }finally{$lock->release();}
     }

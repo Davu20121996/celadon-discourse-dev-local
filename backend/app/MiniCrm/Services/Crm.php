@@ -210,6 +210,7 @@ final class Crm
         $q = self::table('apartments')->where('id', $id);
         $apt = ($lock ? $q->lockForUpdate() : $q)->first();
         abort_unless($apt, 404);
+        if($lock)abort_if($apt->archived_at,409,'apartment_archived');
         $apt->is_active = (bool) $apt->is_active;
 
         return $apt;
