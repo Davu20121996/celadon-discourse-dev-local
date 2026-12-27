@@ -49,18 +49,18 @@ final class GlpiSlots
         // Use the prefix as a visibly provisional location, not as the authoritative GLPI tower.
         $buildingDefaulted=!is_string($tower)||trim($tower)===''||mb_strlen($tower)>64;
         if($buildingDefaulted){
-            $tower=preg_match('/\A([A-Z]+\d+)-(?:\d{1,2}-\d{2,3}|\d{3,4})\z/i',$code,$m)?strtoupper($m[1]):self::UNKNOWN_LOCATION;
+            $tower=$dev?'A8':(preg_match('/\A([A-Z]+\d+)-(?:\d{1,2}-\d{2,3}|\d{3,4})\z/i',$code,$m)?strtoupper($m[1]):self::UNKNOWN_LOCATION);
         }
-        // All newly cloned real apartments start at 2 PN until a resident's data is verified.
-        // Preserve the authoritative GLPI fields separately; do not overwrite a previously saved local quota.
-        $defaulted=!$dev;
+        // GLPI is authoritative when it provides a supported bedroom count.
+        // A missing or unsupported label must not be interpreted as a real count.
+        $defaulted=$bedrooms===null;
         if($defaulted)$bedrooms=2;
         // GLPI has no floor field: derive only from the structured asset-code convention.
         $floor=null;
         if(preg_match('/\A[A-Z]+\d+-([0-9]{1,2})-[0-9]{2,3}(?:-dev)?\z/i',$code,$m))$floor=(string)(int)$m[1];
         elseif(preg_match('/\A[A-Z]+\d+-([0-9]{1,2})[0-9]{2}\z/i',$code,$m))$floor=(string)(int)$m[1];
         $floorDefaulted=$floor===null;
-        if($dev)abort_if($buildingDefaulted||$floorDefaulted||$bedrooms===null,409,'glpi_clone_missing_data');
+        if($dev)abort_if($floorDefaulted,409,'glpi_clone_missing_data');
         if(!$buildingDefaulted&&preg_match('/\A(A[5-8])-/i',$code,$m))abort_unless(strcasecmp($m[1],$tower)===0,409,'glpi_asset_not_matched');
         return ['glpi_asset_id'=>$id,'entity_id'=>$entity,'code'=>$code,'building'=>$tower,'floor'=>$floor??self::UNKNOWN_LOCATION,'building_defaulted'=>$buildingDefaulted,'floor_defaulted'=>$floorDefaulted,'bedrooms'=>$bedrooms,'bedrooms_defaulted'=>$defaulted,'fields'=>$fields];
     }
@@ -70,14 +70,17 @@ final class GlpiSlots
         $type=GlpiAssetSchema::TYPES['apartment'];$entity=(int)config('minicrm.glpi_entity_id');
         abort_unless(config('minicrm.glpi_asset_types.apartment')===$type,409,'glpi_asset_not_matched');
         try{$page=GlpiClient::configured()->apartmentAssetPage($type,$offset);}catch(GlpiApiException $e){abort(422,$e->getMessage());}
-        $result=['created'=>0,'existing'=>0,'skipped'=>0,'skipped_dev'=>0,'defaulted'=>0,'location_defaulted'=>0,'location_updated'=>0,'errors'=>[],'next'=>$page['next']];
+        $result=['created'=>0,'existing'=>0,'skipped'=>0,'skipped_dev'=>0,'defaulted'=>0,'location_defaulted'=>0,'location_updated'=>0,'bedrooms_updated'=>0,'bedrooms_conflicts'=>[],'errors'=>[],'next'=>$page['next']];
         $lock=Cache::lock('minicrm-glpi-apartment-import',60);
         abort_unless($lock->get(),409,'glpi_clone_busy');
         try{
             foreach($page['rows'] as $row){
                 $raw=$row['raw'];
                 if(!isset($raw['entities_id'])||(int)$raw['entities_id']!==$entity||(int)($raw['is_deleted']??0)!==0){$result['skipped']++;continue;}
-                if((int)($raw['id']??0)===GlpiAssetSchema::DEV_ASSET_ID||preg_match('/(?:^|[-_\s])dev(?:$|[-_\s])|\A[A-Z]+\d+dev-/i',trim((string)($raw['name']??'')))){$result['skipped']++;$result['skipped_dev']++;continue;}
+                $code=trim((string)($raw['name']??''));$id=(int)($raw['id']??0);
+                // Keep the one explicitly designated demo asset; all other dev assets stay excluded.
+                $approvedDemo=$id===GlpiAssetSchema::DEV_ASSET_ID&&strcasecmp($code,GlpiAssetSchema::DEV_ASSET_CODE)===0;
+                if(!$approvedDemo&&($id===GlpiAssetSchema::DEV_ASSET_ID||preg_match('/(?:^|[-_\s])dev(?:$|[-_\s])|\A[A-Z]+\d+dev-/i',$code))){$result['skipped']++;$result['skipped_dev']++;continue;}
                 try{
                     $data=self::projectApartment($raw,$row['labels'],$entity);
                     $saved=self::storeApartment($r,$data);
@@ -85,6 +88,8 @@ final class GlpiSlots
                     if($saved['bedrooms_defaulted'])$result['defaulted']++;
                     if($saved['building_defaulted']||$saved['floor_defaulted'])$result['location_defaulted']++;
                     if($saved['location_updated'])$result['location_updated']++;
+                    if($saved['bedrooms_updated'])$result['bedrooms_updated']++;
+                    if($saved['bedrooms_conflict'])$result['bedrooms_conflicts'][]=['id'=>$data['glpi_asset_id'],'code'=>$data['code'],'reason'=>$saved['bedrooms_conflict']];
                 }catch(\Symfony\Component\HttpKernel\Exception\HttpExceptionInterface $e){
                     $result['skipped']++;$result['errors'][]=['id'=>(int)$raw['id'],'code'=>mb_substr((string)($raw['name']??''),0,64),'reason'=>$e->getMessage()];
                 }
@@ -169,7 +174,7 @@ final class GlpiSlots
             abort_if($existing->count()>1,409,'glpi_clone_duplicate');
             $a=$existing->first();
             abort_if($snapshot&&(!$a||(int)$snapshot->apartment_id!==(int)$a->id||$snapshot->remote_code!==$data['code']),409,'glpi_clone_duplicate');
-            $locationUpdated=false;
+            $locationUpdated=false;$bedroomsUpdated=false;$bedroomsConflict=null;
             if($a){
                 $a=Crm::apartment((int)$a->id,true);
                 abort_if($a->archived_at,409,'glpi_clone_archived');
@@ -188,6 +193,18 @@ final class GlpiSlots
                     Crm::audit($r,'glpi.apartment_location_updated','apartment',$a->id,$changes);
                     $a=(object)array_replace((array)$a,$changes);$locationUpdated=true;
                 }
+                if(!$data['bedrooms_defaulted']&&((int)$a->bedrooms!==$data['bedrooms']||$a->bedrooms_defaulted)){
+                    $bedrooms=$data['bedrooms'];
+                    // A quota downgrade must not invalidate existing residents or issued cards.
+                    if(Crm::occupancy($a->id)>($bedrooms===2?7:10)||CardPolicy::counts($a->id)['used']>($bedrooms===2?4:7)){
+                        $bedroomsConflict='glpi_asset_capacity_conflict';
+                    }else{
+                        $changes=['bedrooms'=>$bedrooms,'bedrooms_defaulted'=>false];
+                        Crm::table('apartments')->where('id',$a->id)->update($changes+['updated_at'=>now()]);
+                        Crm::audit($r,'glpi.bedrooms_synced','apartment',$a->id,['previous_bedrooms'=>(int)$a->bedrooms,'bedrooms'=>$bedrooms]);
+                        $a=(object)array_replace((array)$a,$changes);$bedroomsUpdated=true;
+                    }
+                }
                 $localId=$a->id;
             }else{
                 $localId=Crm::table('apartments')->insertGetId(array_intersect_key($data,array_flip(['code','building','floor','bedrooms','bedrooms_defaulted','building_defaulted','floor_defaulted']))+['is_active'=>false,'created_at'=>now(),'updated_at'=>now()]);
@@ -196,7 +213,7 @@ final class GlpiSlots
             $fields=$snapshot?array_replace(json_decode($snapshot->fields,true)??[],array_filter($data['fields'],fn($value)=>$value!==null&&$value!=='')):$data['fields'];
             Crm::table('glpi_apartment_snapshots')->updateOrInsert(['apartment_id'=>$localId],['code'=>$a->code??$data['code'],'remote_code'=>$data['code'],'building'=>$a->building??$data['building'],'glpi_asset_id'=>$id,'entity_id'=>$entity,'fields'=>json_encode($fields,JSON_THROW_ON_ERROR),'checked_at'=>now()]);
             if(!$a||!$snapshot)Crm::audit($r,'glpi.apartment_cloned','apartment',$localId,['glpi_asset_id'=>$id]);
-            return ['id'=>$localId,'code'=>$a->code??$data['code'],'created'=>!$a,'bedrooms_defaulted'=>(bool)($a->bedrooms_defaulted??$data['bedrooms_defaulted']),'building_defaulted'=>(bool)($a->building_defaulted??$data['building_defaulted']),'floor_defaulted'=>(bool)($a->floor_defaulted??$data['floor_defaulted']),'location_updated'=>$locationUpdated];
+            return ['id'=>$localId,'code'=>$a->code??$data['code'],'created'=>!$a,'bedrooms_defaulted'=>(bool)($a->bedrooms_defaulted??$data['bedrooms_defaulted']),'building_defaulted'=>(bool)($a->building_defaulted??$data['building_defaulted']),'floor_defaulted'=>(bool)($a->floor_defaulted??$data['floor_defaulted']),'location_updated'=>$locationUpdated,'bedrooms_updated'=>$bedroomsUpdated,'bedrooms_conflict'=>$bedroomsConflict];
         },3);
     }
 

@@ -48,17 +48,46 @@ final class GlpiHighLevelTest extends TestCase
             $start=(int)$query['start'];return Http::response([$rows[$start]],206,['Content-Range'=>$start.'-'.$start.'/2']);
         });
         $base='/api/v1/minicrm/admin/apartments';
-        $this->postJson($base.'/clone-glpi-all',['offset'=>0])->assertOk()->assertJsonPath('data.created',1)->assertJsonPath('data.defaulted',1)->assertJsonPath('data.next',1);
-        $this->postJson($base.'/clone-glpi-all',['offset'=>1])->assertOk()->assertJsonPath('data.created',1)->assertJsonPath('data.defaulted',1)->assertJsonPath('data.next',null);
+        $this->postJson($base.'/clone-glpi-all',['offset'=>0])->assertOk()->assertJsonPath('data.created',1)->assertJsonPath('data.defaulted',0)->assertJsonPath('data.next',1);
+        $this->postJson($base.'/clone-glpi-all',['offset'=>1])->assertOk()->assertJsonPath('data.created',1)->assertJsonPath('data.defaulted',0)->assertJsonPath('data.next',null);
         $this->getJson($base.'/glpi-preview?reference=775')->assertOk()->assertJsonPath('data.code','A6-15-03')->assertJsonPath('data.bedrooms',2);
         $this->assertDatabaseHas('minicrm_glpi_apartment_snapshots',['glpi_asset_id'=>775,'entity_id'=>4]);
-        $this->assertDatabaseHas('minicrm_apartments',['code'=>'A6-15-04','bedrooms'=>2,'bedrooms_defaulted'=>true,'is_active'=>false]);
+        $this->assertDatabaseHas('minicrm_apartments',['code'=>'A6-15-04','bedrooms'=>3,'bedrooms_defaulted'=>false,'is_active'=>false]);
         $apt=DB::table('minicrm_apartments')->where('code','A6-15-04')->first();
         $this->assertSame('3PN',json_decode(DB::table('minicrm_glpi_apartment_snapshots')->where('apartment_id',$apt->id)->value('fields'),true)['so_phong_ngu']);
         $this->putJson($base.'/'.$apt->id,['code'=>$apt->code,'building'=>'A6','floor'=>'15','bedrooms'=>3,'confirm_bedrooms'=>true])->assertOk();
         $this->postJson($base.'/clone-glpi-all',['offset'=>1])->assertOk()->assertJsonPath('data.existing',1)->assertJsonPath('data.defaulted',0);
         $this->assertDatabaseHas('minicrm_apartments',['id'=>$apt->id,'bedrooms'=>3,'bedrooms_defaulted'=>false]);
         Http::assertNotSent(fn(Request $r)=>str_contains($r->url(),'apirest.php'));
+    }
+
+    public function test_repeated_clone_refreshes_bedrooms_from_verified_dropdown_ids(): void
+    {
+        $this->actingAs(BackendAdmin::forceCreate(['id'=>1,'email'=>'bedroom-sync@example.test','password'=>'password']),'backend_admin');
+        $dropdown=11;
+        Http::fake(function(Request $r)use(&$dropdown){
+            if(parse_url($r->url(),PHP_URL_PATH)==='/api.php/token')return $this->token($r);
+            return Http::response([['id'=>775,'name'=>'A6-15-03','entity'=>['id'=>4],'custom_thap'=>'A6','custom_fields'=>['so_phong_ngu'=>['id'=>$dropdown]],'groups'=>[['id'=>1,'name'=>'Chủ sở hữu'],['id'=>2,'name'=>'Cư dân']]]]);
+        });
+        $base='/api/v1/minicrm/admin/apartments';
+        $this->postJson($base.'/clone-glpi-all',['offset'=>0])->assertOk()->assertJsonPath('data.defaulted',1);
+        $row=DB::table('minicrm_apartments')->where('code','A6-15-03')->first();
+        $dropdown=13;
+        $this->postJson($base.'/clone-glpi-all',['offset'=>0])->assertOk()->assertJsonPath('data.bedrooms_updated',1)->assertJsonPath('data.defaulted',0);
+        $this->assertDatabaseHas('minicrm_apartments',['id'=>$row->id,'bedrooms'=>3,'bedrooms_defaulted'=>false,'is_active'=>false]);
+        $dropdown=12;
+        $this->postJson($base.'/clone-glpi-all',['offset'=>0])->assertOk()->assertJsonPath('data.bedrooms_updated',1);
+        $this->assertDatabaseHas('minicrm_apartments',['id'=>$row->id,'bedrooms'=>2,'bedrooms_defaulted'=>false]);
+        $dropdown=14;
+        $this->postJson($base.'/clone-glpi-all',['offset'=>0])->assertOk()->assertJsonPath('data.bedrooms_updated',0);
+        $this->assertDatabaseHas('minicrm_apartments',['id'=>$row->id,'bedrooms'=>2,'bedrooms_defaulted'=>false]);
+        $this->getJson($base)->assertOk()->assertJsonPath('data.0.glpi_bedrooms_label','4PN');
+        $this->assertDatabaseCount('minicrm_apartments',1);
+        $this->assertDatabaseHas('minicrm_groups',['name'=>'Chủ sở hữu']);
+        $this->assertDatabaseHas('minicrm_groups',['name'=>'Cư dân']);
+        $this->assertDatabaseCount('minicrm_group_users',0);
+        $fields=json_decode(DB::table('minicrm_glpi_apartment_snapshots')->where('apartment_id',$row->id)->value('fields'),true);
+        $this->assertSame('Chủ sở hữu, Cư dân',$fields['groups']);
     }
 
     public function test_missing_associated_item_route_stops_ticket_before_any_remote_write(): void
@@ -74,20 +103,26 @@ final class GlpiHighLevelTest extends TestCase
         Http::assertNotSent(fn(Request $r)=>$r->method()==='POST'&&!str_ends_with($r->url(),'/token'));
     }
 
-    public function test_bulk_clone_skips_dev_and_uses_provisional_bedrooms_for_numeric_dropdowns(): void
+    public function test_bulk_clone_keeps_approved_demo_and_skips_other_dev_assets(): void
     {
         $this->actingAs(BackendAdmin::forceCreate(['id'=>1,'email'=>'default@example.test','password'=>'password']),'backend_admin');
         Http::fake(function(Request $r){
             $path=parse_url($r->url(),PHP_URL_PATH);
             if($path==='/api.php/token')return $this->token($r);
             return Http::response([
-                ['id'=>775,'name'=>'A6-15-03','entity'=>['id'=>4],'custom_thap'=>'4','custom_so_phong_ngu'=>'12'],
-                ['id'=>1040,'name'=>'S2-0-28-dev','entity'=>['id'=>4],'custom_thap'=>'4','custom_so_phong_ngu'=>'12'],
-            ],206,['Content-Range'=>'0-1/2']);
+                ['id'=>775,'name'=>'A6-15-03','entity'=>['id'=>4],'custom_thap'=>'4','custom_so_phong_ngu'=>'999'],
+                ['id'=>1040,'name'=>'S2-0-28-dev','entity'=>['id'=>4],'custom_thap'=>'4','custom_so_phong_ngu'=>'11'],
+                ['id'=>1041,'name'=>'A6dev-1501','entity'=>['id'=>4],'custom_thap'=>'A6','custom_so_phong_ngu'=>'12'],
+                ['id'=>1042,'name'=>'S2-0-28-dev','entity'=>['id'=>4],'custom_thap'=>'A8','custom_so_phong_ngu'=>'12'],
+            ],206,['Content-Range'=>'0-3/4']);
         });
         $base='/api/v1/minicrm/admin/apartments';
-        $this->postJson($base.'/clone-glpi-all',['offset'=>0])->assertOk()->assertJsonPath('data.created',1)->assertJsonPath('data.defaulted',1)->assertJsonPath('data.skipped_dev',1);
-        $this->assertDatabaseMissing('minicrm_apartments',['code'=>'S2-0-28-dev']);
+        $this->postJson($base.'/clone-glpi-all',['offset'=>0])->assertOk()->assertJsonPath('data.created',2)->assertJsonPath('data.defaulted',2)->assertJsonPath('data.skipped_dev',2);
+        $this->assertDatabaseHas('minicrm_apartments',['code'=>'S2-0-28-dev','building'=>'A8','floor'=>'0','bedrooms'=>2,'bedrooms_defaulted'=>true,'is_active'=>false]);
+        $this->assertDatabaseHas('minicrm_glpi_apartment_snapshots',['remote_code'=>'S2-0-28-dev','glpi_asset_id'=>1040]);
+        $this->assertDatabaseMissing('minicrm_apartments',['code'=>'A6dev-1501']);
+        $this->postJson($base.'/clone-glpi-all',['offset'=>0])->assertOk()->assertJsonPath('data.created',0)->assertJsonPath('data.existing',2)->assertJsonPath('data.skipped_dev',2);
+        $this->assertDatabaseCount('minicrm_apartments',2);
         $apt=DB::table('minicrm_apartments')->where('code','A6-15-03')->first();
         $this->assertEquals(2,$apt->bedrooms);$this->assertTrue((bool)$apt->bedrooms_defaulted);
         $data=['code'=>$apt->code,'building'=>'A6','floor'=>'15','bedrooms'=>2];

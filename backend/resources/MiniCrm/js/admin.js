@@ -626,8 +626,8 @@ async function loadApartments() {
         <thead><tr><th>Mã căn</th><th>Tòa</th><th>Tầng</th><th>Phòng ngủ</th><th>GLPI Asset</th><th>Sức chứa</th><th>Trạng thái căn</th><th></th></tr></thead>
         <tbody>${meta.items.map((a) => `
           <tr>
-            <td><a href="#/apartments/${a.id}"><strong>${esc(a.code)}</strong></a></td>
-            <td>${esc(a.building)}${a.building_defaulted?'<div class="small muted">Chờ xác minh</div>':''}</td><td>${esc(a.floor)}${a.floor_defaulted?'<div class="small muted">Chờ xác minh</div>':''}</td><td>${esc(a.bedrooms)}${a.bedrooms_defaulted?`<div>${provisionalBedroomBadge(a)}</div>`:''}</td><td>${a.glpi_asset_id?`#${esc(a.glpi_asset_id)}`:'<span class="muted">Chưa liên kết</span>'}${provisionalLocationBadge(a)?`<div>${provisionalLocationBadge(a)}</div>`:''}</td>
+            <td><a href="#/apartments/${a.id}"><strong>${esc(a.code)}</strong></a>${String(a.code).toLowerCase()==='s2-0-28-dev'?' <span class="badge badge--neutral">Demo</span>':''}</td>
+            <td>${esc(a.building)}${a.building_defaulted?'<div class="small muted">Chờ xác minh</div>':''}</td><td>${esc(a.floor)}${a.floor_defaulted?'<div class="small muted">Chờ xác minh</div>':''}</td><td>${esc(a.bedrooms)}${a.bedrooms_defaulted?`<div>${provisionalBedroomBadge(a)}</div>`:''}${a.glpi_asset_id&&a.glpi_bedrooms_label&&String(a.glpi_bedrooms_label).replace(/\s/g,'').toUpperCase()!==`${a.bedrooms}PN`?`<div class="small muted">GLPI: ${esc(a.glpi_bedrooms_label)}</div>`:''}</td><td>${a.glpi_asset_id?`#${esc(a.glpi_asset_id)}`:'<span class="muted">Chưa liên kết</span>'}${provisionalLocationBadge(a)?`<div>${provisionalLocationBadge(a)}</div>`:''}</td>
             <td>${capacityHtml(a)}</td>
             <td>${a.archived_at?'<span class="badge badge--neutral">Đã xóa mềm</span>':activationBadge(Boolean(a.is_active))}${a.is_active && !me.system_active ? '<div class="small muted">Hệ thống đang Inactive</div>' : ''}</td>
             <td><div class="row-actions">
@@ -643,16 +643,17 @@ async function loadApartments() {
 }
 
 async function cloneAllGlpiApartments(button) {
-  if(!await confirmDialog({title:'Clone tất cả căn hộ từ GLPI?',message:'Đọc toàn bộ căn hộ thật trong entity đã cấu hình. Mỗi căn mới mặc định 2 PN, có tag Dữ liệu mặc định và ở trạng thái Inactive. Giữ nguyên số PN của căn đã có; không sao chép cư dân hoặc thẻ, không sửa GLPI.',confirmLabel:'Bắt đầu clone'}))return;
+  if(!await confirmDialog({title:'Clone tất cả căn hộ từ GLPI?',message:'Đọc căn hộ thật và căn demo S2-0-28-dev trong entity đã cấu hình. Bỏ qua những căn dev khác. Lấy số PN thật từ GLPI; chỉ mặc định 2 PN khi chưa có số PN được hỗ trợ. Căn mới ở trạng thái Inactive. Cập nhật số PN căn đã có nếu không xung đột hạn mức; không sao chép cư dân hoặc thẻ, không sửa GLPI.',confirmLabel:'Bắt đầu clone'}))return;
   const host=contentEl.querySelector('[data-glpi-import-status]');
   if(!host)return;
   button.disabled=true;
   host.hidden=false;
-  const totals={created:0,existing:0,skipped:0,skipped_dev:0,defaulted:0,location_defaulted:0,location_updated:0};
+  const totals={created:0,existing:0,skipped:0,skipped_dev:0,defaulted:0,location_defaulted:0,location_updated:0,bedrooms_updated:0};
   const errors=[];
+  const bedroomConflicts=[];
   let offset=0;
   const status=(message)=>{
-    host.innerHTML=`<div class="notice notice--info"><strong>${esc(message)}</strong><p>Tạo mới: ${totals.created} · Đã có / cập nhật: ${totals.existing} · Bỏ qua: ${totals.skipped} (dev: ${totals.skipped_dev}) · 2 PN mặc định: ${totals.defaulted} · Vị trí mặc định: ${totals.location_defaulted} · Đã bổ sung vị trí: ${totals.location_updated}</p>${totals.defaulted||totals.location_defaulted?'<p>Các căn có tag dữ liệu mặc định được giữ lại để xác minh; lần đồng bộ sau sẽ bổ sung vị trí đã có từ GLPI.</p>':''}${errors.length?`<details><summary>${errors.length} căn cần kiểm tra</summary><ul>${errors.map(item=>`<li>${esc(item.code)} (#${esc(item.id)}): ${esc(item.reason==='glpi_clone_missing_data'?'Thiếu mã hoặc ID căn hợp lệ':item.reason==='glpi_clone_duplicate'?'Trùng mã hoặc xung đột liên kết':item.reason==='glpi_clone_archived'?'Căn dev đã xóa mềm':item.reason)}</li>`).join('')}</ul></details>`:''}</div>`;
+    host.innerHTML=`<div class="notice notice--info"><strong>${esc(message)}</strong><p>Tạo mới: ${totals.created} · Đã có / cập nhật: ${totals.existing} · Bỏ qua: ${totals.skipped} (dev: ${totals.skipped_dev}) · 2 PN mặc định: ${totals.defaulted} · Vị trí mặc định: ${totals.location_defaulted} · Đã bổ sung vị trí: ${totals.location_updated} · Đã cập nhật PN: ${totals.bedrooms_updated}</p>${bedroomConflicts.length?`<details><summary>${bedroomConflicts.length} căn chưa cập nhật PN do xung đột hạn mức</summary><ul>${bedroomConflicts.map(item=>`<li>${esc(item.code)} (#${esc(item.id)}): Hạn mức mới thấp hơn số cư dân hoặc thẻ hiện tại.</li>`).join('')}</ul></details>`:''}${totals.defaulted||totals.location_defaulted?'<p>Các căn có tag dữ liệu mặc định được giữ lại để xác minh; lần đồng bộ sau sẽ bổ sung vị trí và số PN hợp lệ từ GLPI.</p>':''}${errors.length?`<details><summary>${errors.length} căn cần kiểm tra</summary><ul>${errors.map(item=>`<li>${esc(item.code)} (#${esc(item.id)}): ${esc(item.reason==='glpi_clone_missing_data'?'Thiếu mã hoặc ID căn hợp lệ':item.reason==='glpi_clone_duplicate'?'Trùng mã hoặc xung đột liên kết':item.reason==='glpi_clone_archived'?'Căn dev đã xóa mềm':item.reason)}</li>`).join('')}</ul></details>`:''}</div>`;
   };
   try {
     do {
@@ -660,6 +661,7 @@ async function cloneAllGlpiApartments(button) {
       const result=dataOf(await api.post('/apartments/clone-glpi-all',{offset}));
       for(const key of Object.keys(totals))totals[key]+=result[key]??0;
       errors.push(...result.errors);
+      bedroomConflicts.push(...(result.bedrooms_conflicts??[]));
       if(result.next!==null&&(!Number.isInteger(result.next)||result.next<=offset))throw new Error('GLPI trả về phân trang không hợp lệ.');
       offset=result.next;
     }while(offset!==null);
@@ -691,7 +693,7 @@ async function cloneGlpiApartment() {
   });
   if(accepted&&result){
     apartmentOptionsPromise=null;
-    toast(result.created?'Đã clone căn hộ '+result.code:'Căn hộ đã có trong MiniCRM.');
+    toast(result.bedrooms_conflict?'Chưa cập nhật số PN do xung đột hạn mức.':result.created?'Đã clone căn hộ '+result.code:'Đã cập nhật dữ liệu căn hộ từ GLPI.',result.bedrooms_conflict?'error':undefined);
     window.location.hash=`#/apartments/${result.id}`;
   }
 }
@@ -726,7 +728,7 @@ async function apartmentForm(apartment = null) {
 
 const glpiSlotLabels={unchecked:'Chưa đối chiếu',empty:'Slot trống',no_code:'Chưa có mã',type_unconfigured:'Chưa cấu hình loại Asset',matched:'Khớp mã GLPI',not_found:'Chưa tìm thấy mã',ambiguous:'Trùng / không rõ mã',unavailable:'Không đọc được GLPI',inactive:'Chưa hiệu lực',no_account:'Chưa có tài khoản GLPI',in_group:'Đã có trong Department',ready_to_add:'Khớp user · Chờ thêm'};
 Object.assign(glpiSlotLabels,{relation_mismatch:'Sai liên kết Asset GLPI',parent_unverified:'Chưa xác minh Asset cha'});
-const glpiFieldLabels={layout:'Layout',loai_hinh:'Loại hình',so_phieu_bieu_quyet:'Số phiếu biểu quyết',so_phong_ngu:'Số PN',thap:'Tháp',dien_tich_thong_thuy:'Diện tích thông thuỷ (m²)',dien_tich_tim_tuong:'Diện tích tim tường (m²)',hinh_layout:'Hình Layout',tong_dien_tich_o_xe:'Tổng diện tích ô xe (m²)',dien_tich:'Diện tích (m²)',can_ho:'Asset căn hộ',ho_ten_chu_the:'Họ tên chủ thẻ',bien_so_xe_may:'Biển số xe máy',o_xe:'Asset ô xe',bien_so_oto:'Biển số ô tô',loai_xe:'Loại xe',nhan_hieu:'Nhãn hiệu',mau_sac:'Màu sắc'};
+const glpiFieldLabels={groups:'Group GLPI',layout:'Layout',loai_hinh:'Loại hình',so_phieu_bieu_quyet:'Số phiếu biểu quyết',so_phong_ngu:'Số PN',thap:'Tháp',dien_tich_thong_thuy:'Diện tích thông thuỷ (m²)',dien_tich_tim_tuong:'Diện tích tim tường (m²)',hinh_layout:'Hình Layout',tong_dien_tich_o_xe:'Tổng diện tích ô xe (m²)',dien_tich:'Diện tích (m²)',can_ho:'Asset căn hộ',ho_ten_chu_the:'Họ tên chủ thẻ',bien_so_xe_may:'Biển số xe máy',o_xe:'Asset ô xe',bien_so_oto:'Biển số ô tô',loai_xe:'Loại xe',nhan_hieu:'Nhãn hiệu',mau_sac:'Màu sắc'};
 function glpiFields(fields) {
   return fields&&Object.keys(fields).length?`<dl class="glpi-field-list">${Object.entries(fields).map(([key,value])=>`<div><dt>${esc(glpiFieldLabels[key]??key)}</dt><dd>${esc(value??'Chưa có dữ liệu')}</dd></div>`).join('')}</dl>`:'';
 }
@@ -812,7 +814,7 @@ async function renderApartmentDetail(apartmentId) {
     host.innerHTML = `
       <div class="panel" style="margin-bottom:1.2rem">
         <div class="panel__head">
-          <div><h2>Căn hộ ${esc(a.code)}</h2><p class="muted">${esc(a.building)} · Tầng ${esc(a.floor)} · ${esc(a.bedrooms)} phòng ngủ</p></div>
+          <div><h2>Căn hộ ${esc(a.code)}${String(a.code).toLowerCase()==='s2-0-28-dev'?' <span class="badge badge--neutral">Demo</span>':''}</h2><p class="muted">${esc(a.building)} · Tầng ${esc(a.floor)} · ${esc(a.bedrooms)} phòng ngủ</p></div>
           <div class="row-actions">
             <a class="btn btn--secondary" href="#/apartments">← Danh sách căn hộ</a>
             ${isBql() ? '<button type="button" class="btn btn--secondary" data-open-apt-history>Lịch sử căn hộ</button>' : ''}

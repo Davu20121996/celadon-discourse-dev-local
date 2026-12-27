@@ -124,7 +124,7 @@ final class GlpiHighLevelClient
                 $value=$row[$key]??$row[$name]??$row['custom_fields'][$key]??$row['custom_fields'][$name]??$row['custom'][$name]??null;
                 if($value===null)continue;
                 if($fieldType==='relation')$value=$this->id($value);
-                elseif($fieldType==='dropdown'&&is_array($value))$value=$value['name']??$value['label']??null;
+                elseif($fieldType==='dropdown'&&is_array($value))$value=$value['name']??$value['label']??$value['id']??null;
                 $row[$key]=$value;
             }
             // The HL list returns active items by default, where is_deleted is absent.

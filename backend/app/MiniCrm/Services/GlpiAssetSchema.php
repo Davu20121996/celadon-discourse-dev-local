@@ -7,6 +7,8 @@ final class GlpiAssetSchema
 {
     public const DEV_ASSET_CODE = 'S2-0-28-dev';
     public const DEV_ASSET_ID = 1040;
+    // Verified in the Alnata Plus GLPI SoPhongNgu dropdown. Labels from the API take precedence.
+    public const BEDROOM_DROPDOWN = [11=>'Không có',12=>'2PN',13=>'3PN',14=>'4PN'];
     public const TYPES = [
         'apartment'=>'Glpi\\CustomAsset\\CanHoAsset',
         'parking'=>'Glpi\\CustomAsset\\OXeOtoAsset',
@@ -46,7 +48,20 @@ final class GlpiAssetSchema
                 // An integer is an internal dropdown ID, not a number of bedrooms or a display label.
                 $resolved=is_string($label)&&trim($label)!==''&&(!is_numeric(trim($label))||(array_key_exists($key,$labels)&&(string)$label!==(string)$value));
                 $result[$name]=$resolved?mb_substr(trim($label),0,200):null;
+                if($kind==='apartment'&&$name==='so_phong_ngu'&&!$resolved&&(is_int($value)||is_string($value)&&ctype_digit($value)))$result[$name]=self::BEDROOM_DROPDOWN[(int)$value]??null;
             } else $result[$name]=is_string($value)?mb_substr(trim($value),0,200):null;
+        }
+        if($kind==='apartment'){
+            $groups=$labels['groups']??$record['groups']??$labels['group']??$record['group']??null;
+            if(is_array($groups)){
+                if(isset($groups['name']))$groups=[$groups];
+                $names=[];
+                foreach($groups as $group){
+                    $name=is_array($group)?($group['name']??null):$group;
+                    if(is_string($name)&&trim($name)!==''&&!is_numeric(trim($name)))$names[]=mb_substr(trim($name),0,128);
+                }
+                if($names||$groups===[])$result['groups']=$names?implode(', ',array_unique($names)):'—';
+            }
         }
         // FaceID content is deliberately not copied, displayed or stored in this projection.
         return $result;

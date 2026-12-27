@@ -89,12 +89,12 @@ final class AdminTicketTrashTest extends TestCase
             $this->fail('Unexpected GLPI endpoint '.$path);
         });
         $base='/api/v1/minicrm/admin/apartments';
-        $this->getJson($base.'/glpi-preview?reference=775')->assertOk()->assertJsonPath('data.building','A6')->assertJsonPath('data.floor','15')->assertJsonPath('data.bedrooms',2)->assertJsonPath('data.bedrooms_defaulted',true)->assertJsonPath('data.fields.so_phong_ngu','3PN')->assertJsonMissingPath('data.fields.users_id');
+        $this->getJson($base.'/glpi-preview?reference=775')->assertOk()->assertJsonPath('data.building','A6')->assertJsonPath('data.floor','15')->assertJsonPath('data.bedrooms',3)->assertJsonPath('data.bedrooms_defaulted',false)->assertJsonPath('data.fields.so_phong_ngu','3PN')->assertJsonMissingPath('data.fields.users_id');
         $this->assertDatabaseCount('minicrm_apartments',0);
         $body=['glpi_asset_id'=>775,'code'=>'A6-15-03'];
         $this->postJson($base.'/clone-glpi',$body)->assertOk()->assertJsonPath('data.created',true);
         $this->postJson($base.'/clone-glpi',$body)->assertOk()->assertJsonPath('data.created',false);
-        $this->assertDatabaseHas('minicrm_apartments',['code'=>'A6-15-03','building'=>'A6','floor'=>'15','bedrooms'=>2,'bedrooms_defaulted'=>true,'is_active'=>false]);
+        $this->assertDatabaseHas('minicrm_apartments',['code'=>'A6-15-03','building'=>'A6','floor'=>'15','bedrooms'=>3,'bedrooms_defaulted'=>false,'is_active'=>false]);
         $this->assertDatabaseCount('minicrm_apartments',1);
         $this->assertDatabaseCount('minicrm_memberships',0);
         $valid=false;

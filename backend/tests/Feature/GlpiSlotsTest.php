@@ -132,7 +132,7 @@ final class GlpiSlotsTest extends TestCase
         $this->postJson($url,['offset'=>0])->assertOk()->assertJsonPath('data.created',1)->assertJsonPath('data.existing',1)->assertJsonPath('data.skipped',0)->assertJsonPath('data.next',2);
         $this->postJson($url,['offset'=>2])->assertOk()->assertJsonPath('data.skipped',1)->assertJsonPath('data.created',1)->assertJsonPath('data.defaulted',1)->assertJsonPath('data.next',null);
         $this->postJson($url,['offset'=>0])->assertOk()->assertJsonPath('data.created',0)->assertJsonPath('data.existing',2);
-        $this->assertDatabaseHas('minicrm_apartments',['id'=>$existing,'code'=>'1503','bedrooms'=>2,'is_active'=>true]);
+        $this->assertDatabaseHas('minicrm_apartments',['id'=>$existing,'code'=>'1503','bedrooms'=>3,'is_active'=>true]);
         $this->assertDatabaseHas('minicrm_glpi_apartment_snapshots',['apartment_id'=>$existing,'glpi_asset_id'=>775,'remote_code'=>'A6-15-03']);
         $this->assertDatabaseHas('minicrm_apartments',['code'=>'A6-15-04','is_active'=>false]);
         $this->assertDatabaseHas('minicrm_apartments',['code'=>'A6-15-06','bedrooms'=>2,'bedrooms_defaulted'=>true,'is_active'=>false]);
