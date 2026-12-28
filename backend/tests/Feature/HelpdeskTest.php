@@ -38,7 +38,7 @@ final class HelpdeskTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
-        config(['helpdesk.enabled'=>true,'bridge.mock_mode'=>false,'helpdesk.entity_id'=>0,
+        config(['helpdesk.enabled'=>true,'helpdesk.requester_mode'=>'resident','bridge.mock_mode'=>false,'helpdesk.entity_id'=>0,
             'helpdesk.categories'=>['incident'=>[7=>'Electrical'],'request'=>[8=>'Service']],
             'services.glpi.base_url'=>'http://glpi_web','services.glpi.user_token'=>'fake-user','services.glpi.app_token'=>'fake-app']);
         Http::preventStrayRequests();
@@ -46,6 +46,7 @@ final class HelpdeskTest extends TestCase
             $path=parse_url($r->url(),PHP_URL_PATH);
             if(str_ends_with($path,'/initSession')) return $this->glpiUnavailable?Http::response([],503):Http::response(['session_token'=>'fake-session']);
             if(str_ends_with($path,'/killSession')) return Http::response([]);
+            if(str_ends_with($path,'/getFullSession')) return Http::response(['session'=>['glpiID'=>31]]);
             if(str_ends_with($path,'/ITILCategory/18')) return Http::response(['id'=>18,'entities_id'=>0,'is_request'=>1,'is_incident'=>0]);
             if(str_ends_with($path,'/ITILCategory/19')) return Http::response(['id'=>19,'entities_id'=>99,'is_request'=>1]);
             if(str_ends_with($path,'/search/User')) return Http::response(['totalcount'=>1,'data'=>[['2'=>31]]]);
@@ -193,6 +194,55 @@ final class HelpdeskTest extends TestCase
         $this->postJson($path)->assertConflict();
         $this->assertSame(1,$this->posts);
         $this->assertDatabaseCount('helpdesk_tickets',1);
+    }
+
+    public function test_staff_refresh_reads_glpi_status_without_creating_or_updating_ticket(): void
+    {
+        $this->resident();
+        $id=$this->postJson(self::API.'/tickets',$this->payload())->assertCreated()->json('data.id');
+        $path='/api/v1/minicrm/admin/helpdesk/tickets/'.$id.'/refresh';
+        $this->postJson($path)->assertUnauthorized();
+        config(['auth.backend_admin.enabled'=>true]);
+        $admin=BackendAdmin::forceCreate(['id'=>1,'email'=>'refresh@example.test','password'=>'test-password']);
+        $this->actingAs($admin,'backend_admin');
+        $this->ticketStatus=10;$this->ticketValidation=2;
+        $this->postJson($path)->assertOk()->assertJsonPath('data.status',10);
+        $this->getJson('/api/v1/minicrm/admin/tickets?kind=helpdesk')->assertOk()->assertJsonPath('data.0.status','pending')->assertJsonPath('data.0.workflow_stage','submitted');
+        $this->ticketStatus=5;$this->ticketValidation=3;
+        $this->postJson($path,['status'=>6])->assertOk()->assertJsonPath('data.status',5)->assertJsonPath('data.live',true)->assertJsonPath('data.progress','done');
+        $this->getJson('/api/v1/minicrm/admin/tickets?kind=helpdesk')->assertOk()->assertJsonPath('data.0.status','approved')->assertJsonPath('data.0.workflow_stage','done');
+        $this->ticketValidation=4;
+        $this->postJson($path)->assertOk()->assertJsonPath('data.progress','rejected');
+        $this->getJson('/api/v1/minicrm/admin/tickets?kind=helpdesk')->assertOk()->assertJsonPath('data.0.status','rejected')->assertJsonPath('data.0.workflow_stage','rejected');
+        $this->glpiUnavailable=true;
+        $this->postJson($path)->assertAccepted()->assertJsonPath('data.live',false)->assertJsonPath('data.progress','rejected');
+        $this->assertSame(1,$this->posts);
+        $this->assertSame(0,$this->closes);
+    }
+
+    public function test_shared_service_requester_keeps_resident_ownership_and_checks_remote_marker(): void
+    {
+        $owner=$this->resident();
+        $this->glpiUnavailable=true;
+        $id=$this->postJson(self::API.'/tickets',$this->payload())->assertAccepted()->json('data.id');
+        config(['helpdesk.requester_mode'=>'service']);
+        $this->glpiUnavailable=false;
+        $this->postJson(self::API.'/tickets/'.$id.'/retry')->assertCreated()->assertJsonPath('data.ticket_number',41);
+        $this->assertDatabaseHas('helpdesk_tickets',['id'=>$id,'user_id'=>$owner->id,'requester_id'=>31,'requester_mode'=>'service','sync_state'=>'synced']);
+        Http::assertSent(fn(Request $r)=>str_ends_with($r->url(),'/Ticket')&&$r->method()==='POST'&&str_contains($r['input']['content'],'MiniCRM #'.$owner->id));
+        Http::assertNotSent(fn(Request $r)=>str_contains($r->url(),'/search/User'));
+        config(['helpdesk.requester_mode'=>'resident']); // Already-synced tickets retain their mode.
+        $this->getJson(self::API.'/tickets/'.$id)->assertOk()->assertJsonPath('data.live',true);
+        $this->resident();
+        $this->getJson(self::API.'/tickets/'.$id)->assertNotFound();
+        $this->postJson(self::API.'/tickets/'.$id.'/close')->assertNotFound();
+        $this->resident($owner);
+        $this->title='Other ticket from same GLPI service account';
+        $this->getJson(self::API.'/tickets/'.$id)->assertOk()->assertJsonPath('data.live',false)->assertJsonPath('data.description',null)->assertJsonCount(0,'data.timeline');
+        $this->postJson(self::API.'/tickets/'.$id.'/close')->assertConflict();
+        $this->assertDatabaseHas('helpdesk_tickets',['id'=>$id,'sync_state'=>'blocked']);
+        $this->assertSame(1,$this->posts);
+        $this->assertSame(0,$this->closes);
     }
 
     public function test_demo_ticket_full_lifecycle_never_contacts_glpi(): void

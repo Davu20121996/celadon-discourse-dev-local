@@ -134,7 +134,7 @@ final class GlpiHighLevelTest extends TestCase
 
     public function test_general_helpdesk_ticket_can_send_without_asset_route_but_keeps_location(): void
     {
-        config(['helpdesk.enabled'=>true,'helpdesk.entity_id'=>4,'helpdesk.categories'=>['incident'=>[7=>'Electrical']],'bridge.mock_mode'=>false]);
+        config(['helpdesk.enabled'=>true,'helpdesk.requester_mode'=>'resident','helpdesk.entity_id'=>4,'helpdesk.categories'=>['incident'=>[7=>'Electrical']],'bridge.mock_mode'=>false]);
         $user=\App\Models\User::factory()->create();$user->forceFill(['bridge_subject'=>'test-subject']);
         $this->mock(\App\Services\ZaloMiniAppService::class,fn($m)=>$m->shouldReceive('authenticate')->with('test-zalo-token',null,true)->andReturn(new \App\Services\IdentityLinkResult($user,new \App\Models\ExternalIdentity,false)));
         $this->withToken('test-zalo-token');
@@ -147,14 +147,18 @@ final class GlpiHighLevelTest extends TestCase
             $path=parse_url($r->url(),PHP_URL_PATH);
             if($path==='/api.php/token')return $this->token($r);
             if($path==='/api.php/v3.0/Administration/User/Me')return Http::response(['id'=>42]);
-            if($path==='/api.php/v3.0/Administration/User')return Http::response([['id'=>31,'name'=>'zalo-test-subject','is_active'=>true]],206,['Content-Range'=>'0-0/1']);
+            if($path==='/api.php/v3.0/Administration/User'){
+                parse_str(parse_url($r->url(),PHP_URL_QUERY)??'',$query);
+                $this->assertSame('username=="zalo-test-subject"',$query['filter']);
+                return Http::response([['id'=>31,'username'=>'zalo-test-subject','is_active'=>true,'is_deleted'=>false]],206,['Content-Range'=>'0-0/1']);
+            }
             if($path==='/api.php/v3.0/doc.json')return Http::response(['paths'=>['/Assistance/Ticket'=>['post'=>$schema(['name','content','entity','type','urgency'])],'/Assistance/Ticket/{id}/TeamMember'=>['get'=>[],'post'=>$schema(['type','id','role'])]]]);
             if($path==='/api.php/v3.0/Assistance/Ticket'&&$r->method()==='POST'){
                 $posts++;$title=$r['name'];$this->assertStringContainsString('A6-15-03',$r['content']);$this->assertStringContainsString('GLPI chung',$r['content']);$this->assertTrue(!isset($r['category']));return Http::response(['id'=>41],201);
             }
             if($path==='/api.php/v3.0/Assistance/Ticket/41')return Http::response(['id'=>41,'name'=>$title,'entity'=>['id'=>4],'status'=>1]);
             if($path==='/api.php/v3.0/Assistance/Ticket/41/TeamMember'){
-                if($r->method()==='POST'){$team[]=['id'=>31,'type'=>'User','role'=>'requester'];return Http::response(null,201);}return Http::response($team);
+                if($r->method()==='POST'){$team[]=['id'=>90,'_type'=>'UserTeamMember','role'=>'requester','user'=>['id'=>31,'username'=>'zalo-test-subject']];return Http::response(null,201);}return Http::response($team);
             }
             $this->fail('Unexpected route '.$path);
         });
@@ -163,6 +167,32 @@ final class GlpiHighLevelTest extends TestCase
         $this->postJson('/api/v1/helpdesk/tickets',$payload)->assertCreated()->assertJsonPath('data.sync_state','synced')->assertJsonPath('data.ticket_number',41);
         $this->postJson('/api/v1/helpdesk/tickets',$payload)->assertOk();$this->assertSame(1,$posts);
         $this->assertDatabaseHas('helpdesk_tickets',['apartment_id'=>$apt,'glpi_id'=>41,'glpi_apartment_asset_id'=>null,'sync_state'=>'synced']);
+    }
+
+    public function test_helpdesk_uses_current_oauth_account_without_resident_user_lookup(): void
+    {
+        config(['helpdesk.enabled'=>true,'helpdesk.requester_mode'=>'service','helpdesk.entity_id'=>4,'bridge.mock_mode'=>false]);
+        $user=\App\Models\User::factory()->create();
+        $this->mock(\App\Services\ZaloMiniAppService::class,fn($m)=>$m->shouldReceive('authenticate')->with('test-zalo-token',null,true)->andReturn(new \App\Services\IdentityLinkResult($user,new \App\Models\ExternalIdentity,false)));
+        $this->withToken('test-zalo-token');
+        $category=DB::table('helpdesk_categories')->insertGetId(['kind'=>'incident','glpi_id'=>null,'is_local'=>true,'label'=>'Common','is_active'=>true,'created_at'=>now(),'updated_at'=>now()]);
+        $title='';
+        $schema=['requestBody'=>['content'=>['application/json'=>['schema'=>['properties'=>array_fill_keys(['name','content','entity','type','urgency'],['type'=>'string'])]]]]];
+        Http::fake(function(Request $r)use(&$title,$schema,$user){
+            $path=parse_url($r->url(),PHP_URL_PATH);
+            if($path==='/api.php/token')return $this->token($r);
+            if($path==='/api.php/v3.0/Administration/User/Me')return Http::response(['id'=>42,'username'=>'api-user']);
+            if($path==='/api.php/v3.0/doc.json')return Http::response(['paths'=>['/Assistance/Ticket'=>['post'=>$schema]]]);
+            if($path==='/api.php/v3.0/Assistance/Ticket'&&$r->method()==='POST'){
+                $title=$r['name'];$this->assertStringContainsString('MiniCRM #'.$user->id,$r['content']);return Http::response(['id'=>41],201);
+            }
+            if($path==='/api.php/v3.0/Assistance/Ticket/41')return Http::response(['id'=>41,'name'=>$title,'entity'=>['id'=>4],'status'=>['id'=>1]]);
+            if($path==='/api.php/v3.0/Assistance/Ticket/41/TeamMember')return Http::response([['type'=>'User','id'=>42,'role'=>'requester']]);
+            $this->fail('Unexpected route '.$path);
+        });
+        $id=$this->postJson('/api/v1/helpdesk/tickets',['request_key'=>(string)\Illuminate\Support\Str::uuid(),'kind'=>'incident','category_id'=>\App\Helpdesk\Categories::LOCAL_BASE+$category,'urgency'=>3,'title'=>'Leak','description'=>'Water leak'])->assertCreated()->assertJsonPath('data.ticket_number',41)->json('data.id');
+        $this->assertDatabaseHas('helpdesk_tickets',['id'=>$id,'user_id'=>$user->id,'requester_id'=>42,'requester_mode'=>'service','sync_state'=>'synced']);
+        Http::assertNotSent(fn(Request $r)=>parse_url($r->url(),PHP_URL_PATH)==='/api.php/v3.0/Administration/User');
     }
 
     public function test_bulk_clone_imports_missing_locations_and_fills_only_provisional_fields_on_retry(): void

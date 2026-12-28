@@ -8,9 +8,11 @@ Module riêng cho Zalo Mini App, dùng DB Laravel hiện có. GLPI REST API V1 l
 - Đã có danh sách ticket do chính tài khoản tạo qua module, tìm kiếm/lọc/phân trang, số yêu cầu chưa xong (cache), chi tiết và phản hồi công khai. Tab tổng yêu cầu không dùng số hoặc dữ liệu demo.
 - Backend kiểm tra Zalo Bearer, quyền sở hữu bản ghi, GLPI requester + entity trước khi đọc nội dung/ghi phản hồi; không nhận requester/GLPI ticket ID tùy ý từ client. Không trả về ghi chú riêng.
 - Idempotency key UUID bắt buộc; chống tạo lại nếu timeout. Trạng thái uncertain/working được đối chiếu chỉ đọc qua tiêu đề có UUID. Không tự POST lại kết quả bất định. Nếu chắc chắn bị GLPI từ chối, trạng thái queued cho phép gửi lại cùng key và cùng payload. Phản hồi bất định đối chiếu bằng marker trong timeline công khai khi mở chi tiết.
-- Tài khoản GLPI phải là tài khoản đã provision, username chính xác `zalo-<bridge_subject>`, duy nhất, active. Không tự tạo GLPI user/chọn profile, và không fallback sang API user làm requester. Môi trường Authentik đặt username khác phải chuẩn hóa liên kết trước khi bật.
+- Mặc định `HELPDESK_REQUESTER_MODE=service`: ticket mới và ticket queued chưa pin requester dùng tài khoản API GLPI hiện tại (OAuth / legacy session đã xác thực). Nội dung ghi tên và ID MiniCRM của cư dân, căn hộ và vai trò; cư dân không cần tài khoản GLPI riêng. MiniCRM kiểm tra user_id gốc và marker UUID riêng trên tiêu đề GLPI trước khi hiển thị/ghi ticket. Ticket đã pin requester giữ mode cũ. Nếu đặt `HELPDESK_REQUESTER_MODE=resident`, tài khoản GLPI phải được provision với username chính xác `zalo-<bridge_subject>`, duy nhất, active. Migration `2026_12_28_000002_helpdesk_requester_mode` bắt buộc trước khi deploy.
 - Sau migration `2026_12_28_000001_helpdesk_sync_error`, hàng đợi MiniCRM Admin hiển thị chẩn đoán GLPI đã lọc tại cột Đồng bộ. BQL/super admin có thể bấm Đồng bộ lại GLPI cho ticket `queued` chưa có GLPI ID; API dùng lại payload, request key và danh tính cư dân gốc, kiểm tra lại quyền căn hộ. Ticket `working`/`uncertain`/`checking` chỉ đối chiếu, không POST tạo lại. Lỗi kỹ thuật được lưu riêng cho admin, không đưa vào API danh sách cư dân.
 - Lưu ý GLPI ghi tác giả phản hồi bằng API user; phần nội dung thêm marker MiniApp và requester ID để truy vết, không giả mạo tên tác giả.
+- BQL/super admin có thể bấm Cập nhật từ GLPI ngay trên ticket có mã GLPI để đọc tiến độ và trạng thái phê duyệt (chờ duyệt/đã duyệt/từ chối), hoặc Đối chiếu GLPI nếu lần tạo có kết quả chưa chắc chắn. Scheduler tiếp tục cập nhật mỗi 5 phút. GLPI vẫn là nguồn chính; thao tác phê duyệt thực hiện trong GLPI, không sửa trạng thái local độc lập và không tạo lại ticket khi đối chiếu.
+- High-Level API tra cứu User bằng `username` (không dùng `name` của REST V1), kiểm tra chính xác danh tính và trạng thái active trước khi gửi ticket.
 - Chưa triển khai upload/download tệp, thiết bị, observer, GLPI native Forms/ServiceCatalog động, giải pháp chấp nhận/từ chối, notification, import ticket tạo trực tiếp từ portal, hoặc tổng hợp ticket MiniCRM vào Helpdesk. Không hiển thị nút giả cho các chức năng này. Cần kiểm tra quyền và API thực tế trên staging trước khi mở rộng.
 - Timeline tối đa 100 phản hồi GLPI trong lần đọc; danh sách theo trạng thái cache được scheduler làm mới, không phải dữ liệu realtime. Chưa triển khai giao diện quản trị Helpdesk riêng; BQL xử lý trong GLPI, cấu hình qua ENV.
 - API mapping hiện dùng Ticket type 1 (incident) / 2 (request) và category ID được BQL chỉ định; không gọi native Form submit, chưa xác nhận routing/approval/SLA riêng của GLPI 11 Forms. Kiểm tra business rules GLPI staging.
@@ -21,6 +23,7 @@ Module riêng cho Zalo Mini App, dùng DB Laravel hiện có. GLPI REST API V1 l
 ```env
 HELPDESK_ENABLED=false
 HELPDESK_GLPI_ENTITY_ID=0
+HELPDESK_REQUESTER_MODE=service
 HELPDESK_INCIDENT_CATEGORIES='{}'
 HELPDESK_REQUEST_CATEGORIES='{}'
 GLPI_BASE_URL=http://glpi_web

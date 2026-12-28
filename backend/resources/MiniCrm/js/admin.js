@@ -1393,7 +1393,8 @@ function queueActions(row, glpiEnabled, glpiBase) {
   if (row.source==='helpdesk') {
     if(row.sync_status==='demo')return btn('demo','Xử lý demo','btn--primary');
     if(row.sync_status==='queued'&&!row.ticket_id)return btn('retry-helpdesk','Đồng bộ lại GLPI');
-    return openGlpi || '<span class="small muted">Đã lưu nội bộ · Chờ đối chiếu GLPI</span>';
+    if(row.ticket_id||row.sync_status==='uncertain')return `<div class="row-actions ticket-actions">${btn('refresh-helpdesk',row.ticket_id?'Cập nhật từ GLPI':'Đối chiếu GLPI')}${openGlpi}</div>`;
+    return '<span class="small muted">Đã lưu nội bộ · Chờ đối chiếu GLPI</span>';
   }
   if (['done','rejected'].includes(row.workflow_stage)) return openGlpi || '—';
   if (row.source==='verification' && row.status==='approved') {
@@ -1533,7 +1534,7 @@ async function renderTickets() {
       table.innerHTML=`<table class="data-table ticket-table"><thead><tr><th>Ticket / yêu cầu</th><th>Căn hộ / cư dân</th><th>Nghiệp vụ</th><th>Tiến độ</th><th>Đồng bộ GLPI</th><th>Ngày tạo</th><th>Thao tác</th></tr></thead><tbody>${meta.items.map(r=>{
         const name=ticketKinds[r.kind]??r.kind;
         const detail=r.source==='verification'?ROLE_LABELS[r.title]:r.source==='card'?CARD_TYPE_LABELS[r.title]:r.source==='helpdesk'?r.title:'';
-        const status=r.sync_status==='demo'?demoStatuses[r.status]:r.source==='card'?CARD_STATUS_LABELS[r.status]:VERIFICATION_STATUS_LABELS[r.status]??r.status;
+        const status=r.sync_status==='demo'?demoStatuses[r.status]:r.source==='helpdesk'?({pending:'Chờ duyệt GLPI',approved:'Đã duyệt GLPI',rejected:'Từ chối GLPI'})[r.status]:r.source==='card'?CARD_STATUS_LABELS[r.status]:VERIFICATION_STATUS_LABELS[r.status]??r.status;
         return `<tr><td><strong>${esc(name)}</strong>${r.demo_number?` <span class="badge badge--pending">DEMO</span>`:''}${detail?`<div class="small">${esc(detail)}</div>`:''}${r.category_label?`<div class="small muted">Danh mục: ${esc(r.category_label)}</div>`:''}<div class="small muted">${r.demo_number?esc(r.demo_number):r.ticket_id?'GLPI #'+esc(r.ticket_id):esc(r.reference)}</div>${r.approval_id?`<div class="small muted">Approval #${esc(r.approval_id)}</div>`:''}</td>
         <td>${r.apartment_id?`<a href="#/apartments/${r.apartment_id}">${esc(r.apartment_code??'Căn hộ')}</a>`:'-'}${r.asset_kind?`<div class="small">${esc(assetLabels[r.asset_kind]??r.asset_kind)} ${esc(r.asset_code??'')}${r.asset_glpi_id?` · Asset GLPI #${esc(r.asset_glpi_id)}`:r.apartment_id&&r.sync_status==='synced'?' · GLPI chung (chưa gắn asset)':''}</div>`:''}<div class="small muted">${r.user_id?`<a href="#/users/${r.user_id}">${esc(r.user_name??'#'+r.user_id)}</a>`:esc(r.user_name??'')}</div>${r.bedrooms_defaulted?`<div>${provisionalBedroomBadge(r)}</div>`:''}${r.building_defaulted||r.floor_defaulted?`<div>${provisionalLocationBadge(r)}</div>`:''}${Array.isArray(r.resident_roles)&&r.resident_roles.length?`<div>${tagsHtml(r.resident_roles)}</div>`:''}</td>
         <td>${esc(status??'—')}${r.link_status==='blocked'?'<div class="small muted">Chờ xử lý liên kết</div>':''}
@@ -1579,6 +1580,11 @@ async function renderTickets() {
       if(row.source==='helpdesk' && action==='retry-helpdesk'){
         const result=dataOf(await api.post('/helpdesk/tickets/'+encodeURIComponent(row.id)+'/retry',{}));
         toast(result.sync_state==='synced'?'Đã đồng bộ ticket GLPI #'+result.ticket_number:'Ticket vẫn chờ GLPI. Xem nguyên nhân tại cột Đồng bộ.',result.sync_state==='synced'?undefined:'error');
+        await load();return;
+      }
+      if(row.source==='helpdesk' && action==='refresh-helpdesk'){
+        const result=dataOf(await api.post('/helpdesk/tickets/'+encodeURIComponent(row.id)+'/refresh',{}));
+        toast(result.live?'Đã cập nhật trạng thái từ GLPI.':(result.sync_error||'Chưa xác nhận được ticket trên GLPI.'),result.live?undefined:'error');
         await load();return;
       }
       if(row.source==='card') {

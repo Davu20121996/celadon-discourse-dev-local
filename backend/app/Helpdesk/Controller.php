@@ -86,6 +86,13 @@ final class Controller
         return response()->json(['data'=>$this->presentation($q->first())],202);
     }
 
+    private function requesterForExistingTicket(Request $r, GlpiClient $client, object $row): int
+    {
+        // The owner is already verified locally by own(). For shared-requester
+        // tickets the remote UUID marker is additionally verified by refresh().
+        return $row->requester_mode==='service'?(int)$row->requester_id:$this->requester($r,$client);
+    }
+
     private function presentation(object $row): array
     {
         $demo=$row->sync_state==='demo';
@@ -104,7 +111,7 @@ final class Controller
     private static function progress($status,$validation): string
     {
         if ((int)$validation===4) return 'rejected';
-        return match ((int)$status) {1=>'submitted',3=>'received',2,4=>'processing',5,6=>'done',default=>'unknown'};
+        return match ((int)$status) {1,10=>'submitted',3=>'received',2,4=>'processing',5,6=>'done',default=>'unknown'};
     }
 
     private function filterProgress($query, string $progress): void
@@ -124,7 +131,7 @@ final class Controller
         elseif ($progress==='closed') $query->where('sync_state','synced')->where($notRejected)->where('remote_status',6);
         elseif ($progress==='solved') $query->where('sync_state','synced')->where($notRejected)->where('remote_status',5);
         elseif ($progress==='open') $query->where(fn ($q)=>$q->where('sync_state','!=','synced')->orWhere(fn ($q)=>$q->where($notRejected)->where(fn ($q)=>$q->whereNull('remote_status')->orWhere('remote_status','!=',6))));
-        elseif ($progress==='submitted') $query->where(fn ($q)=>$q->where('sync_state','!=','synced')->orWhere(fn ($q)=>$q->where($notRejected)->where('remote_status',1)));
+        elseif ($progress==='submitted') $query->where(fn ($q)=>$q->where('sync_state','!=','synced')->orWhere(fn ($q)=>$q->where($notRejected)->whereIn('remote_status',[1,10])));
         elseif (in_array($progress,['received','processing','done'],true)) $query->where('sync_state','synced')->where($notRejected)->whereIn('remote_status',match($progress){'received'=>[3],'processing'=>[2,4],default=>[5,6]});
     }
     public function index(Request $r)
@@ -214,9 +221,14 @@ final class Controller
         if ($row->resident_roles===null && $row->sync_state==='queued') {
             (clone $q)->where('sync_state','queued')->whereNull('resident_roles')->update(['resident_roles'=>$residentRoles]);
         }
-        // The local request already exists. GLPI may not yet have this resident
-        // or be configured at all; never substitute an unrelated requester.
-        try { $client=GlpiClient::configured(); $requester=$this->requester($r,$client,true); }
+        // Use the explicitly configured requester mode for unpinned tickets.
+        // Once a requester is pinned, preserve it across retries and mode changes.
+        $requesterMode=(int)$row->requester_id>0?$row->requester_mode:(string)config('helpdesk.requester_mode','service');
+        if(!in_array($requesterMode,['service','resident'],true))return $this->queuedFailure($q,'Invalid HELPDESK_REQUESTER_MODE.');
+        try {
+            $client=GlpiClient::configured();
+            $requester=$requesterMode==='service'?$client->authenticatedUserId():$this->requester($r,$client,true);
+        }
         catch (GlpiApiException $e) { return $this->queuedFailure($q,$e->getMessage()); }
         catch (HttpExceptionInterface $e) {
             if (!in_array($e->getStatusCode(),[409,503],true)) throw $e;
@@ -242,7 +254,7 @@ final class Controller
 
         try{$client->assertTicketCapabilities($requester,$asset);}
         catch(GlpiApiException $e){return $this->queuedFailure($q,$e->getMessage());}
-        if ((clone $q)->where('sync_state','queued')->whereNull('glpi_id')->whereIn('requester_id',[0,$requester])->update(['sync_state'=>'working','sync_error'=>null,'requester_id'=>$requester,($row->asset_kind?'glpi_target_asset_id':'glpi_apartment_asset_id')=>$asset,'updated_at'=>now()])) {
+        if ((clone $q)->where('sync_state','queued')->whereNull('glpi_id')->whereIn('requester_id',[0,$requester])->update(['sync_state'=>'working','sync_error'=>null,'requester_id'=>$requester,'requester_mode'=>$requesterMode,($row->asset_kind?'glpi_target_asset_id':'glpi_apartment_asset_id')=>$asset,'updated_at'=>now()])) {
             $row=(clone $q)->first();
             $roleLabels=array_map(fn ($role)=>self::ROLE_LABELS[$role] ?? $role,json_decode($row->resident_roles,true) ?? []);
             $categoryLabel=$row->category_label??$category['label']??null;
@@ -250,7 +262,7 @@ final class Controller
             // category 0 (general) until an explicit remote mapping is added.
             try {
                 $remote = $client->createItem('Ticket',[
-                    'name'=>self::remoteTitle($row),'content'=>self::html($row->description."\n\nVị trí: ".$row->location."\nPhân loại cư dân: ".implode(', ',$roleLabels).($categoryLabel?"\nDanh mục: ".$categoryLabel:'').($generalWithoutLink?"\nGLPI chung: thông tin tài sản được ghi trong nội dung, chưa có quan hệ asset qua API.":'')),
+                    'name'=>self::remoteTitle($row),'content'=>self::html($row->description."\n\nVị trí: ".$row->location."\nPhân loại cư dân: ".implode(', ',$roleLabels).($requesterMode==='service'?"\nNgười gửi Mini App: ".$this->user($r)->name." (MiniCRM #".$row->user_id.")":'').($categoryLabel?"\nDanh mục: ".$categoryLabel:'').($generalWithoutLink?"\nGLPI chung: thông tin tài sản được ghi trong nội dung, chưa có quan hệ asset qua API.":'')),
                     'type'=>$row->kind === 'incident' ? 1 : 2,'urgency'=>(int)$row->urgency,
                     'itilcategories_id'=>(int)($category['glpi_id']??0),'entities_id'=>$entity,
                     '_users_id_requester'=>$requester,
@@ -295,6 +307,28 @@ final class Controller
         return $result->header('Cache-Control','private, no-store');
     }
 
+    public function refreshForAdmin(Request $r,string $id)
+    {
+        Crm::allow($r,'bql');
+        abort_unless(config('helpdesk.enabled')&&!config('bridge.mock_mode'),503,'helpdesk_disabled');
+        $q=$this->tickets()->where('id',$id);
+        $row=$q->first();
+        abort_unless($row,404);
+        abort_if(Crm::table('ticket_trash')->where('reference','helpdesk:'.$id)->exists(),404);
+        abort_unless($row->requester_id>0&&$row->sync_state!=='demo'&&($row->glpi_id||in_array($row->sync_state,['uncertain','working'],true)),409,'helpdesk_ticket_unavailable');
+        // An active request may still be creating the GLPI ticket. Do not reconcile it early.
+        abort_if($row->sync_state==='working'&&\Illuminate\Support\Carbon::parse($row->updated_at)->gt(now()->subMinutes(2)),409,'helpdesk_ticket_unavailable');
+        try {
+            $snapshot=self::refresh($row,GlpiClient::configured());
+        } catch (GlpiApiException $e) {
+            $q->update(['sync_error'=>$e->getMessage()]);
+            $snapshot=null;
+        }
+        $row=$q->first();
+        abort_unless($row,404);
+        return response()->json(['data'=>$this->presentation($row)+['live'=>$snapshot!==null,'sync_error'=>$row->sync_error]],$snapshot?200:202)->header('Cache-Control','private, no-store');
+    }
+
     public function retryReply(Request $r,string $id,string $replyId)
     {
         $this->own($r,$id);
@@ -334,8 +368,8 @@ final class Controller
             if (!$remote) return null;
             if(in_array($row->sync_state,['working','uncertain','checking'],true))$client->ensureTicketRequester((int)$remote,(int)$row->requester_id,(int)$row->entity_id,self::remoteTitle($row));
             $snapshot = $client->helpdeskSnapshot((int)$remote,(int)$row->requester_id,(int)$row->entity_id,$timeline);
-            if (!$snapshot) {
-                $q->update(['sync_state'=>'blocked','sync_error'=>'GLPI ticket requester or entity verification failed.','remote_status'=>null,'remote_validation'=>null,'checked_at'=>now(),'updated_at'=>now()]);
+            if (!$snapshot || ($row->requester_mode==='service'&&!str_starts_with((string)($snapshot['ticket']['name']??''),'[MiniApp '.$row->id.'] '))) {
+                $q->update(['sync_state'=>'blocked','sync_error'=>'GLPI ticket requester, entity or MiniApp reference verification failed.','remote_status'=>null,'remote_validation'=>null,'checked_at'=>now(),'updated_at'=>now()]);
                 return null;
             }
             if($row->glpi_apartment_asset_id&&!$row->glpi_apartment_linked_at){
@@ -365,7 +399,7 @@ final class Controller
         ]]);
         $client = GlpiClient::configured();
         if ($row->glpi_id || in_array($row->sync_state,['working','uncertain'],true)) {
-            $requester = $this->requester($r,$client);
+            $requester = $this->requesterForExistingTicket($r,$client,$row);
             abort_unless($requester === (int)$row->requester_id,403);
         }
         $snapshot = self::refresh($row,$client,true);
@@ -404,7 +438,7 @@ final class Controller
             return response()->json(['data'=>$this->presentation($this->own($r,$id))]);
         }
         $client = GlpiClient::configured();
-        abort_unless($row->glpi_id && $this->requester($r,$client) === (int)$row->requester_id,403);
+        abort_unless($row->glpi_id && $this->requesterForExistingTicket($r,$client,$row) === (int)$row->requester_id,403);
         // Recheck the actual remote requester, entity and state, not cached status or client input.
         $snapshot = self::refresh($row,$client);
         abort_unless($snapshot,409,'helpdesk_ticket_unavailable');
@@ -446,7 +480,7 @@ final class Controller
             return response()->json(['data'=>['id'=>$reply->id,'sync_state'=>'demo']],201);
         }
         $client = GlpiClient::configured();
-        abort_unless($row->glpi_id && $this->requester($r,$client) === (int)$row->requester_id,403);
+        abort_unless($row->glpi_id && $this->requesterForExistingTicket($r,$client,$row) === (int)$row->requester_id,403);
         $snapshot = self::refresh($row,$client);
         abort_unless($snapshot,409,'helpdesk_ticket_unavailable');
         abort_unless((int)($snapshot['ticket']['global_validation'] ?? 0)!==4 && in_array((int)($snapshot['ticket']['status'] ?? 0),[1,2,3,4],true),409,'helpdesk_ticket_closed');
@@ -458,7 +492,7 @@ final class Controller
             try {
                 $remote = $client->createItem('ITILFollowup',[
                     'itemtype'=>'Ticket','items_id'=>(int)$row->glpi_id,'is_private'=>0,
-                    'content'=>self::html("[MiniApp ".$reply->id." · requester #".$row->requester_id."]\n".$reply->body),
+                    'content'=>self::html("[MiniApp ".$reply->id." · requester #".$row->requester_id."]\n".($row->requester_mode==='service'?"Người gửi Mini App: ".$this->user($r)->name." (MiniCRM #".$row->user_id.")\n":'').$reply->body),
                 ]);
                 $q->update(['glpi_id'=>$remote,'sync_state'=>'synced','body'=>null,'updated_at'=>now()]);
             } catch (GlpiApiException $e) {

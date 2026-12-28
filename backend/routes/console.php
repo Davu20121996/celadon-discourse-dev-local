@@ -167,6 +167,7 @@ Artisan::command('helpdesk:sync-glpi {--limit=20}', function (): int {
     try { $client->check(); }
     catch (\App\Services\GlpiApiException $e) { $this->error($e->getMessage()); return 1; }
     $rows = \Illuminate\Support\Facades\DB::table('helpdesk_tickets')
+        ->whereNull('deleted_at')
         ->where(function ($q) {
             $q->whereNotNull('glpi_id')->orWhere(function ($q) {
                 $q->whereIn('sync_state',['working','uncertain'])->where('updated_at','<',now()->subMinutes(2));

@@ -209,8 +209,9 @@ final class GlpiHighLevelClient
 
     public function helpdeskRequester(string $username): int
     {
-        $p=$this->page('User',0,50,null,'name=='.$this->exact($username));
-        $matches=array_values(array_filter($p['rows'],fn($r)=>($r['name']??null)===$username&&(int)($r['is_active']??0)===1&&(int)($r['is_deleted']??0)===0));
+        // The High-Level User schema exposes username (GLPI database name is legacy-only).
+        $p=$this->page('User',0,50,null,'username=='.$this->exact($username));
+        $matches=array_values(array_filter($p['rows'],fn($r)=>($r['username']??null)===$username&&(int)($r['is_active']??0)===1&&(int)($r['is_deleted']??0)===0));
         return $p['next']===null&&count($matches)===1?(int)$matches[0]['id']:0;
     }
 
@@ -317,8 +318,14 @@ final class GlpiHighLevelClient
 
     private function hasRequester(array $team,int $requester): bool
     {
-        // GLPI getCleanTeam sets id to the actor/resource ID (not the relation ID).
-        return collect($team)->contains(fn($r)=>is_array($r)&&strcasecmp((string)($r['type']??''),'User')===0&&strcasecmp((string)($r['role']??''),'requester')===0&&$this->id($r['items_id']??$r['user']??$r['actor']??$r['id']??null)===$requester);
+        return collect($team)->contains(function($r)use($requester){
+            if(!is_array($r)||strcasecmp((string)($r['role']??''),'requester')!==0)return false;
+            // The Ticket schema also documents a nested UserTeamMember, whose
+            // outer id is a relation id, not necessarily the actor ID.
+            if(($r['_type']??null)==='UserTeamMember')return $this->id($r['user']??null)===$requester;
+            // GLPI getCleanTeam sets id to the actor/resource ID.
+            return strcasecmp((string)($r['type']??''),'User')===0&&$this->id($r['items_id']??$r['user']??$r['actor']??$r['id']??null)===$requester;
+        });
     }
 
     public function ensureTicketRequester(int $ticket,int $requester,int $entity,string $title): void

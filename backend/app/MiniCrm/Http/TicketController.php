@@ -65,10 +65,13 @@ final class TicketController
             ->leftJoin('minicrm_apartments as apt','apt.id','=','ht.apartment_id')
             ->selectRaw("
                 'helpdesk' as source, CAST(ht.id AS TEXT) as id, ht.kind, 'helpdesk:' || ht.id as reference,
-                ht.apartment_id, apt.code as apartment_code, u.name as user_name, ht.title, CASE WHEN ht.sync_state='demo' THEN CAST(ht.demo_status AS TEXT) ELSE CAST(NULL AS TEXT) END as status,
+                ht.apartment_id, apt.code as apartment_code, u.name as user_name, ht.title,
+                CASE WHEN ht.sync_state='demo' THEN CAST(ht.demo_status AS TEXT)
+                     WHEN ht.sync_state='synced' THEN CASE WHEN ht.remote_validation=4 THEN 'rejected' WHEN ht.remote_validation=3 THEN 'approved' WHEN ht.remote_validation=2 OR ht.remote_status=10 THEN 'pending' ELSE CAST(NULL AS TEXT) END
+                     ELSE CAST(NULL AS TEXT) END as status,
                 CASE WHEN ht.sync_state='demo' THEN CASE ht.demo_status WHEN 1 THEN 'submitted' WHEN 3 THEN 'received' WHEN 2 THEN 'processing' WHEN 5 THEN 'done' WHEN 6 THEN 'done' WHEN 7 THEN 'rejected' ELSE 'unknown' END
                      WHEN ht.sync_state!='synced' THEN 'submitted' WHEN ht.remote_validation=4 THEN 'rejected'
-                     WHEN ht.remote_status=1 THEN 'submitted' WHEN ht.remote_status=3 THEN 'received'
+                     WHEN ht.remote_status IN (1,10) THEN 'submitted' WHEN ht.remote_status=3 THEN 'received'
                      WHEN ht.remote_status IN (2,4) THEN 'processing' WHEN ht.remote_status IN (5,6) THEN 'done' ELSE 'unknown' END as workflow_stage,
                 ht.glpi_id as ticket_id, CAST(NULL AS BIGINT) as approval_id, ht.sync_state as sync_status,
                 ht.sync_error, CAST(NULL AS TEXT) as link_error, CAST(NULL AS TEXT) as link_status, ht.created_at, 1 as operational,
