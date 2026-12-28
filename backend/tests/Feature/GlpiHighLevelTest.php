@@ -169,7 +169,13 @@ final class GlpiHighLevelTest extends TestCase
         $this->assertDatabaseHas('helpdesk_tickets',['apartment_id'=>$apt,'glpi_id'=>41,'glpi_apartment_asset_id'=>null,'sync_state'=>'synced']);
     }
 
-    public function test_helpdesk_uses_current_oauth_account_without_resident_user_lookup(): void
+    public static function oauthMeCases(): array
+    {
+        return ['me allowed'=>[false],'me denied with User read allowed'=>[true]];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('oauthMeCases')]
+    public function test_helpdesk_uses_current_oauth_account_without_resident_user_lookup(bool $meDenied): void
     {
         config(['helpdesk.enabled'=>true,'helpdesk.requester_mode'=>'service','helpdesk.entity_id'=>4,'bridge.mock_mode'=>false]);
         $user=\App\Models\User::factory()->create();
@@ -178,10 +184,15 @@ final class GlpiHighLevelTest extends TestCase
         $category=DB::table('helpdesk_categories')->insertGetId(['kind'=>'incident','glpi_id'=>null,'is_local'=>true,'label'=>'Common','is_active'=>true,'created_at'=>now(),'updated_at'=>now()]);
         $title='';
         $schema=['requestBody'=>['content'=>['application/json'=>['schema'=>['properties'=>array_fill_keys(['name','content','entity','type','urgency'],['type'=>'string'])]]]]];
-        Http::fake(function(Request $r)use(&$title,$schema,$user){
+        Http::fake(function(Request $r)use(&$title,$schema,$user,$meDenied){
             $path=parse_url($r->url(),PHP_URL_PATH);
             if($path==='/api.php/token')return $this->token($r);
-            if($path==='/api.php/v3.0/Administration/User/Me')return Http::response(['id'=>42,'username'=>'api-user']);
+            if($path==='/api.php/v3.0/Administration/User/Me')return $meDenied?Http::response(['status'=>'ERROR_RIGHT_MISSING'],403):Http::response(['id'=>42,'username'=>'api-user']);
+            if($meDenied&&$path==='/api.php/v3.0/Administration/User'){
+                parse_str(parse_url($r->url(),PHP_URL_QUERY)??'',$query);
+                $this->assertSame('username=="api-user"',$query['filter']);
+                return Http::response([['id'=>42,'username'=>'api-user','is_active'=>true,'is_deleted'=>false]]);
+            }
             if($path==='/api.php/v3.0/doc.json')return Http::response(['paths'=>['/Assistance/Ticket'=>['post'=>$schema]]]);
             if($path==='/api.php/v3.0/Assistance/Ticket'&&$r->method()==='POST'){
                 $title=$r['name'];$this->assertStringContainsString('MiniCRM #'.$user->id,$r['content']);return Http::response(['id'=>41],201);
@@ -192,6 +203,38 @@ final class GlpiHighLevelTest extends TestCase
         });
         $id=$this->postJson('/api/v1/helpdesk/tickets',['request_key'=>(string)\Illuminate\Support\Str::uuid(),'kind'=>'incident','category_id'=>\App\Helpdesk\Categories::LOCAL_BASE+$category,'urgency'=>3,'title'=>'Leak','description'=>'Water leak'])->assertCreated()->assertJsonPath('data.ticket_number',41)->json('data.id');
         $this->assertDatabaseHas('helpdesk_tickets',['id'=>$id,'user_id'=>$user->id,'requester_id'=>42,'requester_mode'=>'service','sync_state'=>'synced']);
+        if(!$meDenied)Http::assertNotSent(fn(Request $r)=>parse_url($r->url(),PHP_URL_PATH)==='/api.php/v3.0/Administration/User');
+    }
+
+    public function test_me_permission_fallback_rejects_missing_ambiguous_or_inactive_accounts(): void
+    {
+        $rows=[];
+        Http::fake(function(Request $r)use(&$rows){
+            $path=parse_url($r->url(),PHP_URL_PATH);
+            if($path==='/api.php/token')return $this->token($r);
+            if($path==='/api.php/v3.0/Administration/User/Me')return Http::response(['status'=>'ERROR_RIGHT_MISSING'],403);
+            if($path==='/api.php/v3.0/Administration/User')return Http::response($rows);
+            $this->fail('Unexpected route '.$path);
+        });
+        foreach([[],[['id'=>5,'username'=>'someone-else','is_active'=>true]],[['id'=>5,'username'=>'api-user','is_active'=>false]],[['id'=>5,'username'=>'api-user','is_active'=>true],['id'=>6,'username'=>'api-user','is_active'=>true]]] as $rows){
+            try{GlpiClient::configured()->authenticatedUserId();$this->fail('Unverified OAuth user must not be selected');}
+            catch(GlpiApiException $e){$this->assertStringContainsString('could not be uniquely verified',$e->getMessage());}
+        }
+        $rows=[['id'=>42,'username'=>'api-user','is_active'=>true]];
+        try{GlpiClient::configured()->authenticatedUserId(99);$this->fail('Wrong approver must not be accepted');}
+        catch(GlpiApiException $e){$this->assertStringContainsString('does not match',$e->getMessage());}
+    }
+
+    public function test_me_fallback_does_not_mask_authentication_or_unrelated_errors(): void
+    {
+        Http::fake(function(Request $r){
+            $path=parse_url($r->url(),PHP_URL_PATH);
+            if($path==='/api.php/token')return $this->token($r);
+            if($path==='/api.php/v3.0/Administration/User/Me')return Http::response(['status'=>'ERROR_RIGHT_MISSING'],401);
+            $this->fail('Unexpected route '.$path);
+        });
+        try{GlpiClient::configured()->authenticatedUserId();$this->fail('401 must stop');}
+        catch(GlpiApiException $e){$this->assertSame(401,$e->httpStatus);}
         Http::assertNotSent(fn(Request $r)=>parse_url($r->url(),PHP_URL_PATH)==='/api.php/v3.0/Administration/User');
     }
 

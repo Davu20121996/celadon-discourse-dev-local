@@ -70,7 +70,7 @@ final class GlpiHighLevelClient
             $status=$response->json('status');
             $code=is_string($status)&&preg_match('/\AERROR_[A-Z_]{1,64}\z/',$status)?' '.$status:'';
             $context=$response->status()===403?' (profile '.($profile!==''?$profile:'default').', entity '.($entity!==null?(string)$entity:'default').')':'';
-            throw new GlpiApiException('GLPI High-Level '.$method.' '.$path.' HTTP '.$response->status().$code.$context.'. Check API endpoint, profile and entity permissions.',in_array($response->status(),[400,401,403,404,405,422,429],true));
+            throw new GlpiApiException('GLPI High-Level '.$method.' '.$path.' HTTP '.$response->status().$code.$context.'. Check API endpoint, profile and entity permissions.',in_array($response->status(),[400,401,403,404,405,422,429],true),$response->status(),$code!==''?$status:null);
         }
         return $response;
     }
@@ -86,7 +86,22 @@ final class GlpiHighLevelClient
 
     public function authenticatedUserId(int $expected=0): int
     {
-        $id=$this->apiUser??=(int)($this->read('/Administration/User/Me')['id']??0);
+        if($this->apiUser===null){
+            try{$id=$this->id($this->read('/Administration/User/Me')['id']??null)??0;}
+            catch(GlpiApiException $e){
+                // Some restricted profiles allow User read, but deny the Me endpoint.
+                // The OAuth password grant already authenticated this exact configured
+                // username. Resolve only that unique, active account with the same
+                // bearer token and profile; never use a frontend-supplied user ID.
+                if($e->httpStatus!==403||$e->apiCode!=='ERROR_RIGHT_MISSING')throw $e;
+                $username=$this->credentials['oauth_username']??null;
+                if(!is_string($username)||$username==='')throw $e;
+                $id=$this->helpdeskRequester($username);
+                if($id<1)throw new GlpiApiException('GLPI OAuth account could not be uniquely verified. Check the configured OAuth username and Users Read permission.',true);
+            }
+            if($id>0)$this->apiUser=$id;
+        }
+        $id=$this->apiUser??0;
         if($id<1||($expected>0&&$id!==$expected))throw new GlpiApiException('GLPI OAuth user does not match the configured approver.',true);
         return $id;
     }
