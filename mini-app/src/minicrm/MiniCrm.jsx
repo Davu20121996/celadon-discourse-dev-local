@@ -3,7 +3,7 @@ import { isZaloWebView } from '../miniapp-api';
 import { prepareFacePhoto, canSubmitFace } from './face-photo.mjs';
 import { ROLE_LABELS, RELATIONSHIP_LABELS, CARD_TYPE_LABELS, CARD_STATUS_LABELS, VERIFICATION_STATUS_LABELS, verificationProgress, cardProgress, cardReplacementLabel, cardReplacementPayload, fmtDateTime, fmtDate } from '../../../backend/resources/MiniCrm/js/format.js';
 import { TicketProgress } from '../TicketProgress';
-import { apartmentRoute, verificationRoute, verificationApartment, crmEntry, crmApartments, buildMemberSlots, memberInvitationStatus, apartmentCardGroups, memberCards } from './client.mjs';
+import { apartmentRoute, verificationRoute, verificationApartment, crmEntry, crmApartments, buildMemberSlots, memberInvitationStatus, apartmentCardGroups } from './client.mjs';
 import { useCrmResource, useCrmAction } from './hooks';
 import { Icon } from '../icons';
 import './minicrm.css';
@@ -413,14 +413,6 @@ function CardList({ cards, ownMembership, canManageHousehold = false, onChanged 
     </div>})}
   </>;
 }
-function MemberCardSummary({cards}) {
-  if (!cards.length) return <p className="mc-muted">Chưa có thẻ.</p>;
-  return cards.map(c=><div className="mc-row" key={c.id}><div><strong>{CARD_TYPE_LABELS[c.type] ?? c.type} · {c.code ?? 'Chưa cấp mã'}</strong><small>{c.user_name ?? ROLE_LABELS[c.holder_role] ?? ''}{c.plate ? ' · '+c.plate : ''}</small>{c.issued_at && <small>Ngày cấp: {fmtDateTime(c.issued_at)}</small>}</div><div className="mc-tags"><span className={'mc-status mc-status--'+(c.effective_status ?? c.status)}>{CARD_STATUS_LABELS[c.effective_status ?? c.status] ?? c.status}</span>{cardReplacementLabel(c)&&<span className="mc-tag mc-tag--replacement">{cardReplacementLabel(c)}</span>}</div></div>);
-}
-function MemberCardsOverview({id}) {
-  const resource=useCrmResource('apartments/'+id);
-  return <State resource={resource}>{a=><Panel title={a.can_manage_cards?'Thẻ của căn hộ':'Thẻ của tôi'} action={<Button secondary onClick={resource.reload}>Làm mới</Button>}><MemberCardSummary cards={a.cards??[]}/></Panel>}</State>;
-}
 const glpiApartmentLabels={layout:'Layout',loai_hinh:'Loại hình',so_phieu_bieu_quyet:'Số phiếu biểu quyết',so_phong_ngu:'Số phòng ngủ',thap:'Tháp',dien_tich_thong_thuy:'Diện tích thông thuỷ (m²)',dien_tich_tim_tuong:'Diện tích tim tường (m²)',tong_dien_tich_o_xe:'Tổng diện tích ô xe (m²)'};
 function GlpiApartmentDetails({ snapshot }) {
   if(!snapshot)return null;
@@ -464,15 +456,6 @@ function Apartment({ id, navigate }) {
     <SelfUnlink apartment={a} onDone={()=>navigate('minicrm')}/>
     <Button secondary onClick={() => navigate('minicrm')}>Xem tất cả căn hộ</Button>
   </>}</State>;
-}
-function PersonalCards({ navigate, profile }) {
-  const [page,setPage] = useState(1);
-  const resource = useCrmResource(`cards?page=${page}`);
-  return <Panel title={crmApartments(profile).some(a=>a.can_manage_cards) ? 'Thẻ của tôi và căn hộ' : 'Thẻ của tôi'} action={<Button secondary onClick={resource.reload}>Làm mới</Button>}>
-    <Button secondary onClick={() => navigate('minicrm')}>Chọn căn hộ để yêu cầu cấp thẻ</Button>
-    <State resource={resource}>{(cards,payload) => <><CardList cards={cards} onChanged={resource.reload}/><PageNav page={page} setPage={setPage} payload={payload}/></>}</State>
-    <p className="mc-muted">Trạng thái thẻ là hồ sơ quản lý, chưa kết nối thiết bị ra vào.</p>
-  </Panel>;
 }
 function Verifications({id,navigate,profile}) {
   const [page,setPage] = useState(1);
@@ -604,15 +587,12 @@ function MemberSlots({ id, navigate }) {
             const self = item.kind==='member' && String(m.id)===String(a.membership.id);
             const roleName = ROLE_LABELS[item.role] ?? 'Cư dân';
             const name = item.kind==='hidden' ? roleName : m?.name ?? 'Thành viên';
-            const showCards = !empty && item.kind !== 'hidden' && (a.can_manage_cards || self);
-            const issued = memberCards(a.cards,item).filter(c=>c.issued_at || c.status==='active');
             return <Fragment key={item.key}><button className={'mc-slot '+(empty?'mc-slot--empty':'mc-slot--occupied')} aria-pressed={slot===item.key} type="button" disabled={action.busy} onClick={()=>{setSlot(slot===item.key?null:item.key);action.clearError();setNotice('');setPhoneError('');}}>
               <span className="mc-slot-icon"><Icon name={empty?'plus':'user'}/></span>
               {empty ? <><strong>Thêm thành viên</strong><small>Slot trống</small></> : <>
                 <strong className="mc-slot-name">{name}</strong>
                 <Role value={item.role}/>
                 {item.kind==='household' ? <InvitationStatus member={m}/> : item.kind==='hidden' ? <small>Thông tin riêng tư</small> : <><span className='mc-status mc-status--active'>Đã liên kết</span><small>{m.role==='owner'&&!Number(m.is_residing)?'Không ở tại căn':self?'Bạn · Xem chi tiết':'Xem chi tiết'}</small></>}
-                {showCards && <small>{issued.length} thẻ đã cấp</small>}
               </>}
             </button>
             {canManage && slot===item.key && empty && free > 0 && <form key={slot} className="mc-form mc-inline-slot" onSubmit={e=>{
@@ -651,7 +631,6 @@ function MemberSlots({ id, navigate }) {
             <Feedback error={action.error}/>
             {canManage && detail.can_remove && <ConfirmAction label="Trả căn" message="Gỡ thành viên và lưu lịch sử trả căn?" busy={action.busy} onConfirm={()=>action.run('apartments/'+id+'/members/'+detail.id,'DELETE',undefined,()=>{setSlot(null);resource.reload();})}/>}
           </>}
-          {selectedSlot.kind!=='hidden' && (a.can_manage_cards || (selectedSlot.kind==='member' && String(detail.id)===String(a.membership.id))) && <div className="mc-member-cards"><h3>Thẻ của thành viên</h3><MemberCardSummary cards={memberCards(a.cards,selectedSlot)}/></div>}
         </div>}
       </Panel>
       <Button secondary onClick={()=>navigate(apartmentRoute(id))}>Chi tiết căn hộ</Button>
@@ -698,7 +677,7 @@ function MyCrmRequests({navigate,apartmentFilter,profile}) {
   return <Panel title={apartment?'Ticket căn hộ '+apartment.code:'Yêu cầu căn hộ của tôi'} action={<Button secondary onClick={resource.reload}>Làm mới</Button>}>
     <Button onClick={()=>navigate('service-requests?new=1'+(apartment?'&apartment_id='+apartment.id:''))}>+ Tạo ticket hỗ trợ</Button>
     <div className="mc-actions"><Button secondary onClick={()=>navigate('requests')}>Ticket hỗ trợ của tôi</Button>{apartment&&<Button secondary onClick={()=>navigate('minicrm/requests')}>Tất cả căn hộ</Button>}</div>
-    <div className="mc-actions"><Button secondary onClick={()=>navigate('minicrm/verifications')}>Lịch sử xác minh</Button><Button secondary onClick={()=>navigate('minicrm/cards')}>Thẻ</Button></div>
+    <div className="mc-actions"><Button secondary onClick={()=>navigate('minicrm/verifications')}>Lịch sử xác minh</Button></div>
     <State resource={resource}>{(items,payload)=><>{!items.length&&<p className="mc-muted">Chưa có ticket MiniCRM của bạn.</p>}{items.map(t=><div className="mc-card" key={t.id}><div className="mc-heading"><strong>{kinds[t.kind]??'Yêu cầu căn hộ'}</strong>{t.apartment_code&&<ApartmentCode code={t.apartment_code}/>}</div><TicketProgress stage={t.workflow_stage} statusLabel={t.resident_closed_at?'Đã đóng':undefined}/><RequestProgress request={t}/><small className="mc-muted">Gửi {fmtDateTime(t.created_at)}</small><ResidentTicketClosure request={t} stage={t.workflow_stage} reload={resource.reload}/></div>)}<PageNav payload={payload} page={page} setPage={setPage}/></>}</State>
   </Panel>;
 }
@@ -726,7 +705,7 @@ function MembersPage({ profile, navigate, onApartmentContext }) {
   const canManage=current?.can_manage_members===true;
   useEffect(()=>{onApartmentContext?.(id);},[id,onApartmentContext]);
   if (!id) return <Panel><p>Bạn chưa có căn hộ được liên kết.</p></Panel>;
-  return <><Panel title={'Căn hộ ('+linked.length+')'}><nav className="mc-apartment-tabs" aria-label="Chọn căn hộ">{linked.map(a=><button className="mc-apartment-tab" type="button" aria-pressed={String(a.apartment.id)===id} key={a.apartment.id} onClick={()=>{setSelected(String(a.apartment.id));setSection('members');}}><strong>{a.apartment.code}</strong><small>{ROLE_LABELS[a.membership.role]}</small></button>)}</nav></Panel><nav className="mc-tabs mc-management-tabs" aria-label="Quản lý căn hộ">{[['members','Thành viên'],['cards','Thẻ'],...(canManage?[['requests','Mời/xác nhận thành viên']]:[])].map(([key,label])=><button key={key} type="button" aria-pressed={section===key} onClick={()=>setSection(key)}>{label}</button>)}</nav>{section==='cards'?<MemberCardsOverview key={id} id={id}/>:section==='requests'&&canManage?<ApartmentInvitations key={id} id={id}/>:<MemberSlots key={id} id={id} navigate={navigate}/>}</>;
+  return <><Panel title={'Căn hộ ('+linked.length+')'}><nav className="mc-apartment-tabs" aria-label="Chọn căn hộ">{linked.map(a=><button className="mc-apartment-tab" type="button" aria-pressed={String(a.apartment.id)===id} key={a.apartment.id} onClick={()=>{setSelected(String(a.apartment.id));setSection('members');}}><strong>{a.apartment.code}</strong><small>{ROLE_LABELS[a.membership.role]}</small></button>)}</nav></Panel>{canManage&&<nav className="mc-tabs mc-management-tabs" aria-label="Quản lý căn hộ">{[['members','Thành viên'],['requests','Mời/xác nhận thành viên']].map(([key,label])=><button key={key} type="button" aria-pressed={section===key} onClick={()=>setSection(key)}>{label}</button>)}</nav>}{section==='requests'&&canManage?<ApartmentInvitations key={id} id={id}/>:<MemberSlots key={id} id={id} navigate={navigate}/>}</>;
 }
 
 export function MiniCrmPage({ route, apartmentFilter, navigate, session, onApartmentContext }) {
@@ -747,15 +726,14 @@ export function MiniCrmPage({ route, apartmentFilter, navigate, session, onApart
     setFaceTarget({cardId:card.id,membershipId:String(card.membership_id),userId:String(profile.id),routeKey});
   }
   if (!crmAvailable(session)) return <div className="mc"><Panel><p>{session.status === 'loading' ? 'Đang xác minh tài khoản Zalo…' : 'Hãy mở ứng dụng trong Zalo để sử dụng Mini CRM.'}</p></Panel></div>;
-  const selected = route.section === 'apartment' ? 'apartments' : route.section;
+  const selected = ['apartment','cards'].includes(route.section) ? 'apartments' : route.section;
   return <div className="mc"><FaceUploadContext.Provider value={openFace}><State resource={status}>{profile => profile.system_active !== true ? <InactiveNotice reload={status.reload}/> : <>
     {route.section !== 'members' && <nav className="mc-tabs" aria-label="Quản lý căn hộ">
-      {[['apartments','Căn hộ',route.id&&crmApartments(profile).some(a=>String(a.apartment.id)===String(route.id))?apartmentRoute(route.id):'minicrm'],['cards','Thẻ','minicrm/cards'],['verifications',crmApartments(profile).length?'Lịch sử':'Xác minh',route.id?verificationRoute(route.id):'minicrm/verifications'],['voting','Biểu quyết','minicrm/voting']].map(([key,label,path]) => <button key={key} type="button" aria-pressed={selected === key} onClick={() => navigate(path)}>{label}</button>)}
+      {[['apartments','Căn hộ',route.id&&crmApartments(profile).some(a=>String(a.apartment.id)===String(route.id))?apartmentRoute(route.id):'minicrm'],['verifications',crmApartments(profile).length?'Lịch sử':'Xác minh',route.id?verificationRoute(route.id):'minicrm/verifications'],['voting','Biểu quyết','minicrm/voting']].map(([key,label,path]) => <button key={key} type="button" aria-pressed={selected === key} onClick={() => navigate(path)}>{label}</button>)}
     </nav>}
     {route.section === 'members' && <MembersPage profile={profile} navigate={navigate} onApartmentContext={onApartmentContext}/>}
-    {route.section === 'apartments' && <Apartments navigate={navigate} resource={status}/>}
+    {['apartments','cards'].includes(route.section) && <Apartments navigate={navigate} resource={status}/>}
     {route.section === 'apartment' && <Apartment key={route.id} id={route.id} navigate={navigate}/>}
-    {route.section === 'cards' && <PersonalCards navigate={navigate} profile={profile}/>}
     {route.section === 'verifications' && <Verifications key={route.id??'all'} id={route.id} navigate={navigate} profile={profile}/>}
     {route.section === 'requests' && <MyCrmRequests key={apartmentFilter??'all'} apartmentFilter={apartmentFilter} profile={profile} navigate={navigate}/>}
     {route.section === 'voting' && <Voting profile={profile} refreshProfile={status.reload}/>}

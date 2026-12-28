@@ -222,10 +222,3 @@ export function apartmentCardGroups(cards) {
     car: list.filter(c=>c.type==='car'),
   };
 }
-
-// The API already scopes the list to the viewer; do not infer access from the roster.
-export function memberCards(cards, slot) {
-  if (!Array.isArray(cards) || !slot?.member) return [];
-  const field = slot.kind === 'member' ? 'membership_id' : slot.kind === 'household' ? 'household_member_id' : null;
-  return field ? cards.filter(card => card[field] != null && String(card[field]) === String(slot.member.id)) : [];
-}
