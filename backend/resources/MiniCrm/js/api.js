@@ -87,6 +87,8 @@ const CODE_MESSAGES = {
   card_code_immutable: 'Mã thẻ đã cấp không thể thay đổi.',
   card_expired: 'Thẻ đã hết hạn. Hãy gia hạn (valid_until) khi kích hoạt lại.',
   replace_lost_card: 'Thẻ đã báo mất không thể kích hoạt lại — hãy cấp thẻ mới.',
+  card_replacement_invalid: 'Chỉ được cấp lại thẻ đã báo mất và đúng loại thẻ.',
+  card_replacement_exists: 'Thẻ đã có yêu cầu cấp lại hoặc đã được cấp lại.',
   voting_already_open: 'Đợt biểu quyết đã mở, không thể thay đổi danh sách đủ điều kiện.',
   membership_expires_before_close: 'Liên kết thành viên hết hạn trước hoặc đúng lúc đợt biểu quyết đóng. Hãy kiểm tra thời hạn hợp đồng với BQL.',
   voting_eligibility_automatic: 'Tư cách biểu quyết được tính tự động từ liên kết căn hộ đang hiệu lực.',

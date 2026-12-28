@@ -9,6 +9,8 @@ const errors = {
 };
 const codes = {
   card_quota_reached: 'Căn hộ đã sử dụng hết số thẻ cư dân/xe máy được cấp.',
+  card_replacement_invalid: 'Chỉ được cấp lại thẻ đã báo mất và đúng loại thẻ.',
+  card_replacement_exists: 'Thẻ đã có yêu cầu cấp lại hoặc đã được cấp lại.',
   parking_space_required: 'Vui lòng chọn ô xe đã được BQL gán cho căn hộ.',
   parking_card_quota_reached: 'Ô xe đã đủ 2 thẻ ô tô.',
   motorcycle_details_required: 'Nhập loại xe máy và biển số xe.',

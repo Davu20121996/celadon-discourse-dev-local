@@ -99,6 +99,33 @@ final class MiniCrmTest extends TestCase
         $this->assertNotContains('card.lost',array_column($otherLogs,'action'));
     }
 
+    public function test_replacement_card_is_linked_to_lost_card_and_only_marked_issued_after_admin_issues_it(): void
+    {
+        $this->admin();
+        $a=$this->apartment('REPLACE-A');$b=$this->apartment('REPLACE-B');
+        $owner=User::factory()->create();$other=User::factory()->create();
+        $m=$this->member($a,$owner,'owner');$otherMembership=$this->member($b,$other,'owner');
+        $this->asResident($owner);
+        $path=self::API."/apartments/$a/cards";
+        $old=$this->postJson($path,['membership_id'=>$m,'type'=>'resident'])->assertCreated()->assertJsonPath('data.replaces_card_id',null)->json('data.id');
+        $this->patchJson(self::ADMIN."/cards/$old",['status'=>'active','code'=>'LOST-1'])->assertOk();
+        $replacement=['membership_id'=>$m,'type'=>'resident','replaces_card_id'=>$old];
+        $this->postJson($path,$replacement)->assertConflict()->assertJsonPath('message','card_replacement_invalid');
+        $this->postJson(self::API."/cards/$old/report-lost")->assertOk();
+        $this->postJson(self::ADMIN."/apartments/$b/cards",['membership_id'=>$otherMembership,'type'=>'resident','replaces_card_id'=>$old])->assertNotFound();
+        $rejected=$this->postJson($path,$replacement)->assertCreated()->assertJsonPath('data.replaces_card_id',$old)->assertJsonPath('data.issued_at',null)->json('data.id');
+        $this->postJson($path,$replacement)->assertConflict()->assertJsonPath('message','card_replacement_exists');
+        $this->getJson(self::API.'/cards')->assertOk()->assertJsonPath('data.1.replacement_state','pending')->assertJsonPath('data.1.status','lost');
+        $this->patchJson(self::ADMIN."/cards/$rejected",['status'=>'rejected'])->assertOk();
+        $new=$this->postJson($path,$replacement)->assertCreated()->assertJsonPath('data.replaces_card_id',$old)->assertJsonPath('data.status','pending')->json('data.id');
+        $this->patchJson(self::ADMIN."/cards/$new",['status'=>'active','code'=>'REISSUED-1'])->assertOk()->assertJsonPath('data.replaces_card_id',$old)->assertJsonPath('data.status','active');
+        $this->getJson(self::API.'/cards')->assertOk()->assertJsonPath('data.0.replaces_card_id',$old)->assertJsonPath('data.2.replacement_state','issued')->assertJsonPath('data.2.status','lost');
+        $this->assertDatabaseHas('minicrm_cards',['id'=>$old,'status'=>'lost','code'=>'LOST-1']);
+        $this->postJson($path,$replacement)->assertConflict()->assertJsonPath('message','card_replacement_exists');
+        $this->patchJson(self::ADMIN."/cards/$old",['status'=>'active','code'=>'LOST-1'])->assertConflict()->assertJsonPath('message','replace_lost_card');
+        $this->postJson($path,['membership_id'=>$m,'type'=>'resident'])->assertCreated()->assertJsonPath('data.replaces_card_id',null)->assertJsonPath('data.replacement_state',null);
+    }
+
     public function test_postgres_audit_filters_cast_text_context_and_bind_json_ids_as_strings(): void
     {
         $previous = \Illuminate\Support\Facades\DB::getDefaultConnection();

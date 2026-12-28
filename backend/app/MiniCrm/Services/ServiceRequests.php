@@ -99,7 +99,7 @@ final class ServiceRequests
     public static function recordCard(Request $r, object $card): void
     {
         self::record($r,'card:'.$card->id,'card_request',(int)$card->apartment_id,[
-            'card_id'=>$card->id,'apartment_code'=>$card->apartment_code,'user_id'=>$card->user_id,
+            'card_id'=>$card->id,'apartment_code'=>$card->apartment_code,'user_id'=>$card->user_id,'replaces_card_id'=>$card->replaces_card_id,
             'workflow_stage'=>$card->workflow_stage ?? 'submitted',
             'membership_id'=>$card->membership_id,'household_member_id'=>$card->household_member_id,'member_name'=>$card->user_name,
             'type'=>$card->type,'motorcycle_integrated'=>(bool)$card->motorcycle_integrated,'motorcycle_type'=>$card->motorcycle_type,'parking_space_id'=>$card->parking_space_id,'plate'=>$card->plate,'brand'=>$card->brand,'model'=>$card->model,'color'=>$card->color,'parking_position'=>$card->parking_position,

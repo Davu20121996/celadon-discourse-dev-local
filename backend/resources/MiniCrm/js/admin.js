@@ -7,7 +7,7 @@ import { adminClient, ApiError, dataOf, pageOf } from './api.js';
 import {
   CARD_STATUS_BADGE, CARD_STATUS_LABELS, CARD_TYPE_LABELS, ROLE_LABELS, RELATIONSHIP_LABELS,
   STAFF_LABELS, VERIFICATION_STATUS_LABELS, capacityOf, debounce, esc,
-  TICKET_PROGRESS_LABELS, cardProgress,
+  TICKET_PROGRESS_LABELS, cardProgress, cardReplacementLabel, cardReplacementPayload,
   fmtDate, fmtDateTime, fromLocalInput, toLocalInput, isPast, membershipEffective,
   roleBadge, tagsHtml, parseApiDate,
 } from './format.js';
@@ -315,7 +315,7 @@ function cardStatusHtml(card) {
   const face=card.type==='resident' ? `<div class="small muted">FaceID: ${esc(({pending:'Chờ duyệt',approved:'Đã duyệt',rejected:'Từ chối'})[card.face_status]??'Chưa có ảnh')}</div>` : '';
   const status = card.effective_status ?? card.status;
   const label = CARD_STATUS_LABELS[status] ?? status;
-  return `${face}<span class="${CARD_STATUS_BADGE[status] ?? 'badge badge--neutral'}">${esc(label)}</span><div class="small muted">Tiến độ: ${esc(TICKET_PROGRESS_LABELS[cardProgress(card)])}</div>${card.glpi_ticket_id ? `<div class="small muted">GLPI #${esc(card.glpi_ticket_id)}${card.glpi_approval_id?` · Approval #${esc(card.glpi_approval_id)}`:''}</div>` : card.glpi_required ? '<div class="small muted">Chờ Ticket GLPI</div>' : ''}${card.glpi_sync_status ? `<div class="small muted">${esc(glpiSyncLabel(card.glpi_sync_status))}</div>`:''}${cardGlpiModeNote(card)}${card.glpi_sync_error?`<div class="small muted">${esc(card.glpi_sync_error)}</div>`:''}`;
+  return `${face}<span class="${CARD_STATUS_BADGE[status] ?? 'badge badge--neutral'}">${esc(label)}</span>${cardReplacementLabel(card)?` <span class="badge badge--neutral">${esc(cardReplacementLabel(card))}</span>`:''}<div class="small muted">Tiến độ: ${esc(TICKET_PROGRESS_LABELS[cardProgress(card)])}</div>${card.glpi_ticket_id ? `<div class="small muted">GLPI #${esc(card.glpi_ticket_id)}${card.glpi_approval_id?` · Approval #${esc(card.glpi_approval_id)}`:''}</div>` : card.glpi_required ? '<div class="small muted">Chờ Ticket GLPI</div>' : ''}${card.glpi_sync_status ? `<div class="small muted">${esc(glpiSyncLabel(card.glpi_sync_status))}</div>`:''}${cardGlpiModeNote(card)}${card.glpi_sync_error?`<div class="small muted">${esc(card.glpi_sync_error)}</div>`:''}`;
 }
 
 function basicCardActionsHtml(card, { allowManage = true } = {}) {
@@ -329,7 +329,7 @@ function basicCardActionsHtml(card, { allowManage = true } = {}) {
       : btn('activate', 'Cấp thẻ') + btn('reject', 'Từ chối', 'btn--danger-ghost'));
     case 'active': return btn('lock', 'Khóa') + btn('lost', 'Báo mất') + btn('revoke', 'Thu hồi', 'btn--danger-ghost');
     case 'locked': return btn('activate', 'Mở khóa') + btn('lost', 'Báo mất') + btn('revoke', 'Thu hồi', 'btn--danger-ghost');
-    case 'lost': return btn('revoke', 'Thu hồi', 'btn--danger-ghost');
+    case 'lost': return (!card.replacement_state?btn('replace','Yêu cầu cấp lại'):'')+btn('revoke', 'Thu hồi', 'btn--danger-ghost');
     default: return '';
   }
 }
@@ -1087,7 +1087,11 @@ async function cardAction(kind, cardId, rerender) {
   const card = cardById.get(cardId);
   if (!card) return;
   try {
-    if (['received','processing'].includes(kind)) {
+    if(kind==='replace'){
+      if(!await confirmDialog({title:'Yêu cầu cấp lại thẻ?',message:'Tạo một yêu cầu cấp thẻ mới thay thế thẻ đã mất. Thẻ cũ vẫn không có hiệu lực.',confirmLabel:'Tạo yêu cầu'}))return;
+      await api.post(`/apartments/${card.apartment_id}/cards`,cardReplacementPayload(card));
+      toast('Đã tạo yêu cầu cấp lại thẻ.');rerender?.();return;
+    } else if (['received','processing'].includes(kind)) {
       await api.patch(`/cards/${cardId}/progress`,{stage:kind});
       toast('Đã cập nhật tiến độ.');rerender?.();return;
     } else if (kind==='parking-assign') {

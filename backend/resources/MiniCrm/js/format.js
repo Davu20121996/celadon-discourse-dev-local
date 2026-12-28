@@ -56,6 +56,24 @@ export const CARD_STATUS_BADGE = {
   expired: 'badge badge--expired',
 };
 
+// Keep the physical-card status separate from the replacement lifecycle.
+export function cardReplacementLabel(card) {
+  if(card.replacement_state==='issued')return 'Đã cấp lại';
+  if(card.replacement_state==='pending')return 'Chờ cấp lại';
+  if(card.replaces_card_id&&card.issued_at)return 'Đã cấp lại';
+  if(card.replaces_card_id&&card.status==='pending')return 'Chờ cấp lại';
+  return '';
+}
+
+export function cardReplacementPayload(card) {
+  const integrated=card.type==='motorcycle'||(card.type==='resident'&&Boolean(Number(card.motorcycle_integrated)));
+  const body={replaces_card_id:card.id,type:card.type==='motorcycle'?'resident':card.type,motorcycle_integrated:integrated};
+  if(card.membership_id)body.membership_id=card.membership_id;
+  else if(card.household_member_id)body.household_member_id=card.household_member_id;
+  for(const key of ['plate','brand','model','color','motorcycle_type','parking_space_id'])if(card[key]!=null&&card[key]!=='')body[key]=card[key];
+  return body;
+}
+
 export const VERIFICATION_STATUS_LABELS = {
   pending: 'Chờ xét duyệt',
   approved: 'Đã duyệt',

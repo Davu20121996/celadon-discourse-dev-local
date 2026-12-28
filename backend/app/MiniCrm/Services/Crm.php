@@ -75,6 +75,7 @@ final class Crm
                 'membership.starts_at as membership_starts_at', 'membership.valid_until as membership_valid_until', 'apartment.is_active as apartment_active', 'settings.is_active as system_active',
                 'card_request.ticket_id as glpi_ticket_id','card_request.approval_id as glpi_approval_id','card_request.glpi_approval_mode','card_request.glpi_apartment_asset_id','card_request.glpi_apartment_linked_at','card_request.sync_error as glpi_sync_error','card_request.sync_status as glpi_sync_status','card_request.id as service_request_id','card_request.resident_closed_at')
             ->selectRaw("CASE WHEN card_request.workflow_stage='done' AND card_request.ticket_id IS NOT NULL AND card_request.sync_status='synced' AND card_request.revision=card_request.synced_revision AND card_request.resident_closed_at IS NULL THEN 1 ELSE 0 END as ticket_ready_to_close")
+            ->selectRaw("CASE WHEN EXISTS (SELECT 1 FROM minicrm_cards AS replacement WHERE replacement.replaces_card_id=minicrm_cards.id AND replacement.issued_at IS NOT NULL) THEN 'issued' WHEN EXISTS (SELECT 1 FROM minicrm_cards AS replacement WHERE replacement.replaces_card_id=minicrm_cards.id AND replacement.status='pending') THEN 'pending' ELSE NULL END as replacement_state")
             ->selectRaw('COALESCE(membership.status, household.status) as membership_status, COALESCE(card_user.name, household.name) as user_name');
     }
 

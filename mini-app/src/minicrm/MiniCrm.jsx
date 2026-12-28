@@ -1,7 +1,7 @@
 import { Fragment, createContext, useContext, useEffect, useRef, useState } from 'react';
 import { isZaloWebView } from '../miniapp-api';
 import { prepareFacePhoto, canSubmitFace } from './face-photo.mjs';
-import { ROLE_LABELS, RELATIONSHIP_LABELS, CARD_TYPE_LABELS, CARD_STATUS_LABELS, VERIFICATION_STATUS_LABELS, verificationProgress, cardProgress, fmtDateTime, fmtDate } from '../../../backend/resources/MiniCrm/js/format.js';
+import { ROLE_LABELS, RELATIONSHIP_LABELS, CARD_TYPE_LABELS, CARD_STATUS_LABELS, VERIFICATION_STATUS_LABELS, verificationProgress, cardProgress, cardReplacementLabel, cardReplacementPayload, fmtDateTime, fmtDate } from '../../../backend/resources/MiniCrm/js/format.js';
 import { TicketProgress } from '../TicketProgress';
 import { apartmentRoute, verificationRoute, verificationApartment, crmEntry, crmApartments, buildMemberSlots, memberInvitationStatus, apartmentCardGroups } from './client.mjs';
 import { useCrmResource, useCrmAction } from './hooks';
@@ -397,7 +397,7 @@ function CardList({ cards, ownMembership, canManageHousehold = false, onChanged 
     <Feedback error={action.error}/>
     {!cards.length && <p className="mc-muted">Chưa có thẻ.</p>}
     {cards.map(c => <div className="mc-card" key={c.id}>
-      <div className="mc-heading"><strong>{CARD_TYPE_LABELS[c.type] ?? c.type}</strong><span className={'mc-status mc-status--'+(c.effective_status ?? c.status)}>{CARD_STATUS_LABELS[c.effective_status ?? c.status] ?? c.status}</span></div>
+      <div className="mc-heading"><strong>{CARD_TYPE_LABELS[c.type] ?? c.type}</strong><div className="mc-tags"><span className={'mc-status mc-status--'+(c.effective_status ?? c.status)}>{CARD_STATUS_LABELS[c.effective_status ?? c.status] ?? c.status}</span>{cardReplacementLabel(c)&&<span className="mc-tag mc-tag--replacement">{cardReplacementLabel(c)}</span>}</div></div>
       <p className="mc-muted">{c.apartment_code}{c.user_name ? ' · '+c.user_name : ''}{c.household_member_id ? ' · Chưa có Zalo' : ''}</p>
       {c.type==='motorcycle'&&c.motorcycle_type&&<p><strong>Loại xe máy:</strong> {c.motorcycle_type}</p>}
       {c.type==='resident'&&<>{c.motorcycle_integrated? <p><strong>Xe máy tích hợp:</strong> {c.motorcycle_type} · {c.plate}</p>:<p className="mc-muted">Chưa tích hợp xe máy</p>}
@@ -409,6 +409,7 @@ function CardList({ cards, ownMembership, canManageHousehold = false, onChanged 
         {(c.brand || c.model || c.color) && <><dt>Xe</dt><dd>{[c.brand,c.model,c.color].filter(Boolean).join(' · ')}</dd></>}
         {c.type === 'car' ? <><dt>Ô xe ô tô</dt><dd>{c.parking_position ? (c.status === 'pending' ? 'Đề nghị: '+c.parking_position : c.parking_position) : 'Chưa được cấp ô xe'}</dd></> : c.parking_position && <><dt>Vị trí đỗ</dt><dd>{c.parking_position}</dd></>}<dt>Ngày cấp</dt><dd>{fmtDateTime(c.issued_at)}</dd><dt>Hạn thẻ</dt><dd>{c.valid_until ? fmtDate(c.valid_until) : 'Không ghi hạn'}</dd></dl>
       {(ownMembership == null || String(c.membership_id) === String(ownMembership) || (canManageHousehold && c.household_member_id)) && ['active','locked'].includes(c.status) && <ConfirmAction label="Báo mất" message="Thẻ sẽ được đánh dấu báo mất, không thể kích hoạt lại." busy={action.busy} onConfirm={() => action.run(`cards/${c.id}/report-lost`,'POST',{},onChanged)}/>}
+      {(ownMembership == null || String(c.membership_id) === String(ownMembership) || (canManageHousehold && c.household_member_id)) && c.status==='lost' && !c.replacement_state && <ConfirmAction label="Yêu cầu cấp lại" message="Gửi yêu cầu cấp thẻ mới thay thế thẻ đã mất. Thẻ cũ vẫn bị vô hiệu hóa." busy={action.busy} onConfirm={()=>action.run(`apartments/${c.apartment_id}/cards`,'POST',cardReplacementPayload(c),onChanged)}/>}
     </div>)}
   </>;
 }

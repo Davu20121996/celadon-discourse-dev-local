@@ -713,7 +713,7 @@ final class ResidentController
 
     public function requestCard(Request $r, int $apartment, bool $staff = false)
     {
-        $d = $r->validate(['membership_id' => 'nullable|required_without:household_member_id|prohibits:household_member_id|integer', 'household_member_id'=>'nullable|required_without:membership_id|prohibits:membership_id|integer', 'type' => 'required|in:'.implode(',', Crm::CARD_TYPES), 'plate' => 'nullable|required_unless:type,resident|required_if:motorcycle_integrated,1,true|string|max:32', 'brand' => 'nullable|string|max:100', 'model' => 'nullable|string|max:100', 'color' => 'nullable|string|max:64', 'parking_position' => 'nullable|string|max:64','parking_space_id'=>'nullable|integer|min:1','motorcycle_integrated'=>'sometimes|boolean','motorcycle_type'=>'nullable|string|max:100']);
+        $d = $r->validate(['membership_id' => 'nullable|required_without:household_member_id|prohibits:household_member_id|integer', 'household_member_id'=>'nullable|required_without:membership_id|prohibits:membership_id|integer', 'type' => 'required|in:'.implode(',', Crm::CARD_TYPES), 'plate' => 'nullable|required_unless:type,resident|required_if:motorcycle_integrated,1,true|string|max:32', 'brand' => 'nullable|string|max:100', 'model' => 'nullable|string|max:100', 'color' => 'nullable|string|max:64', 'parking_position' => 'nullable|string|max:64','parking_space_id'=>'nullable|integer|min:1','motorcycle_integrated'=>'sometimes|boolean','motorcycle_type'=>'nullable|string|max:100','replaces_card_id'=>'nullable|integer|min:1']);
         $id = DB::transaction(function () use ($r, $apartment, $d, $staff) {
             $a = Crm::apartment($apartment, true);
             if (! $staff) Crm::requireOperationalApartment($apartment);
@@ -725,6 +725,12 @@ final class ResidentController
                 $actor = Crm::member($apartment, $this->uid($r));
                 abort_if($m && $actor->role === 'tenant_representative' && in_array($m->role,['owner','co_owner'],true),403);
                 abort_unless(($m && $actor->id === $m->id) || in_array($actor->role, Crm::MANAGERS, true), 403);
+            }
+            if(!empty($d['replaces_card_id'])){
+                $old=Crm::table('cards')->where('id',$d['replaces_card_id'])->where('membership_id',$m?->id)->where('household_member_id',$h?->id)->lockForUpdate()->first();
+                abort_unless($old,404);
+                abort_unless($old->status==='lost'&&($old->type==='motorcycle'?'resident':$old->type)===$d['type'],409,'card_replacement_invalid');
+                abort_if(Crm::table('cards')->where('replaces_card_id',$old->id)->where(fn($q)=>$q->where('status','pending')->orWhereNotNull('issued_at'))->exists(),409,'card_replacement_exists');
             }
             $integrated = $d['type']==='resident' && (bool)($d['motorcycle_integrated'] ?? false);
             if ($integrated || $d['type']==='motorcycle') {
@@ -742,7 +748,7 @@ final class ResidentController
                 $d['parking_position']=$space->code;
             }
             $id = Crm::table('cards')->insertGetId($d + ['created_at' => now(), 'updated_at' => now()]);
-            Crm::audit($r, 'card.requested', 'card', $id, ['apartment_id'=>$apartment,'user_id'=>$m->user_id ?? null,'household_member_id'=>$h->id ?? null,'member_name'=>$h->name ?? ($m ? DB::table('users')->where('id',$m->user_id)->value('name') : null),'type'=>$d['type']]);
+            Crm::audit($r, 'card.requested', 'card', $id, ['apartment_id'=>$apartment,'user_id'=>$m->user_id ?? null,'household_member_id'=>$h->id ?? null,'member_name'=>$h->name ?? ($m ? DB::table('users')->where('id',$m->user_id)->value('name') : null),'type'=>$d['type'],'replaces_card_id'=>$d['replaces_card_id']??null]);
 
             return $id;
         }, 3);
