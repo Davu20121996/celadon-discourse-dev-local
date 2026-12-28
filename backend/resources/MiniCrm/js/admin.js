@@ -1394,7 +1394,10 @@ function queueActions(row, glpiEnabled, glpiBase) {
   if (row.source==='helpdesk') {
     if(row.sync_status==='demo')return btn('demo','Xử lý demo','btn--primary');
     if(row.sync_status==='queued'&&!row.ticket_id)return btn('retry-helpdesk','Đồng bộ lại GLPI');
-    if(row.ticket_id||row.sync_status==='uncertain')return `<div class="row-actions ticket-actions">${btn('refresh-helpdesk',row.ticket_id?'Cập nhật từ GLPI':'Đối chiếu GLPI')}${openGlpi}</div>`;
+    if(row.ticket_id||row.sync_status==='uncertain'){
+      const accept=row.ticket_id&&row.sync_status==='synced'&&row.workflow_stage==='submitted'&&row.status!=='pending'&&row.status!=='rejected';
+      return `<div class="row-actions ticket-actions">${accept?btn('accept-helpdesk','Duyệt / tiếp nhận','btn--primary'):''}${btn('refresh-helpdesk',row.ticket_id?'Cập nhật từ GLPI':'Đối chiếu GLPI')}${openGlpi}${row.status==='pending'?'<span class="small muted">Phê duyệt ITIL trong GLPI</span>':''}</div>`;
+    }
     return '<span class="small muted">Đã lưu nội bộ · Chờ đối chiếu GLPI</span>';
   }
   if (['done','rejected'].includes(row.workflow_stage)) return openGlpi || '—';
@@ -1583,6 +1586,12 @@ async function renderTickets() {
       if(row.source==='helpdesk' && action==='refresh-helpdesk'){
         const result=dataOf(await api.post('/helpdesk/tickets/'+encodeURIComponent(row.id)+'/refresh',{}));
         toast(result.live?'Đã cập nhật trạng thái từ GLPI.':(result.sync_error||'Chưa xác nhận được ticket trên GLPI.'),result.live?undefined:'error');
+        await load();return;
+      }
+      if(row.source==='helpdesk' && action==='accept-helpdesk'){
+        if(!await confirmDialog({title:'Duyệt / tiếp nhận ticket?',message:'Chuyển ticket GLPI #'+row.ticket_id+' sang Đang xử lý. Không tạo ticket mới.',confirmLabel:'Duyệt / tiếp nhận'}))return;
+        const result=dataOf(await api.post('/helpdesk/tickets/'+encodeURIComponent(row.id)+'/accept',{}));
+        toast(result.accepted?'Đã tiếp nhận và cập nhật GLPI #'+result.ticket_number+'.':(result.sync_error||'Chưa xác nhận được GLPI đã tiếp nhận ticket.'),result.accepted?undefined:'error');
         await load();return;
       }
       if(row.source==='card') {

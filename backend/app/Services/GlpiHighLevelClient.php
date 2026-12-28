@@ -396,7 +396,7 @@ final class GlpiHighLevelClient
         if($response->status()!==204)throw new GlpiApiException('GLPI did not confirm ticket trash.');
     }
 
-    public function updateItem(string $type,int $id,array $input): void
+    public function updateItem(string $type,int $id,array $input,?int $entity=null): void
     {
         if($type!=='Ticket'||$id<1)throw new GlpiApiException('GLPI High-Level update is not verified.',true);
         $fields=array_intersect_key($input,array_flip(['content','status']));
@@ -406,6 +406,6 @@ final class GlpiHighLevelClient
         $props=$this->props($op);
         if(isset($fields['content'])&&isset($props['content_html'])){$fields['content_html']=$fields['content'];unset($fields['content']);}
         foreach($fields as $field=>$value)if(!isset($props[$field])||($props[$field]['readOnly']??false))throw new GlpiApiException('GLPI High-Level ticket update schema lacks '.$field.'.',true);
-        $this->request('PATCH','/Assistance/Ticket/'.$id,$fields);
+        $this->request('PATCH','/Assistance/Ticket/'.$id,$fields,$entity);
     }
 }

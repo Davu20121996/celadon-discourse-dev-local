@@ -329,9 +329,9 @@ final class GlpiClient
         });
     }
 
-    public function updateItem(string $type, int $id, array $input): void
+    public function updateItem(string $type, int $id, array $input, ?int $entity=null): void
     {
-        if($this->highLevel){$this->highLevel->updateItem($type,$id,$input);return;}
+        if($this->highLevel){$this->highLevel->updateItem($type,$id,$input,$entity);return;}
         $this->validateType($type);
         if ($id < 1) throw new GlpiApiException('Invalid GLPI item ID.');
         $this->withSession(function (PendingRequest $client) use ($type, $id, $input) {

@@ -27,6 +27,9 @@ final class HelpdeskTest extends TestCase
     private int $ticketStatus=2;
     private ?int $ticketValidation=null;
     private int $closes=0;
+    private int $accepts=0;
+    private bool $ignoreAccept=false;
+    private bool $loseAcceptResponse=false;
     private bool $ignoreClose=false;
     private bool $loseCloseResponse=false;
     private bool $glpiUnavailable=false;
@@ -71,6 +74,12 @@ final class HelpdeskTest extends TestCase
             }
             if(str_ends_with($path,'/search/Ticket')) return Http::response(['totalcount'=>0,'data'=>[]]);
             if(str_ends_with($path,'/Ticket/41') && $r->method()==='PUT') {
+                if(($r['input']['status']??null)===2){
+                    $this->accepts++;
+                    $this->assertSame(['id'=>41,'status'=>2],$r['input']);
+                    if(!$this->ignoreAccept)$this->ticketStatus=2;
+                    return $this->loseAcceptResponse?Http::response([],502):Http::response([[41=>true]]);
+                }
                 $this->closes++;
                 $this->assertSame(['id'=>41,'status'=>6],$r['input']);
                 if (!$this->ignoreClose) $this->ticketStatus=6;
@@ -264,6 +273,34 @@ final class HelpdeskTest extends TestCase
         $this->postJson($path)->assertAccepted()->assertJsonPath('data.live',false)->assertJsonPath('data.progress','rejected');
         $this->assertSame(1,$this->posts);
         $this->assertSame(0,$this->closes);
+    }
+
+    public function test_staff_accepts_new_ticket_only_after_glpi_confirms_and_never_duplicates(): void
+    {
+        $this->resident();$this->ticketStatus=1;
+        $id=$this->postJson(self::API.'/tickets',$this->payload())->assertCreated()->json('data.id');
+        $path='/api/v1/minicrm/admin/helpdesk/tickets/'.$id.'/accept';
+        $this->postJson($path)->assertUnauthorized();
+        config(['auth.backend_admin.enabled'=>true]);
+        $this->actingAs(BackendAdmin::forceCreate(['id'=>1,'email'=>'accept@example.test','password'=>'test-password']),'backend_admin');
+        $this->ticketValidation=2;
+        $this->postJson($path)->assertConflict();
+        $this->assertSame(0,$this->accepts);
+        $this->ticketValidation=null;$this->wrongRequester=true;
+        $this->postJson($path)->assertAccepted()->assertJsonPath('data.accepted',false);
+        $this->assertSame(0,$this->accepts);
+        $this->wrongRequester=false;$this->ignoreAccept=true;
+        $this->postJson($path)->assertAccepted()->assertJsonPath('data.accepted',false)->assertJsonPath('data.status',1);
+        $this->ignoreAccept=false;$this->loseAcceptResponse=true;
+        $this->postJson($path)->assertOk()->assertJsonPath('data.accepted',true)->assertJsonPath('data.progress','processing');
+        $this->postJson($path)->assertOk()->assertJsonPath('data.accepted',true);
+        $this->assertSame(2,$this->accepts);
+        $this->assertSame(1,$this->posts);
+        $this->assertDatabaseHas('helpdesk_tickets',['id'=>$id,'remote_status'=>2,'sync_error'=>null]);
+        $this->getJson('/api/v1/minicrm/admin/tickets?kind=helpdesk')->assertOk()->assertJsonPath('data.0.workflow_stage','processing');
+        $this->ticketStatus=6;
+        $this->postJson($path)->assertConflict();
+        $this->assertSame(2,$this->accepts);
     }
 
     public function test_shared_service_requester_keeps_resident_ownership_and_checks_remote_marker(): void

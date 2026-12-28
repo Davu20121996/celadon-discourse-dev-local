@@ -255,9 +255,9 @@ final class GlpiHighLevelTest extends TestCase
         $this->mock(\App\Services\ZaloMiniAppService::class,fn($m)=>$m->shouldReceive('authenticate')->with('test-zalo-token',null,true)->andReturn(new \App\Services\IdentityLinkResult($user,new \App\Models\ExternalIdentity,false)));
         $this->withToken('test-zalo-token');
         $category=DB::table('helpdesk_categories')->insertGetId(['kind'=>'incident','glpi_id'=>null,'is_local'=>true,'label'=>'Common','is_active'=>true,'created_at'=>now(),'updated_at'=>now()]);
-        $title='';
+        $title='';$status=1;$updates=0;
         $schema=['requestBody'=>['content'=>['application/json'=>['schema'=>['properties'=>array_fill_keys(['name','content','entity','type','urgency'],['type'=>'string'])]]]]];
-        Http::fake(function(Request $r)use(&$title,$schema,$user,$meDenied){
+        Http::fake(function(Request $r)use(&$title,&$status,&$updates,$schema,$user,$meDenied){
             $path=parse_url($r->url(),PHP_URL_PATH);
             if($path==='/api.php/token')return $this->token($r);
             if($path==='/api.php/v3.0/Administration/User/Me')return $meDenied?Http::response(['status'=>'ERROR_RIGHT_MISSING'],403):Http::response(['id'=>42,'username'=>'api-user']);
@@ -266,17 +266,26 @@ final class GlpiHighLevelTest extends TestCase
                 $this->assertSame('username=="api-user"',$query['filter']);
                 return Http::response([['id'=>42,'username'=>'api-user','is_active'=>true,'is_deleted'=>false]]);
             }
-            if($path==='/api.php/v3.0/doc.json')return Http::response(['paths'=>['/Assistance/Ticket'=>['post'=>$schema]]]);
+            if($path==='/api.php/v3.0/doc.json')return Http::response(['paths'=>['/Assistance/Ticket'=>['post'=>$schema],'/Assistance/Ticket/{id}'=>['patch'=>['requestBody'=>['content'=>['application/json'=>['schema'=>['properties'=>['status'=>['type'=>'integer']]]]]]]]]]);
             if($path==='/api.php/v3.0/Assistance/Ticket'&&$r->method()==='POST'){
                 $title=$r['name'];$this->assertStringContainsString('MiniCRM #'.$user->id,$r['content']);return Http::response(['id'=>41],201);
             }
-            if($path==='/api.php/v3.0/Assistance/Ticket/41')return Http::response(['id'=>41,'name'=>$title,'entity'=>['id'=>4],'status'=>['id'=>1]]);
+            if($path==='/api.php/v3.0/Assistance/Ticket/41'){
+                if($r->method()==='PATCH'){$this->assertTrue($r->hasHeader('GLPI-Entity','4'));$this->assertSame(['status'=>2],$r->data());$status=2;$updates++;return Http::response([],200);}
+                return Http::response(['id'=>41,'name'=>$title,'entity'=>['id'=>4],'status'=>['id'=>$status]]);
+            }
             if($path==='/api.php/v3.0/Assistance/Ticket/41/TeamMember')return Http::response([['type'=>'User','id'=>42,'role'=>'requester']]);
             $this->fail('Unexpected route '.$path);
         });
         $id=$this->postJson('/api/v1/helpdesk/tickets',['request_key'=>(string)\Illuminate\Support\Str::uuid(),'kind'=>'incident','category_id'=>\App\Helpdesk\Categories::LOCAL_BASE+$category,'urgency'=>3,'title'=>'Leak','description'=>'Water leak'])->assertCreated()->assertJsonPath('data.ticket_number',41)->json('data.id');
         $this->assertDatabaseHas('helpdesk_tickets',['id'=>$id,'user_id'=>$user->id,'requester_id'=>42,'requester_mode'=>'service','sync_state'=>'synced']);
         if(!$meDenied)Http::assertNotSent(fn(Request $r)=>parse_url($r->url(),PHP_URL_PATH)==='/api.php/v3.0/Administration/User');
+        $this->actingAs(BackendAdmin::forceCreate(['id'=>1,'email'=>'accept@example.test','password'=>'password']),'backend_admin');
+        $path='/api/v1/minicrm/admin/helpdesk/tickets/'.$id.'/accept';
+        $this->postJson($path)->assertOk()->assertJsonPath('data.accepted',true)->assertJsonPath('data.status',2);
+        $this->postJson($path)->assertOk()->assertJsonPath('data.accepted',true);
+        $this->assertSame(1,$updates);
+        $this->assertDatabaseHas('helpdesk_tickets',['id'=>$id,'remote_status'=>2]);
     }
 
     public function test_me_permission_fallback_rejects_missing_ambiguous_or_inactive_accounts(): void

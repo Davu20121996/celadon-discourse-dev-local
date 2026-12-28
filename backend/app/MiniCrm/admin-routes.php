@@ -13,6 +13,7 @@ Route::prefix('api/v1/minicrm/admin')->middleware([AuthenticateCrm::class.':staf
     Route::post('tickets/delete-local', [\App\MiniCrm\Http\TicketController::class, 'deleteLocal']);
     Route::post('helpdesk/tickets/{id}/retry', [\App\Helpdesk\Controller::class, 'retryForAdmin'])->whereUuid('id');
     Route::post('helpdesk/tickets/{id}/refresh', [\App\Helpdesk\Controller::class, 'refreshForAdmin'])->whereUuid('id');
+    Route::post('helpdesk/tickets/{id}/accept', [\App\Helpdesk\Controller::class, 'acceptForAdmin'])->whereUuid('id');
     Route::get('helpdesk/demo', [\App\Helpdesk\AdminDemoController::class, 'settings']);
     Route::patch('helpdesk/demo', [\App\Helpdesk\AdminDemoController::class, 'set']);
     Route::get('helpdesk/demo/tickets/{id}', [\App\Helpdesk\AdminDemoController::class, 'show'])->whereUuid('id');
