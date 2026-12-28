@@ -102,7 +102,8 @@ final class GlpiHighLevelClient
             if($id>0)$this->apiUser=$id;
         }
         $id=$this->apiUser??0;
-        if($id<1||($expected>0&&$id!==$expected))throw new GlpiApiException('GLPI OAuth user does not match the configured approver.',true);
+        if($id<1)throw new GlpiApiException('GLPI OAuth API user ID could not be verified.',true);
+        if($expected>0&&$id!==$expected)throw new GlpiApiException("GLPI OAuth user ID {$id} does not match configured approver ID {$expected}. Set MINICRM_GLPI_APPROVER_ID={$id} or 0 to use the authenticated service account (not the GLPI profile ID).",true);
         return $id;
     }
 

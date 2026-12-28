@@ -87,7 +87,7 @@ final class RequestFeed
     }
     private function snapshot(object $row,GlpiClient $client): ?array {
         if(!$row->ticket_id)return null;
-        $requester=(int)config('minicrm.glpi_approver_id')?:$client->authenticatedUserId();
+        $requester=$client->authenticatedUserId((int)config('minicrm.glpi_approver_id'));
         $snapshot=$client->helpdeskSnapshot((int)$row->ticket_id,$requester,(int)config('minicrm.glpi_entity_id'),true);
         return $snapshot&&($snapshot['ticket']['name']??null)===ServiceRequests::title($row)?$snapshot:null;
     }

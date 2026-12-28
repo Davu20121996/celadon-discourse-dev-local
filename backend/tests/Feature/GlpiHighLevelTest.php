@@ -304,7 +304,12 @@ final class GlpiHighLevelTest extends TestCase
         }
         $rows=[['id'=>42,'username'=>'api-user','is_active'=>true]];
         try{GlpiClient::configured()->authenticatedUserId(99);$this->fail('Wrong approver must not be accepted');}
-        catch(GlpiApiException $e){$this->assertStringContainsString('does not match',$e->getMessage());}
+        catch(GlpiApiException $e){
+            $this->assertStringContainsString('GLPI OAuth user ID 42 does not match configured approver ID 99',$e->getMessage());
+            $this->assertStringContainsString('MINICRM_GLPI_APPROVER_ID=42 or 0',$e->getMessage());
+        }
+        $this->assertSame(42,GlpiClient::configured()->authenticatedUserId(0));
+        $this->assertSame(42,GlpiClient::configured()->authenticatedUserId(42));
     }
 
     public function test_me_fallback_does_not_mask_authentication_or_unrelated_errors(): void
