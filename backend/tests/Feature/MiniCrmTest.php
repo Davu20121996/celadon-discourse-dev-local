@@ -804,6 +804,52 @@ final class MiniCrmTest extends TestCase
         $this->assertDatabaseMissing('minicrm_memberships',['user_id'=>$correct->id]);
     }
 
+    public function test_phone_request_can_disambiguate_apartment_without_disclosing_other_reservations(): void
+    {
+        $this->withoutMiddleware(\Illuminate\Routing\Middleware\ThrottleRequests::class);
+        $this->admin();
+        $a=$this->apartment('PHONE-LEFT');$b=$this->apartment('PHONE-RIGHT');
+        $owner=User::factory()->create();$guest=User::factory()->create();
+        $this->member($a,$owner,'owner');$this->member($b,$owner,'owner');
+        $this->asResident($owner);
+        $first=$this->postJson(self::API."/apartments/$a/phone-invitations",['phone'=>'0912345678'])->assertCreated()->json('data.id');
+        $second=$this->postJson(self::API."/apartments/$b/phone-invitations",['phone'=>'0912345678'])->assertCreated()->json('data.id');
+        // A legacy local-format hash is equivalent to its international-format hash.
+        DB::table('minicrm_household_members')->where('id',$second)->update(['phone_lookup_hash'=>hash_hmac('sha256','0912345678',(string)config('app.key'))]);
+        $this->asResident($guest);$path=self::API.'/invitations/phone-request';
+        $this->postJson($path,['phone'=>'0912345678'])->assertConflict()->assertJsonPath('message','phone_request_unavailable');
+        $this->postJson($path,['phone'=>'0912345678','apartment_code'=>'WRONG'])->assertConflict()->assertJsonPath('message','phone_request_unavailable');
+        $id=$this->postJson($path,['phone'=>'84912345678','apartment_code'=>'phone-right'])->assertStatus(202)->assertJsonMissingPath('data.apartment_id')->json('data.id');
+        $this->assertDatabaseHas('minicrm_invitations',['id'=>$id,'apartment_id'=>$b,'household_member_id'=>$second,'target_user_id'=>$guest->id,'requires_owner_approval'=>true]);
+        $this->assertDatabaseMissing('minicrm_memberships',['user_id'=>$guest->id]);
+        DB::table('minicrm_household_members')->where('id',$second)->update(['invitation_expires_at'=>now()->subMinute()]);
+        $id=$this->postJson($path,['phone'=>'0912345678'])->assertStatus(202)->json('data.id');
+        $this->assertDatabaseHas('minicrm_invitations',['id'=>$id,'apartment_id'=>$a,'household_member_id'=>$first]);
+    }
+
+    public function test_admin_reissues_phone_offer_in_place_without_exposing_hash_or_granting_membership(): void
+    {
+        $this->withoutMiddleware(\Illuminate\Routing\Middleware\ThrottleRequests::class);
+        $this->admin();$a=$this->apartment('PHONE-REISSUE');
+        $owner=User::factory()->create();$guest=User::factory()->create();$this->member($a,$owner,'owner');
+        $this->asResident($owner);
+        $household=$this->postJson(self::API."/apartments/$a/phone-invitations",['phone'=>'0912345678'])->assertCreated()->json('data.id');
+        $this->asResident($guest);$request=self::API.'/invitations/phone-request';
+        $old=$this->postJson($request,['phone'=>'0912345678'])->assertStatus(202)->json('data.id');
+        DB::table('minicrm_household_members')->where('id',$household)->update(['phone_lookup_hash'=>str_repeat('a',64)]);
+        $this->postJson($request,['phone'=>'0912345678'])->assertConflict();
+        $this->actingAs(BackendAdmin::findOrFail(1),'backend_admin');$path=self::ADMIN."/apartments/$a/household-members/$household";
+        $data=['name'=>'Invitation','relationship'=>'tenant','phone'=>'0912345678','phone_confirmation'=>'0912345678'];
+        $this->patchJson($path,array_replace($data,['phone_confirmation'=>'0900000000']))->assertUnprocessable();
+        $this->patchJson($path,$data)->assertOk()->assertJsonPath('data.id',$household)->assertJsonMissingPath('data.phone_lookup_hash')->assertJsonMissingPath('data.phone');
+        $this->assertDatabaseCount('minicrm_household_members',1);
+        $this->assertNotNull(DB::table('minicrm_invitations')->where('id',$old)->value('revoked_at'));
+        $this->asResident($guest);
+        $new=$this->postJson($request,['phone'=>'0912345678','apartment_code'=>'PHONE-REISSUE'])->assertStatus(202)->json('data.id');
+        $this->assertNotSame($old,$new);
+        $this->assertDatabaseMissing('minicrm_memberships',['user_id'=>$guest->id]);
+    }
+
     public function test_phone_confirmation_and_unregistered_number_creates_offline_profile(): void
     {
         // Isolate validation cases from the shared per-minute invitation limit.

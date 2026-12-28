@@ -1020,7 +1020,11 @@ async function editHousehold(apartmentId, id = null) {
   const values = await formDialog({title: id ? 'Sửa hồ sơ chưa có Zalo' : 'Thêm và xác nhận thành viên chưa có Zalo', submitLabel:'Xác nhận hồ sơ', fields:[
     {name:'name',label:'Họ và tên',type:'text',required:true,value:member?.name ?? ''},
     {name:'relationship',label:'Quan hệ với chủ hộ',type:'select',required:true,value:member?.relationship ?? '',options:[{value:'',label:'Chọn quan hệ'},...Object.entries(RELATIONSHIP_LABELS).filter(([k])=>k!=='self').map(([value,label])=>({value,label}))]},
-  ],onSubmit:async v => {const body={name:v.name.trim(),relationship:v.relationship}; if(id) await api.patch(`/apartments/${apartmentId}/household-members/${id}`,body); else await api.post(`/apartments/${apartmentId}/household-members`,body);}});
+    ...(member?.invitation_expires_at?[
+      {name:'phone',label:'Nhập lại số điện thoại để gửi lại lời mời',type:'tel',hint:'Để trống nếu chỉ sửa tên/quan hệ. Nhập số mới sẽ gia hạn lời mời 7 ngày và hủy các yêu cầu chờ duyệt cũ của slot này.'},
+      {name:'phone_confirmation',label:'Xác nhận số điện thoại',type:'tel'},
+    ]:[]),
+  ],onSubmit:async v => {const body={name:v.name.trim(),relationship:v.relationship}; if(v.phone?.trim()||v.phone_confirmation?.trim()){body.phone=v.phone?.trim()||'';body.phone_confirmation=v.phone_confirmation?.trim()||'';} if(id) await api.patch(`/apartments/${apartmentId}/household-members/${id}`,body); else await api.post(`/apartments/${apartmentId}/household-members`,body);}});
   if(values){toast('Đã xác nhận hồ sơ thành viên.');await renderApartmentDetail(apartmentId);}
 }
 

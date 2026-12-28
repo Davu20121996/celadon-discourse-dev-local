@@ -128,6 +128,7 @@ function AcceptInvitation({ reload }) {
 }
 function PhoneInvitation({ reload }) {
   const [phone,setPhone] = useState('');
+  const [apartmentCode,setApartmentCode]=useState('');
   const [notice,setNotice] = useState('');
   const action = useCrmAction();
   const requests = useCrmResource('invitations/my-phone-requests');
@@ -137,10 +138,11 @@ function PhoneInvitation({ reload }) {
       e.preventDefault();
       if (valid && !action.busy) {
         setNotice('');
-        action.run('invitations/phone-request','POST',{phone},()=>{setPhone('');setNotice('Đã gửi yêu cầu. Vui lòng chờ chủ hộ xác nhận.');requests.reload();});
+        action.run('invitations/phone-request','POST',{phone,...(apartmentCode.trim()?{apartment_code:apartmentCode.trim()}:{})},()=>{setPhone('');setApartmentCode('');setNotice('Đã gửi yêu cầu. Vui lòng chờ chủ hộ xác nhận.');requests.reload();});
       }
     }}>
       <label>Số điện thoại được mời<input type="tel" inputMode="numeric" maxLength={11} pattern="(?:0|84)[0-9]{9}" required value={phone} disabled={action.busy} onChange={e=>{setPhone(e.target.value);setNotice('');action.clearError();}} placeholder="0912345678" autoComplete="off"/></label>
+      <label>Mã căn hộ (nếu biết)<input maxLength={80} value={apartmentCode} disabled={action.busy} onChange={e=>{setApartmentCode(e.target.value);setNotice('');action.clearError();}} placeholder="VD: S2-0-28-dev" autoComplete="off"/></label>
       <Button type="submit" disabled={!valid||action.busy}>{action.busy?'Đang gửi…':'Gửi yêu cầu tham gia'}</Button>
       <Feedback error={action.error}/>
       {notice && <p role="status">{notice}</p>}

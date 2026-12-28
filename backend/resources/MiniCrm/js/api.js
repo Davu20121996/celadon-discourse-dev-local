@@ -80,6 +80,8 @@ const CODE_MESSAGES = {
   verification_pending: 'Bạn đã có một yêu cầu xác minh đang chờ xử lý cho căn hộ này.',
   verification_expired: 'Yêu cầu xác minh đã hết hạn, không thể duyệt.',
   invitation_unavailable: 'Lời mời đã hết hạn, đã bị hủy hoặc đã được sử dụng.',
+  invalid_phone: 'Nhập đúng số điện thoại dạng 0xxxxxxxxx hoặc 84xxxxxxxxx.',
+  phone_profile_exists: 'Số điện thoại đã có lời mời còn hiệu lực trong căn hộ này.',
   already_member: 'Bạn đã là thành viên của căn hộ này.',
   card_code_required: 'Cấp thẻ ở trạng thái kích hoạt cần mã thẻ.',
   card_code_immutable: 'Mã thẻ đã cấp không thể thay đổi.',

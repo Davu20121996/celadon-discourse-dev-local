@@ -289,20 +289,34 @@ final class AdminController
     public function saveHouseholdMember(Request $r, int $apartment, ?int $household = null)
     {
         Crm::allow($r, 'bql');
-        $d = $r->validate(['name'=>'required|string|max:200', 'relationship'=>'required|in:parent,child,spouse,tenant,other']);
-        $id = DB::transaction(function () use ($r,$apartment,$household,$d) {
+        $d = $r->validate(['name'=>'required|string|max:200', 'relationship'=>'required|in:parent,child,spouse,tenant,other','phone'=>'nullable|required_with:phone_confirmation|string|max:11','phone_confirmation'=>'nullable|required_with:phone|string|same:phone|max:11']);
+        $phone=$d['phone']??null;unset($d['phone'],$d['phone_confirmation']);
+        if($phone!==null)abort_unless($household&&preg_match('/\A(?:0|84)([0-9]{9})\z/',$phone),422,'invalid_phone');
+        $id = DB::transaction(function () use ($r,$apartment,$household,$d,$phone) {
             $a = Crm::apartment($apartment,true);
             $row = null;
             if ($household) {
-                $row = Crm::householdMembers($apartment)->where('id',$household)->first();
+                $row = Crm::householdMembers($apartment)->where('id',$household)->lockForUpdate()->first();
                 abort_unless($row,404);
-                Crm::table('household_members')->where('id',$household)->update($d + ['updated_at'=>now()]);
+                $renew=[];
+                if($phone!==null){
+                    abort_unless($row->invitation_expires_at&&$row->added_by,409,'invitation_unavailable');
+                    Crm::member($apartment,(int)$row->added_by,true);
+                    preg_match('/\A(?:0|84)([0-9]{9})\z/',$phone,$match);
+                    $hashes=array_map(fn($prefix)=>hash_hmac('sha256',$prefix.$match[1],(string)config('app.key')),['0','84']);
+                    abort_if(Crm::householdMembers($apartment)->where('id','!=',$household)->whereIn('phone_lookup_hash',$hashes)->where(fn($q)=>$q->whereNull('invitation_expires_at')->orWhere('invitation_expires_at','>',now()))->exists(),409,'phone_profile_exists');
+                    $renew=['phone_lookup_hash'=>$hashes[1],'invitation_expires_at'=>now()->addDays(7)];
+                    if(preg_match('/\A\x{2022}{4}[0-9]{4}\z/u',$d['name']))$d['name']="\u{2022}\u{2022}\u{2022}\u{2022}".substr($phone,-4);
+                    // Explicit reissue invalidates pending requests/codes but preserves the slot and its cards.
+                    Crm::table('invitations')->where('household_member_id',$household)->whereNull('accepted_by')->whereNull('revoked_at')->update(['revoked_at'=>now(),'updated_at'=>now()]);
+                }
+                Crm::table('household_members')->where('id',$household)->update($d + $renew + ['updated_at'=>now()]);
                 $id = $household;
             } else {
                 abort_if(Crm::occupancy($apartment) >= Crm::limit($a),409,'apartment_capacity_reached');
                 $id = Crm::table('household_members')->insertGetId($d + ['apartment_id'=>$apartment,'status'=>'active','created_at'=>now(),'updated_at'=>now()]);
             }
-            Crm::auditHousehold($r,'household.saved',$id,$apartment,$row);
+            Crm::auditHousehold($r,'household.saved',$id,$apartment,$row,$phone!==null?['source'=>'phone_reissued']:[]);
             return $id;
         },3);
         return $this->ok(Crm::householdView(Crm::table('household_members')->find($id)),$household ? 200 : 201);
