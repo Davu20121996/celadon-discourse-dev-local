@@ -462,7 +462,7 @@ final class Controller
         $data = $this->presentation($row);
         $data['description'] = $snapshot ? self::plain($snapshot['ticket']['content'] ?? '') : ($row->glpi_id ? null : $row->description);
         $data['can_reply'] = $snapshot && $data['progress']!=='rejected' && in_array((int)$row->remote_status,[1,2,3,4],true);
-        $data['can_close'] = (int)$row->user_id===(int)$this->user($r)->id && $snapshot !== null && $data['progress']!=='rejected' && (int)$row->remote_status===5;
+        $data['can_close'] = (int)$row->user_id===(int)$this->user($r)->id && $snapshot !== null && ($snapshot['ticket']['name']??null)===self::remoteTitle($row) && !in_array((int)$row->remote_validation,[2,4],true) && in_array((int)$row->remote_status,[2,4,5],true);
         $data['can_retry'] = (int)$row->user_id===(int)$this->user($r)->id && $row->sync_state==='queued';
         $data['live'] = $snapshot !== null;
         $data['timeline'] = $snapshot ? array_map(fn($f)=>[
@@ -496,23 +496,28 @@ final class Controller
             });
             return response()->json(['data'=>$this->presentation($this->own($r,$id))]);
         }
-        $client = GlpiClient::configured();
-        abort_unless($row->glpi_id && $this->requesterForExistingTicket($r,$client,$row) === (int)$row->requester_id,403);
-        // Recheck the actual remote requester, entity and state, not cached status or client input.
-        $snapshot = self::refresh($row,$client);
-        abort_unless($snapshot,409,'helpdesk_ticket_unavailable');
-        $status = (int)($snapshot['ticket']['status'] ?? 0);
-        abort_unless((int)($snapshot['ticket']['global_validation'] ?? 0)!==4 && in_array($status,[5,6],true),409,'helpdesk_ticket_not_solved');
-        if ($status===5) {
-            try {
-                $client->updateItem('Ticket',(int)$row->glpi_id,['status'=>6]);
-            } catch (GlpiApiException) {
-                // A lost response may still have closed the ticket; verify before reporting success.
-            }
+        $lock=\Illuminate\Support\Facades\Cache::lock('helpdesk-admin-accept-'.$id,120);
+        abort_unless($lock->get(),409,'helpdesk_close_unconfirmed');
+        try {
+            $row=$this->own($r,$id);
+            $client = GlpiClient::configured();
+            abort_unless($row->glpi_id && $this->requesterForExistingTicket($r,$client,$row) === (int)$row->requester_id,403);
+            // Recheck the actual remote requester, entity, reference and state, not cached status or client input.
             $snapshot = self::refresh($row,$client);
-            abort_unless($snapshot && (int)($snapshot['ticket']['status'] ?? 0)===6 && (int)($snapshot['ticket']['global_validation'] ?? 0)!==4,409,'helpdesk_close_unconfirmed');
-        }
-        return response()->json(['data'=>$this->presentation($this->own($r,$id))]);
+            abort_unless($snapshot&&($snapshot['ticket']['name']??null)===self::remoteTitle($row),409,'helpdesk_ticket_unavailable');
+            $status = (int)($snapshot['ticket']['status'] ?? 0);
+            abort_unless(!in_array((int)($snapshot['ticket']['global_validation'] ?? 0),[2,4],true) && in_array($status,[2,4,5,6],true),409,'helpdesk_ticket_not_solved');
+            if ($status!==6) {
+                try {
+                    $client->updateItem('Ticket',(int)$row->glpi_id,['status'=>6],(int)$row->entity_id);
+                } catch (GlpiApiException) {
+                    // A lost response may still have closed the ticket; verify before reporting success.
+                }
+                $snapshot = self::refresh($row,$client);
+                abort_unless($snapshot&&($snapshot['ticket']['name']??null)===self::remoteTitle($row) && (int)($snapshot['ticket']['status'] ?? 0)===6 && !in_array((int)($snapshot['ticket']['global_validation'] ?? 0),[2,4],true),409,'helpdesk_close_unconfirmed');
+            }
+            return response()->json(['data'=>$this->presentation($this->own($r,$id))]);
+        } finally {$lock->release();}
     }
 
     public function reply(Request $r,string $id)

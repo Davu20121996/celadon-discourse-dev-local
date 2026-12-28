@@ -114,10 +114,13 @@ function Catalog({navigate,refreshSummary,apartmentId,kind,setKind}) {
 const feedStages = [['all','Tất cả'],['submitted','Chờ tiếp nhận'],['received','Tiếp nhận'],['processing','Đang xử lý'],['done','Hoàn thành'],['rejected','Từ chối'],['unknown','Chưa rõ']];
 const slaLabels={met:'SLA đúng hạn',breached:'SLA quá hạn',on_track:'SLA trong hạn',unknown:'Chưa có SLA'};
 function SlaTag({value}) {return <span className={'hd-tag hd-sla-'+(value||'unknown')}>{slaLabels[value]??slaLabels.unknown}</span>;}
-function Tickets({navigate,apartmentId}) {
+function Tickets({navigate,apartmentId,refreshSummary}) {
   const [page,setPage]=useState(1);
   const [filter,setFilter]=useState('all');
   const [apartment,setApartment]=useState(apartmentId??'');
+  const [confirmClose,setConfirmClose]=useState(null);
+  const [notice,setNotice]=useState('');
+  const closeAction=useCrmAction(helpdeskRequest);
   const resource=useCrmResource('request-feed?'+new URLSearchParams({page:String(page),status:filter,...(apartment?{apartment_id:apartment}:{})}),true,helpdeskRequest);
   const meta=resource.payload?.meta;
   const counts=meta?.counts??{};
@@ -125,7 +128,11 @@ function Tickets({navigate,apartmentId}) {
   const sla=meta?.sla??{};
   const measured=Number(sla.met??0)+Number(sla.breached??0)+Number(sla.on_track??0);
   const ratio=measured?Math.round(100*(Number(sla.met??0)+Number(sla.on_track??0))/measured):null;
-  function chooseApartment(id){setApartment(id);setPage(1);setFilter('all');}
+  function chooseApartment(id){setApartment(id);setPage(1);setFilter('all');setConfirmClose(null);closeAction.clearError();}
+  function complete(t){
+    setNotice('');
+    closeAction.run('tickets/'+t.id+'/close','POST',{},()=>{setConfirmClose(null);setNotice('Đã hoàn thành ticket'+(t.ticket_number?' #'+t.ticket_number:'')+'.');resource.reload();refreshSummary();});
+  }
   return <div className="hd hd-feed">
     <State resource={resource}>
       <div className="hd-heading hd-feed-heading"><h2>Yêu cầu của tôi</h2>{meta?.can_create&&<button className="hd-primary" onClick={()=>navigate(withTicketApartment('service-requests?new=1',apartment))}>+ Tạo yêu cầu</button>}</div>
@@ -133,10 +140,11 @@ function Tickets({navigate,apartmentId}) {
       <div className="hd-chart" aria-label="Tỷ lệ trạng thái">{feedStages.slice(1).map(([id,name])=>Number(counts[id])>0&&<span key={id} className={'hd-stage-'+id} style={{flex:Number(counts[id])}} title={name+': '+counts[id]}/>)}</div>
       <nav className="hd-status-tabs" aria-label="Lọc trạng thái">{feedStages.filter(([id])=>id!=='unknown'||Number(counts[id])>0).map(([id,name])=><button key={id} className={'hd-stage-tab hd-stage-'+id} aria-pressed={filter===id} onClick={()=>{setFilter(id);setPage(1);}}>{name} ({id==='all'?total:counts[id]??0})</button>)}</nav>
       <div className="hd-sla-summary"><div className="hd-heading"><strong>SLA</strong><small>{ratio===null?'Chưa có dữ liệu SLA':ratio+'% trong hạn / đúng hạn'}</small></div><div className="hd-chart" aria-label="Tỷ lệ SLA">{['met','on_track','breached','unknown'].map(k=>Number(sla[k])>0&&<span key={k} className={'hd-sla-'+k} style={{flex:Number(sla[k])}} title={slaLabels[k]+': '+sla[k]}/>)}</div><div className="hd-sla-legend">{['met','on_track','breached','unknown'].map(k=><small key={k}><i className={'hd-sla-'+k}/>{slaLabels[k]} ({sla[k]??0})</small>)}</div></div>
-      <div className="hd-list hd-feed-list">{!resource.payload?.data?.length&&<p>Không có yêu cầu phù hợp.</p>}{(resource.payload?.data??[]).map(t=><button type="button" className="hd-ticket" key={t.source+':'+t.id} onClick={()=>navigate(t.source==='business'?'requests/business/'+t.id:'requests/'+t.id)}>
+      {notice&&<p className="hd-complete-notice" role="status">{notice}</p>}
+      <div className="hd-list hd-feed-list">{!resource.payload?.data?.length&&<p>Không có yêu cầu phù hợp.</p>}{(resource.payload?.data??[]).map(t=><article className="hd-ticket-row" key={t.source+':'+t.id}><button type="button" className="hd-ticket" onClick={()=>navigate(t.source==='business'?'requests/business/'+t.id:'requests/'+t.id)}>
         <span className="hd-heading"><small>{t.ticket_number?'#'+t.ticket_number:'Chờ mã GLPI'} · {date(t.created_at)}</small><span className="hd-tag">{feedStages.find(([id])=>id===t.progress)?.[1]??'Chưa rõ'}</span></span>
         <strong>{t.title}</strong><span className="hd-role-tags"><span className="hd-tag">{kinds[t.kind]??'Yêu cầu dịch vụ'}</span>{t.category_label&&<span className="hd-tag">{t.category_label}</span>}<span className="hd-tag">{t.apartment_code??'Khu vực chung'}</span><SlaTag value={t.sla}/></span>
-      </button>)}</div>
+      </button>{t.source==='helpdesk'&&t.can_close&&<div className="hd-ticket-complete">{confirmClose===t.id?<><p>Bạn xác nhận yêu cầu đã được xử lý xong? Ticket sẽ được đóng trên GLPI.</p><div className="hd-heading"><button type="button" className="secondary-button" disabled={closeAction.busy} onClick={()=>{setConfirmClose(null);closeAction.clearError();}}>Hủy</button><button type="button" className="hd-complete-button" disabled={closeAction.busy} onClick={()=>complete(t)}>{closeAction.busy?'Đang xác nhận…':'Xác nhận'}</button></div>{closeAction.error&&<p role="alert" className="hd-error">{closeAction.error}</p>}</>:<button type="button" className="hd-complete-button" disabled={closeAction.busy} onClick={()=>{setConfirmClose(t.id);closeAction.clearError();setNotice('');}}><Icon name="check"/> Hoàn thành</button>}</div>}</article>)}</div>
       {meta?.last_page>1&&<div className="hd-heading"><button className="secondary-button" disabled={page<=1} onClick={()=>setPage(p=>p-1)}>Trước</button><span>{page}/{meta.last_page}</span><button className="secondary-button" disabled={page>=meta.last_page} onClick={()=>setPage(p=>p+1)}>Sau</button></div>}
       <button className="secondary-button" onClick={resource.reload}>Làm mới</button>
     </State>
@@ -200,9 +208,9 @@ function Detail({id,refreshSummary}) {
       {!t.live&&<p role="status">Chưa thể tải dữ liệu trực tiếp từ GLPI. Vui lòng làm mới hoặc liên hệ BQL. Không tạo lại yêu cầu này.</p>}
       {t.can_retry&&<><p role="status">Yêu cầu đã lưu trong hệ thống, đang chờ kết nối hoặc tài khoản GLPI.</p><button className="hd-primary" disabled={action.busy} onClick={()=>action.run('tickets/'+id+'/retry','POST',{},()=>{resource.reload();refreshSummary();})}>Gửi lại yêu cầu đã lưu</button></>}
       {t.live&&t.can_close&&<div className="hd-confirm-close">
-        <strong>BQL đã xử lý xong yêu cầu</strong>
+        <strong>{t.progress==='processing'?'Yêu cầu đã được giải quyết?':'BQL đã xử lý xong yêu cầu'}</strong>
         <p>{confirmClose?'Bạn xác nhận yêu cầu đã được giải quyết? Sau khi đóng ticket, bạn sẽ không thể gửi thêm phản hồi.':'Vui lòng kiểm tra kết quả xử lý trước khi xác nhận hoàn thành.'}</p>
-        {confirmClose?<><button className="hd-primary" disabled={action.busy} onClick={close}>{action.busy?'Đang xác nhận…':'Đồng ý đóng ticket'}</button><button className="secondary-button" disabled={action.busy} onClick={()=>{setConfirmClose(false);action.clearError();}}>Quay lại</button></>:<button className="hd-primary" disabled={action.busy} onClick={()=>{action.clearError();setConfirmClose(true);}}>Xác nhận hoàn thành và đóng ticket</button>}
+        {confirmClose?<><button className="hd-complete-button" disabled={action.busy} onClick={close}>{action.busy?'Đang xác nhận…':'Đồng ý đóng ticket'}</button><button className="secondary-button" disabled={action.busy} onClick={()=>{setConfirmClose(false);action.clearError();}}>Quay lại</button></>:<button className="hd-complete-button" disabled={action.busy} onClick={()=>{action.clearError();setConfirmClose(true);}}><Icon name="check"/> Hoàn thành</button>}
       </div>}
       {action.error&&<p className="hd-error" role="alert">{action.error}</p>}
       <button className="secondary-button" disabled={action.busy} onClick={()=>{setConfirmClose(false);action.clearError();resource.reload();refreshSummary();}}>Làm mới</button>
@@ -228,5 +236,5 @@ export function HelpdeskPage({page,ticket,businessTicket,createNew,apartmentId,n
   if(['preview','loading'].includes(session.status)) return <section className="surface flow-card"><h2>Yêu cầu hỗ trợ</h2><p>{session.status==='loading'?'Đang xác thực Zalo…':'Vui lòng mở Mini App trong Zalo và xác thực tài khoản.'}</p></section>;
   if(businessTicket) return <BusinessDetail key={epoch} id={businessTicket} refreshSummary={refreshSummary}/>;
   if(ticket) return <Detail key={epoch} id={ticket} refreshSummary={refreshSummary}/>;
-  return page==='service-requests'&&createNew?<Catalog key={epoch} apartmentId={apartmentId} navigate={navigate} refreshSummary={refreshSummary} kind={kind} setKind={setKind}/>:<Tickets key={epoch} navigate={navigate} apartmentId={apartmentId}/>;
+  return page==='service-requests'&&createNew?<Catalog key={epoch} apartmentId={apartmentId} navigate={navigate} refreshSummary={refreshSummary} kind={kind} setKind={setKind}/>:<Tickets key={epoch} navigate={navigate} apartmentId={apartmentId} refreshSummary={refreshSummary}/>;
 }

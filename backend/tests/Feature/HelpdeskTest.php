@@ -492,11 +492,12 @@ final class HelpdeskTest extends TestCase
         $this->getJson(self::API.'/summary')->assertOk()->assertJsonPath('data.open_count',0);
     }
 
-    public function test_only_solved_ticket_can_be_confirmed_and_closed_once(): void
+    public function test_processing_or_solved_ticket_can_be_confirmed_and_closed_once(): void
     {
         $this->resident();
         $id=$this->postJson(self::API.'/tickets',$this->payload())->assertCreated()->json('data.id');
         $path=self::API.'/tickets/'.$id;
+        $this->ticketStatus=1;
         $this->getJson($path)->assertOk()->assertJsonPath('data.can_close',false);
         $this->postJson($path.'/close')->assertConflict();
         $this->ticketStatus=5;
@@ -510,6 +511,26 @@ final class HelpdeskTest extends TestCase
         $this->getJson($path)->assertOk()->assertJsonPath('data.can_close',false)->assertJsonPath('data.can_reply',false);
         $this->getJson(self::API.'/tickets?status=closed')->assertOk()->assertJsonCount(1,'data');
         $this->getJson(self::API.'/summary')->assertOk()->assertJsonPath('data.open_count',0);
+    }
+
+    public function test_processing_ticket_has_completion_action_in_feed_and_closes_in_glpi(): void
+    {
+        $owner=$this->resident();$this->ticketStatus=2;
+        $id=$this->postJson(self::API.'/tickets',$this->payload())->assertCreated()->json('data.id');
+        $path=self::API.'/tickets/'.$id;
+        $this->getJson(self::API.'/request-feed?status=processing')->assertOk()->assertJsonPath('data.0.can_close',true);
+        $this->getJson($path)->assertOk()->assertJsonPath('data.can_close',true);
+        $this->ticketValidation=2;
+        $this->getJson($path)->assertOk()->assertJsonPath('data.can_close',false);
+        $this->postJson($path.'/close')->assertConflict();
+        $this->assertSame(0,$this->closes);
+        $this->ticketValidation=null;
+        $this->postJson($path.'/close')->assertOk()->assertJsonPath('data.status',6)->assertJsonPath('data.progress','done');
+        $this->postJson($path.'/close')->assertOk()->assertJsonPath('data.status',6);
+        $this->getJson(self::API.'/request-feed?status=processing')->assertOk()->assertJsonCount(0,'data');
+        $this->getJson(self::API.'/request-feed?status=done')->assertOk()->assertJsonPath('data.0.can_close',false);
+        $this->assertSame(1,$this->closes);
+        $this->assertSame(1,$this->posts);
     }
 
     public function test_close_rechecks_remote_access_status_and_confirmation(): void
