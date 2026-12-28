@@ -239,7 +239,7 @@ final class ResidentController
     public function phoneRequest(Request $r)
     {
         $this->requireResidentRole($r);
-        $d = $r->validate(['phone'=>'required|string|max:11','household_member_id'=>'sometimes|required|integer|min:1','apartment_code'=>'nullable|string|max:80']);
+        $d = $r->validate(['phone'=>'required|string|max:11','household_member_id'=>'sometimes|required|integer|min:1']);
         abort_unless(preg_match('/\A(?:0|84)([0-9]{9})\z/', $d['phone'], $match),422,'invalid_phone');
         $hash = hash_hmac('sha256','84'.$match[1],(string)config('app.key'));
         $uid = $this->uid($r);
@@ -247,17 +247,15 @@ final class ResidentController
         $targets = ExternalIdentity::query()->where('provider','zalo')->whereIn('app_scope',[config('bridge.zalo.web_app_scope'),config('bridge.zalo.miniapp_app_scope')])->whereNotNull('phone_verified_at')->whereIn('phone_lookup_hash',$hashes)->distinct()->pluck('user_id');
         abort_if($targets->isNotEmpty() && ($targets->count() !== 1 || (int)$targets->first() !== $uid),409,'phone_request_unavailable');
         $result = DB::transaction(function () use ($r,$d,$uid,$hashes) {
-            // Only effective reservations qualify. The resident may supply the known
-            // apartment code to disambiguate, but never gets a list of matching homes.
-            $code=trim($d['apartment_code']??'');
+            // Only effective reservations qualify. Public apartment codes must never
+            // be used to select a reservation; ambiguous matches require owner/BQL assistance.
             $rows = Crm::table('household_members as h')->join('minicrm_apartments as a','a.id','=','h.apartment_id')
                 ->where('h.status','active')->where('a.is_active',true)->whereIn('h.phone_lookup_hash',$hashes)
                 ->where(fn($q)=>$q->whereNull('h.invitation_expires_at')->orWhere('h.invitation_expires_at','>',now()))
                 ->whereExists(function($q){$q->selectRaw('1')->from('minicrm_memberships as im')->whereColumn('im.apartment_id','h.apartment_id')->whereColumn('im.user_id','h.added_by')->where('im.status','active')->whereIn('im.role',Crm::MEMBER_MANAGERS)->where(fn($q)=>$q->whereNull('im.starts_at')->orWhere('im.starts_at','<=',now()))->where(fn($q)=>$q->whereNull('im.valid_until')->orWhere('im.valid_until','>',now()));})
-                ->when($code!=='',fn($q)=>$q->whereRaw('UPPER(a.code) = ?',[mb_strtoupper($code)]))
                 ->limit(2)->get(['h.*']);
             if ($rows->count() !== 1 || (isset($d['household_member_id']) && (int)$d['household_member_id'] !== (int)$rows->first()?->id)) {
-                Crm::audit($r,'phone_request.denied','invitation',0,['reason'=>$rows->isEmpty()?'missing_reservation':($rows->count()>1?'ambiguous_reservation':'reservation_mismatch'),'user_id'=>$uid,'apartment_code_provided'=>$code!=='']);
+                Crm::audit($r,'phone_request.denied','invitation',0,['reason'=>$rows->isEmpty()?'missing_reservation':($rows->count()>1?'ambiguous_reservation':'reservation_mismatch'),'user_id'=>$uid]);
                 return ['error'=>'phone_request_unavailable'];
             }
             $row = $rows->first();

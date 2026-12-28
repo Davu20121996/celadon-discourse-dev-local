@@ -33,7 +33,7 @@ const codes = {
 
   apartment_code_not_found: 'Không tìm thấy mã căn hộ. Vui lòng nhập đúng mã BQL cung cấp.',
   apartment_code_ambiguous: 'Mã căn hộ chưa xác định duy nhất. Vui lòng liên hệ BQL.',
-  phone_request_unavailable: 'Chưa đối chiếu được lời mời. Hãy nhập thêm mã căn hộ, kiểm tra số điện thoại hoặc nhờ chủ hộ/BQL gửi lại lời mời.',
+  phone_request_unavailable: 'Chưa đối chiếu được lời mời. Hãy kiểm tra số điện thoại hoặc nhờ chủ hộ/BQL gửi lại lời mời.',
   phone_owner_approval_required: 'Yêu cầu cần chủ hộ duyệt trước khi tham gia.',
   phone_verification_required: 'Chưa xác minh được số điện thoại này thuộc tài khoản Zalo của bạn. Hãy xác minh số Zalo hoặc xin chủ hộ mã liên kết.',
   member_role_not_allowed: 'Chỉ được thêm thành viên với vai trò Cư dân.',

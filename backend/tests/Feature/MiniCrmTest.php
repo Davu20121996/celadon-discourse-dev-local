@@ -804,7 +804,7 @@ final class MiniCrmTest extends TestCase
         $this->assertDatabaseMissing('minicrm_memberships',['user_id'=>$correct->id]);
     }
 
-    public function test_phone_request_can_disambiguate_apartment_without_disclosing_other_reservations(): void
+    public function test_phone_request_cannot_disambiguate_using_public_apartment_codes(): void
     {
         $this->withoutMiddleware(\Illuminate\Routing\Middleware\ThrottleRequests::class);
         $this->admin();
@@ -819,12 +819,12 @@ final class MiniCrmTest extends TestCase
         $this->asResident($guest);$path=self::API.'/invitations/phone-request';
         $this->postJson($path,['phone'=>'0912345678'])->assertConflict()->assertJsonPath('message','phone_request_unavailable');
         $this->postJson($path,['phone'=>'0912345678','apartment_code'=>'WRONG'])->assertConflict()->assertJsonPath('message','phone_request_unavailable');
-        $id=$this->postJson($path,['phone'=>'84912345678','apartment_code'=>'phone-right'])->assertStatus(202)->assertJsonMissingPath('data.apartment_id')->json('data.id');
-        $this->assertDatabaseHas('minicrm_invitations',['id'=>$id,'apartment_id'=>$b,'household_member_id'=>$second,'target_user_id'=>$guest->id,'requires_owner_approval'=>true]);
+        $this->postJson($path,['phone'=>'84912345678','apartment_code'=>'phone-right'])->assertConflict()->assertJsonPath('message','phone_request_unavailable')->assertJsonMissingPath('data.apartment_id');
+        $this->assertDatabaseMissing('minicrm_invitations',['target_user_id'=>$guest->id]);
         $this->assertDatabaseMissing('minicrm_memberships',['user_id'=>$guest->id]);
-        DB::table('minicrm_household_members')->where('id',$second)->update(['invitation_expires_at'=>now()->subMinute()]);
+        DB::table('minicrm_household_members')->where('id',$first)->update(['invitation_expires_at'=>now()->subMinute()]);
         $id=$this->postJson($path,['phone'=>'0912345678'])->assertStatus(202)->json('data.id');
-        $this->assertDatabaseHas('minicrm_invitations',['id'=>$id,'apartment_id'=>$a,'household_member_id'=>$first]);
+        $this->assertDatabaseHas('minicrm_invitations',['id'=>$id,'apartment_id'=>$b,'household_member_id'=>$second,'target_user_id'=>$guest->id,'requires_owner_approval'=>true]);
     }
 
     public function test_admin_reissues_phone_offer_in_place_without_exposing_hash_or_granting_membership(): void
@@ -845,7 +845,7 @@ final class MiniCrmTest extends TestCase
         $this->assertDatabaseCount('minicrm_household_members',1);
         $this->assertNotNull(DB::table('minicrm_invitations')->where('id',$old)->value('revoked_at'));
         $this->asResident($guest);
-        $new=$this->postJson($request,['phone'=>'0912345678','apartment_code'=>'PHONE-REISSUE'])->assertStatus(202)->json('data.id');
+        $new=$this->postJson($request,['phone'=>'0912345678'])->assertStatus(202)->json('data.id');
         $this->assertNotSame($old,$new);
         $this->assertDatabaseMissing('minicrm_memberships',['user_id'=>$guest->id]);
     }
