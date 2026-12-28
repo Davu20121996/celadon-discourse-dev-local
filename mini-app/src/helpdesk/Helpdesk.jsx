@@ -82,7 +82,7 @@ function Catalog({navigate,refreshSummary,apartmentId,kind,setKind}) {
     <State resource={resource}>
       {catalog && !canCreate && <section className="surface flow-card hd-card">
         <h2>Yêu cầu dịch vụ</h2>
-        <p>Chỉ <strong>chủ hộ</strong>, <strong>đồng sở hữu</strong> và <strong>khách thuê đại diện</strong> được tạo ticket hỗ trợ.</p>
+        <p>Bạn cần có liên kết căn hộ đang hiệu lực để tạo ticket hỗ trợ.</p>
         <button className="secondary-button" onClick={()=>navigate(withTicketApartment('requests',apartmentId))}>Yêu cầu của tôi</button>
       </section>}
       {catalog && canCreate && <section className="surface flow-card hd-card">

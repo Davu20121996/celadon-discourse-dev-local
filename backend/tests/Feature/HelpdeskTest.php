@@ -149,12 +149,34 @@ final class HelpdeskTest extends TestCase
             $this->getJson(self::API.'/tickets/'.$ids[2])->assertNotFound();
         }
         $this->resident($guest);
-        $this->getJson(self::API.'/request-feed')->assertOk()->assertJsonCount(2,'data');
+        $this->getJson(self::API.'/request-feed')->assertOk()->assertJsonCount(2,'data')->assertJsonPath('meta.can_create',true);
         $this->getJson(self::API.'/tickets/'.$ids[0])->assertNotFound();
         $this->getJson(self::API.'/request-feed?status=done')->assertOk()->assertJsonCount(0,'data')->assertJsonPath('meta.counts.submitted',2);
         $this->resident($stranger);
         $this->getJson(self::API.'/business-requests/'.$business)->assertNotFound();
         $this->postJson(self::API.'/business-requests/'.$business.'/replies',[])->assertNotFound();
+    }
+
+    public function test_linked_resident_creates_apartment_ticket_but_cannot_use_another_members_card_or_apartment(): void
+    {
+        $user=$this->resident();$owner=User::factory()->create();
+        DB::table('minicrm_settings')->where('id',1)->update(['is_active'=>true]);
+        $apt=DB::table('minicrm_apartments')->insertGetId(['code'=>'AUTO-3','building'=>'A6','floor'=>'15','bedrooms'=>2,'is_active'=>true,'created_at'=>now(),'updated_at'=>now()]);
+        $other=DB::table('minicrm_apartments')->insertGetId(['code'=>'OTHER','building'=>'A6','floor'=>'15','bedrooms'=>2,'is_active'=>true,'created_at'=>now(),'updated_at'=>now()]);
+        $member=DB::table('minicrm_memberships')->insertGetId(['apartment_id'=>$apt,'user_id'=>$user->id,'role'=>'resident','status'=>'active','created_at'=>now(),'updated_at'=>now()]);
+        $ownerMember=DB::table('minicrm_memberships')->insertGetId(['apartment_id'=>$apt,'user_id'=>$owner->id,'role'=>'owner','status'=>'active','created_at'=>now(),'updated_at'=>now()]);
+        DB::table('minicrm_glpi_apartment_snapshots')->insert(['apartment_id'=>$apt,'code'=>'AUTO-3','remote_code'=>'AUTO-3','building'=>'A6','glpi_asset_id'=>777,'entity_id'=>0,'fields'=>'{}','checked_at'=>now()]);
+        $card=DB::table('minicrm_cards')->insertGetId(['membership_id'=>$member,'type'=>'resident','code'=>'SELF-CARD','status'=>'active','created_at'=>now(),'updated_at'=>now()]);
+        $otherCard=DB::table('minicrm_cards')->insertGetId(['membership_id'=>$ownerMember,'type'=>'resident','code'=>'OTHER-CARD','status'=>'active','created_at'=>now(),'updated_at'=>now()]);
+        $this->getJson(self::API.'/catalog')->assertOk()->assertJsonPath('data.can_create_ticket',true)->assertJsonPath('data.apartments.0.role','resident')->assertJsonPath('data.apartments.0.assets.0.id',$card)->assertJsonCount(1,'data.apartments.0.assets')->assertJsonMissing(['code'=>'OTHER-CARD']);
+        $this->postJson(self::API.'/tickets',$this->payload()+['apartment_id'=>$other])->assertForbidden();
+        $category=\App\Helpdesk\Categories::LOCAL_BASE+DB::table('helpdesk_categories')->where('kind','incident')->where('asset_kind','resident_card')->value('id');
+        $this->postJson(self::API.'/tickets',array_replace($this->payload(),['category_id'=>$category,'apartment_id'=>$apt,'asset_kind'=>'resident_card','asset_local_id'=>$otherCard]))->assertForbidden();
+        $this->postJson(self::API.'/tickets',$this->payload()+['apartment_id'=>$apt])->assertCreated()->assertJsonPath('data.ticket_number',41)->assertJsonPath('data.resident_roles',['resident']);
+        $this->getJson(self::API.'/request-feed')->assertOk()->assertJsonPath('meta.can_create',true)->assertJsonCount(1,'data');
+        $this->resident($owner);
+        $this->getJson(self::API.'/request-feed')->assertOk()->assertJsonCount(1,'data');
+        $this->assertSame(1,$this->posts);
     }
 
     public function test_business_detail_and_reply_use_verified_glpi_ticket_and_public_followups_only(): void

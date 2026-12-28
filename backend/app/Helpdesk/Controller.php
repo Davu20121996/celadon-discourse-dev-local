@@ -15,8 +15,8 @@ final class Controller
 {
     public const ASSET_LABELS=['parking'=>'Ô xe ô tô','resident_card'=>'Thẻ cư dân','car_card'=>'Thẻ xe ô tô'];
     private const ROLE_LABELS = ['owner'=>'Chủ hộ','co_owner'=>'Đồng sở hữu','tenant_representative'=>'Khách thuê đại diện','resident'=>'Cư dân','visitor'=>'Khách vãng lai'];
-    /** Roles allowed to create and manage helpdesk tickets. */
-    private const TICKET_ROLES = ['owner','co_owner','tenant_representative'];
+    /** Creation is independent of apartment-wide ticket visibility. */
+    private const TICKET_ROLES = Crm::ROLES;
     private function tickets() { return DB::table('helpdesk_tickets')->whereNull('deleted_at'); }
     private function replies() { return DB::table('helpdesk_replies'); }
     private function user(Request $r) { return $r->attributes->get('helpdesk_user'); }
@@ -37,7 +37,16 @@ final class Controller
     {
         return Crm::operationalMemberships()->where('user_id',$user)->whereIn('role',self::TICKET_ROLES)
             ->join('minicrm_apartments as apt','apt.id','=','minicrm_memberships.apartment_id')
-            ->orderBy('apt.code')->get(['apt.id','apt.code','minicrm_memberships.role'])->all();
+            ->orderBy('apt.code')->get(['apt.id','apt.code','minicrm_memberships.role','minicrm_memberships.id as membership_id'])->all();
+    }
+
+    /** Residents may report shared apartment/parking assets and their own cards only. */
+    private function ticketTargetsFor(object $apartment): array
+    {
+        $targets=GlpiSlots::ticketTargets((int)$apartment->id);
+        if($apartment->role!=='resident')return $targets;
+        $own=Crm::table('cards')->where('membership_id',$apartment->membership_id)->pluck('id')->map(fn($id)=>(int)$id)->all();
+        return array_values(array_filter($targets,fn($target)=>$target['kind']==='parking'||in_array((int)$target['id'],$own,true)));
     }
 
     private function roles(array $apartments, ?object $selected=null): array
@@ -57,7 +66,10 @@ final class Controller
     {
         $uid=$this->user($r)->id;
         $apartments=$this->apartments($uid);
-        foreach($apartments as $apt)$apt->assets=array_map(fn($target)=>['kind'=>$target['kind'],'id'=>$target['id'],'code'=>$target['code'],'label'=>self::ASSET_LABELS[$target['kind']]],GlpiSlots::ticketTargets((int)$apt->id));
+        foreach($apartments as $apt){
+            $apt->assets=array_map(fn($target)=>['kind'=>$target['kind'],'id'=>$target['id'],'code'=>$target['code'],'label'=>self::ASSET_LABELS[$target['kind']]],$this->ticketTargetsFor($apt));
+            unset($apt->membership_id);
+        }
         return response()->json(['data'=>[
             'types'=>[
                 ['id'=>'incident','label'=>'Báo sự cố','categories'=>$this->categories('incident')],
@@ -206,7 +218,7 @@ final class Controller
         $target=null;
         if($assetKind){
             abort_unless($apt,422,'helpdesk_asset_requires_apartment');
-            $target=collect(GlpiSlots::ticketTargets((int)$apt->id))->first(fn($t)=>$t['kind']===$assetKind&&$t['id']===$assetLocalId);
+            $target=collect($this->ticketTargetsFor($apt))->first(fn($t)=>$t['kind']===$assetKind&&$t['id']===$assetLocalId);
             abort_unless($target,403,'helpdesk_asset_forbidden');
             abort_unless(!$existing||$existing->asset_code===$target['code'],409,'helpdesk_asset_changed');
             $location.=' · '.self::ASSET_LABELS[$assetKind].' '.$target['code'];

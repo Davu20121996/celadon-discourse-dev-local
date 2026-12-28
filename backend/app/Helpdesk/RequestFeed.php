@@ -16,6 +16,9 @@ final class RequestFeed
     public static function managed(int $uid) {
         return Crm::operationalMemberships()->where('user_id',$uid)->whereIn('role',self::MANAGERS)->select('apartment_id');
     }
+    public static function canCreate(int $uid): bool {
+        return Crm::operationalMemberships()->where('user_id',$uid)->whereIn('role',Crm::ROLES)->exists();
+    }
     public static function helpdesk(int $uid) {
         return DB::table('helpdesk_tickets')->whereNull('deleted_at')->where(fn($q)=>$q->where('user_id',$uid)->orWhere(fn($q)=>$q->where('sync_state','!=','demo')->whereIn('apartment_id',self::managed($uid))));
     }
@@ -76,7 +79,7 @@ final class RequestFeed
             $row->sla=self::sla($row->sla_due_at,$row->sla_resolved_at,$row->progress);
             $row->can_close=(bool)$row->can_close;
             return $row;
-        },$page->items()),'meta'=>['last_page'=>$page->lastPage(),'total'=>$page->total(),'counts'=>$counts,'sla'=>$sla,'apartments'=>$apartments,'can_create'=>self::managed($uid)->exists()]]);
+        },$page->items()),'meta'=>['last_page'=>$page->lastPage(),'total'=>$page->total(),'counts'=>$counts,'sla'=>$sla,'apartments'=>$apartments,'can_create'=>self::canCreate($uid)]]);
     }
     private function row(Request $r,int $id): object {
         $row=self::business($this->uid($r))->leftJoin('minicrm_apartments as apt','apt.id','=','sr.apartment_id')->where('sr.id',$id)->first(['sr.*','apt.code as apartment_code']);

@@ -106,7 +106,7 @@ function App() {
   const campaignBanners = useCrmResource('banners/summary', isZaloWebView(), campaignRequest);
   const helpdeskSummary = useCrmResource('summary', !['preview','loading'].includes(session.status), helpdeskRequest);
   const crmHome = useCrmResource('me', page === 'home' && !['preview','loading'].includes(session.status));
-  const showMembers = crmHome.payload?.data?.system_active === true && crmHome.payload.data.apartments?.some(a => a.can_manage_members);
+  const showMembers = crmHome.payload?.data?.system_active === true && (crmHome.payload.data.apartments?.length??0)>0;
   const shortcuts = showMembers ? [{page:'minicrm/members',icon:'user',label:'Thành viên'}, ...homeShortcuts.slice(1)] : homeShortcuts;
   const isFeed = ['forum', 'category', 'notifications', 'privacy'].includes(page);
   const feedCategory = ['notifications', 'privacy'].includes(page) ? page : category?.key;
