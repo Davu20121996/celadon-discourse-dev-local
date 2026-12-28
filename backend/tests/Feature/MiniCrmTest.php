@@ -99,6 +99,49 @@ final class MiniCrmTest extends TestCase
         $this->assertNotContains('card.lost',array_column($otherLogs,'action'));
     }
 
+    public function test_issued_cards_are_visible_to_all_apartment_managers_but_residents_only_see_their_own(): void
+    {
+        $this->admin();
+        $a = $this->apartment('CARD-SCOPE-A');
+        $b = $this->apartment('CARD-SCOPE-B');
+        $users = [];
+        $cards = [];
+        foreach (Crm::ROLES as $role) {
+            $users[$role] = User::factory()->create(['name'=>'Holder '.$role]);
+            $membership = $this->member($a,$users[$role],$role,$role==='tenant_representative' ? now()->addMonth()->toISOString() : null);
+            $cards[$role] = $this->postJson(self::ADMIN."/apartments/$a/cards",['membership_id'=>$membership,'type'=>'resident'])->assertCreated()->json('data.id');
+            $this->patchJson(self::ADMIN.'/cards/'.$cards[$role],['status'=>'active','code'=>'SCOPE-'.$role])->assertOk();
+        }
+        $outside = $this->member($b,$users['resident']);
+        $other = $this->postJson(self::ADMIN."/apartments/$b/cards",['membership_id'=>$outside,'type'=>'resident'])->assertCreated()->json('data.id');
+        $this->patchJson(self::ADMIN.'/cards/'.$other,['status'=>'active','code'=>'OUTSIDE-SCOPE'])->assertOk();
+        $this->getJson(self::ADMIN."/apartments/$a")->assertOk()->assertJsonCount(4,'data.cards');
+
+        foreach ($users as $role=>$user) {
+            $this->asResident($user);
+            $manager = in_array($role,Crm::MANAGERS,true);
+            $apartment = $this->getJson(self::API."/apartments/$a")->assertOk()->assertJsonCount($manager ? 4 : 1,'data.cards');
+            $list = $this->getJson(self::API.'/cards')->assertOk()->assertJsonPath('total',$manager ? 4 : 2);
+            $rows = collect($apartment->json('data.cards'))->keyBy('id');
+            $this->assertTrue($rows[$cards[$role]]['is_own_card']);
+            $this->assertTrue($rows[$cards[$role]]['can_manage_card']);
+            $this->assertNotNull($rows[$cards[$role]]['issued_at']);
+            $this->assertFalse($rows->has($other));
+            if ($manager) {
+                foreach ($cards as $holder=>$id) {
+                    $this->assertSame($holder===$role,$rows[$id]['can_manage_card']);
+                    $this->assertSame('active',$rows[$id]['effective_status']);
+                }
+                $this->assertNotContains($other,array_column($list->json('data'),'id'));
+            }
+            if ($role==='tenant_representative') {
+                $this->assertNull($rows[$cards['owner']]['user_name']);
+                $this->assertNull($rows[$cards['co_owner']]['membership_id']);
+                $this->assertSame('owner',$rows[$cards['owner']]['holder_role']);
+            }
+        }
+    }
+
     public function test_replacement_card_is_linked_to_lost_card_and_only_marked_issued_after_admin_issues_it(): void
     {
         $this->admin();

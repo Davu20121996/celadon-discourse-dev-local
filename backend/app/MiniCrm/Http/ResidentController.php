@@ -56,6 +56,20 @@ final class ResidentController
         return $actor->role !== 'tenant_representative' || (int) $member->added_by === (int) $actor->user_id;
     }
 
+    private function visibleCard(object $card, int $user, ?string $viewerRole): object
+    {
+        $card = Crm::residentCardView($card);
+        $card->is_own_card = $card->user_id !== null && (int) $card->user_id === $user;
+        $card->can_manage_card = $card->is_own_card || ($card->household_member_id !== null && in_array($viewerRole, Crm::MANAGERS, true));
+        // An authorized tenant sees all cards, without exposing hidden owner identities.
+        if ($viewerRole === 'tenant_representative' && in_array($card->holder_role, ['owner','co_owner'], true)) {
+            $card->user_name = null;
+            $card->user_id = null;
+            $card->membership_id = null;
+        }
+        return $card;
+    }
+
     public function apartment(Request $r, int $apartment)
     {
         $m = Crm::member($apartment, $this->uid($r));
@@ -63,11 +77,11 @@ final class ResidentController
         $manager = in_array($m->role, Crm::MEMBER_MANAGERS, true);
         $cardManager = in_array($m->role, Crm::MANAGERS, true);
         $members = Crm::active(Crm::table('memberships'))->where('apartment_id', $apartment)->orderBy('id')->get();
+        $cardMembershipIds = $cardManager ? $members->pluck('id') : [$m->id];
         $hidden = $members->filter(fn ($row) => $m->role === 'tenant_representative' && in_array($row->role, ['owner','co_owner'], true));
         $members = $members->reject(fn ($row) => $hidden->contains('id', $row->id))->values();
         $names = DB::table('users')->whereIn('id', $members->pluck('user_id'))->pluck('name', 'id');
         // Viewing the household roster does not grant access to other members' cards or link history.
-        $cardMembershipIds = $cardManager ? $members->pluck('id') : [$m->id];
 
         $households = Crm::householdMembers($apartment)->get(['id','name','relationship','added_by','phone_lookup_hash','invitation_expires_at','invitation_message']);
         $invites = $manager ? Crm::table('invitations as i')
@@ -95,7 +109,7 @@ final class ResidentController
         return $this->ok((array) $a + Crm::capacityStats($a, Crm::occupancy($apartment), Crm::nonResidentOwners()->where('apartment_id', $apartment)->count()) + ['glpi_apartment'=>GlpiSlots::apartmentSnapshot($a),'membership' => array_diff_key((array) $m,['added_by'=>true]), 'can_manage_members' => $manager, 'can_manage_cards'=>$cardManager, 'household_members'=>$household,'pending_invitation_count'=>$household->where('phone_offer',true)->count(),'card_quota'=>CardPolicy::counts($apartment),'parking_spaces'=>CardPolicy::parking($apartment), 'hidden_role_counts'=>$hidden->groupBy('role')->map(fn ($rows) => $rows->count()),
             'members' => $members->map(fn ($member) => ($cardManager || $member->id === $m->id
                 ? array_diff_key((array) $member, ['added_by'=>true]) : ['id' => $member->id, 'user_id' => $member->user_id, 'role' => $member->role, 'relationship'=>$member->relationship, 'is_residing'=>(bool) $member->is_residing]) + ['name' => $names[$member->user_id], 'can_remove'=>$manager && $member->role === 'resident' && $this->mayManage($m,$member)]),
-            'cards' => Crm::cardRows()->where('apartment.id',$apartment)->where(fn ($q) => $q->whereIn('minicrm_cards.membership_id',$cardMembershipIds)->when($cardManager,fn ($q) => $q->orWhere('household.status','active')))->get()->map([Crm::class, 'residentCardView'])]);
+            'cards' => Crm::cardRows()->where('apartment.id',$apartment)->where(fn ($q) => $q->whereIn('minicrm_cards.membership_id',$cardMembershipIds)->when($cardManager,fn ($q) => $q->orWhere('household.status','active')))->orderByDesc('minicrm_cards.id')->get()->map(fn ($card) => $this->visibleCard($card, $this->uid($r), $m->role))]);
     }
 
     public function saveHouseholdMember(Request $r, int $apartment)
@@ -708,7 +722,15 @@ final class ResidentController
 
     public function cards(Request $r)
     {
-        return Crm::cardRows()->where('apartment.is_active', true)->where('membership.status','!=','revoked')->where('membership.user_id', $this->uid($r))->orderByDesc('minicrm_cards.id')->paginate(25)->through([Crm::class, 'residentCardView']);
+        $user = $this->uid($r);
+        $roles = Crm::operationalMemberships()->where('user_id',$user)->pluck('role','apartment_id');
+        $managed = $roles->filter(fn ($role) => in_array($role, Crm::MANAGERS, true))->keys();
+        return Crm::cardRows()->where('apartment.is_active', true)
+            ->where(fn ($q) => $q->where(fn ($own) => $own->where('membership.user_id',$user)->where('membership.status','!=','revoked'))
+                ->orWhere(fn ($all) => $all->whereIn('apartment.id',$managed)->where(fn ($holders) => $holders
+                    ->whereIn('minicrm_cards.membership_id',Crm::active(Crm::table('memberships'))->whereIn('apartment_id',$managed)->select('id'))
+                    ->orWhere('household.status','active'))))
+            ->orderByDesc('minicrm_cards.id')->paginate(25)->through(fn ($card) => $this->visibleCard($card,$user,$roles->get($card->apartment_id)));
     }
 
     public function requestCard(Request $r, int $apartment, bool $staff = false)

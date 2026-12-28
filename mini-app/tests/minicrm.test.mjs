@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createCrmClient, parseCrmRoute, apartmentRoute, verificationRoute, verificationApartment, crmEntry, crmApartments, buildMemberSlots, memberInvitationStatus, apartmentCardGroups } from '../src/minicrm/client.mjs';
+import { createCrmClient, parseCrmRoute, apartmentRoute, verificationRoute, verificationApartment, crmEntry, crmApartments, buildMemberSlots, memberInvitationStatus, apartmentCardGroups, memberCards } from '../src/minicrm/client.mjs';
 import { toLocalInput, fromLocalInput, fmtDate, nextLocalMinute, verificationExpiry, verificationProgress, cardProgress } from '../../backend/resources/MiniCrm/js/format.js';
 
 
@@ -256,4 +256,12 @@ test('legacy motorcycle records stay visible with resident cards', () => {
   const resident={id:1,type:'resident'}, motorcycle={id:2,type:'motorcycle'}, car={id:3,type:'car',parking_position:'B1-03'};
   assert.deepEqual(apartmentCardGroups([resident,motorcycle,car]),{resident:[resident,motorcycle],car:[car]});
   assert.deepEqual(apartmentCardGroups(null),{resident:[],car:[]});
+});
+test('member card summaries match the correct holder, including issued household cards', () => {
+  const own={id:1,membership_id:8,status:'active',issued_at:'2026-12-28'}, other={id:2,membership_id:9}, household={id:3,household_member_id:8}, hidden={id:4,membership_id:null,holder_role:'owner'};
+  const cards=[own,other,household,hidden];
+  assert.deepEqual(memberCards(cards,{kind:'member',member:{id:'8'}}),[own]);
+  assert.deepEqual(memberCards(cards,{kind:'household',member:{id:8}}),[household]);
+  assert.deepEqual(memberCards(cards,{kind:'hidden',role:'owner'}),[]);
+  assert.deepEqual(memberCards(null,{kind:'member',member:{id:8}}),[]);
 });
