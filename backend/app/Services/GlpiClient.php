@@ -32,6 +32,14 @@ final class GlpiClient
         return $this->highLevel?->supportsTicketAssetLinks()??true;
     }
 
+    public function usesHighLevelApi(): bool { return $this->highLevel!==null; }
+
+    public function verifyServiceTicket(int $id,string $title,int $entity,?int $status=null): void
+    {
+        if(!$this->highLevel)throw new GlpiApiException('GLPI High-Level service ticket mode requires the High-Level API.');
+        $this->highLevel->verifyServiceTicket($id,$title,$entity,$status);
+    }
+
     /** The current High-Level contract exposes Group records, not Group_User. */
     public function supportsGroupMemberships(): bool
     {

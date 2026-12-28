@@ -615,9 +615,9 @@ final class AdminController
     {
         Crm::allow($r,'bql');
         $row=\App\MiniCrm\Services\ServiceRequests::ensureCardTicket($r,$card);
-        abort_unless($row->ticket_id && $row->approval_id,409,
+        abort_unless(\App\MiniCrm\Services\ServiceRequests::approvalReady($row),409,
             str_starts_with($row->sync_status,'uncertain_') || $row->sync_status === 'working' ? 'glpi_sync_review' : 'glpi_ticket_not_ready');
-        return $this->ok(['ticket_id'=>$row->ticket_id,'approval_id'=>$row->approval_id,'sync_status'=>$row->sync_status]);
+        return $this->ok(['ticket_id'=>$row->ticket_id,'approval_id'=>$row->approval_id,'approval_mode'=>$row->glpi_approval_mode,'sync_status'=>$row->sync_status]);
     }
 
     public function updateCard(Request $r, int $card)
@@ -667,6 +667,9 @@ final class AdminController
             Crm::audit($r, 'card.'.$d['status'], 'card', $card, ['apartment_id'=>$apartment,'user_id'=>$m->user_id ?? null,'household_member_id'=>$c->household_member_id,'before'=>['status'=>$c->status],'after'=>['status'=>$d['status']],'decision_note'=>$note]);
         }, 3);
 
+        if(Crm::table('service_requests')->where('reference','card:'.$card)->where('glpi_approval_mode','local_status')->exists()){
+            try{\App\MiniCrm\Services\ServiceRequests::sync('card:'.$card);}catch(\Throwable $e){report($e);}
+        }
         return $this->ok(Crm::cardView(Crm::cardRows()->where('minicrm_cards.id', $card)->first()));
     }
 

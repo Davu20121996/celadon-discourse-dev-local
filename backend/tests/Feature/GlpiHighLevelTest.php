@@ -169,6 +169,48 @@ final class GlpiHighLevelTest extends TestCase
         Http::assertNotSent(fn(Request $r)=>$r->method()==='POST'&&!str_ends_with($r->url(),'/token'));
     }
 
+    public function test_card_request_without_asset_or_validation_endpoint_uses_local_approval_and_confirmed_glpi_status(): void
+    {
+        config(['minicrm.glpi_enabled'=>true,'minicrm.glpi_approver_id'=>0]);
+        $this->actingAs(BackendAdmin::forceCreate(['id'=>1,'email'=>'card-api@example.test','password'=>'password']),'backend_admin');
+        DB::table('minicrm_settings')->where('id',1)->update(['is_active'=>true]);
+        DB::table('helpdesk_categories')->where('kind','request')->where('asset_kind','resident_card')->update(['glpi_id'=>23]);
+        $title='';$status=1;$posts=0;$lastContent='';$ignoreStatus=false;
+        $schema=fn($fields)=>['requestBody'=>['content'=>['application/json'=>['schema'=>['properties'=>array_fill_keys($fields,['type'=>'string'])]]]]];
+        Http::fake(function(Request $r)use(&$title,&$status,&$posts,&$lastContent,&$ignoreStatus,$schema){
+            $path=parse_url($r->url(),PHP_URL_PATH);
+            if($path==='/api.php/token')return $this->token($r);
+            if($path==='/api.php/v3.0/Administration/User/Me')return Http::response(['id'=>42]);
+            if($path==='/api.php/v3.0/Assets/Custom/CanHo')return Http::response([['id'=>775,'name'=>'A6-15-03','entity'=>['id'=>4],'custom_thap'=>'A6','custom_so_phong_ngu'=>'2PN']]);
+            if($path==='/api.php/v3.0/doc.json')return Http::response(['paths'=>['/Assistance/Ticket'=>['post'=>$schema(['name','content','entity','type','category'])],'/Assistance/Ticket/{id}'=>['patch'=>$schema(['content','status'])]]]);
+            if($path==='/api.php/v3.0/Assistance/Ticket'&&$r->method()==='POST'){
+                $posts++;$title=$r['name'];$this->assertSame(23,$r['category']);$this->assertSame(2,$r['type']);$this->assertStringContainsString('Apartment GLPI Asset ID: 775',$r['content']);$this->assertStringContainsString('not associated via API',$r['content']);return Http::response(['id'=>41],201);
+            }
+            if($path==='/api.php/v3.0/Assistance/Ticket/41'){
+                $this->assertTrue($r->hasHeader('GLPI-Entity','4'));
+                if($r->method()==='PATCH'){$lastContent=$r['content'];if(isset($r['status'])&&!$ignoreStatus)$status=$r['status'];return Http::response([],200);}
+                return Http::response(['id'=>41,'name'=>$title,'entity'=>['id'=>4],'status'=>$status]);
+            }
+            $this->fail('Unexpected route '.$path);
+        });
+        $this->postJson('/api/v1/minicrm/admin/apartments/clone-glpi-all',['offset'=>0])->assertOk();
+        $apt=DB::table('minicrm_apartments')->where('code','A6-15-03')->value('id');
+        DB::table('minicrm_apartments')->where('id',$apt)->update(['is_active'=>true]);
+        $user=\App\Models\User::factory()->create();
+        $membership=DB::table('minicrm_memberships')->insertGetId(['apartment_id'=>$apt,'user_id'=>$user->id,'role'=>'owner','status'=>'active','created_at'=>now(),'updated_at'=>now()]);
+        $id=$this->postJson('/api/v1/minicrm/admin/apartments/'.$apt.'/cards',['membership_id'=>$membership,'type'=>'resident'])->assertCreated()->assertJsonPath('data.glpi_ticket_id',41)->assertJsonPath('data.glpi_approval_id',null)->assertJsonPath('data.glpi_approval_mode','local_status')->assertJsonPath('data.glpi_sync_status','synced')->json('data.id');
+        $path='/api/v1/minicrm/admin/cards/'.$id;
+        $this->postJson($path.'/glpi-ticket')->assertOk()->assertJsonPath('data.approval_mode','local_status');
+        $this->getJson('/api/v1/minicrm/admin/tickets?reference=card:'.$id)->assertOk()->assertJsonPath('data.0.glpi_approval_mode','local_status')->assertJsonPath('data.0.glpi_apartment_linked_at',null);
+        $ignoreStatus=true;
+        $this->patchJson($path,['status'=>'active','code'=>'CARD-HL-01','decision_note'=>'Checked by BQL'])->assertOk()->assertJsonPath('data.status','active')->assertJsonPath('data.glpi_sync_status','retry_update');
+        $this->assertDatabaseHas('minicrm_service_requests',['reference'=>'card:'.$id,'status'=>'approved','sync_status'=>'retry_update','approval_id'=>null,'glpi_apartment_linked_at'=>null]);
+        $ignoreStatus=false;
+        $this->assertSame(1,\App\MiniCrm\Services\ServiceRequests::sync('card:'.$id));
+        $this->assertSame(5,$status);$this->assertSame(1,$posts);$this->assertStringContainsString('Checked by BQL',$lastContent);$this->assertStringNotContainsString('CARD-HL-01',$lastContent);
+        $this->assertDatabaseHas('minicrm_service_requests',['reference'=>'card:'.$id,'sync_status'=>'synced','approval_id'=>null,'glpi_apartment_linked_at'=>null]);
+    }
+
     public function test_bulk_clone_keeps_approved_demo_and_skips_other_dev_assets(): void
     {
         $this->actingAs(BackendAdmin::forceCreate(['id'=>1,'email'=>'default@example.test','password'=>'password']),'backend_admin');

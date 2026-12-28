@@ -31,7 +31,7 @@ final class TicketController
             CASE WHEN minicrm_verifications.status='rejected' THEN 'rejected'
                  WHEN minicrm_verifications.status='approved' THEN CASE WHEN minicrm_verifications.link_status='linked' THEN 'done' ELSE 'processing' END
                  ELSE minicrm_verifications.workflow_stage END as workflow_stage,
-            service_request.ticket_id as ticket_id, service_request.approval_id as approval_id,
+            service_request.ticket_id as ticket_id, service_request.approval_id as approval_id, service_request.glpi_approval_mode, service_request.glpi_apartment_asset_id, service_request.glpi_apartment_linked_at,
             service_request.sync_status as sync_status, service_request.sync_error as sync_error,
             minicrm_verifications.link_error as link_error, minicrm_verifications.link_status as link_status,
             minicrm_verifications.created_at as created_at, 1 as operational,
@@ -45,7 +45,7 @@ final class TicketController
             CASE WHEN minicrm_cards.status='rejected' OR (minicrm_cards.status='revoked' AND minicrm_cards.issued_at IS NULL) THEN 'rejected'
                  WHEN minicrm_cards.issued_at IS NOT NULL OR minicrm_cards.status='active' THEN 'done'
                  ELSE minicrm_cards.workflow_stage END as workflow_stage,
-            card_request.ticket_id as ticket_id, card_request.approval_id as approval_id,
+            card_request.ticket_id as ticket_id, card_request.approval_id as approval_id, card_request.glpi_approval_mode, card_request.glpi_apartment_asset_id, card_request.glpi_apartment_linked_at,
             card_request.sync_status as sync_status, card_request.sync_error as sync_error,
             CAST(NULL AS TEXT) as link_error, CAST(NULL AS TEXT) as link_status, minicrm_cards.created_at as created_at,
             CASE WHEN apartment.is_active AND settings.is_active THEN 1 ELSE 0 END as operational,
@@ -58,7 +58,7 @@ final class TicketController
                 ->where('sr.details','not like','%"action":"household.saved"%')))
             ->selectRaw("
                 'service' as source, CAST(sr.id AS TEXT) as id, sr.kind, sr.reference, sr.apartment_id, apt.code as apartment_code,
-                CAST(NULL AS TEXT) as user_name, sr.kind as title, sr.status, sr.workflow_stage, sr.ticket_id, sr.approval_id,
+                CAST(NULL AS TEXT) as user_name, sr.kind as title, sr.status, sr.workflow_stage, sr.ticket_id, sr.approval_id, sr.glpi_approval_mode, sr.glpi_apartment_asset_id, sr.glpi_apartment_linked_at,
                 sr.sync_status, sr.sync_error, CAST(NULL AS TEXT) as link_error, CAST(NULL AS TEXT) as link_status, sr.created_at, 1 as operational,
                 CAST(NULL AS BIGINT) as user_id, CAST(NULL AS TEXT) as note, CAST(NULL AS TEXT) as decision_note, CAST(NULL AS TEXT) as valid_until, CAST(NULL AS TEXT) as resident_roles, CAST(NULL AS TEXT) as category_label, CAST(NULL AS TEXT) as asset_kind, CAST(NULL AS TEXT) as asset_code, CAST(NULL AS BIGINT) as asset_glpi_id, apt.bedrooms_defaulted as bedrooms_defaulted, apt.building_defaulted as building_defaulted, apt.floor_defaulted as floor_defaulted
             ");
@@ -75,7 +75,7 @@ final class TicketController
                      WHEN ht.sync_state!='synced' THEN 'submitted' WHEN ht.remote_validation=4 THEN 'rejected'
                      WHEN ht.remote_status IN (1,10) THEN 'submitted' WHEN ht.remote_status=3 THEN 'received'
                      WHEN ht.remote_status IN (2,4) THEN 'processing' WHEN ht.remote_status IN (5,6) THEN 'done' ELSE 'unknown' END as workflow_stage,
-                ht.glpi_id as ticket_id, CAST(NULL AS BIGINT) as approval_id, ht.sync_state as sync_status,
+                ht.glpi_id as ticket_id, CAST(NULL AS BIGINT) as approval_id, CAST(NULL AS VARCHAR) as glpi_approval_mode, ht.glpi_apartment_asset_id, ht.glpi_apartment_linked_at, ht.sync_state as sync_status,
                 ht.sync_error, CAST(NULL AS TEXT) as link_error, CAST(NULL AS TEXT) as link_status, ht.created_at, 1 as operational,
                 ht.user_id as user_id, CAST(NULL AS TEXT) as note, CAST(NULL AS TEXT) as decision_note, CAST(NULL AS TEXT) as valid_until, ht.resident_roles, CAST(ht.category_label AS TEXT) as category_label, COALESCE(ht.asset_kind, hc.asset_kind, CASE WHEN ht.apartment_id IS NOT NULL THEN 'apartment' ELSE 'common' END) as asset_kind, CASE WHEN ht.asset_kind IS NULL AND hc.asset_kind IN ('parking','resident_card','car_card') THEN NULL ELSE COALESCE(ht.asset_code,apt.code) END as asset_code, CASE WHEN ht.asset_kind IS NULL AND hc.asset_kind IN ('parking','resident_card','car_card') THEN NULL ELSE COALESCE(ht.glpi_target_asset_id,ht.glpi_apartment_asset_id) END as asset_glpi_id, apt.bedrooms_defaulted as bedrooms_defaulted, apt.building_defaulted as building_defaulted, apt.floor_defaulted as floor_defaulted
             ");

@@ -306,11 +306,16 @@ function vehicleText(card) {
   return parts.length ? parts.join(' · ') : '<span class="muted">—</span>';
 }
 
+function cardGlpiModeNote(row) {
+  if(row.glpi_approval_mode!=='local_status'||!(row.ticket_id||row.glpi_ticket_id))return '';
+  return `<div class="small muted">Duyệt tại MiniCRM${row.glpi_apartment_asset_id&&!row.glpi_apartment_linked_at?` · Asset #${esc(row.glpi_apartment_asset_id)} ghi trong nội dung, chưa gắn trực tiếp`:''}</div>`;
+}
+
 function cardStatusHtml(card) {
   const face=card.type==='resident' ? `<div class="small muted">FaceID: ${esc(({pending:'Chờ duyệt',approved:'Đã duyệt',rejected:'Từ chối'})[card.face_status]??'Chưa có ảnh')}</div>` : '';
   const status = card.effective_status ?? card.status;
   const label = CARD_STATUS_LABELS[status] ?? status;
-  return `${face}<span class="${CARD_STATUS_BADGE[status] ?? 'badge badge--neutral'}">${esc(label)}</span><div class="small muted">Tiến độ: ${esc(TICKET_PROGRESS_LABELS[cardProgress(card)])}</div>${card.glpi_ticket_id ? `<div class="small muted">GLPI #${esc(card.glpi_ticket_id)}${card.glpi_approval_id?` · Approval #${esc(card.glpi_approval_id)}`:''}</div>` : card.glpi_required ? '<div class="small muted">Chờ Ticket GLPI</div>' : ''}${card.glpi_sync_status ? `<div class="small muted">${esc(glpiSyncLabel(card.glpi_sync_status))}</div>`:''}`;
+  return `${face}<span class="${CARD_STATUS_BADGE[status] ?? 'badge badge--neutral'}">${esc(label)}</span><div class="small muted">Tiến độ: ${esc(TICKET_PROGRESS_LABELS[cardProgress(card)])}</div>${card.glpi_ticket_id ? `<div class="small muted">GLPI #${esc(card.glpi_ticket_id)}${card.glpi_approval_id?` · Approval #${esc(card.glpi_approval_id)}`:''}</div>` : card.glpi_required ? '<div class="small muted">Chờ Ticket GLPI</div>' : ''}${card.glpi_sync_status ? `<div class="small muted">${esc(glpiSyncLabel(card.glpi_sync_status))}</div>`:''}${cardGlpiModeNote(card)}${card.glpi_sync_error?`<div class="small muted">${esc(card.glpi_sync_error)}</div>`:''}`;
 }
 
 function basicCardActionsHtml(card, { allowManage = true } = {}) {
@@ -319,7 +324,7 @@ function basicCardActionsHtml(card, { allowManage = true } = {}) {
   const btn = (kind, label, cls = 'btn--secondary') =>
     `<button type="button" class="btn ${cls} btn--sm" data-action="card-action" data-kind="${kind}" data-card-id="${id}">${label}</button>`;
   switch (card.status) {
-    case 'pending': return (cardProgress(card)==='submitted'?btn('received','Tiếp nhận'):cardProgress(card)==='received'?btn('processing','Đang xử lý'):'') + (card.glpi_required && (!card.glpi_ticket_id || !card.glpi_approval_id)
+    case 'pending': return (cardProgress(card)==='submitted'?btn('received','Tiếp nhận'):cardProgress(card)==='received'?btn('processing','Đang xử lý'):'') + (card.glpi_required && (!card.glpi_ticket_id || (!card.glpi_approval_id && !(card.glpi_approval_mode==='local_status' && card.glpi_sync_status==='synced')))
       ? (card.glpi_sync_status==='working' ? '<span class="small muted">Đang đồng bộ</span>' : btn('glpi',card.glpi_sync_status?.startsWith('uncertain_')?'Đối chiếu GLPI':'Tạo / đồng bộ GLPI'))
       : btn('activate', 'Cấp thẻ') + btn('reject', 'Từ chối', 'btn--danger-ghost'));
     case 'active': return btn('lock', 'Khóa') + btn('lost', 'Báo mất') + btn('revoke', 'Thu hồi', 'btn--danger-ghost');
@@ -1099,8 +1104,8 @@ async function cardAction(kind, cardId, rerender) {
       const result=await formDialog({title:'Quyết định ảnh FaceID',submitLabel:'Xác nhận',fields:[{name:'decision',label:'Quyết định',type:'select',required:true,options:[{value:'',label:'Chọn'},...choices,{value:'delete',label:'Xóa ảnh'}]}],onSubmit:v=>api.patch('/cards/'+cardId+'/face',{revision:card.face_revision,decision:v.decision})});
       if(result)rerender?.();return;
     } else if (kind === 'glpi') {
-      await api.post(`/cards/${cardId}/glpi-ticket`,{});
-      toast('Đã đồng bộ Ticket và Approval GLPI.');
+      const result=dataOf(await api.post(`/cards/${cardId}/glpi-ticket`,{}));
+      toast(result.approval_mode==='local_status'?'Đã đồng bộ Ticket GLPI. Duyệt cấp thẻ tại Admin.':'Đã đồng bộ Ticket và Approval GLPI.');
       rerender?.();
       return;
     } else if (kind === 'activate') {
@@ -1415,7 +1420,7 @@ function queueActions(row, glpiEnabled, glpiBase) {
   }
   if (row.status!=='pending') return openGlpi || '—';
   const required=row.source==='verification'?glpiEnabled:Boolean(row.sync_status || (glpiEnabled && Number(row.operational)===1));
-  const ready=!required || (row.ticket_id && row.approval_id);
+  const ready=!required || (row.ticket_id && (row.approval_id || (row.source==='card' && row.glpi_approval_mode==='local_status' && row.sync_status==='synced')));
   return `<div class="row-actions ticket-actions">${advance}
     ${ready?btn('complete',row.source==='card'?'Cấp thẻ / hoàn thành':'Duyệt / hoàn thành','btn--primary'):''}
     ${ready?btn('rejected','Từ chối','btn--danger-ghost'):''}
@@ -1550,7 +1555,7 @@ async function renderTickets() {
         ${r.note?`<details class="ticket-note" ${r.status==='pending'?'open':''}><summary>Ghi chú yêu cầu</summary><p>${esc(r.note)}</p></details>`:''}
         ${r.decision_note?`<details class="ticket-note"><summary>Ghi chú quyết định</summary><p>${esc(r.decision_note)}</p></details>`:''}`:''}</td>
         <td>${ticketBadge(r.workflow_stage)}${r.link_error?`<div class="small ticket-block-reason">${esc(verificationLinkReasons[r.link_error]??'Cần kiểm tra hồ sơ căn hộ.')}</div>`:''}</td>
-        <td>${esc(glpiSyncLabel(r.sync_status))}${r.sync_error?`<div class="small muted">${esc(r.sync_error)}</div>`:''}</td>
+        <td>${esc(glpiSyncLabel(r.sync_status))}${cardGlpiModeNote(r)}${r.sync_error?`<div class="small muted">${esc(r.sync_error)}</div>`:''}</td>
         <td>${fmtDateTime(r.created_at)}</td><td>${queueActions(r,result.glpi_enabled,result.glpi_public_base_url)}${canSuper()?`<button type="button" class="btn btn--danger-ghost btn--sm" data-ticket-action="delete-local" data-ticket-ref="${esc(r.reference)}">${['verification','card'].includes(r.source)?'Ẩn ticket':'Xóa ticket trong DB'}</button>`:''}</td></tr>`;
       }).join('')}</tbody></table>`;
       renderPagination(pager,meta,load);

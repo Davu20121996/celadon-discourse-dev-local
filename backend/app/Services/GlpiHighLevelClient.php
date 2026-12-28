@@ -418,4 +418,11 @@ final class GlpiHighLevelClient
         foreach($fields as $field=>$value)if(!isset($props[$field])||($props[$field]['readOnly']??false))throw new GlpiApiException('GLPI High-Level ticket update schema lacks '.$field.'.',true);
         $this->request('PATCH','/Assistance/Ticket/'.$id,$fields,$entity);
     }
+
+    public function verifyServiceTicket(int $id,string $title,int $entity,?int $status=null): void
+    {
+        $ticket=$this->project('Ticket',$this->read('/Assistance/Ticket/'.$id,[],$entity));
+        if((int)($ticket['id']??0)!==$id||($ticket['name']??null)!==$title||!isset($ticket['entities_id'])||(int)$ticket['entities_id']!==$entity||(int)$ticket['is_deleted']!==0)throw new GlpiApiException('GLPI service ticket identity mismatch.');
+        if($status!==null&&(int)($ticket['status']??0)!==$status)throw new GlpiApiException('GLPI service ticket status update not confirmed.');
+    }
 }

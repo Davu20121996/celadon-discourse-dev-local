@@ -53,14 +53,30 @@ final class ServiceRequests
     {
         if (!self::enabled()) return;
         $row = Crm::table('service_requests')->where('reference',$reference)->first();
-        abort_unless($row?->ticket_id && $row?->approval_id,409,'glpi_approval_pending');
+        abort_unless(self::approvalReady($row),409,'glpi_approval_pending');
         $comment = 'MiniCRM | '.$r->attributes->get('crm_actor').' | '.$r->attributes->get('crm_actor_name')."\n".$note;
         try {
-            GlpiClient::configured()->decideTicketValidation((int)$row->approval_id,(int)$row->ticket_id,(int)config('minicrm.glpi_approver_id'),$decision === 'approved' ? 3 : 4,$comment);
+            $client=GlpiClient::configured();
+            if(self::localCardApproval($row)) {
+                // BQL makes the actual decision in MiniCRM; record() stores the
+                // actor and note transactionally, then sync() mirrors it to GLPI.
+                $client->authenticatedUserId((int)config('minicrm.glpi_approver_id'));
+                $client->verifyServiceTicket((int)$row->ticket_id,self::title($row),(int)config('minicrm.glpi_entity_id'));
+            } else $client->decideTicketValidation((int)$row->approval_id,(int)$row->ticket_id,(int)config('minicrm.glpi_approver_id'),$decision === 'approved' ? 3 : 4,$comment);
         } catch (Throwable $e) {
             report($e);
             abort(409,'glpi_decision_failed');
         }
+    }
+
+    private static function localCardApproval(?object $row): bool
+    {
+        return $row?->kind==='card_request' && ($row->glpi_approval_mode??null)==='local_status' && !$row->approval_id;
+    }
+
+    public static function approvalReady(?object $row): bool
+    {
+        return (bool)($row?->ticket_id && ($row->approval_id || (self::localCardApproval($row)&&$row->sync_status==='synced')));
     }
 
     public static function ensureVerificationTicket(int $id): object
@@ -134,7 +150,12 @@ final class ServiceRequests
 
     private static function content(object $row): string
     {
-        return '<pre>'.htmlspecialchars($row->details.($row->decision ? "\nDecision: ".$row->decision : ''), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8').'</pre>';
+        $context='';
+        if(self::localCardApproval($row)){
+            $details=json_decode($row->details,true)??[];
+            $context="\nCard type: ".(($details['type']??null)==='car'?'Car card':'Resident card')."\nApartment GLPI Asset ID: ".($row->glpi_apartment_asset_id??'unknown')."\nAsset relation: ".($row->glpi_apartment_linked_at?'linked in GLPI':'reference in ticket content; not associated via API')."\nApproval: MiniCRM BQL (no GLPI TicketValidation).";
+        }
+        return '<pre>'.htmlspecialchars($row->details.$context.($row->decision ? "\nDecision: ".$row->decision : ''), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8').'</pre>';
     }
 
     public static function expireInvitations(): void
@@ -229,20 +250,36 @@ final class ServiceRequests
                     catch(GlpiApiException $e){throw new GlpiApiException($e->getMessage(),true);}
                     if($row->glpi_apartment_asset_id&&(int)$row->glpi_apartment_asset_id!==$asset)throw new GlpiApiException('GLPI apartment mapping changed.',true);
                     if(config('services.glpi.api_version')==='v2'&&$row->apartment_id&&!$asset)throw new GlpiApiException('GLPI apartment mapping missing; sync apartments before creating ticket.',true);
-                    try{$client->assertTicketCapabilities($apiUser,$asset,in_array($row->kind,['verification','card_request'],true));}catch(GlpiApiException $e){throw new GlpiApiException($e->getMessage(),true);}
+                    if($row->kind==='card_request'&&$client->usesHighLevelApi()&&!$row->approval_id)$row->glpi_approval_mode='local_status';
+                    $localApproval=self::localCardApproval($row);
+                    $linkAsset=$asset;
+                    if($localApproval&&!$client->usesHighLevelApi())throw new GlpiApiException('GLPI High-Level card workflow requires the High-Level API.',true);
+                    try{if($localApproval&&$asset&&!$client->supportsTicketAssetLinks())$linkAsset=null;}
+                    catch(GlpiApiException $e){throw new GlpiApiException($e->getMessage(),true);}
+                    try{$client->assertTicketCapabilities($apiUser,$linkAsset,!$localApproval&&in_array($row->kind,['verification','card_request'],true));}catch(GlpiApiException $e){throw new GlpiApiException($e->getMessage(),true);}
                     $row->glpi_apartment_asset_id=$asset;
-                    $q->update(['glpi_apartment_asset_id'=>$asset]);
+                    $q->update(['glpi_apartment_asset_id'=>$asset,'glpi_approval_mode'=>$row->glpi_approval_mode]);
 
-                    $row->ticket_id = $client->createItem('Ticket',['name'=>self::title($row),'type'=>2,'entities_id'=>config('minicrm.glpi_entity_id'),'content'=>self::content($row),'_users_id_requester'=>$apiUser]+($row->kind==='member_unlink'?['itilcategories_id'=>(int)config('minicrm.glpi_unlink_category_id')]:[]));
+                    $category=$row->kind==='member_unlink'?(int)config('minicrm.glpi_unlink_category_id'):0;
+                    if($localApproval){
+                        $details=json_decode($row->details,true)??[];
+                        $kind=($details['type']??null)==='car'?'car_card':'resident_card';
+                        $matches=array_values(array_filter(\App\Helpdesk\Categories::all('request'),fn($c)=>$c['is_active']&&$c['asset_kind']===$kind&&!empty($c['glpi_id'])));
+                        if(count($matches)===1)$category=(int)$matches[0]['glpi_id'];
+                    }
+                    $row->ticket_id = $client->createItem('Ticket',['name'=>self::title($row),'type'=>2,'entities_id'=>config('minicrm.glpi_entity_id'),'content'=>self::content($row),'_users_id_requester'=>$apiUser]+($category?['itilcategories_id'=>$category]:[]));
                     $q->update(['ticket_id'=>$row->ticket_id]);
                 }
-                if($row->glpi_apartment_asset_id&&!$row->glpi_apartment_linked_at){
+                $stage='update';
+                $localApproval=self::localCardApproval($row);
+                if($row->glpi_apartment_asset_id&&!$row->glpi_apartment_linked_at&&(!$localApproval||$client->supportsTicketAssetLinks())){
                     $stage='update';
                     if(GlpiSlots::ticketApartment($client,(int)$row->apartment_id,(int)config('minicrm.glpi_entity_id'))!==(int)$row->glpi_apartment_asset_id)throw new GlpiApiException('GLPI apartment mapping changed.');
                     $client->ensureTicketApartment((int)$row->ticket_id,(int)$row->glpi_apartment_asset_id);
                     $q->update(['glpi_apartment_linked_at'=>now()]);
+                    $row->glpi_apartment_linked_at=now();
                 }
-                if (in_array($row->kind,['verification','card_request'],true) && !$row->approval_id) {
+                if (!$localApproval && in_array($row->kind,['verification','card_request'],true) && !$row->approval_id) {
                     $stage = 'create_approval';
                     $row->approval_id = $client->createItem('TicketValidation',['tickets_id'=>$row->ticket_id,'itemtype_target'=>'User','items_id_target'=>$apiUser,'comment_submission'=>'MiniCRM '.$row->reference]);
                     $q->update(['approval_id'=>$row->approval_id]);
@@ -250,7 +287,7 @@ final class ServiceRequests
                 $stage = 'update';
                 $input = ['content'=>self::content($row)];
                 $decision = json_decode($row->decision ?? '{}',true);
-                if ($row->kind==='card_request' && ($decision['decision'] ?? null)==='checkout_cancelled') {
+                if (!$localApproval && $row->kind==='card_request' && ($decision['decision'] ?? null)==='checkout_cancelled') {
                     $client->decideTicketValidation((int)$row->approval_id,(int)$row->ticket_id,(int)config('minicrm.glpi_approver_id'),4,'MiniCRM | '.($decision['actor'] ?? 'system').' | Card request cancelled on checkout');
                 }
                 if (in_array($row->kind,['verification','card_request'],true)) {
@@ -263,7 +300,12 @@ final class ServiceRequests
                 }
                 // Resident confirmation is separate from the business workflow. Never reopen it on a later content sync.
                 if ($row->resident_closed_at && $row->workflow_stage==='done') $input['status']=6;
-                $client->updateItem('Ticket',$row->ticket_id,$input);
+                if($localApproval){
+                    $entity=(int)config('minicrm.glpi_entity_id');
+                    $client->verifyServiceTicket((int)$row->ticket_id,self::title($row),$entity);
+                    $client->updateItem('Ticket',$row->ticket_id,$input,$entity);
+                    $client->verifyServiceTicket((int)$row->ticket_id,self::title($row),$entity,$input['status']??null);
+                }else $client->updateItem('Ticket',$row->ticket_id,$input);
                 $q->update(['sync_status'=>'synced','sync_error'=>null,'synced_revision'=>$row->revision,'updated_at'=>now()]);
                 $count++;
             } catch (Throwable $e) {
