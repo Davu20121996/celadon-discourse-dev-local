@@ -1390,7 +1390,11 @@ const ticketBadge = stage => {
 function queueActions(row, glpiEnabled, glpiBase) {
   const btn=(action,label,cls='btn--secondary')=>`<button type="button" class="btn btn--sm ${cls}" data-ticket-action="${action}" data-ticket-ref="${esc(row.reference)}">${esc(label)}</button>`;
   const openGlpi=glpiBase && row.ticket_id ? `<a class="btn btn--secondary btn--sm" href="${esc(glpiBase+'/front/ticket.form.php?id='+encodeURIComponent(row.ticket_id))}" target="_blank" rel="noopener noreferrer">Mở GLPI</a>` : '';
-  if (row.source==='helpdesk') return row.sync_status==='demo'?btn('demo','Xử lý demo','btn--primary'):openGlpi || '<span class="small muted">Đã lưu nội bộ · Chờ GLPI</span>';
+  if (row.source==='helpdesk') {
+    if(row.sync_status==='demo')return btn('demo','Xử lý demo','btn--primary');
+    if(row.sync_status==='queued'&&!row.ticket_id)return btn('retry-helpdesk','Đồng bộ lại GLPI');
+    return openGlpi || '<span class="small muted">Đã lưu nội bộ · Chờ đối chiếu GLPI</span>';
+  }
   if (['done','rejected'].includes(row.workflow_stage)) return openGlpi || '—';
   if (row.source==='verification' && row.status==='approved') {
     return `<div class="row-actions ticket-actions"><a class="btn btn--secondary btn--sm" href="#/apartments/${row.apartment_id}">Xử lý căn hộ</a>${row.link_status==='blocked'?btn('link','Hoàn thành liên kết','btn--primary'):''}${openGlpi}</div>`;
@@ -1572,6 +1576,11 @@ async function renderTickets() {
         }
       }
       if(row.source==='helpdesk' && action==='demo'){await demoTicketDialog(row,load);return;}
+      if(row.source==='helpdesk' && action==='retry-helpdesk'){
+        const result=dataOf(await api.post('/helpdesk/tickets/'+encodeURIComponent(row.id)+'/retry',{}));
+        toast(result.sync_state==='synced'?'Đã đồng bộ ticket GLPI #'+result.ticket_number:'Ticket vẫn chờ GLPI. Xem nguyên nhân tại cột Đồng bộ.',result.sync_state==='synced'?undefined:'error');
+        await load();return;
+      }
       if(row.source==='card') {
         const card=dataOf(await api.get('/tickets/cards/'+id));rememberCards([card]);
         await cardAction(({complete:'activate',rejected:'reject',sync:'glpi'})[action]??action,id,load);return;

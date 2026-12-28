@@ -3,6 +3,7 @@ namespace App\Helpdesk;
 
 use App\MiniCrm\Services\Crm;
 use App\MiniCrm\Services\GlpiSlots;
+use App\Models\User;
 use App\Services\GlpiApiException;
 use App\Services\GlpiClient;
 use Illuminate\Http\Request;
@@ -69,14 +70,20 @@ final class Controller
         ]]);
     }
 
-    private function requester(Request $r, GlpiClient $client): int
+    private function requester(Request $r, GlpiClient $client, bool $diagnostics=false): int
     {
         $subject = $this->user($r)->bridge_subject;
         abort_unless(is_string($subject) && preg_match('/\A[a-zA-Z0-9_-]{1,100}\z/',$subject),409,'helpdesk_identity_missing');
         try { $id = $client->helpdeskRequester('zalo-'.$subject); }
-        catch (GlpiApiException) { abort(503,'helpdesk_glpi_unavailable'); }
+        catch (GlpiApiException $e) { abort(503,$diagnostics?$e->getMessage():'helpdesk_glpi_unavailable'); }
         abort_unless($id > 0,409,'helpdesk_identity_missing');
         return $id;
+    }
+
+    private function queuedFailure($q, string $message)
+    {
+        (clone $q)->where('sync_state','queued')->whereNull('glpi_id')->update(['sync_error'=>$message,'updated_at'=>now()]);
+        return response()->json(['data'=>$this->presentation($q->first())],202);
     }
 
     private function presentation(object $row): array
@@ -209,11 +216,11 @@ final class Controller
         }
         // The local request already exists. GLPI may not yet have this resident
         // or be configured at all; never substitute an unrelated requester.
-        $client=GlpiClient::configured();
-        try { $requester=$this->requester($r,$client); }
+        try { $client=GlpiClient::configured(); $requester=$this->requester($r,$client,true); }
+        catch (GlpiApiException $e) { return $this->queuedFailure($q,$e->getMessage()); }
         catch (HttpExceptionInterface $e) {
             if (!in_array($e->getStatusCode(),[409,503],true)) throw $e;
-            return response()->json(['data'=>$this->presentation($q->first())],202);
+            return $this->queuedFailure($q,$e->getStatusCode()===409?'GLPI requester not found: check active Zalo-linked GLPI account and User read permission.':$e->getMessage());
         }
         abort_unless((int)$row->requester_id===0 || (int)$row->requester_id===$requester,409,'helpdesk_key_conflict');
         // Use only a server-verified apartment mapping. Common-area tickets have no asset.
@@ -223,19 +230,19 @@ final class Controller
             // the live High-Level contract does not expose an associated-item endpoint.
             // A specifically mapped GLPI category or a previously pinned asset is never downgraded.
             try{$generalWithoutLink=empty($category['glpi_id'])&&!$row->glpi_apartment_asset_id&&!$row->glpi_target_asset_id&&!$client->supportsTicketAssetLinks();}
-            catch(GlpiApiException $e){return response()->json(['data'=>$this->presentation($q->first())+['sync_message'=>$e->getMessage()]],202);}
+            catch(GlpiApiException $e){return $this->queuedFailure($q,$e->getMessage());}
         }
         if($row->apartment_id&&!$generalWithoutLink){
             try{$asset=$row->asset_kind?GlpiSlots::ticketTarget($client,(int)$row->apartment_id,$row->asset_kind,(int)$row->asset_local_id,$row->asset_code,$entity):GlpiSlots::ticketApartment($client,(int)$row->apartment_id,$entity);}
-            catch(GlpiApiException){return response()->json(['data'=>$this->presentation($q->first())],202);}
-            if(!$asset)return response()->json(['data'=>$this->presentation($q->first())],202);
+            catch(GlpiApiException $e){return $this->queuedFailure($q,$e->getMessage());}
+            if(!$asset)return $this->queuedFailure($q,'GLPI asset mapping missing or not verified in the configured entity.');
             $previousAsset=$row->asset_kind?$row->glpi_target_asset_id:$row->glpi_apartment_asset_id;
             abort_unless(!$previousAsset||(int)$previousAsset===$asset,409,'helpdesk_key_conflict');
         }
 
         try{$client->assertTicketCapabilities($requester,$asset);}
-        catch(GlpiApiException $e){return response()->json(['data'=>$this->presentation($q->first())+['sync_message'=>$e->getMessage()]],202);}
-        if ((clone $q)->where('sync_state','queued')->whereIn('requester_id',[0,$requester])->update(['sync_state'=>'working','requester_id'=>$requester,($row->asset_kind?'glpi_target_asset_id':'glpi_apartment_asset_id')=>$asset,'updated_at'=>now()])) {
+        catch(GlpiApiException $e){return $this->queuedFailure($q,$e->getMessage());}
+        if ((clone $q)->where('sync_state','queued')->whereNull('glpi_id')->whereIn('requester_id',[0,$requester])->update(['sync_state'=>'working','sync_error'=>null,'requester_id'=>$requester,($row->asset_kind?'glpi_target_asset_id':'glpi_apartment_asset_id')=>$asset,'updated_at'=>now()])) {
             $row=(clone $q)->first();
             $roleLabels=array_map(fn ($role)=>self::ROLE_LABELS[$role] ?? $role,json_decode($row->resident_roles,true) ?? []);
             $categoryLabel=$row->category_label??$category['label']??null;
@@ -250,7 +257,7 @@ final class Controller
                 ]);
                 $q->update(['glpi_id'=>$remote,'sync_state'=>'checking','description'=>null,'updated_at'=>now()]);
             } catch (GlpiApiException $e) {
-                $q->update(['sync_state'=>$e->createRejected ? 'queued' : 'uncertain','updated_at'=>now()]);
+                $q->update(['sync_state'=>$e->createRejected ? 'queued' : 'uncertain','sync_error'=>$e->getMessage(),'updated_at'=>now()]);
             }
             self::refresh($q->first(),$client);
         }
@@ -269,6 +276,23 @@ final class Controller
             'asset_kind'=>$row->asset_kind,'asset_local_id'=>$row->asset_local_id,
         ]);
         return $this->create($r);
+    }
+
+    public function retryForAdmin(Request $r,string $id)
+    {
+        Crm::allow($r,'bql');
+        abort_unless(config('helpdesk.enabled')&&!config('bridge.mock_mode'),503,'helpdesk_disabled');
+        $row=$this->tickets()->where('id',$id)->first();
+        abort_unless($row,404);
+        abort_if(Crm::table('ticket_trash')->where('reference','helpdesk:'.$id)->exists(),404);
+        $user=User::find($row->user_id);
+        abort_unless($user,409,'helpdesk_identity_missing');
+        // Staff can resubmit only the stored request, with the original resident identity.
+        // The normal retry path revalidates membership, asset, entity and request key.
+        $r->attributes->set('helpdesk_user',$user);
+        $result=$this->retry($r,$id);
+        Crm::audit($r,'helpdesk.retry','settings',1,['reference'=>'helpdesk:'.$id]);
+        return $result->header('Cache-Control','private, no-store');
     }
 
     public function retryReply(Request $r,string $id,string $replyId)
@@ -311,7 +335,7 @@ final class Controller
             if(in_array($row->sync_state,['working','uncertain','checking'],true))$client->ensureTicketRequester((int)$remote,(int)$row->requester_id,(int)$row->entity_id,self::remoteTitle($row));
             $snapshot = $client->helpdeskSnapshot((int)$remote,(int)$row->requester_id,(int)$row->entity_id,$timeline);
             if (!$snapshot) {
-                $q->update(['sync_state'=>'blocked','remote_status'=>null,'remote_validation'=>null,'checked_at'=>now(),'updated_at'=>now()]);
+                $q->update(['sync_state'=>'blocked','sync_error'=>'GLPI ticket requester or entity verification failed.','remote_status'=>null,'remote_validation'=>null,'checked_at'=>now(),'updated_at'=>now()]);
                 return null;
             }
             if($row->glpi_apartment_asset_id&&!$row->glpi_apartment_linked_at){
@@ -325,9 +349,10 @@ final class Controller
                 $client->ensureTicketAsset((int)$remote,$row->asset_kind,(int)$row->glpi_target_asset_id);
                 $q->update(['glpi_target_linked_at'=>now()]);
             }
-            $q->update(['sync_state'=>'synced','remote_status'=>(int)($snapshot['ticket']['status'] ?? 0),'remote_validation'=>isset($snapshot['ticket']['global_validation'])?(int)$snapshot['ticket']['global_validation']:null,'checked_at'=>now(),'updated_at'=>now()]);
+            $q->update(['sync_state'=>'synced','sync_error'=>null,'remote_status'=>(int)($snapshot['ticket']['status'] ?? 0),'remote_validation'=>isset($snapshot['ticket']['global_validation'])?(int)$snapshot['ticket']['global_validation']:null,'checked_at'=>now(),'updated_at'=>now()]);
             return $snapshot;
-        } catch (GlpiApiException) {
+        } catch (GlpiApiException $e) {
+            $q->update(['sync_error'=>$e->getMessage()]);
             return null;
         }
     }

@@ -172,6 +172,29 @@ final class HelpdeskTest extends TestCase
         $this->assertDatabaseCount('helpdesk_tickets',1);
     }
 
+    public function test_staff_can_retry_original_queued_ticket_and_see_sync_error(): void
+    {
+        $user=$this->resident();
+        $user->forceFill(['bridge_subject'=>'test-subject'])->save();
+        $this->glpiUnavailable=true;
+        $id=$this->postJson(self::API.'/tickets',$this->payload())->assertAccepted()->json('data.id');
+        $path='/api/v1/minicrm/admin/helpdesk/tickets/'.$id.'/retry';
+        $this->postJson($path)->assertUnauthorized();
+        config(['auth.backend_admin.enabled'=>true]);
+        $admin=BackendAdmin::forceCreate(['id'=>1,'email'=>'retry@example.test','password'=>'test-password']);
+        $this->actingAs($admin,'backend_admin');
+        $error=$this->getJson('/api/v1/minicrm/admin/tickets?kind=helpdesk')->assertOk()->json('data.0.sync_error');
+        $this->assertStringContainsString('503',$error);
+        $this->postJson($path)->assertAccepted()->assertJsonPath('data.sync_state','queued');
+        $this->assertSame(0,$this->posts);
+        $this->glpiUnavailable=false;
+        $this->postJson($path,['user_id'=>999,'title'=>'Override'])->assertCreated()->assertJsonPath('data.ticket_number',41)->assertJsonPath('data.title','Leak');
+        $this->assertDatabaseHas('helpdesk_tickets',['id'=>$id,'user_id'=>$user->id,'requester_id'=>31,'sync_state'=>'synced','sync_error'=>null]);
+        $this->postJson($path)->assertConflict();
+        $this->assertSame(1,$this->posts);
+        $this->assertDatabaseCount('helpdesk_tickets',1);
+    }
+
     public function test_demo_ticket_full_lifecycle_never_contacts_glpi(): void
     {
         config(['auth.backend_admin.enabled'=>true]);

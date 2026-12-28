@@ -71,7 +71,7 @@ final class TicketController
                      WHEN ht.remote_status=1 THEN 'submitted' WHEN ht.remote_status=3 THEN 'received'
                      WHEN ht.remote_status IN (2,4) THEN 'processing' WHEN ht.remote_status IN (5,6) THEN 'done' ELSE 'unknown' END as workflow_stage,
                 ht.glpi_id as ticket_id, CAST(NULL AS BIGINT) as approval_id, ht.sync_state as sync_status,
-                CAST(NULL AS TEXT) as sync_error, CAST(NULL AS TEXT) as link_error, CAST(NULL AS TEXT) as link_status, ht.created_at, 1 as operational,
+                ht.sync_error, CAST(NULL AS TEXT) as link_error, CAST(NULL AS TEXT) as link_status, ht.created_at, 1 as operational,
                 ht.user_id as user_id, CAST(NULL AS TEXT) as note, CAST(NULL AS TEXT) as decision_note, CAST(NULL AS TEXT) as valid_until, ht.resident_roles, CAST(ht.category_label AS TEXT) as category_label, COALESCE(ht.asset_kind, CASE WHEN ht.apartment_id IS NOT NULL THEN 'apartment' ELSE 'common' END) as asset_kind, COALESCE(ht.asset_code,apt.code) as asset_code, COALESCE(ht.glpi_target_asset_id,ht.glpi_apartment_asset_id) as asset_glpi_id, apt.bedrooms_defaulted as bedrooms_defaulted, apt.building_defaulted as building_defaulted, apt.floor_defaulted as floor_defaulted
             ");
         $q=DB::query()->fromSub($v->unionAll($c)->unionAll($g)->unionAll($h),'tickets')
