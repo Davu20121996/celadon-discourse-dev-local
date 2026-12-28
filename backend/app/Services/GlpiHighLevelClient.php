@@ -161,14 +161,23 @@ final class GlpiHighLevelClient
     {
         if($offset<0||$limit<1||$limit>100)throw new GlpiApiException('Invalid High-Level API pagination.',true);
         $query=['start'=>$offset,'limit'=>$limit];if($filter!==null)$query['filter']=$filter;
-        $response=$this->request('GET',$this->path($type),$query,$entity);
+        $path=$this->path($type);
+        $response=$this->request('GET',$path,$query,$entity);
         $rows=$response->json();if(!is_array($rows)||!array_is_list($rows)||count($rows)>$limit)throw new GlpiApiException('Invalid High-Level list response.');
         $result=[];
         foreach($rows as $row){if(!is_array($row)||$this->id($row['id']??null)<1)throw new GlpiApiException('Invalid High-Level item ID.');$result[]=$this->project($type,$row);}
         $next=count($rows)===$limit?$offset+$limit:null;
-        if(preg_match('/(?:items\s+)?(\d+)-(\d+)\/(\d+)/i',(string)$response->header('Content-Range'),$range)&&$rows){
-            if((int)$range[1]!==$offset||(int)$range[2]!==$offset+count($rows)-1)throw new GlpiApiException('GLPI High-Level pagination mismatch.');
-            $next=(int)$range[2]+1<(int)$range[3]?(int)$range[2]+1:null;
+        if(preg_match('/\A(?:items\s+)?(\d+)-(\d+)\/(\d+)\z/i',trim((string)$response->header('Content-Range')),$range)&&$rows){
+            $start=(int)$range[1];$end=(int)$range[2];$total=(int)$range[3];
+            $actualEnd=$offset+count($rows)-1;
+            // GLPI ResourceAccessor can report end=total instead of total-1
+            // when the requested inclusive end equals the total. Accept only
+            // this exact terminal-page case, with the complete body confirmed.
+            $terminalOffByOne=$response->status()===200&&$end===$total&&$actualEnd===$total-1&&$end===$offset+$limit-1;
+            if($start!==$offset||($end!==$actualEnd&&!$terminalOffByOne)||$actualEnd>=$total){
+                throw new GlpiApiException("GLPI High-Level pagination mismatch at {$path} (offset {$offset}, limit {$limit}, returned ".count($rows).", range {$start}-{$end}/{$total}).");
+            }
+            $next=$actualEnd+1<$total?$actualEnd+1:null;
         }
         return ['rows'=>$result,'next'=>$next];
     }

@@ -90,7 +90,7 @@ final class GlpiHighLevelTest extends TestCase
             $this->assertTrue($r->hasHeader('GLPI-Entity','4'));
             parse_str(parse_url($r->url(),PHP_URL_QUERY)??'',$query);
             $rows=[['id'=>775,'name'=>'A6-15-03','entity'=>['id'=>4,'name'=>'Diamond'],'custom_fields'=>['thap'=>['id'=>2,'name'=>'A6'],'so_phong_ngu'=>['id'=>5,'name'=>'2PN'],'dien_tich_thong_thuy'=>78.5]],['id'=>776,'name'=>'A6-15-04','entity'=>['id'=>4],'custom_thap'=>'A6','custom_so_phong_ngu'=>'3PN']];
-            if(isset($query['filter']))return Http::response([$rows[0]]);
+            if(isset($query['filter']))return Http::response([$rows[0]],200,['Content-Range'=>'0-1/1']);
             $start=(int)$query['start'];return Http::response([$rows[$start]],206,['Content-Range'=>$start.'-'.$start.'/2']);
         });
         $base='/api/v1/minicrm/admin/apartments';
@@ -105,6 +105,26 @@ final class GlpiHighLevelTest extends TestCase
         $this->postJson($base.'/clone-glpi-all',['offset'=>1])->assertOk()->assertJsonPath('data.existing',1)->assertJsonPath('data.defaulted',0);
         $this->assertDatabaseHas('minicrm_apartments',['id'=>$apt->id,'bedrooms'=>3,'bedrooms_defaulted'=>false]);
         Http::assertNotSent(fn(Request $r)=>str_contains($r->url(),'apirest.php'));
+    }
+
+    public function test_terminal_content_range_off_by_one_is_accepted_without_skipping_or_mislinking_assets(): void
+    {
+        $range='0-1/1';$status=200;
+        Http::fake(function(Request $r)use(&$range,&$status){
+            if(parse_url($r->url(),PHP_URL_PATH)==='/api.php/token')return $this->token($r);
+            return Http::response([['id'=>1040,'name'=>'S2-0-28-dev','entity'=>['id'=>4]]],$status,['Content-Range'=>$range]);
+        });
+        $client=GlpiClient::configured();$type=GlpiAssetSchema::TYPES['apartment'];
+        $this->assertSame('matched',$client->assetById($type,1040,4)['state']);
+        $this->assertSame('not_found',$client->assetById($type,1041,4)['state']);
+        $this->assertSame('not_found',$client->assetById($type,1040,5)['state']);
+        $range='1-2/2';
+        $this->assertNull($client->apartmentAssetPage($type,1,2)['next']);
+        foreach([['0-1/1',206],['0-1/3',200],['1-1/2',200],['0-0/0',200]] as [$range,$status]){
+            try{$client->assetById($type,1040,4);$this->fail('Invalid pagination must stop the lookup.');}
+            catch(GlpiApiException $e){$this->assertStringContainsString('pagination mismatch at /Assets/Custom/CanHo',$e->getMessage());}
+        }
+        Http::assertNotSent(fn(Request $r)=>$r->method()==='POST'&&!str_ends_with($r->url(),'/token'));
     }
 
     public function test_repeated_clone_refreshes_bedrooms_from_verified_dropdown_ids(): void
