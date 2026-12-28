@@ -268,7 +268,8 @@ final class GlpiSlots
         $members=Crm::active(Crm::table('memberships'))->where('apartment_id',$apartment)->orderByRaw("CASE role WHEN 'owner' THEN 0 WHEN 'co_owner' THEN 1 WHEN 'tenant_representative' THEN 2 ELSE 3 END")->orderBy('id')->get();
         $users=User::whereIn('id',$members->pluck('user_id'))->get(['id','name','bridge_subject'])->keyBy('id');
         $operational=Crm::systemActive()&&(bool)$a->is_active;
-        $people=$members->map(fn($m)=>['membership_id'=>$m->id,'user_id'=>$m->user_id,'name'=>$users->get($m->user_id)?->name,'role'=>$m->role,'effective'=>$operational,'remote_state'=>$operational?'unchecked':'inactive','remote_user_id'=>null])->all();
+        $membershipState=config('services.glpi.api_version','v1')==='v2'?'members_unsupported':'unchecked';
+        $people=$members->map(fn($m)=>['membership_id'=>$m->id,'user_id'=>$m->user_id,'name'=>$users->get($m->user_id)?->name,'role'=>$m->role,'effective'=>$operational,'remote_state'=>$operational?$membershipState:'inactive','remote_user_id'=>null])->all();
         $household=Crm::householdMembers($apartment)->orderBy('id')->get()->map(fn($m)=>['id'=>$m->id,'name'=>$m->name,'remote_state'=>'no_account'])->all();
         $cards=Crm::cardRows()->where('apartment.id',$apartment)->whereIn('minicrm_cards.status',CardPolicy::RESERVED)->orderBy('minicrm_cards.id')->get();
         $residentCards=$cards->whereIn('type',['resident','motorcycle'])->values();
@@ -289,7 +290,7 @@ final class GlpiSlots
         }
         $unassigned=$cards->where('type','car')->whereNull('parking_space_id')->values()->map(fn($card,$i)=>self::asset('car_card',$card,$card->code)+['slot'=>$i+1,'holder'=>$card->user_name,'card_type'=>'car'])->all();
         $apartmentSlot=self::apartmentSlot($a);
-        return ['apartment'=>$apartmentSlot,'department'=>['code'=>$apartmentSlot['lookup_code']??$a->code,'local_code'=>$a->code,'glpi_type'=>'Group','remote_state'=>'unchecked','remote_id'=>null,'members'=>$people,'household'=>$household,'capacity'=>(int)$a->bedrooms===2?7:10,'occupied'=>Crm::occupancy($apartment)],
+        return ['apartment'=>$apartmentSlot,'department'=>['code'=>$apartmentSlot['lookup_code']??$a->code,'local_code'=>$a->code,'glpi_type'=>'Group','remote_state'=>'unchecked','remote_id'=>null,'members'=>$people,'household'=>$household,'capacity'=>(int)$a->bedrooms===2?7:10,'occupied'=>Crm::occupancy($apartment),'ticket_requester_mode'=>config('helpdesk.requester_mode','service')],
             'glpi_apartment'=>self::apartmentSnapshot($a),
             'resident_cards'=>$resident,'parking'=>$parking,'unassigned_car_cards'=>$unassigned,'checked_at'=>null,'department_write_enabled'=>(bool)config('minicrm.glpi_department_write_enabled')&&!\App\Helpdesk\Demo::enabled()&&strcasecmp($a->code,'S2-0-28-dev')!==0];
     }
@@ -350,6 +351,8 @@ final class GlpiSlots
         if(!$available)$data['department']['remote_state']='unavailable';
         elseif($data['apartment']['glpi_type']===GlpiAssetSchema::TYPES['apartment']&&$data['apartment']['remote_state']!=='matched')$data['department']['remote_state']='parent_unverified';
         else $data['department']=self::compareDepartment($data['department'],$client);
+        foreach($data['department']['members'] as &$member){if($member['effective']&&$member['remote_state']==='unchecked')$member['remote_state']='group_unverified';}
+        unset($member);
         $parent=$data['apartment']['remote_state']==='matched'?$data['apartment']['remote_id']:null;
         foreach($data['resident_cards'] as &$slot) $slot=self::compareAsset($slot,$client,$available,$parent);
         unset($slot);
@@ -444,10 +447,21 @@ final class GlpiSlots
 
     public static function compareDepartment(array $department,GlpiClient $client): array
     {
+        // The capability is independent of whether the Group lookup succeeds.
+        // A failed Group lookup must not leave an active resident falsely pending comparison.
+        $supportsMembers=$client->supportsGroupMemberships();
+        if(!$supportsMembers){
+            foreach($department['members'] as &$member){if($member['effective'])$member['remote_state']='members_unsupported';}
+            unset($member);
+        }
         try{
             $match=$client->matchAssetCode('Group',$department['code'],(int)config('minicrm.glpi_entity_id'));
             $department['remote_state']=$match['state'];$department['remote_id']=$match['id'];
             if($match['state']!=='matched')return $department;
+            if(!$supportsMembers){
+                $department['remote_state']='members_unsupported';
+                return $department;
+            }
             $remote=$client->groupMembers($match['id']);
             $users=User::whereIn('id',array_column($department['members'],'user_id'))->get(['id','bridge_subject'])->keyBy('id');
             foreach($department['members'] as &$member){
@@ -460,7 +474,7 @@ final class GlpiSlots
             }
             unset($member);
             $department['remote_member_count']=count($remote);
-        }catch(GlpiApiException){$department['remote_state']='unavailable';}
+        }catch(GlpiApiException $e){$department['remote_state']='unavailable';$department['remote_error']=$e->getMessage();}
         return $department;
     }
 

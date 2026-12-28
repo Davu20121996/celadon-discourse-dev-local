@@ -728,12 +728,13 @@ async function apartmentForm(apartment = null) {
 
 const glpiSlotLabels={unchecked:'Chưa đối chiếu',empty:'Slot trống',no_code:'Chưa có mã',type_unconfigured:'Chưa cấu hình loại Asset',matched:'Khớp mã GLPI',not_found:'Chưa tìm thấy mã',ambiguous:'Trùng / không rõ mã',unavailable:'Không đọc được GLPI',inactive:'Chưa hiệu lực',no_account:'Chưa có tài khoản GLPI',in_group:'Đã có trong Department',ready_to_add:'Khớp user · Chờ thêm'};
 Object.assign(glpiSlotLabels,{relation_mismatch:'Sai liên kết Asset GLPI',parent_unverified:'Chưa xác minh Asset cha'});
+Object.assign(glpiSlotLabels,{members_unsupported:'API chưa hỗ trợ đọc thành viên Group',group_unverified:'Chưa xác minh được Group GLPI'});
 const glpiFieldLabels={groups:'Group GLPI',layout:'Layout',loai_hinh:'Loại hình',so_phieu_bieu_quyet:'Số phiếu biểu quyết',so_phong_ngu:'Số PN',thap:'Tháp',dien_tich_thong_thuy:'Diện tích thông thuỷ (m²)',dien_tich_tim_tuong:'Diện tích tim tường (m²)',hinh_layout:'Hình Layout',tong_dien_tich_o_xe:'Tổng diện tích ô xe (m²)',dien_tich:'Diện tích (m²)',can_ho:'Asset căn hộ',ho_ten_chu_the:'Họ tên chủ thẻ',bien_so_xe_may:'Biển số xe máy',o_xe:'Asset ô xe',bien_so_oto:'Biển số ô tô',loai_xe:'Loại xe',nhan_hieu:'Nhãn hiệu',mau_sac:'Màu sắc'};
 function glpiFields(fields) {
   return fields&&Object.keys(fields).length?`<dl class="glpi-field-list">${Object.entries(fields).map(([key,value])=>`<div><dt>${esc(glpiFieldLabels[key]??key)}</dt><dd>${esc(value??'Chưa có dữ liệu')}</dd></div>`).join('')}</dl>`:'';
 }
 function slotBadge(state) {
-  const tone=['matched','in_group'].includes(state)?'active':['ambiguous','unavailable','relation_mismatch'].includes(state)?'rejected':['ready_to_add','not_found','no_code','type_unconfigured','no_account','parent_unverified'].includes(state)?'pending':'neutral';
+  const tone=['matched','in_group'].includes(state)?'active':['ambiguous','unavailable','relation_mismatch'].includes(state)?'rejected':['ready_to_add','not_found','no_code','type_unconfigured','no_account','parent_unverified','members_unsupported','group_unverified'].includes(state)?'pending':'neutral';
   return `<span class="badge badge--${tone}">${esc(glpiSlotLabels[state]??state)}</span>`;
 }
 function glpiLinkedPreview(linked) {
@@ -755,12 +756,12 @@ async function initGlpiSlots(host,apartmentId) {
   const body=host.querySelector('[data-glpi-slot-body]'), button=host.querySelector('[data-glpi-compare]');
   function render(data) {
     const d=data.department;
-    const residents=d.members.map(m=>`<article class="glpi-slot"><div class="small muted">${esc(ROLE_LABELS[m.role]??m.role)}</div><strong>${esc(m.name??'#'+m.user_id)}</strong><div>${slotBadge(m.remote_state)}</div>${m.remote_user_id?`<small>GLPI User #${esc(m.remote_user_id)}</small>`:''}</article>`).join('');
+    const residents=d.members.map(m=>`<article class="glpi-slot"><div class="small muted">${esc(ROLE_LABELS[m.role]??m.role)}</div><strong>${esc(m.name??'#'+m.user_id)}</strong><div><span class="badge badge--${m.effective?'active':'neutral'}">${m.effective?'Đang hiệu lực MiniCRM':'Chưa hiệu lực MiniCRM'}</span></div><small class="muted">Thành viên Group GLPI</small><div>${slotBadge(m.remote_state)}</div>${m.remote_user_id?`<small>GLPI User #${esc(m.remote_user_id)}</small>`:''}${m.effective&&d.ticket_requester_mode==='service'?'<small class="muted">Ticket dùng tài khoản API chung</small>':''}</article>`).join('');
     const household=d.household.map(m=>`<article class="glpi-slot"><div class="small muted">Hồ sơ cư dân</div><strong>${esc(m.name)}</strong><div>${slotBadge(m.remote_state)}</div></article>`).join('');
     const empty=Array.from({length:Math.max(0,d.capacity-d.occupied)},(_,i)=>`<article class="glpi-slot glpi-slot--empty"><small class="muted">Slot trống ${i+1}</small><strong>Chưa có thành viên</strong></article>`).join('');
-    body.innerHTML=`<div class="glpi-slot-context"><div>${glpiAssetSlot({...data.apartment,fields:data.apartment.fields??data.glpi_apartment?.fields},'Asset căn hộ')}</div><article class="glpi-slot"><small class="muted">Department · Group</small><strong>${esc(d.code)}</strong><div>${slotBadge(d.remote_state)}</div>${d.remote_id?`<small>GLPI Group #${esc(d.remote_id)} · ${esc(d.remote_member_count??0)} thành viên</small>`:''}</article></div>
+    body.innerHTML=`<div class="glpi-slot-context"><div>${glpiAssetSlot({...data.apartment,fields:data.apartment.fields??data.glpi_apartment?.fields},'Asset căn hộ')}</div><article class="glpi-slot"><small class="muted">Department · Group</small><strong>${esc(d.code)}</strong><div>${slotBadge(d.remote_state)}</div>${d.remote_id?`<small>GLPI Group #${esc(d.remote_id)}${d.remote_member_count!=null?` · ${esc(d.remote_member_count)} thành viên`:''}</small>`:''}${d.remote_error?`<small class="muted">${esc(d.remote_error)}</small>`:''}</article></div>
       ${data.apartment.glpi_bedrooms&&(data.apartment.glpi_bedrooms!==data.apartment.local_bedrooms||data.apartment.local_bedrooms_defaulted)?`<div class="glpi-slot"><strong>GLPI: ${esc(data.apartment.glpi_bedrooms)}PN · MiniCRM: ${esc(data.apartment.local_bedrooms)}PN</strong><p class="small muted">Kiểm tra số PN thực tế và hạn mức trước khi xác nhận cấu hình GLPI.</p><button type="button" class="btn" data-glpi-apply-bedrooms>Áp dụng số PN GLPI</button></div>`:''}
-      <h3>Slot thành viên Department <span class="small muted">${d.occupied}/${d.capacity} người ở</span></h3><div class="glpi-slot-grid">${residents}${household}${empty}</div><p class="small muted">Tự lấy từ liên kết căn hộ còn hiệu lực. Hồ sơ chưa có tài khoản không thể vào GLPI. Không cấp quyền quản lý Group hoặc tự chọn user.</p>${data.department_write_enabled&&d.remote_state==='matched'&&d.members.some(m=>m.remote_state==='ready_to_add')?'<button type="button" class="btn" data-department-add>Thêm tất cả user đã khớp</button>':'<p class="small muted">'+(data.department_write_enabled?'Đối chiếu mã trước khi thêm thành viên.':'Đang ở chế độ chỉ đối chiếu; chưa bật quyền ghi Department.')+'</p>'}
+      <h3>Slot thành viên Department <span class="small muted">${d.occupied}/${d.capacity} người ở</span></h3><div class="glpi-slot-grid">${residents}${household}${empty}</div><p class="small muted">Tự lấy từ liên kết căn hộ còn hiệu lực. ${d.ticket_requester_mode==='service'?'Cư dân không cần tài khoản GLPI riêng để gửi ticket. Trạng thái thành viên Group là thông tin riêng.':'Hồ sơ chưa có tài khoản không thể vào GLPI.'} Không cấp quyền quản lý Group hoặc tự chọn user.</p>${data.department_write_enabled&&d.remote_state==='matched'&&d.members.some(m=>m.remote_state==='ready_to_add')?'<button type="button" class="btn" data-department-add>Thêm tất cả user đã khớp</button>':'<p class="small muted">'+(data.department_write_enabled?'Đối chiếu mã trước khi thêm thành viên.':'Đang ở chế độ chỉ đối chiếu; chưa bật quyền ghi Department.')+'</p>'}
       <h3>Slot thẻ cư dân / xe máy <span class="small muted">${data.resident_cards.filter(s=>s.record_id).length}/${data.resident_cards.length}</span></h3><div class="glpi-slot-grid">${data.resident_cards.map(s=>glpiAssetSlot(s,`Slot thẻ ${s.slot}`)).join('')}</div>
       <h3>Slot ô xe và thẻ ô tô</h3>${data.parking.length?data.parking.map(p=>`<div class="glpi-parking-slot">${glpiAssetSlot(p,'Asset ô xe')}<div class="glpi-slot-grid">${p.cards.map(s=>glpiAssetSlot(s,`Slot thẻ ô tô ${s.slot}`)).join('')}</div></div>`).join(''):'<p class="muted">Chưa có ô xe được gắn với căn hộ.</p>'}
       ${data.unassigned_car_cards?.length?`<h3>Thẻ ô tô chưa có ô xe</h3><div class="glpi-slot-grid">${data.unassigned_car_cards.map(s=>glpiAssetSlot(s,'Chờ gắn ô xe')).join('')}</div>`:''}
@@ -1536,7 +1537,7 @@ async function renderTickets() {
         const detail=r.source==='verification'?ROLE_LABELS[r.title]:r.source==='card'?CARD_TYPE_LABELS[r.title]:r.source==='helpdesk'?r.title:'';
         const status=r.sync_status==='demo'?demoStatuses[r.status]:r.source==='helpdesk'?({pending:'Chờ duyệt GLPI',approved:'Đã duyệt GLPI',rejected:'Từ chối GLPI'})[r.status]:r.source==='card'?CARD_STATUS_LABELS[r.status]:VERIFICATION_STATUS_LABELS[r.status]??r.status;
         return `<tr><td><strong>${esc(name)}</strong>${r.demo_number?` <span class="badge badge--pending">DEMO</span>`:''}${detail?`<div class="small">${esc(detail)}</div>`:''}${r.category_label?`<div class="small muted">Danh mục: ${esc(r.category_label)}</div>`:''}<div class="small muted">${r.demo_number?esc(r.demo_number):r.ticket_id?'GLPI #'+esc(r.ticket_id):esc(r.reference)}</div>${r.approval_id?`<div class="small muted">Approval #${esc(r.approval_id)}</div>`:''}</td>
-        <td>${r.apartment_id?`<a href="#/apartments/${r.apartment_id}">${esc(r.apartment_code??'Căn hộ')}</a>`:'-'}${r.asset_kind?`<div class="small">${esc(assetLabels[r.asset_kind]??r.asset_kind)} ${esc(r.asset_code??'')}${r.asset_glpi_id?` · Asset GLPI #${esc(r.asset_glpi_id)}`:r.apartment_id&&r.sync_status==='synced'?' · GLPI chung (chưa gắn asset)':''}</div>`:''}<div class="small muted">${r.user_id?`<a href="#/users/${r.user_id}">${esc(r.user_name??'#'+r.user_id)}</a>`:esc(r.user_name??'')}</div>${r.bedrooms_defaulted?`<div>${provisionalBedroomBadge(r)}</div>`:''}${r.building_defaulted||r.floor_defaulted?`<div>${provisionalLocationBadge(r)}</div>`:''}${Array.isArray(r.resident_roles)&&r.resident_roles.length?`<div>${tagsHtml(r.resident_roles)}</div>`:''}</td>
+        <td>${r.apartment_id?`<a href="#/apartments/${r.apartment_id}">${esc(r.apartment_code??'Căn hộ')}</a>`:'-'}${r.asset_kind?`<div class="small">${esc(assetLabels[r.asset_kind]??r.asset_kind)} ${esc(r.asset_code??'')}${r.asset_glpi_id?` · Asset GLPI #${esc(r.asset_glpi_id)}`:r.apartment_id&&r.sync_status==='synced'?' · GLPI chung (chưa xác minh liên kết Asset qua API)':''}</div>`:''}<div class="small muted">${r.user_id?`<a href="#/users/${r.user_id}">${esc(r.user_name??'#'+r.user_id)}</a>`:esc(r.user_name??'')}</div>${r.bedrooms_defaulted?`<div>${provisionalBedroomBadge(r)}</div>`:''}${r.building_defaulted||r.floor_defaulted?`<div>${provisionalLocationBadge(r)}</div>`:''}${Array.isArray(r.resident_roles)&&r.resident_roles.length?`<div>${tagsHtml(r.resident_roles)}</div>`:''}</td>
         <td>${esc(status??'—')}${r.link_status==='blocked'?'<div class="small muted">Chờ xử lý liên kết</div>':''}
         ${r.source==='verification'?`<div class="small muted">Hạn: ${r.valid_until?fmtDate(r.valid_until):'Chưa ghi hạn'}</div>
         ${r.note?`<details class="ticket-note" ${r.status==='pending'?'open':''}><summary>Ghi chú yêu cầu</summary><p>${esc(r.note)}</p></details>`:''}
@@ -1808,14 +1809,27 @@ function initApartmentHistory(host, apartmentId) {
     const panel=document.createElement('div');
     content.replaceChildren(panel);
     if (key==='requests') {
-      panel.innerHTML='<div class="table-wrap"></div><div class="pager"></div>';
-      const table=panel.querySelector('.table-wrap'), pager=panel.querySelector('.pager');
+      panel.innerHTML='<h3>Ticket hỗ trợ GLPI</h3><div class="table-wrap" data-helpdesk-history></div><div class="pager" data-helpdesk-pager></div><h3>Yêu cầu nghiệp vụ căn hộ</h3><div class="table-wrap" data-service-history></div><div class="pager" data-service-pager></div>';
+      const table=panel.querySelector('[data-service-history]'), pager=panel.querySelector('[data-service-pager]');
+      const helpdeskTable=panel.querySelector('[data-helpdesk-history]'),helpdeskPager=panel.querySelector('[data-helpdesk-pager]');
+      async function loadHelpdesk(page=1) {
+        showLoading(helpdeskTable);
+        try {
+          const result=await api.get('/tickets',{kind:'helpdesk',apartment_id:apartmentId,page,per_page:20});
+          const meta=pageOf(result);
+          if(!panel.isConnected)return;
+          if(!meta.items.length){showEmpty(helpdeskTable,'Chưa có ticket hỗ trợ GLPI.');helpdeskPager.replaceChildren();return;}
+          helpdeskTable.innerHTML=`<table class="data-table"><thead><tr><th>Yêu cầu</th><th>Ticket GLPI</th><th>Người gửi</th><th>Tiến độ</th><th>Đồng bộ</th><th>Ngày tạo</th><th>Thao tác</th></tr></thead><tbody>${meta.items.map(r=>`<tr><td><strong>${esc(r.title)}</strong><div class="small muted">${esc(r.category_label??'')}</div></td><td>${r.ticket_id?'#'+esc(r.ticket_id):'Chưa cấp'}${r.asset_glpi_id?`<div class="small muted">Asset GLPI #${esc(r.asset_glpi_id)}</div>`:r.ticket_id?'<div class="small muted">Chưa xác minh liên kết Asset qua API</div>':''}</td><td>${esc(r.user_name??'—')}</td><td>${esc(TICKET_PROGRESS_LABELS[r.workflow_stage]??'Chưa rõ trạng thái')}</td><td>${esc(glpiSyncLabel(r.sync_status))}${r.sync_error?`<div class="small muted">${esc(r.sync_error)}</div>`:''}</td><td>${fmtDateTime(r.created_at)}</td><td><a class="btn btn--secondary btn--sm" href="#/tickets?reference=${encodeURIComponent(r.reference)}">Xem ticket</a>${r.ticket_id&&result.glpi_public_base_url?` <a class="btn btn--secondary btn--sm" href="${esc(result.glpi_public_base_url)}/front/ticket.form.php?id=${encodeURIComponent(r.ticket_id)}" target="_blank" rel="noopener noreferrer">Mở GLPI</a>`:''}</td></tr>`).join('')}</tbody></table>`;
+          renderPagination(helpdeskPager,meta,loadHelpdesk);
+        }catch(error){if(panel.isConnected&&!handleAuthError(error))showError(helpdeskTable,error,()=>loadHelpdesk(page));}
+      }
+      loadHelpdesk();
       async function load(page=1) {
         showLoading(table);
         try {
           const meta=pageOf(await api.get('/apartments/'+apartmentId+'/service-requests',{page,per_page:20}));
           if (!panel.isConnected) return;
-          if (!meta.items.length) {showEmpty(table,'Chưa có yêu cầu GLPI.'); return;}
+          if (!meta.items.length) {showEmpty(table,'Chưa có yêu cầu nghiệp vụ.');pager.replaceChildren(); return;}
           const kinds={member_unlink:'Tự hủy liên kết căn hộ',member_invitation:'Mời cư dân',member_removal:'Trả căn / xóa thành viên',verification:'Xác minh',member_change:'Phân loại cư dân',card_request:'Yêu cầu cấp thẻ'};
           function requestActions(r) {
             if (r.sync_status==='local_only' || !isBql()) return '';

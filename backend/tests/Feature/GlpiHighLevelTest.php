@@ -33,6 +33,52 @@ final class GlpiHighLevelTest extends TestCase
         return Http::response(['access_token'=>'fake-oauth-token','token_type'=>'Bearer','expires_in'=>3600]);
     }
 
+    public function test_department_reports_verified_group_without_claiming_membership_count(): void
+    {
+        Http::fake(function(Request $r){
+            $path=parse_url($r->url(),PHP_URL_PATH);
+            if($path==='/api.php/token')return $this->token($r);
+            $this->assertSame('/api.php/v3.0/Administration/Group',$path);
+            $this->assertTrue($r->hasHeader('GLPI-Entity','4'));
+            return Http::response([['id'=>22,'name'=>'S2-0-28-dev','entity'=>['id'=>4]]]);
+        });
+        $result=\App\MiniCrm\Services\GlpiSlots::compareDepartment(['code'=>'S2-0-28-dev','members'=>[['effective'=>true,'remote_state'=>'unchecked'],['effective'=>false,'remote_state'=>'inactive']]],GlpiClient::configured());
+        $this->assertSame(22,$result['remote_id']);
+        $this->assertSame('members_unsupported',$result['remote_state']);
+        $this->assertSame('members_unsupported',$result['members'][0]['remote_state']);
+        $this->assertSame('inactive',$result['members'][1]['remote_state']);
+        $this->assertArrayNotHasKey('remote_member_count',$result);
+        Http::assertSentCount(2);
+    }
+
+    public function test_department_member_state_is_explicit_even_before_lookup_or_when_group_is_denied(): void
+    {
+        config(['helpdesk.requester_mode'=>'service']);
+        $this->actingAs(BackendAdmin::forceCreate(['id'=>1,'email'=>'department-member@example.test','password'=>'password']),'backend_admin');
+        DB::table('minicrm_settings')->where('id',1)->update(['is_active'=>true]);
+        $apartment=DB::table('minicrm_apartments')->insertGetId(['code'=>'S2-0-28-dev','building'=>'A8','floor'=>'0','bedrooms'=>2,'is_active'=>true,'created_at'=>now(),'updated_at'=>now()]);
+        $user=\App\Models\User::factory()->create(['name'=>'Owner']);
+        DB::table('minicrm_memberships')->insert(['apartment_id'=>$apartment,'user_id'=>$user->id,'role'=>'owner','status'=>'active','created_at'=>now(),'updated_at'=>now()]);
+        $department=$this->getJson('/api/v1/minicrm/admin/apartments/'.$apartment.'/glpi-slots')->assertOk()
+            ->assertJsonPath('data.department.members.0.effective',true)
+            ->assertJsonPath('data.department.members.0.remote_state','members_unsupported')
+            ->assertJsonPath('data.department.members.0.remote_user_id',null)
+            ->assertJsonPath('data.department.ticket_requester_mode','service')->json('data.department');
+        Http::assertNothingSent();
+        Http::fake(function(Request $r){
+            $path=parse_url($r->url(),PHP_URL_PATH);
+            if($path==='/api.php/token')return $this->token($r);
+            $this->assertSame('/api.php/v3.0/Administration/Group',$path);
+            return Http::response(['status'=>'ERROR_RIGHT_MISSING'],403);
+        });
+        $result=\App\MiniCrm\Services\GlpiSlots::compareDepartment($department,GlpiClient::configured());
+        $this->assertSame('unavailable',$result['remote_state']);
+        $this->assertSame('members_unsupported',$result['members'][0]['remote_state']);
+        $this->assertNull($result['members'][0]['remote_user_id']);
+        $this->assertStringContainsString('HTTP 403',$result['remote_error']);
+        Http::assertSentCount(2);
+    }
+
     public function test_bulk_clone_and_single_lookup_use_oauth_and_high_level_asset_schema(): void
     {
         $this->actingAs(BackendAdmin::forceCreate(['id'=>1,'email'=>'oauth@example.test','password'=>'password']),'backend_admin');

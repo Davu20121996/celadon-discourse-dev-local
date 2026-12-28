@@ -1534,6 +1534,9 @@ final class MiniCrmTest extends TestCase
             ['reference'=>'checkout:queue','apartment_id'=>$a,'kind'=>'member_removal','details'=>'{}','created_at'=>now(),'updated_at'=>now()],
         ]);
         $this->getJson(self::ADMIN.'/tickets?kind=helpdesk&per_page=1')->assertOk()->assertJsonPath('total',2)->assertJsonCount(1,'data');
+        $this->getJson(self::ADMIN.'/tickets?kind=helpdesk&apartment_id='.$a)->assertOk()->assertJsonPath('total',2)->assertJsonCount(2,'data')->assertJsonPath('data.0.apartment_id',$a);
+        $otherApartment=$this->apartment('QUEUE-B');
+        $this->getJson(self::ADMIN.'/tickets?kind=helpdesk&apartment_id='.$otherApartment)->assertOk()->assertJsonCount(0,'data');
         $this->getJson(self::ADMIN.'/tickets?kind=request')->assertOk()->assertJsonCount(1,'data')->assertJsonPath('data.0.ticket_id',124);
         $this->getJson(self::ADMIN.'/tickets?kind=unlink')->assertOk()->assertJsonCount(2,'data');
         $this->getJson(self::ADMIN.'/tickets?kind=member_unlink')->assertOk()->assertJsonCount(1,'data');

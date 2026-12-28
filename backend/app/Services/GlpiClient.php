@@ -32,6 +32,12 @@ final class GlpiClient
         return $this->highLevel?->supportsTicketAssetLinks()??true;
     }
 
+    /** The current High-Level contract exposes Group records, not Group_User. */
+    public function supportsGroupMemberships(): bool
+    {
+        return $this->highLevel === null;
+    }
+
 
     public function ensureTicketRequester(int $ticket,int $requester,int $entity,string $title): void
     {
