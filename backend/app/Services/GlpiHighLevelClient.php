@@ -301,7 +301,11 @@ final class GlpiHighLevelClient
         $contentKey=isset($props['content_html'])?'content_html':'content';
         $payload=['name'=>$input['name'],$contentKey=>$input['content'],'entity'=>(int)$input['entities_id'],'type'=>(int)$input['type']];
         if(isset($input['urgency']))$payload['urgency']=(int)$input['urgency'];
-        if(!empty($input['itilcategories_id']))$payload['category']=(int)$input['itilcategories_id'];
+        if(!empty($input['itilcategories_id'])){
+            $category=(int)$input['itilcategories_id'];
+            // GLPI 3.0's live Ticket schema describes category as an object with an ID.
+            $payload['category']=($props['category']['type']??null)==='object'?['id'=>$category]:$category;
+        }
         foreach($payload as $field=>$value)if(!isset($props[$field])||($props[$field]['readOnly']??false))throw new GlpiApiException('GLPI High-Level ticket schema lacks writable '.$field.'.',true);
         $response=$this->request('POST','/Assistance/Ticket',$payload,(int)$input['entities_id']);
         $id=$this->id($response->json('id'));if(!$id)throw new GlpiApiException('GLPI High-Level create ticket ID not confirmed.');

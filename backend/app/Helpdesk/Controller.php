@@ -195,7 +195,11 @@ final class Controller
         // Keep retries of older tickets valid even after staff changes the catalog.
         if(!$existing&&($requiredKind=$category['asset_kind']??null)){
             abort_unless($apt,422,'helpdesk_asset_requires_apartment');
-            abort_unless($requiredKind===($assetKind??'apartment'),422,'helpdesk_category_asset_mismatch');
+            // A request to allocate a parking space or issue a new card has no
+            // existing asset yet. Incidents still require the matching physical asset.
+            $newAssetRequest=$d['kind']==='request'&&$requiredKind!=='apartment'&&$assetKind===null;
+            abort_unless($requiredKind===($assetKind??'apartment')||$newAssetRequest,422,'helpdesk_category_asset_mismatch');
+            if($newAssetRequest)$location.=' · '.self::ASSET_LABELS[$requiredKind].' (chưa có tài sản, yêu cầu cấp mới)';
         }
         $entity = (int)config('helpdesk.entity_id');
         $target=null;
@@ -238,10 +242,10 @@ final class Controller
         // Use only a server-verified apartment mapping. Common-area tickets have no asset.
         $asset=null;$generalWithoutLink=false;
         if($row->apartment_id){
-            // General category may be sent with the server-validated location in content when
-            // the live High-Level contract does not expose an associated-item endpoint.
-            // A specifically mapped GLPI category or a previously pinned asset is never downgraded.
-            try{$generalWithoutLink=empty($category['glpi_id'])&&!$row->glpi_apartment_asset_id&&!$row->glpi_target_asset_id&&!$client->supportsTicketAssetLinks();}
+            // ITIL classification is independent of associated-item capability.
+            // Preserve a previously pinned asset, but do not block a new ticket
+            // merely because the deployed API has no associated-item endpoint.
+            try{$generalWithoutLink=!$row->glpi_apartment_asset_id&&!$row->glpi_target_asset_id&&!$client->supportsTicketAssetLinks();}
             catch(GlpiApiException $e){return $this->queuedFailure($q,$e->getMessage());}
         }
         if($row->apartment_id&&!$generalWithoutLink){
@@ -262,7 +266,7 @@ final class Controller
             // category 0 (general) until an explicit remote mapping is added.
             try {
                 $remote = $client->createItem('Ticket',[
-                    'name'=>self::remoteTitle($row),'content'=>self::html($row->description."\n\nVị trí: ".$row->location."\nPhân loại cư dân: ".implode(', ',$roleLabels).($requesterMode==='service'?"\nNgười gửi Mini App: ".$this->user($r)->name." (MiniCRM #".$row->user_id.")":'').($categoryLabel?"\nDanh mục: ".$categoryLabel:'').($generalWithoutLink?"\nGLPI chung: thông tin tài sản được ghi trong nội dung, chưa có quan hệ asset qua API.":'')),
+                    'name'=>self::remoteTitle($row),'content'=>self::html($row->description."\n\nVị trí: ".$row->location."\nPhân loại cư dân: ".implode(', ',$roleLabels).($requesterMode==='service'?"\nNgười gửi Mini App: ".$this->user($r)->name." (MiniCRM #".$row->user_id.")":'').($categoryLabel?"\nDanh mục: ".$categoryLabel:'').($generalWithoutLink?"\n".(!empty($category['glpi_id'])?'Danh mục ITIL GLPI':'GLPI chung').": thông tin tài sản được ghi trong nội dung, chưa có quan hệ asset qua API.":'')),
                     'type'=>$row->kind === 'incident' ? 1 : 2,'urgency'=>(int)$row->urgency,
                     'itilcategories_id'=>(int)($category['glpi_id']??0),'entities_id'=>$entity,
                     '_users_id_requester'=>$requester,

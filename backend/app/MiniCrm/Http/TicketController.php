@@ -64,6 +64,7 @@ final class TicketController
             ");
         $h=DB::table('helpdesk_tickets as ht')->leftJoin('users as u','u.id','=','ht.user_id')
             ->leftJoin('minicrm_apartments as apt','apt.id','=','ht.apartment_id')
+            ->leftJoin('helpdesk_categories as hc',fn($join)=>$join->on('hc.kind','=','ht.kind')->where('hc.is_local',true)->whereRaw('hc.id + '.\App\Helpdesk\Categories::LOCAL_BASE.' = ht.category_id'))
             ->selectRaw("
                 'helpdesk' as source, CAST(ht.id AS TEXT) as id, ht.kind, 'helpdesk:' || ht.id as reference,
                 ht.apartment_id, apt.code as apartment_code, u.name as user_name, ht.title,
@@ -76,7 +77,7 @@ final class TicketController
                      WHEN ht.remote_status IN (2,4) THEN 'processing' WHEN ht.remote_status IN (5,6) THEN 'done' ELSE 'unknown' END as workflow_stage,
                 ht.glpi_id as ticket_id, CAST(NULL AS BIGINT) as approval_id, ht.sync_state as sync_status,
                 ht.sync_error, CAST(NULL AS TEXT) as link_error, CAST(NULL AS TEXT) as link_status, ht.created_at, 1 as operational,
-                ht.user_id as user_id, CAST(NULL AS TEXT) as note, CAST(NULL AS TEXT) as decision_note, CAST(NULL AS TEXT) as valid_until, ht.resident_roles, CAST(ht.category_label AS TEXT) as category_label, COALESCE(ht.asset_kind, CASE WHEN ht.apartment_id IS NOT NULL THEN 'apartment' ELSE 'common' END) as asset_kind, COALESCE(ht.asset_code,apt.code) as asset_code, COALESCE(ht.glpi_target_asset_id,ht.glpi_apartment_asset_id) as asset_glpi_id, apt.bedrooms_defaulted as bedrooms_defaulted, apt.building_defaulted as building_defaulted, apt.floor_defaulted as floor_defaulted
+                ht.user_id as user_id, CAST(NULL AS TEXT) as note, CAST(NULL AS TEXT) as decision_note, CAST(NULL AS TEXT) as valid_until, ht.resident_roles, CAST(ht.category_label AS TEXT) as category_label, COALESCE(ht.asset_kind, hc.asset_kind, CASE WHEN ht.apartment_id IS NOT NULL THEN 'apartment' ELSE 'common' END) as asset_kind, CASE WHEN ht.asset_kind IS NULL AND hc.asset_kind IN ('parking','resident_card','car_card') THEN NULL ELSE COALESCE(ht.asset_code,apt.code) END as asset_code, CASE WHEN ht.asset_kind IS NULL AND hc.asset_kind IN ('parking','resident_card','car_card') THEN NULL ELSE COALESCE(ht.glpi_target_asset_id,ht.glpi_apartment_asset_id) END as asset_glpi_id, apt.bedrooms_defaulted as bedrooms_defaulted, apt.building_defaulted as building_defaulted, apt.floor_defaulted as floor_defaulted
             ");
         $q=DB::query()->fromSub($v->unionAll($c)->unionAll($g)->unionAll($h),'tickets')
             ->whereNotExists(fn($t)=>$t->selectRaw('1')->from('minicrm_ticket_trash')->whereColumn('minicrm_ticket_trash.reference','tickets.reference'));
