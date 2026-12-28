@@ -252,8 +252,8 @@ test('member slot statuses reflect invitations and offline profiles', () => {
     assert.notEqual(memberInvitationStatus({invitation_status:status}).label,memberInvitationStatus({}).label);
   }
 });
-test('apartment card tabs keep resident, motorcycle and car records separate', () => {
+test('legacy motorcycle records stay visible with resident cards', () => {
   const resident={id:1,type:'resident'}, motorcycle={id:2,type:'motorcycle'}, car={id:3,type:'car',parking_position:'B1-03'};
-  assert.deepEqual(apartmentCardGroups([resident,motorcycle,car]),{resident:[resident],motorcycle:[motorcycle],car:[car]});
-  assert.deepEqual(apartmentCardGroups(null),{resident:[],motorcycle:[],car:[]});
+  assert.deepEqual(apartmentCardGroups([resident,motorcycle,car]),{resident:[resident,motorcycle],car:[car]});
+  assert.deepEqual(apartmentCardGroups(null),{resident:[],car:[]});
 });

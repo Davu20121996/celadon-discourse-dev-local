@@ -1041,10 +1041,10 @@ async function createCard(apartment, members = null) {
       { name: 'recipient', label: 'Thành viên được cấp thẻ', type: 'select', required: true, value:'',
         options: [{value:'',label:'Chọn thành viên'}, ...effective.map(m=>({value:`member:${m.id}`,label:`${m.name ?? `User #${m.user_id}`} · ${ROLE_LABELS[m.role] ?? m.role}`})), ...household.map(m=>({value:`household:${m.id}`,label:`${m.name} · ${RELATIONSHIP_LABELS[m.relationship]} · Chưa có Zalo`}))] },
       { name: 'type', label: 'Loại thẻ', type: 'select', required: true, value: 'resident',
-        options: Object.entries(CARD_TYPE_LABELS).map(([value, label]) => ({ value, label })) },
+        options: Object.entries(CARD_TYPE_LABELS).filter(([value])=>value!=='motorcycle').map(([value, label]) => ({ value, label })) },
       { name:'motorcycle_integrated',label:'Tích hợp xe máy',type:'select',value:'0',options:[{value:'0',label:'Không'},{value:'1',label:'Có'}],showIf:v=>v.type==='resident' },
       { name:'motorcycle_type',label:'Loại xe máy',type:'text',required:true,showIf:isMotorcycle },
-      { name: 'plate', label: 'Biển số xe', type: 'text', required: true, hint: 'Bắt buộc với thẻ xe máy/thẻ ô tô.',
+      { name: 'plate', label: 'Biển số xe', type: 'text', required: true, hint: 'Bắt buộc với xe máy tích hợp hoặc thẻ ô tô.',
         showIf: isVehicle },
       { name: 'brand', label: 'Hãng xe', type: 'text', showIf: isVehicle },
       { name: 'model', label: 'Mẫu xe', type: 'text', showIf: isVehicle },
@@ -1151,7 +1151,7 @@ async function renderCards() {
     <div class="panel">
       <div class="panel__head">
         <div class="tabs" role="tablist" aria-label="Loại thẻ">
-          ${[['', 'Tất cả'], ['resident', 'Thẻ cư dân'], ['motorcycle', 'Thẻ xe máy'], ['car', 'Thẻ ô tô']]
+          ${[['', 'Tất cả'], ['resident', 'Thẻ cư dân'], ['car', 'Thẻ ô tô']]
             .map(([value, label]) => `<button type="button" data-action="cards-tab" data-type="${value}" class="${cardsState.type === value ? 'is-active' : ''}" role="tab" aria-selected="${cardsState.type === value}">${label}</button>`).join('')}
         </div>
       </div>

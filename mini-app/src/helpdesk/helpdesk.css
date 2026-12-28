@@ -51,3 +51,11 @@
 .hd-category-check{position:absolute;right:5px;top:5px;width:16px;height:16px;display:grid;place-items:center;background:#67226e;border-radius:50%;color:#fff}
 .hd-category-check svg{width:11px;height:11px}
 .hd-category-slot:focus-visible{outline:2px solid #67226e;outline-offset:2px}
+
+.hd-feed{gap:12px;padding:0;min-width:0}.hd-feed h2,.hd-feed h3,.hd-feed p{margin:0}.hd-feed-heading h2{font-size:18px}.hd-feed-heading .hd-primary{font-size:12px;padding:8px 12px;min-height:36px}
+.hd-apartment-tabs,.hd-status-tabs{display:flex;gap:6px;overflow-x:auto;scrollbar-width:thin;padding:2px 0 5px}
+.hd-apartment-tabs button,.hd-status-tabs button{flex:0 0 auto;white-space:nowrap;padding:8px 10px;border:1px solid #e4dbe7;border-radius:8px;background:white;color:#51265c;font:inherit;font-size:12px}
+.hd-apartment-tabs button[aria-pressed=true],.hd-status-tabs button[aria-pressed=true]{border-color:#67226e;background:#f2e7f5;font-weight:700}
+.hd-chart{height:8px;display:flex;gap:2px;overflow:hidden;border-radius:8px;background:#e9e4ec}.hd-chart span{min-width:2px}.hd-stage-submitted{--stage:#b48dca}.hd-stage-received{--stage:#6c9ad8}.hd-stage-processing{--stage:#d4a24b}.hd-stage-done{--stage:#4ba78e}.hd-stage-rejected{--stage:#d86c72}.hd-stage-unknown{--stage:#a9a2ae}.hd-chart [class*=hd-stage-]{background:var(--stage)}.hd-status-tabs .hd-stage-tab{border-bottom:3px solid var(--stage,#67226e)}
+.hd-sla-summary{display:grid;gap:7px;padding:10px 0;border-top:1px solid #e2dce6;border-bottom:1px solid #e2dce6}.hd-sla-summary small{font-size:11px}.hd-sla-legend{display:flex;flex-wrap:wrap;gap:6px 12px}.hd-sla-legend i{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:5px}.hd-sla-met{background:#c3e8d9;color:#1b6951}.hd-sla-on_track{background:#c8daf3;color:#305a98}.hd-sla-breached{background:#f4c6c8;color:#a12e35}.hd-sla-unknown{background:#e4e0e6;color:#68606d}
+.hd-feed-list{gap:0;background:white;border-radius:12px;overflow:hidden}.hd-feed-list .hd-ticket{padding:12px 10px;border:0;border-bottom:1px solid #e9e3eb;border-radius:0;gap:6px}.hd-feed-list .hd-ticket:last-child{border-bottom:0}.hd-feed-list .hd-tag{padding:3px 6px;font-size:11px}.hd .hd-card{padding:12px;gap:10px}

@@ -22,7 +22,7 @@ final class Controller
     private function user(Request $r) { return $r->attributes->get('helpdesk_user'); }
     private function own(Request $r, string $id): object
     {
-        $row = $this->tickets()->where('user_id',$this->user($r)->id)->where('id',$id)->first();
+        $row = RequestFeed::helpdesk((int)$this->user($r)->id)->where('id',$id)->first();
         abort_unless($row,404);
         return $row;
     }
@@ -90,7 +90,7 @@ final class Controller
     {
         // The owner is already verified locally by own(). For shared-requester
         // tickets the remote UUID marker is additionally verified by refresh().
-        return $row->requester_mode==='service'?(int)$row->requester_id:$this->requester($r,$client);
+        return $row->requester_mode==='service'||(int)$row->user_id!==(int)$this->user($r)->id?(int)$row->requester_id:$this->requester($r,$client);
     }
 
     private function presentation(object $row): array
@@ -104,6 +104,7 @@ final class Controller
             'urgency'=>(int)$row->urgency,'status'=>$status,
             'progress'=>$demo?($status===7?'rejected':self::progress($status,null)):($row->sync_state === 'synced' ? self::progress($row->remote_status,$row->remote_validation) : 'submitted'),
             'sync_state'=>$row->sync_state,'checked_at'=>$row->checked_at,
+            'sla'=>RequestFeed::sla($row->sla_due_at??null,$row->sla_resolved_at??null,$demo?'unknown':self::progress($row->remote_status,$row->remote_validation)),
             'created_at'=>\Illuminate\Support\Carbon::parse($row->created_at)->toISOString(),
         ];
     }
@@ -137,7 +138,7 @@ final class Controller
     public function index(Request $r)
     {
         $filters = $r->validate(['q'=>'nullable|string|max:140','status'=>'nullable|in:all,open,closed,submitted,received,processing,done,solved,rejected','page'=>'nullable|integer|min:1|max:10000']);
-        $query = $this->tickets()->where('user_id',$this->user($r)->id);
+        $query = RequestFeed::helpdesk((int)$this->user($r)->id);
         $this->filterProgress($query,$filters['status'] ?? 'all');
         if (trim($filters['q'] ?? '') !== '') {
             $search = trim($filters['q']);
@@ -152,7 +153,7 @@ final class Controller
     }
     public function summary(Request $r)
     {
-        $query=$this->tickets()->where('user_id',$this->user($r)->id);
+        $query=RequestFeed::helpdesk((int)$this->user($r)->id);
         $this->filterProgress($query,'open');
         $count=$query->count();
         return response()->json(['data'=>['open_count'=>$count]]);
@@ -284,6 +285,7 @@ final class Controller
     public function retry(Request $r,string $id)
     {
         $row = $this->own($r,$id);
+        abort_unless((int)$row->user_id===(int)$this->user($r)->id,404);
         abort_unless($row->sync_state === 'queued' && !$row->glpi_id && $row->description !== null,409,'helpdesk_ticket_unavailable');
         $r->replace([
             'request_key'=>$row->request_key,'kind'=>$row->kind,'category_id'=>(int)$row->category_id,
@@ -335,9 +337,10 @@ final class Controller
 
     public function retryReply(Request $r,string $id,string $replyId)
     {
-        $this->own($r,$id);
+        $ticket=$this->own($r,$id);
         $reply = $this->replies()->where('ticket_id',$id)->where('id',$replyId)->first();
         abort_unless($reply,404);
+        abort_unless((int)($reply->author_user_id??$ticket->user_id)===(int)$this->user($r)->id,404);
         abort_unless($reply->sync_state === 'queued' && !$reply->glpi_id && $reply->body !== null,409,'helpdesk_ticket_unavailable');
         $r->replace(['request_key'=>$reply->request_key,'body'=>$reply->body]);
         return $this->reply($r,$id);
@@ -387,7 +390,7 @@ final class Controller
                 $client->ensureTicketAsset((int)$remote,$row->asset_kind,(int)$row->glpi_target_asset_id);
                 $q->update(['glpi_target_linked_at'=>now()]);
             }
-            $q->update(['sync_state'=>'synced','sync_error'=>null,'remote_status'=>(int)($snapshot['ticket']['status'] ?? 0),'remote_validation'=>isset($snapshot['ticket']['global_validation'])?(int)$snapshot['ticket']['global_validation']:null,'checked_at'=>now(),'updated_at'=>now()]);
+            $q->update(['sync_state'=>'synced','sync_error'=>null,'remote_status'=>(int)($snapshot['ticket']['status'] ?? 0),'remote_validation'=>isset($snapshot['ticket']['global_validation'])?(int)$snapshot['ticket']['global_validation']:null,'checked_at'=>now(),'updated_at'=>now()]+RequestFeed::slaFields($snapshot['ticket']));
             return $snapshot;
         } catch (GlpiApiException $e) {
             $q->update(['sync_error'=>$e->getMessage()]);
@@ -411,7 +414,8 @@ final class Controller
         $data = $this->presentation($row);
         $data['description'] = $snapshot ? self::plain($snapshot['ticket']['content'] ?? '') : ($row->glpi_id ? null : $row->description);
         $data['can_reply'] = $snapshot && $data['progress']!=='rejected' && in_array((int)$row->remote_status,[1,2,3,4],true);
-        $data['can_close'] = $snapshot !== null && $data['progress']!=='rejected' && (int)$row->remote_status===5;
+        $data['can_close'] = (int)$row->user_id===(int)$this->user($r)->id && $snapshot !== null && $data['progress']!=='rejected' && (int)$row->remote_status===5;
+        $data['can_retry'] = (int)$row->user_id===(int)$this->user($r)->id && $row->sync_state==='queued';
         $data['live'] = $snapshot !== null;
         $data['timeline'] = $snapshot ? array_map(fn($f)=>[
             'id'=>(int)($f['id'] ?? 0),'body'=>self::plain($f['content'] ?? ''),
@@ -426,13 +430,16 @@ final class Controller
                 }
             }
         }
-        $data['pending_replies'] = $this->replies()->where('ticket_id',$id)->where('sync_state','!=','synced')->get(['id','sync_state','created_at']);
+        $uid=(int)$this->user($r)->id;
+        $data['pending_replies'] = $this->replies()->where('ticket_id',$id)->where('sync_state','!=','synced')
+            ->where(fn($q)=>$q->where('author_user_id',$uid)->when((int)$row->user_id===$uid,fn($q)=>$q->orWhereNull('author_user_id')))->get(['id','sync_state','created_at']);
         return response()->json(['data'=>$data]);
     }
 
     public function close(Request $r,string $id)
     {
         $row = $this->own($r,$id);
+        abort_unless((int)$row->user_id===(int)$this->user($r)->id,404);
         if ($row->sync_state==='demo') {
             DB::transaction(function()use($r,$id){
                 $row=$this->tickets()->where('id',$id)->where('user_id',$this->user($r)->id)->where('sync_state','demo')->lockForUpdate()->first();
@@ -468,6 +475,7 @@ final class Controller
         $hash = hash('sha256',$d['body']);
         $old = $this->replies()->where('ticket_id',$id)->where('request_key',$key)->first();
         if ($old) {
+            abort_unless((int)($old->author_user_id??$row->user_id)===(int)$this->user($r)->id,404);
             abort_unless(hash_equals($old->payload_hash,$hash),409,'helpdesk_key_conflict');
             if ($old->sync_state !== 'queued') return response()->json(['data'=>['id'=>$old->id,'sync_state'=>$old->sync_state]]);
         }
@@ -488,15 +496,15 @@ final class Controller
         $snapshot = self::refresh($row,$client);
         abort_unless($snapshot,409,'helpdesk_ticket_unavailable');
         abort_unless((int)($snapshot['ticket']['global_validation'] ?? 0)!==4 && in_array((int)($snapshot['ticket']['status'] ?? 0),[1,2,3,4],true),409,'helpdesk_ticket_closed');
-        $this->replies()->insertOrIgnore(['id'=>(string)Str::uuid(),'ticket_id'=>$id,'request_key'=>$key,'payload_hash'=>$hash,'body'=>$d['body'],'sync_state'=>'queued','created_at'=>now(),'updated_at'=>now()]);
+        $this->replies()->insertOrIgnore(['id'=>(string)Str::uuid(),'ticket_id'=>$id,'request_key'=>$key,'payload_hash'=>$hash,'body'=>$d['body'],'author_user_id'=>$this->user($r)->id,'sync_state'=>'queued','created_at'=>now(),'updated_at'=>now()]);
         $reply = $this->replies()->where('ticket_id',$id)->where('request_key',$key)->first();
-        abort_unless($reply && hash_equals($reply->payload_hash,$hash),409,'helpdesk_key_conflict');
+        abort_unless($reply && (int)($reply->author_user_id??$row->user_id)===(int)$this->user($r)->id && hash_equals($reply->payload_hash,$hash),409,'helpdesk_key_conflict');
         $q = $this->replies()->where('id',$reply->id);
         if ($this->replies()->where('id',$reply->id)->where('sync_state','queued')->update(['sync_state'=>'working','updated_at'=>now()])) {
             try {
                 $remote = $client->createItem('ITILFollowup',[
                     'itemtype'=>'Ticket','items_id'=>(int)$row->glpi_id,'is_private'=>0,
-                    'content'=>self::html("[MiniApp ".$reply->id." · requester #".$row->requester_id."]\n".($row->requester_mode==='service'?"Người gửi Mini App: ".$this->user($r)->name." (MiniCRM #".$row->user_id.")\n":'').$reply->body),
+                    'content'=>self::html("[MiniApp ".$reply->id." · requester #".$row->requester_id."]\n".(($row->requester_mode==='service'||(int)$row->user_id!==(int)$this->user($r)->id)?"Người gửi Mini App: ".$this->user($r)->name." (MiniCRM #".$this->user($r)->id.")\n":'').$reply->body),
                 ]);
                 $q->update(['glpi_id'=>$remote,'sync_state'=>'synced','body'=>null,'updated_at'=>now()]);
             } catch (GlpiApiException $e) {

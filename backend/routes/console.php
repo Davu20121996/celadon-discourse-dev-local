@@ -181,6 +181,8 @@ Artisan::command('helpdesk:sync-glpi {--limit=20}', function (): int {
         \Illuminate\Support\Facades\DB::table('helpdesk_tickets')->where('id',$row->id)->update(['checked_at'=>now()]);
     }
     $this->info("Refreshed {$count} Helpdesk tickets.");
+    $business=\App\Helpdesk\RequestFeed::refreshBusinessSla($client,max(1,min(100,(int)$this->option('limit'))));
+    $this->info("Refreshed SLA for {$business} business requests.");
     return 0;
 })->purpose('Read GLPI ticket state and reconcile uncertain creates without issuing new tickets');
 

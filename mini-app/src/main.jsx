@@ -94,7 +94,8 @@ function App() {
   const category = categoryByKey.get(path.match(/^category\/([a-z0-9-]{1,60})$/)?.[1] ?? selector);
   const crmRoute = parseCrmRoute(path);
   const helpdeskTicket = /^requests\/([a-f0-9-]{36})$/.exec(path)?.[1];
-  const page = helpdeskTicket ? 'requests' : crmRoute ? 'minicrm' : category ? 'category' : selector ? 'topic' : path !== 'topic' && Object.prototype.hasOwnProperty.call(titles, path) ? path : 'home';
+  const businessTicket = /^requests\/business\/([1-9]\d*)$/.exec(path)?.[1];
+  const page = helpdeskTicket || businessTicket || crmRoute?.section==='requests' ? 'requests' : crmRoute ? 'minicrm' : category ? 'category' : selector ? 'topic' : path !== 'topic' && Object.prototype.hasOwnProperty.call(titles, path) ? path : 'home';
   const session = useResidentSession();
   useEffect(()=>{
     const reset=()=>{if(document.visibilityState==='hidden')apartmentContext.current=null;};
@@ -118,7 +119,7 @@ function App() {
   const feedPage = Number.isInteger(requestedPage) && requestedPage > 0 && requestedPage <= 1000 ? requestedPage : 1;
   const from = params.get('from') ?? '';
   const fromFeed = /^(forum|notifications|privacy|category\/[a-z0-9-]{1,60})(\?(sort=top&)?(subcategory=[1-9][0-9]{0,18}(&page=[1-9][0-9]*)?|page=[1-9][0-9]*|sort=top))?$/.test(from);
-  const back = helpdeskTicket ? 'requests' : page === 'minicrm' ? (crmRoute.section === 'requests' ? 'requests' : crmRoute.section === 'apartment' || (crmRoute.section === 'verifications' && crmRoute.id) ? 'minicrm' : crmRoute.section === 'members' ? 'home' : 'profile')
+  const back = helpdeskTicket || businessTicket || (page==='service-requests' && params.get('new')==='1') ? 'requests' : page === 'minicrm' ? (crmRoute.section === 'requests' ? 'requests' : crmRoute.section === 'apartment' || (crmRoute.section === 'verifications' && crmRoute.id) ? 'minicrm' : crmRoute.section === 'members' ? 'home' : 'profile')
     : page === 'topic' ? (fromFeed ? from : 'forum')
     : page === 'profile' && /^topic\/[a-z0-9-]{1,60}(\?.*)?$/.test(from) ? from
       : subcategory ? feedPath : category && category.key !== 'management' ? 'forum' : 'home';
@@ -154,7 +155,9 @@ function App() {
     setQrError('');
     const currentApartment=crmRoute?.section==='apartment'?crmRoute.id:params.get('apartment_id');
     if (/^[1-9]\d*$/.test(String(currentApartment??''))) rememberApartment(currentApartment);
-    next=withTicketApartment(next,apartmentContext.current);
+    // Landing on the request list defaults to all permitted apartments.
+    // Explicit apartment links keep their filter; only creation inherits context.
+    if (/^service-requests\?new=1(?:&|$)/.test(next)) next=withTicketApartment(next,apartmentContext.current);
     if (next !== route) {
       qrScan.current?.controller.abort();
       setRoute(next);
@@ -220,7 +223,7 @@ function App() {
           <main className="inner-content" id="main-content">
             {page === 'profile' && <Profile session={session} navigate={navigate} />}
             {page === 'minicrm' && <MiniCrmPage route={crmRoute} apartmentFilter={params.get('apartment_id')} navigate={navigate} session={session} onApartmentContext={rememberApartment} />}
-            {['service-requests','requests'].includes(page) && <HelpdeskPage key={route} page={page} ticket={helpdeskTicket} apartmentId={params.get('apartment_id')} navigate={navigate} session={session} refreshSummary={helpdeskSummary.reload} />}
+            {['service-requests','requests'].includes(page) && <HelpdeskPage key={route} page={page} ticket={helpdeskTicket} businessTicket={businessTicket} createNew={params.get('new')==='1'} apartmentId={params.get('apartment_id')} navigate={navigate} session={session} refreshSummary={helpdeskSummary.reload} />}
             {page === 'qr' && (
               <section className="surface flow-card">
                 {qrContent && <p className="qr-content">{qrContent}</p>}

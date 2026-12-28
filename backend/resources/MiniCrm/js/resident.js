@@ -361,7 +361,8 @@ async function removeMember(apartmentId, membershipId, name) {
 /* ---------------- cards ---------------- */
 
 function cardFormFields({ members, ownMembershipId }) {
-  const isVehicle = (v) => v.type && v.type !== 'resident';
+  const integrated = (v)=>v.type==='resident'&&v.motorcycle_integrated==='1';
+  const isVehicle = (v) => v.type==='car'||integrated(v);
   return {
     isVehicle,
     fields: [
@@ -371,8 +372,10 @@ function cardFormFields({ members, ownMembershipId }) {
         options: members.map((m) => ({ value: String(m.id), label: `${m.name ?? `Người dùng #${m.user_id}`} · ${ROLE_LABELS[m.role] ?? m.role}` })),
       }] : []),
       { name: 'type', label: 'Loại thẻ', type: 'select', required: true, value: 'resident',
-        options: Object.entries(CARD_TYPE_LABELS).map(([value, label]) => ({ value, label })) },
-      { name: 'plate', label: 'Biển số xe', type: 'text', required: true, hint: 'Bắt buộc với thẻ xe máy/thẻ ô tô.', showIf: isVehicle },
+        options: Object.entries(CARD_TYPE_LABELS).filter(([value])=>value!=='motorcycle').map(([value, label]) => ({ value, label })) },
+      { name:'motorcycle_integrated',label:'Tích hợp xe máy',type:'select',value:'0',options:[{value:'0',label:'Không'},{value:'1',label:'Có'}],showIf:v=>v.type==='resident' },
+      { name:'motorcycle_type',label:'Loại xe máy',type:'text',required:true,showIf:integrated },
+      { name: 'plate', label: 'Biển số xe', type: 'text', required: true, hint: 'Bắt buộc với xe máy tích hợp hoặc thẻ ô tô.', showIf: isVehicle },
       { name: 'brand', label: 'Hãng xe', type: 'text', showIf: isVehicle },
       { name: 'model', label: 'Mẫu xe', type: 'text', showIf: isVehicle },
       { name: 'color', label: 'Màu xe', type: 'text', showIf: isVehicle },
@@ -391,6 +394,8 @@ async function requestCard({ apartmentId, membershipId, members = null }) {
       await api.post(`/apartments/${apartmentId}/cards`, clean({
         membership_id: Number(members ? v.membership_id : membershipId),
         type: v.type,
+        motorcycle_integrated: v.type==='resident'&&v.motorcycle_integrated==='1',
+        motorcycle_type: v.type==='resident'&&v.motorcycle_integrated==='1'?v.motorcycle_type:null,
         plate: isVehicle(v) ? v.plate : null,
         brand: isVehicle(v) ? v.brand : null,
         model: isVehicle(v) ? v.model : null,

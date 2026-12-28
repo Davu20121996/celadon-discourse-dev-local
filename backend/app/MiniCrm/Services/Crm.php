@@ -17,7 +17,7 @@ final class Crm
 
     public const MEMBER_MANAGERS = self::MANAGERS;
 
-    public const CARD_TYPES = ['resident', 'motorcycle', 'car'];
+    public const CARD_TYPES = ['resident', 'car'];
     public const RELATIONSHIPS = ['self', 'parent', 'child', 'spouse', 'tenant', 'other'];
 
     public static function table(string $name): Builder

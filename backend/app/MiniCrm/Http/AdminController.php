@@ -580,7 +580,7 @@ final class AdminController
             $q->where(fn ($q) => $q->where('card_user.name','like',$term)->orWhere('household.name','like',$term)->orWhere('minicrm_cards.code','like',$term)->orWhere('minicrm_cards.plate','like',$term));
         }
         if ($t = $r->query('type')) {
-            $q->where('minicrm_cards.type', $t);
+            $t==='resident' ? $q->whereIn('minicrm_cards.type',['resident','motorcycle']) : $q->where('minicrm_cards.type',$t);
         }
         if ($s = $r->query('status')) {
             abort_unless(in_array($s, ['pending', 'active', 'inactive', 'locked', 'lost', 'revoked', 'rejected', 'expired'], true), 422);

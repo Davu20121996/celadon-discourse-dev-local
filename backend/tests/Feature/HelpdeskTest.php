@@ -119,6 +119,52 @@ final class HelpdeskTest extends TestCase
         Http::assertNothingSent();
     }
 
+    public function test_request_feed_counts_and_details_are_scoped_to_apartment_managers_or_creator(): void
+    {
+        DB::table('minicrm_settings')->where('id',1)->update(['is_active'=>true]);
+        $owner=User::factory()->create();$co=User::factory()->create();$tenant=User::factory()->create();$guest=User::factory()->create();$stranger=User::factory()->create();
+        $apt=DB::table('minicrm_apartments')->insertGetId(['code'=>'FEED-A','building'=>'A','floor'=>'1','bedrooms'=>2,'is_active'=>true,'created_at'=>now(),'updated_at'=>now()]);
+        $other=DB::table('minicrm_apartments')->insertGetId(['code'=>'FEED-B','building'=>'B','floor'=>'1','bedrooms'=>2,'is_active'=>true,'created_at'=>now(),'updated_at'=>now()]);
+        foreach([[$owner,'owner'],[$co,'co_owner'],[$tenant,'tenant_representative'],[$guest,'resident']] as [$user,$role])DB::table('minicrm_memberships')->insert(['apartment_id'=>$apt,'user_id'=>$user->id,'role'=>$role,'status'=>'active','created_at'=>now(),'updated_at'=>now()]);
+        $ids=[];
+        foreach([[$owner,$apt],[$guest,$apt],[$stranger,$other]] as [$user,$apartment]){
+            $id=(string)\Illuminate\Support\Str::uuid();$ids[]=$id;
+            DB::table('helpdesk_tickets')->insert(['id'=>$id,'user_id'=>$user->id,'request_key'=>(string)\Illuminate\Support\Str::uuid(),'payload_hash'=>str_repeat('a',64),'requester_id'=>0,'entity_id'=>0,'kind'=>'incident','category_id'=>7,'urgency'=>3,'title'=>'Test','location'=>'Apartment','apartment_id'=>$apartment,'sla_due_at'=>now()->addDay(),'created_at'=>now(),'updated_at'=>now()]);
+        }
+        $business=DB::table('minicrm_service_requests')->insertGetId(['reference'=>'verification:feed','kind'=>'verification','apartment_id'=>$apt,'details'=>json_encode(['actor'=>'user:'.$guest->id]),'created_at'=>now(),'updated_at'=>now()]);
+        foreach([$owner,$co,$tenant] as $manager){
+            $this->resident($manager);
+            $this->getJson(self::API.'/request-feed')->assertOk()->assertJsonCount(3,'data')->assertJsonPath('meta.counts.submitted',3)->assertJsonPath('meta.sla.on_track',2);
+            $this->getJson(self::API.'/request-feed?apartment_id='.$other)->assertOk()->assertJsonCount(0,'data');
+            $this->getJson(self::API.'/business-requests/'.$business)->assertOk();
+            $this->getJson(self::API.'/tickets/'.$ids[2])->assertNotFound();
+        }
+        $this->resident($guest);
+        $this->getJson(self::API.'/request-feed')->assertOk()->assertJsonCount(2,'data');
+        $this->getJson(self::API.'/tickets/'.$ids[0])->assertNotFound();
+        $this->getJson(self::API.'/request-feed?status=done')->assertOk()->assertJsonCount(0,'data')->assertJsonPath('meta.counts.submitted',2);
+        $this->resident($stranger);
+        $this->getJson(self::API.'/business-requests/'.$business)->assertNotFound();
+        $this->postJson(self::API.'/business-requests/'.$business.'/replies',[])->assertNotFound();
+    }
+
+    public function test_business_detail_and_reply_use_verified_glpi_ticket_and_public_followups_only(): void
+    {
+        config(['minicrm.glpi_approver_id'=>31,'minicrm.glpi_entity_id'=>0]);
+        $user=$this->resident();
+        $id=DB::table('minicrm_service_requests')->insertGetId(['reference'=>'card:feed','kind'=>'card_request','details'=>json_encode(['actor'=>'user:'.$user->id]),'ticket_id'=>41,'sync_status'=>'synced','created_at'=>now(),'updated_at'=>now()]);
+        $this->title='[MiniCRM card:feed] card_request';
+        $path=self::API.'/business-requests/'.$id;
+        $this->getJson($path)->assertOk()->assertJsonPath('data.can_reply',true)->assertJsonCount(1,'data.timeline')->assertJsonPath('data.timeline.0.body','Public')->assertJsonMissing(['body'=>'SECRET']);
+        $payload=['request_key'=>(string)\Illuminate\Support\Str::uuid(),'body'=>'Please update'];
+        $this->postJson($path.'/replies',$payload)->assertStatus(202)->assertJsonPath('data.sync_state','synced');
+        $this->postJson($path.'/replies',$payload)->assertOk()->assertJsonPath('data.sync_state','synced');
+        $this->assertSame(1,$this->followups);
+        $this->title='Different ticket';
+        $this->getJson($path)->assertOk()->assertJsonPath('data.can_reply',false)->assertJsonCount(0,'data.timeline');
+        $this->postJson($path.'/replies',array_replace($payload,['request_key'=>(string)\Illuminate\Support\Str::uuid()]))->assertConflict();
+    }
+
     public function test_asset_catalog_has_four_types_for_both_ticket_kinds(): void
     {
         config(['helpdesk.categories'=>['incident'=>[],'request'=>[]]]);

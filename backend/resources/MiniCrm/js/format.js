@@ -30,7 +30,7 @@ export const STAFF_LABELS = {
 
 export const CARD_TYPE_LABELS = {
   resident: 'Thẻ cư dân',
-  motorcycle: 'Thẻ xe máy',
+  motorcycle: 'Thẻ cư dân (dữ liệu xe máy cũ)',
   car: 'Thẻ ô tô',
 };
 

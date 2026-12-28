@@ -130,7 +130,7 @@ export function createCrmClient({ urlFor, getToken, invalidateToken = () => {}, 
     }
     // Older iOS WebViews may not implement Object.hasOwn. Validate list shape
     // before handing it to React, so an unexpected response shows retry UI.
-    const list = (path === 'invitations/phone-lookup' && method === 'POST') || /^(cards|verifications|verification-apartments|my-service-requests|voting-sessions|invitations\/incoming|invitations\/my-phone-requests|apartments\/\d+\/phone-requests|apartments\/\d+\/invitations|apartments\/\d+\/service-requests)(?:\?|$)/.test(path) && method === 'GET';
+    const list = (path === 'invitations/phone-lookup' && method === 'POST') || /^(request-feed|cards|verifications|verification-apartments|my-service-requests|voting-sessions|invitations\/incoming|invitations\/my-phone-requests|apartments\/\d+\/phone-requests|apartments\/\d+\/invitations|apartments\/\d+\/service-requests)(?:\?|$)/.test(path) && method === 'GET';
     if (!payload || !Object.prototype.hasOwnProperty.call(payload, 'data') || payload.data == null || (list && !Array.isArray(payload.data))) {
       throw new CrmApiError(502, `Máy chủ ${moduleName} trả dữ liệu không hợp lệ.`);
     }
@@ -216,8 +216,7 @@ export function memberInvitationStatus(member) {
 export function apartmentCardGroups(cards) {
   const list = Array.isArray(cards) ? cards : [];
   return {
-    resident: list.filter(c=>c.type==='resident'),
-    motorcycle: list.filter(c=>c.type==='motorcycle'),
+    resident: list.filter(c=>['resident','motorcycle'].includes(c.type)),
     car: list.filter(c=>c.type==='car'),
   };
 }
