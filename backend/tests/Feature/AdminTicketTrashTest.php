@@ -14,6 +14,44 @@ use Tests\TestCase;
 final class AdminTicketTrashTest extends TestCase
 {
     use RefreshDatabase;
+    public function test_local_delete_removes_ticket_and_replies_without_glpi_and_preserves_business_records(): void
+    {
+        config(['auth.backend_admin.enabled'=>true,'bridge.mock_mode'=>false]);
+        $this->actingAs(BackendAdmin::forceCreate(['id'=>1,'email'=>'local-delete@example.test','password'=>'password']),'backend_admin');
+        $user=User::factory()->create();
+        $apt=DB::table('minicrm_apartments')->insertGetId(['code'=>'S2-0-28-dev','building'=>'S2','floor'=>'0','bedrooms'=>2,'is_active'=>true,'created_at'=>now(),'updated_at'=>now()]);
+        $base=['user_id'=>$user->id,'payload_hash'=>str_repeat('a',64),'requester_id'=>31,'entity_id'=>0,'kind'=>'incident','category_id'=>7,'urgency'=>3,'title'=>'Leak','location'=>'test','apartment_id'=>$apt,'created_at'=>now(),'updated_at'=>now()];
+        $id=(string)Str::uuid();$demo=(string)Str::uuid();$busy=(string)Str::uuid();
+        DB::table('helpdesk_tickets')->insert([
+            $base+['id'=>$id,'request_key'=>(string)Str::uuid(),'sync_state'=>'synced','glpi_id'=>17,'demo_status'=>null],
+            $base+['id'=>$demo,'request_key'=>(string)Str::uuid(),'sync_state'=>'demo','glpi_id'=>null,'demo_status'=>1],
+            $base+['id'=>$busy,'request_key'=>(string)Str::uuid(),'sync_state'=>'working','glpi_id'=>null,'demo_status'=>null],
+        ]);
+        DB::table('helpdesk_replies')->insert(['id'=>(string)Str::uuid(),'ticket_id'=>$id,'request_key'=>(string)Str::uuid(),'payload_hash'=>str_repeat('b',64),'body'=>'reply','sync_state'=>'queued','created_at'=>now(),'updated_at'=>now()]);
+        $verification=DB::table('minicrm_verifications')->insertGetId(['apartment_id'=>$apt,'user_id'=>$user->id,'role'=>'owner','status'=>'pending','created_at'=>now(),'updated_at'=>now()]);
+        $ref='verification:'.$verification;
+        $service=['apartment_id'=>$apt,'details'=>'{}','sync_status'=>'synced','created_at'=>now(),'updated_at'=>now()];
+        DB::table('minicrm_service_requests')->insert([$service+['reference'=>$ref,'kind'=>'verification','ticket_id'=>18],$service+['reference'=>'member_unlink:test','kind'=>'member_unlink','ticket_id'=>19]]);
+        Http::fake();
+        $api='/api/v1/minicrm/admin/tickets';
+        $this->getJson($api.'?exclude_demo=1')->assertOk()->assertJsonCount(4,'data')->assertJsonMissing(['reference'=>'helpdesk:'.$demo]);
+        $this->postJson($api.'/delete-local',['reference'=>'helpdesk:'.$busy])->assertConflict();
+        $this->postJson($api.'/delete-local',['reference'=>'helpdesk:'.$id])->assertOk()->assertJsonPath('data.purged',true);
+        $this->postJson($api.'/delete-local',['reference'=>'helpdesk:'.$id])->assertOk()->assertJsonPath('data.purged',true);
+        $this->assertDatabaseMissing('helpdesk_tickets',['id'=>$id]);
+        $this->assertDatabaseMissing('helpdesk_replies',['ticket_id'=>$id]);
+        $this->assertDatabaseHas('minicrm_ticket_trash',['reference'=>'helpdesk:'.$id,'glpi_id'=>17,'glpi_trashed'=>false]);
+        $this->postJson($api.'/delete-local',['reference'=>$ref])->assertOk()->assertJsonPath('data.purged',false);
+        $this->assertDatabaseHas('minicrm_verifications',['id'=>$verification,'status'=>'pending']);
+        $this->assertDatabaseHas('minicrm_service_requests',['reference'=>$ref,'ticket_id'=>18]);
+        $this->postJson($api.'/delete-local',['reference'=>'member_unlink:test'])->assertOk()->assertJsonPath('data.purged',true);
+        $this->assertDatabaseMissing('minicrm_service_requests',['reference'=>'member_unlink:test']);
+        $this->assertDatabaseHas('minicrm_apartments',['id'=>$apt]);
+        $this->getJson($api.'?exclude_demo=1')->assertOk()->assertJsonCount(1,'data');
+        $this->getJson($api.'?kind=demo')->assertOk()->assertJsonCount(1,'data');
+        Http::assertNothingSent();
+    }
+
     public function test_trash_verified_glpi_ticket_and_demo_without_purging_or_losing_history(): void
     {
         config(['auth.backend_admin.enabled'=>true,'services.glpi.base_url'=>'http://glpi_web','services.glpi.user_token'=>'fake-user','services.glpi.app_token'=>'fake-app','helpdesk.enabled'=>true,'bridge.mock_mode'=>false]);

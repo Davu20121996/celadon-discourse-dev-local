@@ -10,6 +10,7 @@ Route::prefix('api/v1/minicrm/admin')->middleware([AuthenticateCrm::class.':staf
     Route::get('dashboard', [A::class, 'dashboard']);
     Route::get('tickets', [\App\MiniCrm\Http\TicketController::class, 'index']);
     Route::post('tickets/trash', [\App\MiniCrm\Http\TicketController::class, 'trash']);
+    Route::post('tickets/delete-local', [\App\MiniCrm\Http\TicketController::class, 'deleteLocal']);
     Route::post('helpdesk/tickets/{id}/retry', [\App\Helpdesk\Controller::class, 'retryForAdmin'])->whereUuid('id');
     Route::post('helpdesk/tickets/{id}/refresh', [\App\Helpdesk\Controller::class, 'refreshForAdmin'])->whereUuid('id');
     Route::get('helpdesk/demo', [\App\Helpdesk\AdminDemoController::class, 'settings']);

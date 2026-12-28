@@ -1379,7 +1379,7 @@ const ticketKinds = {
 };
 const ticketTypeTabs = [
   ['', 'Tất cả'], ['verification', 'Xác minh'], ['card_request', 'Cấp thẻ'],
-  ['unlink', 'Hủy liên kết / trả căn'], ['helpdesk', 'Hỗ trợ GLPI'], ['demo', 'Ticket demo'], ['member_change', 'Phân loại cư dân'],
+  ['unlink', 'Hủy liên kết / trả căn'], ['helpdesk', 'Hỗ trợ GLPI'], ['member_change', 'Phân loại cư dân'],
 ];
 const ticketTabForKind = kind => ({
   member_unlink:'unlink',member_removal:'unlink',incident:'helpdesk',request:'helpdesk',
@@ -1500,8 +1500,7 @@ async function renderTickets() {
   const state={page:1,reference,apartment_id:params.get('apartment_id')??'',asset_kind:Object.hasOwn(assetLabels,params.get('asset_kind'))?params.get('asset_kind'):'',stage,kind,search:params.get('search')??''};
   contentEl.innerHTML=`<div class="panel ticket-panel">
     <div class="panel__head"><h2>Danh sách yêu cầu</h2><div class="row-actions"><a class="btn" href="#/helpdesk-categories">Danh mục ticket</a><button class="btn btn--secondary" type="button" data-ticket-refresh>Làm mới</button></div></div>
-    <p class="small muted">Ticket thật được xử lý trong GLPI; ticket demo được xử lý tại MiniCRM.</p>
-    <div class="notice notice--info" data-demo-settings role="status">Đang kiểm tra chế độ ticket demo…</div>
+    <div class="notice notice--warn" data-demo-settings role="status" hidden></div>
     <nav class="tabs ticket-tabs" aria-label="Loại yêu cầu">${ticketTypeTabs.map(([k,label])=>`<button type="button" data-ticket-filter-kind="${k}" aria-pressed="${k===state.kind}" class="${k===state.kind?'is-active':''}">${esc(label)}</button>`).join('')}</nav>
     <form class="toolbar" data-ticket-filter>
       <label class="field">Tìm ticket / cư dân<input name="search" type="search" maxlength="100" value="${esc(state.search)}" placeholder="Mã ticket, tên, căn hộ"></label>
@@ -1526,10 +1525,11 @@ async function renderTickets() {
   async function load(page=state.page) {
     state.page=page; const rev=++revision; showLoading(table);
     try {
-      const result=await api.get('/tickets',clean({...state,per_page:25}));
+      const result=await api.get('/tickets',clean({...state,per_page:25,exclude_demo:1}));
       if(!panel.isConnected || rev!==revision)return;
       const demoSettings=panel.querySelector('[data-demo-settings]');
-      demoSettings.innerHTML=`<strong>${result.demo_enabled?'Đang bật chế độ ticket DEMO':'Chế độ GLPI (demo đã tắt)'}</strong><p class="small">${result.demo_enabled?'Ticket hỗ trợ mới chỉ lưu nội bộ, không gửi GLPI. Tắt demo khi GLPI đã sẵn sàng.':'Bật demo để thử luồng tạo, xử lý, phản hồi và đóng ticket trước khi cấu hình GLPI. Ticket demo cũ luôn tách biệt.'}</p>${canSuper()?`<button type="button" class="btn btn--secondary" data-demo-toggle="${result.demo_enabled?'off':'on'}">${result.demo_enabled?'Tắt demo':'Bật demo'}</button>`:''}`;
+      demoSettings.hidden=!result.demo_enabled;
+      demoSettings.innerHTML=result.demo_enabled?`<strong>Ticket mới chưa gửi GLPI vì chế độ thử nghiệm đang bật.</strong>${canSuper()?'<button type="button" class="btn btn--secondary" data-demo-toggle="off">Tắt demo</button>':''}`:'';
       const meta=pageOf(result);rows=new Map(meta.items.map(r=>[r.reference,r]));
       if(!meta.items.length){showEmpty(table,'Không tìm thấy ticket.');pager.innerHTML='';return;}
       table.innerHTML=`<table class="data-table ticket-table"><thead><tr><th>Ticket / yêu cầu</th><th>Căn hộ / cư dân</th><th>Nghiệp vụ</th><th>Tiến độ</th><th>Đồng bộ GLPI</th><th>Ngày tạo</th><th>Thao tác</th></tr></thead><tbody>${meta.items.map(r=>{
@@ -1544,7 +1544,7 @@ async function renderTickets() {
         ${r.decision_note?`<details class="ticket-note"><summary>Ghi chú quyết định</summary><p>${esc(r.decision_note)}</p></details>`:''}`:''}</td>
         <td>${ticketBadge(r.workflow_stage)}${r.link_error?`<div class="small ticket-block-reason">${esc(verificationLinkReasons[r.link_error]??'Cần kiểm tra hồ sơ căn hộ.')}</div>`:''}</td>
         <td>${esc(glpiSyncLabel(r.sync_status))}${r.sync_error?`<div class="small muted">${esc(r.sync_error)}</div>`:''}</td>
-        <td>${fmtDateTime(r.created_at)}</td><td>${queueActions(r,result.glpi_enabled,result.glpi_public_base_url)}${canSuper()&&(r.source==='helpdesk'||['done','rejected'].includes(r.workflow_stage))?`<button type="button" class="btn btn--danger-ghost btn--sm" data-ticket-action="trash" data-ticket-ref="${esc(r.reference)}">Xóa ticket</button>`:''}</td></tr>`;
+        <td>${fmtDateTime(r.created_at)}</td><td>${queueActions(r,result.glpi_enabled,result.glpi_public_base_url)}${canSuper()?`<button type="button" class="btn btn--danger-ghost btn--sm" data-ticket-action="delete-local" data-ticket-ref="${esc(r.reference)}">${['verification','card'].includes(r.source)?'Ẩn ticket':'Xóa ticket trong DB'}</button>`:''}</td></tr>`;
       }).join('')}</tbody></table>`;
       renderPagination(pager,meta,load);
     } catch(error){if(panel.isConnected && rev===revision && !handleAuthError(error))showError(table,error,()=>load(page));}
@@ -1554,10 +1554,9 @@ async function renderTickets() {
   panel.addEventListener('click',async e=>{
     const demoToggle=e.target.closest('[data-demo-toggle]');
     if(demoToggle){
-      const enabled=demoToggle.dataset.demoToggle==='on';
-      if(!await confirmDialog({title:enabled?'Bật chế độ DEMO?':'Tắt chế độ DEMO?',message:enabled?'Tất cả ticket hỗ trợ mới sẽ là ticket thử nghiệm, không gửi GLPI. Ticket cũ không thay đổi.':'Ticket mới sẽ quay về GLPI. Ticket demo cũ không được chuyển sang GLPI.',confirmLabel:enabled?'Bật demo':'Tắt demo'}))return;
+      if(!await confirmDialog({title:'Tắt chế độ DEMO?',message:'Ticket mới sẽ quay về GLPI. Ticket demo cũ không được chuyển sang GLPI.',confirmLabel:'Tắt demo'}))return;
       demoToggle.disabled=true;
-      try{await api.patch('/helpdesk/demo',{enabled});if(enabled){state.kind='demo';clearReference();updateTabs();updateFilterUrl();}await load(1);}catch(error){toast(error.message,'error');}finally{demoToggle.disabled=false;}
+      try{await api.patch('/helpdesk/demo',{enabled:false});await load(1);}catch(error){toast(error.message,'error');}finally{demoToggle.disabled=false;}
       return;
     }
     const filter=e.target.closest('[data-ticket-filter-kind]');
@@ -1568,14 +1567,12 @@ async function renderTickets() {
     const row=rows.get(b.dataset.ticketRef), action=b.dataset.ticketAction;if(!row)return;
     const id=Number(row.id);b.disabled=true;
     try {
-      if(action==='trash'){
-        if(!await confirmDialog({title:'Xóa ticket?',message:row.ticket_id?'Đưa ticket GLPI #'+row.ticket_id+' vào thùng rác và ẩn khỏi MiniCRM. Hồ sơ nghiệp vụ và lịch sử không bị xóa.':'Ẩn ticket khỏi MiniCRM và lưu lịch sử xóa. Không có ticket GLPI để đưa vào thùng rác.',confirmLabel:'Xóa ticket'}))return;
-        try{await api.post('/tickets/trash',{reference:row.reference});toast('Đã xóa ticket.');await load(1);return;}
-        catch(error){
-          if(!row.ticket_id||error.code!=='ticket_trash_glpi_failed')throw error;
-          if(!await confirmDialog({title:'Chỉ ẩn ticket trong MiniCRM?',message:error.message+' Chưa xác nhận trạng thái thùng rác GLPI. Bạn có muốn chỉ ẩn ticket khỏi MiniCRM, không gửi thêm lệnh xóa GLPI?',confirmLabel:'Chỉ ẩn MiniCRM'}))return;
-          await api.post('/tickets/trash',{reference:row.reference,local_only:true});toast('Đã ẩn ticket trong MiniCRM; chưa xác nhận xóa GLPI.');await load(1);return;
-        }
+      if(action==='delete-local'){
+        const business=['verification','card'].includes(row.source);
+        if(!await confirmDialog({title:business?'Ẩn ticket khỏi danh sách?':'Xóa ticket trong DB?',message:business?'Chỉ ẩn ticket khỏi danh sách quản lý. Hồ sơ xác minh, thẻ và quy trình nghiệp vụ vẫn được giữ nguyên. Không xóa ticket GLPI.':'Xóa vĩnh viễn ticket và phản hồi nội bộ khỏi DB MiniCRM. Không thể khôi phục từ MiniCRM. '+(row.ticket_id?'Ticket GLPI #'+row.ticket_id+' vẫn được giữ nguyên.':'Không gửi lệnh xóa sang GLPI.'),confirmLabel:business?'Ẩn ticket':'Xóa trong DB'}))return;
+        const result=dataOf(await api.post('/tickets/delete-local',{reference:row.reference}));
+        toast(result.purged?'Đã xóa ticket trong DB MiniCRM.':'Đã ẩn ticket, giữ nguyên hồ sơ nghiệp vụ.');
+        clearReference();updateFilterUrl();await load(1);return;
       }
       if(row.source==='helpdesk' && action==='demo'){await demoTicketDialog(row,load);return;}
       if(row.source==='helpdesk' && action==='retry-helpdesk'){

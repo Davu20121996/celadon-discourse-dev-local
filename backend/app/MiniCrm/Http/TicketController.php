@@ -21,6 +21,7 @@ final class TicketController
             'stage'=>'nullable|in:submitted,received,processing,done,rejected,unknown',
             'asset_kind'=>'nullable|in:apartment,parking,resident_card,car_card,common','apartment_id'=>'nullable|integer|min:1','reference'=>'nullable|string|max:120',
             'search'=>'nullable|string|max:100','page'=>'nullable|integer|min:1','per_page'=>'nullable|integer|between:1,100',
+            'exclude_demo'=>'sometimes|boolean',
         ]);
         $v=Crm::verificationRows()->select([])->selectRaw("
             'verification' as source, CAST(minicrm_verifications.id AS TEXT) as id, 'verification' as kind,
@@ -79,6 +80,7 @@ final class TicketController
             ");
         $q=DB::query()->fromSub($v->unionAll($c)->unionAll($g)->unionAll($h),'tickets')
             ->whereNotExists(fn($t)=>$t->selectRaw('1')->from('minicrm_ticket_trash')->whereColumn('minicrm_ticket_trash.reference','tickets.reference'));
+        if ($f['exclude_demo']??false) $q->where(fn($q)=>$q->whereNull('sync_status')->orWhere('sync_status','!=','demo'));
         if (isset($f['kind'])) {
             if ($f['kind']==='helpdesk') $q->where('source','helpdesk')->where('sync_status','!=','demo');
             elseif ($f['kind']==='demo') $q->where('source','helpdesk')->where('sync_status','demo');
@@ -158,5 +160,46 @@ final class TicketController
             Crm::audit($r,'ticket.trashed','settings',1,['reference'=>$ref,'glpi_id'=>$remote,'glpi_trashed'=>$remoteTrashed]);
             return response()->json(['data'=>['deleted'=>true,'glpi_trashed'=>$remoteTrashed]]);
         });
+    }
+
+    /** Remove a local ticket without contacting GLPI or deleting business records. */
+    public function deleteLocal(Request $r)
+    {
+        Crm::allow($r);
+        $ref=$r->validate(['reference'=>'required|string|max:120'])['reference'];
+        return DB::transaction(function()use($r,$ref){
+            $remote=null;$purged=false;
+            if (str_starts_with($ref,'helpdesk:')) {
+                $id=substr($ref,9);abort_unless(\Illuminate\Support\Str::isUuid($id),404);
+                $q=DB::table('helpdesk_tickets')->where('id',$id);
+                $row=(clone $q)->lockForUpdate()->first();
+                if (!$row && Crm::table('ticket_trash')->where('reference',$ref)->exists()) return response()->json(['data'=>['deleted'=>true,'purged'=>true]]);
+                abort_unless($row,404);
+                abort_if(in_array($row->sync_state,['working','checking'],true),409,'ticket_trash_pending');
+                $replies=DB::table('helpdesk_replies')->where('ticket_id',$id);
+                abort_if((clone $replies)->where('sync_state','working')->exists(),409,'ticket_trash_pending');
+                $remote=$row->glpi_id;
+                $replies->delete();$q->delete();$purged=true;
+            } else {
+                $q=Crm::table('service_requests')->where('reference',$ref);
+                $row=(clone $q)->lockForUpdate()->first();
+                if (str_starts_with($ref,'verification:') || str_starts_with($ref,'card:')) {
+                    // These queue entries are projections of actual verification/card records.
+                    // Keep their underlying records and workflow, even when the queue entry is hidden.
+                    [$prefix,$id]=explode(':',$ref,2);
+                    abort_unless(ctype_digit($id)&&Crm::table($prefix==='verification'?'verifications':'cards')->where('id',(int)$id)->exists(),404);
+                    abort_unless($ref===$prefix.':'.(int)$id,404);
+                    $remote=$row?->ticket_id;
+                } else {
+                    if (!$row && Crm::table('ticket_trash')->where('reference',$ref)->exists()) return response()->json(['data'=>['deleted'=>true,'purged'=>true]]);
+                    abort_unless($row&&!in_array($row->kind,['verification','card_request','member_invitation'],true)&&!ServiceRequests::isLocalMembershipRequest($row),404);
+                    abort_if($row->sync_status==='working',409,'ticket_trash_pending');
+                    $remote=$row->ticket_id;$q->delete();$purged=true;
+                }
+            }
+            Crm::table('ticket_trash')->insertOrIgnore(['reference'=>$ref,'glpi_id'=>$remote,'glpi_trashed'=>false,'actor'=>$r->attributes->get('crm_actor'),'deleted_at'=>now()]);
+            Crm::audit($r,$purged?'ticket.local_deleted':'ticket.queue_hidden','settings',1,['reference'=>$ref,'glpi_id'=>$remote,'glpi_trashed'=>false]);
+            return response()->json(['data'=>['deleted'=>true,'purged'=>$purged]]);
+        },3);
     }
 }
