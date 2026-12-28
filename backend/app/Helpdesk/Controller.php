@@ -204,15 +204,14 @@ final class Controller
             abort_unless($apt,403,'helpdesk_apartment_forbidden');
             $location = 'Căn hộ '.$apt->code;
         }
-        // The four asset-type categories must match the resident's actual selected asset.
+        // An asset category classifies a ticket independently of whether a
+        // resident knows the precise physical asset. A selected asset, if any,
+        // must still match the category and belong to the authorized apartment.
         // Keep retries of older tickets valid even after staff changes the catalog.
         if(!$existing&&($requiredKind=$category['asset_kind']??null)){
             abort_unless($apt,422,'helpdesk_asset_requires_apartment');
-            // A request to allocate a parking space or issue a new card has no
-            // existing asset yet. Incidents still require the matching physical asset.
-            $newAssetRequest=$d['kind']==='request'&&$requiredKind!=='apartment'&&$assetKind===null;
-            abort_unless($requiredKind===($assetKind??'apartment')||$newAssetRequest,422,'helpdesk_category_asset_mismatch');
-            if($newAssetRequest)$location.=' · '.self::ASSET_LABELS[$requiredKind].' (chưa có tài sản, yêu cầu cấp mới)';
+            abort_unless($assetKind===null||$requiredKind===$assetKind,422,'helpdesk_category_asset_mismatch');
+            if($requiredKind!=='apartment'&&$assetKind===null)$location.=' · '.self::ASSET_LABELS[$requiredKind].' (chưa chọn tài sản cụ thể'.($d['kind']==='request'?'; có thể yêu cầu cấp mới':'').')';
         }
         $entity = (int)config('helpdesk.entity_id');
         $target=null;

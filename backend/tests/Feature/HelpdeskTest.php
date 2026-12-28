@@ -457,7 +457,7 @@ final class HelpdeskTest extends TestCase
         $space=DB::table('minicrm_parking_spaces')->insertGetId(['apartment_id'=>$apt,'code'=>'P-01','created_at'=>now(),'updated_at'=>now()]);
         $category=\App\Helpdesk\Categories::LOCAL_BASE+DB::table('helpdesk_categories')->where('kind','incident')->where('asset_kind','parking')->value('id');
         $payload=array_replace($this->payload(),['category_id'=>$category,'apartment_id'=>$apt,'asset_kind'=>'parking','asset_local_id'=>$space]);
-        $this->postJson(self::API.'/tickets',array_replace($payload,['asset_kind'=>null,'asset_local_id'=>null]))->assertUnprocessable()->assertJsonPath('message','helpdesk_category_asset_mismatch');
+        $this->postJson(self::API.'/tickets',array_replace($payload,['asset_kind'=>'resident_card']))->assertUnprocessable()->assertJsonPath('message','helpdesk_category_asset_mismatch');
         $this->postJson(self::API.'/tickets',array_replace($payload,['apartment_id'=>null,'asset_kind'=>null,'asset_local_id'=>null]))->assertUnprocessable()->assertJsonPath('message','helpdesk_asset_requires_apartment');
         $this->getJson(self::API.'/catalog')->assertOk()->assertJsonPath('data.apartments.0.assets.0.code','P-01');
         $this->postJson(self::API.'/tickets',array_replace($payload,['asset_local_id'=>$space+999]))->assertForbidden();
