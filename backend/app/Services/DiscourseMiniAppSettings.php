@@ -63,7 +63,12 @@ final class DiscourseMiniAppSettings
     private static function withReviewCategory(array $categories, string $baseUrl): array
     {
         unset($categories['review']);
-        $review = self::categoryPath(trim((string) config('services.discourse.review_category_path')), $baseUrl);
+        $configured = trim((string) config('services.discourse.review_category_path'));
+        // Numeric shorthand is specifically for the existing Dev category.
+        if (preg_match('/\A[1-9][0-9]{0,18}\z/', $configured)) {
+            $configured = '/c/dev/'.$configured;
+        }
+        $review = self::categoryPath($configured, $baseUrl);
         if ($review !== null && !in_array(basename($review), array_map('basename', $categories), true)) {
             $categories['review'] = $review;
         }

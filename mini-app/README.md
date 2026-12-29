@@ -116,9 +116,8 @@ với tài khoản Zalo thật đã được BQL liên kết căn hộ trong Adm
 Chỉ sử dụng các bài và ảnh mẫu được phép chia sẻ cho người kiểm duyệt. Không mở quyền public cho chuyên mục Dev nội bộ.
 
 - Backend/Dockhand: đặt `DISCOURSE_MINIAPP_REVIEW_CATEGORY_PATH=/c/miniapp-review/ID_THUC_TE`
-  theo đường dẫn chuyên mục thật trên cùng diễn đàn (để trống để tắt).
-- Mini App: đặt `VITE_MINIAPP_REVIEW_CATEGORY=true` khi build bản review.
-  Bản cư dân thông thường để `false`.
+  theo đường dẫn chuyên mục thật trên cùng diễn đàn (để trống để tắt). Với Dev hiện tại có thể dùng `DISCOURSE_MINIAPP_REVIEW_CATEGORY_PATH=54` hoặc `/c/dev/54`.
+- Mini App: chạy `npm run build:review` (mặc định hiện Dev), rồi tải phiên bản mới lên Zalo. Nếu dùng `build:testing` để review thì đặt `VITE_MINIAPP_REVIEW_CATEGORY=true`. Bản cư dân thông thường để biến trống hoặc `false`. Mục Dev nằm trong tab Diễn đàn.
 - Người review đăng nhập bằng Zalo, hoàn tất đồng bộ hồ sơ diễn đàn và phải được
   Ban Quản trị cấp quyền **See** cho chuyên mục đó trong Discourse. Mini App gọi
   API theo tài khoản Discourse đã liên kết, không dùng tài khoản staff để đọc thay.

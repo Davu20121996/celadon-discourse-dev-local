@@ -1164,6 +1164,8 @@ final class MiniAppForumInteractionTest extends TestCase
             'credentials' => ['secret' => '', 'category_version' => 3, 'categories' => ['management' => '/c/board/5']],
         ]);
         $this->getJson('/api/v1/forum/categories/review/topics')->assertNotFound();
+        config(['services.discourse.review_category_path' => '54']);
+        $this->assertSame('/c/dev/54', \App\Services\DiscourseMiniAppSettings::current()['categories']['review']);
         config(['services.discourse.review_category_path' => '/c/miniapp-review/54']);
         $this->getJson('/api/v1/forum/categories/review/topics')->assertForbidden();
         $allowed = false;
