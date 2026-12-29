@@ -257,6 +257,18 @@ export function memberInvitationStatus(member) {
   return {status,label:labels[status] ?? labels.offline};
 }
 
+// Legacy motorcycle records are retained for history but presented as resident cards.
+export function residentCardHasMotorcycle(card) {
+  return card?.type === 'motorcycle' || (card?.type === 'resident' && [true,1,'1'].includes(card.motorcycle_integrated));
+}
+
+export function cardQuotaSummary(quota) {
+  if (!quota || !Number.isFinite(Number(quota.limit))) return null;
+  const limit=Math.max(0,Math.trunc(Number(quota.limit)));
+  const used=Math.max(0,Math.trunc(Number(quota.used)||0));
+  return {limit,used,available:Math.max(0,limit-used),filled:Math.min(used,limit)};
+}
+
 export function apartmentCardGroups(cards) {
   const list = Array.isArray(cards) ? cards : [];
   return {

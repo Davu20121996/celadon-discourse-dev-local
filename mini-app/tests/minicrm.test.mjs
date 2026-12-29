@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createCrmClient, parseCrmRoute, apartmentRoute, verificationRoute, verificationApartment, crmEntry, crmApartments, buildMemberSlots, memberInvitationStatus, phoneInvitationRows, memberCapacitySummary, apartmentCardGroups, apartmentCardsRoute, apartmentVisibleCards, cardServiceRoute } from '../src/minicrm/client.mjs';
+import { createCrmClient, parseCrmRoute, apartmentRoute, verificationRoute, verificationApartment, crmEntry, crmApartments, buildMemberSlots, memberInvitationStatus, phoneInvitationRows, memberCapacitySummary, cardQuotaSummary, residentCardHasMotorcycle, apartmentCardGroups, apartmentCardsRoute, apartmentVisibleCards, cardServiceRoute } from '../src/minicrm/client.mjs';
 import { toLocalInput, fromLocalInput, fmtDate, nextLocalMinute, verificationExpiry, verificationProgress, cardProgress } from '../../backend/resources/MiniCrm/js/format.js';
 
 
@@ -296,4 +296,19 @@ test('phone invitation tab includes legacy reservations but respects manager sco
     {id:5,can_remove:true},
   ];
   assert.deepEqual(phoneInvitationRows({household_members}).map(m=>m.id),[1,2,3]);
+});
+
+test('resident-card quota segments use backend limit and clamp over-capacity legacy data', () => {
+  assert.deepEqual(cardQuotaSummary({used:0,limit:4}),{used:0,limit:4,available:4,filled:0});
+  assert.deepEqual(cardQuotaSummary({used:3,limit:7}),{used:3,limit:7,available:4,filled:3});
+  assert.deepEqual(cardQuotaSummary({used:5,limit:4}),{used:5,limit:4,available:0,filled:4});
+  assert.equal(cardQuotaSummary(null),null);
+});
+
+test('motorcycle is optional resident-card metadata, not an issuance service', () => {
+  assert.equal(residentCardHasMotorcycle({type:'resident',motorcycle_integrated:true}),true);
+  assert.equal(residentCardHasMotorcycle({type:'resident',motorcycle_integrated:'0'}),false);
+  assert.equal(residentCardHasMotorcycle({type:'motorcycle'}),true);
+  assert.equal(residentCardHasMotorcycle({type:'car',motorcycle_integrated:true}),false);
+  assert.equal(cardServiceRoute(42,'motorcycle'),'service-requests?new=1&apartment_id=42');
 });

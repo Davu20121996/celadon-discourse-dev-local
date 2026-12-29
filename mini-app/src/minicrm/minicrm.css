@@ -140,3 +140,11 @@
 .mc .mc-card-row-main { display:grid; flex:1; gap:5px; min-width:0; overflow-wrap:anywhere; }
 .mc .mc-card-row-main small { color:#6f5f7a; font-size:12px; }
 .mc .mc-card-row > svg { width:16px; height:16px; flex:none; transform:rotate(180deg); }
+
+/* Resident-card quota: one segment per allocated slot, no nested cards. */
+.mc .mc-card-quota { display:grid; gap:7px; padding:10px 0; border-bottom:1px solid var(--line); }
+.mc .mc-card-quota .mc-heading strong { color:var(--plum); font-size:15px; }
+.mc .mc-quota-slots { display:grid; gap:4px; width:100%; height:10px; }
+.mc .mc-quota-slots span { background:#ede5f1; border-radius:4px; }
+.mc .mc-quota-slots span.mc-quota-used { background:var(--brand-purple); }
+.mc .mc-card-group .mc-heading .mc-btn { font-size:12px; padding:7px 10px; min-height:40px; }
