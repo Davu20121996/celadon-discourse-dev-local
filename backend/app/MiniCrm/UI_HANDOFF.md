@@ -363,3 +363,8 @@ Form chọn ảnh nằm ngoài vùng dữ liệu tự tải lại khi WebView đ
 - Bỏ màn hình/menu Xác minh riêng ở Admin. Link cũ `#/verifications` tự chuyển sang `#/tickets?kind=verification`; các API xác minh và các quyền vẫn nguyên vẹn.
 - Tab loại nghiệp vụ: Tất cả, Xác minh, Cấp thẻ, Hủy liên kết / trả căn, Hỗ trợ GLPI, Phân loại cư dân. Tiến độ, căn hộ, từ khóa lọc độc lập, phân trang phía server. Dashboard điều hướng tới tab tương ứng.
 - API danh sách ticket giữ nguyên đường dẫn và các bộ lọc cũ; bổ sung giá trị `kind=helpdesk` (incident + request), `kind=unlink` (member_unlink + member_removal) để phân trang đúng toàn bộ nhóm. Trả thêm user_id, note, decision_note, valid_until để bảo toàn thông tin của trang xác minh cũ. Không thay đổi API ghi, phân quyền, dữ liệu hoặc quy tắc nghiệp vụ.
+
+### Đọc ảnh FaceID trên Zalo iOS/Android (29/12/2026)
+- Mặc định chọn ảnh hoặc chụp ảnh qua input file của thiết bị (capture=user cho camera). SDK Zalo là lựa chọn dự phòng, đọc filePaths/tempFiles.path/tempFilePaths bằng fetch hoặc XHR có timeout; không gửi ảnh qua máy chủ upload của SDK.
+- Sao chép byte ảnh vào bộ nhớ trước khi upload, hỗ trợ FileReader khi Blob.arrayBuffer không dùng được. Ảnh JPG/PNG/WebP đủ kích thước được đọc qua header, không cần Image/object URL hay File constructor; ảnh lớn nén JPEG, có fallback data URL/canvas cho WebView cũ. HEIC chỉ chuyển đổi được nếu WebView giải mã được; nếu không yêu cầu JPG hoặc chụp lại.
+- API multipart photo/consent, xác minh quyền căn hộ, giới hạn 2 MB/4000px, lưu mã hóa và BQL duyệt giữ nguyên. Không thay đổi DB/backend upload. Kiểm tra thực tế với iOS và Android bằng bản Zalo testing mới; không dùng ảnh thật trong test tự động.

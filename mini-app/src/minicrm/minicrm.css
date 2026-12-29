@@ -122,3 +122,8 @@
 .mc .mc-face-overlay{position:fixed;inset:0;z-index:1000;display:flex;align-items:center;justify-content:center;background:rgba(30,12,39,.55);padding:16px;box-sizing:border-box}.mc .mc-face-dialog{width:min(100%,460px);max-height:85vh;overflow:auto;margin:0;background:#fff;box-sizing:border-box}.mc .mc-face-dialog .mc-actions{flex-wrap:wrap}.mc .mc-face-dialog input[hidden]{display:none}
 
 .mc .mc-inline-slot{grid-column:1/-1;display:grid;gap:10px;padding:12px 4px;border-top:2px solid var(--brand-purple);border-bottom:1px solid #e5dbe9;min-width:0}.mc-inline-slot h3{margin:0}
+.mc .mc-face-pickers{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));}
+.mc .mc-face-picker{position:relative;overflow:hidden;cursor:pointer;text-align:center;min-width:0;box-sizing:border-box}
+.mc .mc-face-picker input[type=file]{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer;margin:0;padding:0}
+.mc .mc-face-picker:focus-within{outline:2px solid var(--brand-purple);outline-offset:2px}
+.mc .mc-face-picker:has(input:disabled){opacity:.55;cursor:default}

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ticketType, ticketCategories, ticketCategoryValue, ticketApartmentValue, withTicketApartment, ticketCategorySlots, ticketSlotChoice } from '../src/helpdesk/catalog.mjs';
+import { ticketType, ticketCategories, ticketCategoryValue, ticketApartmentValue, withTicketApartment, ticketServiceSlots, canRequestService } from '../src/helpdesk/catalog.mjs';
 
 const incident = {id:'incident',categories:[{id:7,label:'Electrical'}]};
 const request = {id:'request',categories:[{id:8,label:'Service'},{id:9,label:'Other'}]};
@@ -37,12 +37,16 @@ test('opening ticket from apartment 1503 preserves the selected apartment, not t
   assert.equal(ticketApartmentValue(apartments,'999',null),'999'); // revoked context is blocked by the form, never silently replaced
 });
 
- test('asset categories display once as tiles with distinct incident and request IDs',()=>{
-  const types=[{id:'incident',categories:[{id:11,label:'Căn hộ',asset_kind:'apartment'},{id:12,label:'Ô xe ô tô',asset_kind:'parking'},{id:14,label:'Thẻ xe ô tô',asset_kind:'car_card'}]},{id:'request',categories:[{id:21,label:'Căn hộ',asset_kind:'apartment'},{id:22,label:'Ô xe ô tô',asset_kind:'parking'},{id:23,label:'Thẻ cư dân',asset_kind:'resident_card'},{id:24,label:'Thẻ xe ô tô',asset_kind:'car_card'}]}];
-  const slots=ticketCategorySlots(types);
-  assert.deepEqual(slots.map(s=>s.assetKind),['apartment','parking','resident_card','car_card']);
-  assert.deepEqual(ticketSlotChoice(slots[0],'incident'),{kind:'incident',id:'11'});
-  assert.deepEqual(ticketSlotChoice(slots[0],'request'),{kind:'request',id:'21'});
-  assert.deepEqual(ticketSlotChoice(slots[2],'incident'),{kind:'request',id:'23'});
-  assert.deepEqual(ticketCategorySlots([]),[]);
+test('service actions display distinct IDs and service labels rather than bare assets',()=>{
+  const types=[{id:'incident',categories:[{id:11,label:'Căn hộ',service_label:'Báo sự cố trong căn hộ',asset_kind:'apartment'}]},{id:'request',categories:[{id:21,label:'Căn hộ',service_label:'Yêu cầu hỗ trợ căn hộ',asset_kind:'apartment'},{id:23,label:'Thẻ cư dân',service_label:'Yêu cầu cấp thẻ cư dân',asset_kind:'resident_card'}]}];
+  const catalog={types,can_request_services:true};
+  const slots=ticketServiceSlots(catalog,{role:'owner'});
+  assert.deepEqual(slots.map(s=>s.key),['incident:11','request:21','request:23']);
+  assert.equal(slots[2].label,'Yêu cầu cấp thẻ cư dân');
+  assert.equal(slots[2].assetKind,'resident_card');
+  assert.deepEqual(ticketServiceSlots(catalog,{role:'resident'}).map(s=>s.kind),['incident']);
+  assert.deepEqual(ticketServiceSlots(null),[]);
+  for(const role of ['owner','co_owner','tenant_representative'])assert.equal(canRequestService(catalog,{role}),true);
+  assert.equal(canRequestService(catalog,{role:'visitor'}),false);
+  assert.equal(canRequestService(catalog,{role:'owner',can_request_services:false}),false);
 });

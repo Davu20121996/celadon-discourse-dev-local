@@ -119,6 +119,14 @@ final class HelpdeskTest extends TestCase
         return ['request_key'=>'b85ca6fa-b113-4a37-a3c0-bb3ffc4a5ea5','kind'=>'incident','category_id'=>7,'urgency'=>3,'title'=>'Leak','description'=>'Water leak'];
     }
 
+    private function linkRole(User $user,string $role,?string $until=null): int
+    {
+        DB::table('minicrm_settings')->where('id',1)->update(['is_active'=>true]);
+        $apt=DB::table('minicrm_apartments')->insertGetId(['code'=>'SERVICE-'.$user->id.'-'.$role,'building'=>'A6','floor'=>'15','bedrooms'=>2,'is_active'=>true,'created_at'=>now(),'updated_at'=>now()]);
+        DB::table('minicrm_memberships')->insert(['apartment_id'=>$apt,'user_id'=>$user->id,'role'=>$role,'status'=>'active','valid_until'=>$until,'created_at'=>now(),'updated_at'=>now()]);
+        return $apt;
+    }
+
     public function test_feature_gate_and_authentication(): void
     {
         $this->getJson(self::API.'/catalog')->assertUnauthorized();
@@ -199,13 +207,48 @@ final class HelpdeskTest extends TestCase
     public function test_asset_catalog_has_four_types_for_both_ticket_kinds(): void
     {
         config(['helpdesk.categories'=>['incident'=>[],'request'=>[]]]);
-        $this->resident();
+        $this->linkRole($this->resident(),'owner');
         $types=$this->getJson(self::API.'/catalog')->assertOk()->json('data.types');
         foreach($types as $type){
             $this->assertSame(['apartment','parking','resident_card','car_card'],array_column($type['categories'],'asset_kind'));
             $this->assertSame(['Căn hộ','Ô xe ô tô','Thẻ cư dân','Thẻ xe ô tô'],array_column($type['categories'],'label'));
+            foreach($type['categories'] as $item)$this->assertNotSame($item['label'],$item['service_label']);
         }
         $this->assertDatabaseCount('helpdesk_categories',8);
+        Http::assertNothingSent();
+    }
+
+    public function test_service_catalog_requires_an_active_manager_role_for_selected_apartment(): void
+    {
+        $user=$this->resident();
+        $payload=array_replace($this->payload(),['kind'=>'request','category_id'=>8]);
+        $this->getJson(self::API.'/catalog')->assertOk()->assertJsonPath('data.can_request_services',false)->assertJsonCount(1,'data.types');
+        $this->postJson(self::API.'/tickets',$payload)->assertForbidden()->assertJsonPath('message','helpdesk_service_forbidden');
+        $residentApt=$this->linkRole($user,'resident');
+        $this->getJson(self::API.'/catalog')->assertOk()->assertJsonPath('data.can_create_ticket',true)->assertJsonPath('data.can_request_services',false)->assertJsonPath('data.apartments.0.can_request_services',false);
+        $this->postJson(self::API.'/tickets',$payload+['apartment_id'=>$residentApt,'role'=>'owner'])->assertForbidden()->assertJsonPath('message','helpdesk_service_forbidden');
+        $this->linkRole($user,'tenant_representative',now()->subDay()->toDateTimeString());
+        $this->getJson(self::API.'/catalog')->assertOk()->assertJsonPath('data.can_request_services',false);
+        $managerApt=$this->linkRole($user,'co_owner');
+        $this->getJson(self::API.'/catalog')->assertOk()->assertJsonPath('data.can_request_services',true)->assertJsonCount(2,'data.types');
+        $this->postJson(self::API.'/tickets',$payload+['apartment_id'=>$residentApt])->assertForbidden()->assertJsonPath('message','helpdesk_service_forbidden');
+        DB::table('minicrm_settings')->where('id',1)->update(['helpdesk_demo_enabled'=>true]);
+        $this->postJson(self::API.'/tickets',$payload+['apartment_id'=>$managerApt])->assertCreated();
+        $this->assertDatabaseCount('helpdesk_tickets',1);
+        Http::assertNothingSent();
+    }
+
+    public function test_each_authorized_manager_can_access_and_create_service_requests(): void
+    {
+        foreach (['owner','co_owner','tenant_representative'] as $role) {
+            // Separate throttling windows for distinct simulated users.
+            $this->travel(61)->seconds();
+            $this->linkRole($this->resident(),$role);
+            DB::table('minicrm_settings')->where('id',1)->update(['helpdesk_demo_enabled'=>true]);
+            $this->getJson(self::API.'/catalog')->assertOk()->assertJsonPath('data.can_request_services',true)->assertJsonPath('data.apartments.0.can_request_services',true)->assertJsonPath('data.types.1.id','request');
+            $this->postJson(self::API.'/tickets',array_replace($this->payload(),['kind'=>'request','category_id'=>8]))->assertCreated();
+        }
+        $this->assertDatabaseCount('helpdesk_tickets',3);
         Http::assertNothingSent();
     }
 
@@ -229,7 +272,7 @@ final class HelpdeskTest extends TestCase
         $this->patchJson($path.'/incident/'.$incident,['label'=>'Sửa điện nước','is_active'=>true])->assertOk();
         $this->getJson($path)->assertOk()->assertJsonCount(12,'data');
         $this->travel(61)->seconds(); // independent resident request window after staff setup
-        $this->resident();
+        $this->linkRole($this->resident(),'owner');
         $this->getJson(self::API.'/catalog')->assertOk()->assertJsonCount(5,'data.types.0.categories')->assertJsonPath('data.types.0.categories.4.id',$incident)->assertJsonPath('data.types.1.categories.5.id',$request);
         $this->postJson(self::API.'/tickets',$this->payload())->assertUnprocessable()->assertJsonPath('message','helpdesk_category_invalid');
         $this->postJson(self::API.'/tickets',array_replace($this->payload(),['category_id'=>$incident]))->assertCreated()->assertJsonPath('data.category_label','Sửa điện nước');
@@ -474,7 +517,7 @@ final class HelpdeskTest extends TestCase
 
     public function test_service_request_and_definite_rejection_can_retry_same_record(): void
     {
-        $this->resident();
+        $this->linkRole($this->resident(),'owner');
         $this->expectedType=2;
         $this->reject=true;
         $payload=array_replace($this->payload(),['kind'=>'request','category_id'=>8]);

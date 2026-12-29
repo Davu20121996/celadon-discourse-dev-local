@@ -1,6 +1,6 @@
 import { Fragment, createContext, useContext, useEffect, useRef, useState } from 'react';
 import { isZaloWebView } from '../miniapp-api';
-import { prepareFacePhoto, canSubmitFace } from './face-photo.mjs';
+import { prepareFacePhoto, canSubmitFace, readNativeFace, faceFileName, nativeFacePaths } from './face-photo.mjs';
 import { ROLE_LABELS, RELATIONSHIP_LABELS, CARD_TYPE_LABELS, CARD_STATUS_LABELS, VERIFICATION_STATUS_LABELS, verificationProgress, cardProgress, cardReplacementLabel, cardReplacementPayload, fmtDateTime, fmtDate } from '../../../backend/resources/MiniCrm/js/format.js';
 import { TicketProgress } from '../TicketProgress';
 import { apartmentRoute, verificationRoute, verificationApartment, crmEntry, crmApartments, buildMemberSlots, memberInvitationStatus, apartmentCardGroups } from './client.mjs';
@@ -328,48 +328,50 @@ function FaceUploadDialog({target, authorized, permissionError, retryPermission,
   const action=useCrmAction(undefined,60000);
   const [file,setFile]=useState(null),[consent,setConsent]=useState(false),[notice,setNotice]=useState(''),[selecting,setSelecting]=useState(false);
   const [native,setNative]=useState(()=>isZaloWebView());
-  const input=useRef(null),attempt=useRef(0),alive=useRef(true),busyRef=useRef(false);
+  const attempt=useRef(0),alive=useRef(true),busyRef=useRef(false);
   const dismiss=()=>{if(!action.busy){attempt.current++;onClose();}};
   useEffect(()=>{alive.current=true;return()=>{alive.current=false;attempt.current++;};},[]);
   async function prepare(blob,id){
     if(!alive.current || attempt.current!==id)return;
-    busyRef.current=true;setSelecting(true);setFile(null);setNotice('');
+    busyRef.current=true;setSelecting(true);setFile(null);setNotice('');action.clearError();
     try {const prepared=await prepareFacePhoto(blob);if(alive.current&&attempt.current===id)setFile(prepared);}
     catch(error){if(alive.current&&attempt.current===id)setNotice(error.message||'Không đọc được ảnh.');}
     finally {if(alive.current&&attempt.current===id){busyRef.current=false;setSelecting(false);}}
   }
   async function pickNative(){
     const id=++attempt.current;
-    setNotice('');setFile(null);setSelecting(false);busyRef.current=false;
+    setNotice('');action.clearError();setSelecting(false);busyRef.current=false;
     try{
       const {chooseImage}=await import('zmp-sdk');
       if(!alive.current||attempt.current!==id)return;
-      const result=await chooseImage({count:1,sourceType:['album','camera']});
-      if(!alive.current||attempt.current!==id||!result?.filePaths?.length)return;
+      const result=await chooseImage({count:1,sourceType:['album','camera'],cameraType:'front'});
+      if(!alive.current||attempt.current!==id||!nativeFacePaths(result).length)return;
       busyRef.current=true;setSelecting(true);
-      const controller=new AbortController();
-      const timer=setTimeout(()=>controller.abort(),15000);
-      try{
-        const response=await fetch(result.filePaths[0],{credentials:'omit',signal:controller.signal});
-        if(!response.ok)throw new Error('Không đọc được ảnh từ Zalo.');
-        await prepare(await response.blob(),id);
-      }finally{clearTimeout(timer);}
+      const blob=await readNativeFace(result);
+      if(blob)await prepare(blob,id);
     }catch(e){
       if(!alive.current||attempt.current!==id)return;
       busyRef.current=false;setSelecting(false);
-      if(!/cancel|hủy|huỷ/i.test(String(e?.message??e))){setNative(false);setNotice('Không đọc được ảnh từ Zalo. Vui lòng chọn tệp trực tiếp từ thiết bị.');}
+      if(!/cancel|hủy|huỷ/i.test(String(e?.message??e))){setNative(false);setNotice(e?.message||'Không đọc được ảnh tạm từ Zalo. Vui lòng chọn ảnh từ thiết bị.');}
     }
   }
+  const onPick=e=>{const blob=e.currentTarget.files?.[0];if(blob)prepare(blob,++attempt.current);};
   return <div className="mc-face-overlay" role="presentation"><section className="surface mc-panel mc-face-dialog" role="dialog" aria-modal="true" aria-labelledby="face-upload-title">
     <div className="mc-heading"><h2 id="face-upload-title">Tải ảnh FaceID</h2><Button secondary onClick={dismiss} disabled={action.busy}>Đóng</Button></div>
     <form className="mc-form" onSubmit={e=>{
       e.preventDefault();if(!authorized||!file||!consent||busyRef.current||action.busy)return;
-      const body=new FormData();body.append('photo',file,file.name);body.append('consent','1');
+      const body=new FormData();body.append('photo',file,faceFileName(file.type));body.append('consent','1');
       action.run('cards/'+target.cardId+'/face','POST',body,onDone);
     }}>
-      <div className="mc-actions">{native&&<Button secondary onClick={pickNative} disabled={action.busy||selecting}>Chọn ảnh / chụp ảnh</Button>}
-      <Button secondary onClick={()=>input.current?.click()} disabled={action.busy||selecting}>Chọn tệp ảnh</Button></div>
-      <input ref={input} type="file" accept="image/*" hidden onChange={e=>{const blob=e.target.files?.[0];e.target.value='';if(blob)prepare(blob,++attempt.current);}}/>
+      <div className="mc-actions mc-face-pickers">
+        <label className="mc-btn mc-btn--secondary mc-face-picker">Chọn ảnh từ thiết bị
+          <input type="file" accept="image/*" aria-label="Chọn ảnh từ thiết bị" disabled={action.busy||selecting} onClick={e=>{e.currentTarget.value='';}} onChange={onPick}/>
+        </label>
+        <label className="mc-btn mc-btn--secondary mc-face-picker">Chụp ảnh
+          <input type="file" accept="image/*" capture="user" aria-label="Chụp ảnh FaceID" disabled={action.busy||selecting} onClick={e=>{e.currentTarget.value='';}} onChange={onPick}/>
+        </label>
+      </div>
+      {native&&<Button secondary onClick={pickNative} disabled={action.busy||selecting}>Chọn qua Zalo (dự phòng)</Button>}
       <p className="mc-muted" role="status">{selecting?'Đang xử lý ảnh…':file?'Đã chọn ảnh ('+Math.ceil(file.size/1024)+' KB).':'Chưa chọn ảnh. JPG, PNG, WebP; ảnh lớn được nén xuống tối đa 2 MB.'}</p>
       <label className="mc-check"><input type="checkbox" checked={consent} onChange={e=>setConsent(e.target.checked)} disabled={action.busy}/> Tôi đồng ý sử dụng ảnh để đăng ký FaceID; ảnh chỉ được BQL có quyền xem.</label>
       {!authorized&&(permissionError?<><Feedback error={permissionError}/><Button secondary onClick={retryPermission}>Kiểm tra lại</Button></>:<p className="mc-muted">Đang kiểm tra lại quyền truy cập tài khoản Zalo…</p>)}

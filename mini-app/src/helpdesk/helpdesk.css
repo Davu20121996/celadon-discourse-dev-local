@@ -43,6 +43,9 @@
 .hd-categories{display:grid;gap:12px;min-width:0}
 .hd-categories h2{margin:0;font-size:18px;color:#44204d}
 .hd-category-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.hd-service-list{display:grid;gap:8px}
+.hd-service-heading{font-size:14px;margin:12px 0 8px;color:#44204d}
+.hd-service-list .hd-category-slot{width:100%;min-height:54px;padding-right:28px}
 .hd-category-slot{position:relative;display:flex;align-items:center;gap:10px;min-height:66px;padding:12px 10px;border:1px solid #e2dce6;border-radius:12px;background:#fff;color:#44204d;text-align:left;min-width:0;cursor:pointer;touch-action:manipulation}
 .hd-category-slot strong{font-size:14px;line-height:1.3;overflow-wrap:anywhere}
 .hd-category-icon{display:grid;place-items:center;width:34px;height:34px;flex:0 0 34px;border-radius:10px;background:#f3eaf6;color:#67226e}

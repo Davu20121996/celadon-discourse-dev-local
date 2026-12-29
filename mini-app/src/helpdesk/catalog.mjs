@@ -34,22 +34,17 @@ export function withTicketApartment(path, apartmentId) {
   return name+'?'+params.toString();
 }
 
-// Show a single tile per category even when it is configured for both ticket types.
-// Keep the actual category IDs distinct, and offer only types available for that tile.
-export function ticketCategorySlots(types) {
-  const slots=new Map();
-  for(const type of Array.isArray(types)?types:[]) {
-    if(!['incident','request'].includes(type?.id))continue;
-    for(const category of ticketCategories(type)) {
-      const key=JSON.stringify([category.asset_kind??null,category.label]);
-      if(!slots.has(key))slots.set(key,{key,label:category.label,assetKind:category.asset_kind??null,choices:[]});
-      slots.get(key).choices.push({kind:type.id,id:String(category.id)});
-    }
-  }
-  const order=['apartment','parking','resident_card','car_card'];
-  const rank=slot=>order.includes(slot.assetKind)?order.indexOf(slot.assetKind):order.length;
-  return [...slots.values()].sort((a,b)=>rank(a)-rank(b));
+const managerRoles=['owner','co_owner','tenant_representative'];
+export function canRequestService(catalog,apartment) {
+  if (apartment) return apartment.can_request_services ?? managerRoles.includes(apartment.role);
+  return catalog?.can_request_services ?? (catalog?.apartments??[]).some(a=>a.can_request_services ?? managerRoles.includes(a.role));
 }
-export function ticketSlotChoice(slot,kind) {
-  return slot?.choices.find(choice=>choice.kind===kind)??slot?.choices[0]??null;
+
+// Service is the action the resident wants, not the asset used for GLPI routing.
+// Never merge incident and request actions, even when they target the same asset.
+export function ticketServiceSlots(catalog,apartment) {
+  return (Array.isArray(catalog?.types)?catalog.types:[]).flatMap(type=>{
+    if (!['incident','request'].includes(type?.id) || (type.id==='request'&&!canRequestService(catalog,apartment))) return [];
+    return ticketCategories(type).map(category=>({key:`${type.id}:${category.id}`,kind:type.id,id:String(category.id),label:category.service_label??`${type.id==='incident'?'Báo sự cố':'Yêu cầu dịch vụ'}: ${category.label}`,assetKind:category.asset_kind??null}));
+  });
 }

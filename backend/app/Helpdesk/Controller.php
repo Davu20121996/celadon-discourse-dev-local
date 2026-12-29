@@ -62,22 +62,30 @@ final class Controller
         return Crm::operationalMemberships()->where('user_id',$user)->whereIn('role',self::TICKET_ROLES)->exists();
     }
 
+    private function canRequestService(array $apartments, ?object $selected=null): bool
+    {
+        return $selected ? in_array($selected->role,Crm::MANAGERS,true) : (bool)array_intersect(array_column($apartments,'role'),Crm::MANAGERS);
+    }
+
     public function catalog(Request $r)
     {
         $uid=$this->user($r)->id;
         $apartments=$this->apartments($uid);
+        $canRequest=$this->canRequestService($apartments);
         foreach($apartments as $apt){
+            $apt->can_request_services=$this->canRequestService($apartments,$apt);
             $apt->assets=array_map(fn($target)=>['kind'=>$target['kind'],'id'=>$target['id'],'code'=>$target['code'],'label'=>self::ASSET_LABELS[$target['kind']]],$this->ticketTargetsFor($apt));
             unset($apt->membership_id);
         }
         return response()->json(['data'=>[
             'types'=>[
                 ['id'=>'incident','label'=>'Báo sự cố','categories'=>$this->categories('incident')],
-                ['id'=>'request','label'=>'Yêu cầu dịch vụ','categories'=>$this->categories('request')],
+                ...($canRequest ? [['id'=>'request','label'=>'Yêu cầu dịch vụ','categories'=>$this->categories('request')]] : []),
             ],
             'apartments'=>$apartments,'resident_roles'=>$this->roles($apartments),
             'urgencies'=>[1,2,3,4,5],
             'can_create_ticket'=>$this->canCreateTicket($uid),
+            'can_request_services'=>$canRequest,
             'demo_enabled'=>Demo::enabled(),
         ]]);
     }
@@ -204,6 +212,9 @@ final class Controller
             abort_unless($apt,403,'helpdesk_apartment_forbidden');
             $location = 'Căn hộ '.$apt->code;
         }
+        // Roles are derived from active memberships, never from submitted tags.
+        // Previously accepted requests may retry their original immutable payload.
+        if (!$existing && $d['kind']==='request') abort_unless($this->canRequestService($apartments,$apt),403,'helpdesk_service_forbidden');
         // An asset category classifies a ticket independently of whether a
         // resident knows the precise physical asset. A selected asset, if any,
         // must still match the category and belong to the authorized apartment.

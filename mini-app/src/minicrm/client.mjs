@@ -30,6 +30,7 @@ const codes = {
   helpdesk_category_asset_mismatch: 'Vui lòng chọn tài sản đúng loại danh mục.',
   helpdesk_asset_requires_apartment: 'Vui lòng chọn căn hộ trước khi gửi yêu cầu.',
   helpdesk_category_invalid: 'Danh mục chưa được cấp. Vui lòng làm mới.',
+  helpdesk_service_forbidden: 'Chỉ chủ hộ, đồng sở hữu hoặc khách thuê ủy quyền của căn hộ được gửi yêu cầu dịch vụ.',
   helpdesk_apartment_forbidden: 'Bạn không có quyền gửi yêu cầu cho căn hộ này.',
   helpdesk_key_conflict: 'Nội dung đã thay đổi sau khi gửi. Hãy kiểm tra Yêu cầu của tôi.',
 
