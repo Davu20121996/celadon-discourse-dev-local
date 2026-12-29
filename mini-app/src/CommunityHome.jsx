@@ -85,7 +85,7 @@ function CommunityBanners({ onTopic, slides }) {
 }
 
 const promotedCategories = new Set(['operations', 'feedback', 'maintenance']);
-const homeCategories = categories.filter(({ key }) => !promotedCategories.has(key));
+const homeCategories = categories.filter(({ key }) => !promotedCategories.has(key) && key !== 'review');
 
 export function CategoryGrid({ onCategory, items = categories }) {
   return (

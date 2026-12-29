@@ -1156,6 +1156,43 @@ final class MiniAppForumInteractionTest extends TestCase
 
     }
 
+    public function test_review_category_requires_configured_path_and_real_discourse_actor_permission(): void
+    {
+        config(['services.discourse.review_category_path' => '']);
+        \App\Models\ServiceConnection::create([
+            'service' => 'discourse_miniapp', 'base_url' => self::FORUM,
+            'credentials' => ['secret' => '', 'category_version' => 3, 'categories' => ['management' => '/c/board/5']],
+        ]);
+        $this->getJson('/api/v1/forum/categories/review/topics')->assertNotFound();
+        config(['services.discourse.review_category_path' => '/c/miniapp-review/54']);
+        $this->getJson('/api/v1/forum/categories/review/topics')->assertForbidden();
+        $allowed = false;
+        Http::fake([
+            'https://graph.zalo.me/v2.0/me?fields=id' => Http::response(['id' => 'reviewer']),
+            self::FORUM.'/u/by-external/*' => Http::response(['user'=>['id'=>92,'username'=>'reviewer','active'=>true,'groups'=>[]]]),
+            self::FORUM.'/c/miniapp-review/54/l/latest.json*' => function (Request $request) use (&$allowed) {
+                $this->assertTrue($request->hasHeader('Api-Key','writer-key'));
+                $this->assertTrue($request->hasHeader('Api-Username','reviewer'));
+                return $allowed ? Http::response(['topic_list'=>['topics'=>[
+                    ['id'=>93,'title'=>'Sample image','category_id'=>54],
+                    ['id'=>94,'title'=>'Other category','category_id'=>5],
+                ]]]) : Http::response([],403);
+            },
+            self::FORUM.'/t/93.json' => fn (Request $request) => Http::response([
+                'id'=>93,'title'=>'Sample image','category_id'=>54,
+                'post_stream'=>['stream'=>[15],'posts'=>[['id'=>15,'post_number'=>1,'cooked'=>'<p>Sample image</p>']]],
+            ]),
+        ]);
+        $path = self::API.'/read/category?category=review';
+        $this->postJson($path,['access_token'=>'reviewer-token','admin'=>true])->assertNotFound();
+        $allowed = true;
+        $this->postJson($path,['access_token'=>'reviewer-token'])->assertOk()
+            ->assertJsonCount(1,'topics')->assertJsonPath('topics.0.id','93');
+        $this->getJson('/api/v1/forum/topics/93')->assertNotFound();
+        $this->postJson(self::API.'/read/topic?topic_id=93',['access_token'=>'reviewer-token'])
+            ->assertOk()->assertJsonPath('topic.id','93');
+    }
+
     private function topic(array $postIds = [15]): array
     {
         return ['id' => 42, 'title' => 'Tin cư dân', 'post_stream' => [

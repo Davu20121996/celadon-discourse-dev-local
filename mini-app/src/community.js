@@ -92,4 +92,8 @@ export const banners = topicCatalog.banners.map(({ key, label: title, heading, d
 });
 
 // Privacy has its own tab and should not be duplicated in the category grids.
-export const categories = topicCatalog.categories.filter(({ key }) => key !== 'privacy');
+export const reviewCategoryEnabled = import.meta.env.VITE_MINIAPP_REVIEW_CATEGORY === 'true';
+export const categories = [
+  ...topicCatalog.categories.filter(({ key }) => key !== 'privacy'),
+  ...(reviewCategoryEnabled ? [{ key:'review', label:'Dev · Kiểm thử', icon:'message', tone:'amethyst' }] : []),
+];

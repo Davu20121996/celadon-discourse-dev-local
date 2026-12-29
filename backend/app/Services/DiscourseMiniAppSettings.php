@@ -11,7 +11,7 @@ final class DiscourseMiniAppSettings
 
     public const CATEGORY_VERSION = 3;
 
-    public const MEMBER_CATEGORIES = ['management', 'maintenance'];
+    public const MEMBER_CATEGORIES = ['management', 'maintenance', 'review'];
 
     public static function mappedCategoryIds(array $settings): array
     {
@@ -47,7 +47,7 @@ final class DiscourseMiniAppSettings
 
     public static function categoryKeys(): array
     {
-        return array_column(self::catalog()['categories'], 'key');
+        return [...array_column(self::catalog()['categories'], 'key'), 'review'];
     }
 
     public static function defaultCategories(string $url): array
@@ -57,6 +57,17 @@ final class DiscourseMiniAppSettings
         }
 
         return array_column(self::catalog()['categories'], 'path', 'key');
+    }
+
+    /** The review build uses an explicitly configured category, never a staff proxy. */
+    private static function withReviewCategory(array $categories, string $baseUrl): array
+    {
+        unset($categories['review']);
+        $review = self::categoryPath(trim((string) config('services.discourse.review_category_path')), $baseUrl);
+        if ($review !== null && !in_array(basename($review), array_map('basename', $categories), true)) {
+            $categories['review'] = $review;
+        }
+        return $categories;
     }
 
     public static function current(): array
@@ -82,7 +93,7 @@ final class DiscourseMiniAppSettings
                 'callback' => $saved->base_url === '' ? '' : $saved->base_url.'/session/sso_login',
                 'secret' => $credentials['secret'],
                 'topics' => $credentials['topics'] ?? [],
-                'categories' => $categories,
+                'categories' => self::withReviewCategory($categories, $saved->base_url),
             ];
         }
 
@@ -96,7 +107,7 @@ final class DiscourseMiniAppSettings
             'callback' => $callback,
             'secret' => (string) config('bridge.discourse.secret'),
             'topics' => [],
-            'categories' => self::defaultCategories($baseUrl),
+            'categories' => self::withReviewCategory(self::defaultCategories($baseUrl), $baseUrl),
         ];
     }
 

@@ -109,3 +109,20 @@ hoặc cung cấp token thủ công; dùng SDK access token qua miniapp-api.js.
 
 Triển khai backend đã migrate Mini CRM trước, sau đó build bản testing và kiểm thử
 với tài khoản Zalo thật đã được BQL liên kết căn hộ trong Admin CRM.
+
+
+### Bản review Zalo (chuyên mục Dev/kiểm thử)
+
+Chỉ sử dụng các bài và ảnh mẫu được phép chia sẻ cho người kiểm duyệt. Không mở quyền public cho chuyên mục Dev nội bộ.
+
+- Backend/Dockhand: đặt `DISCOURSE_MINIAPP_REVIEW_CATEGORY_PATH=/c/miniapp-review/ID_THUC_TE`
+  theo đường dẫn chuyên mục thật trên cùng diễn đàn (để trống để tắt).
+- Mini App: đặt `VITE_MINIAPP_REVIEW_CATEGORY=true` khi build bản review.
+  Bản cư dân thông thường để `false`.
+- Người review đăng nhập bằng Zalo, hoàn tất đồng bộ hồ sơ diễn đàn và phải được
+  Ban Quản trị cấp quyền **See** cho chuyên mục đó trong Discourse. Mini App gọi
+  API theo tài khoản Discourse đã liên kết, không dùng tài khoản staff để đọc thay.
+  Bài ngoài chuyên mục và chuyên mục private không được mở quyền bởi biến cấu hình.
+- Kiểm tra bài mẫu, ảnh được phép đọc, trang chi tiết, popup đồng ý tên/ảnh đại diện
+  cho tài khoản Zalo mới và bước chia sẻ số điện thoại tùy chọn. Chọn Để sau/Bỏ qua
+  không gửi số điện thoại; có thể đồng bộ lại tại Cá nhân.

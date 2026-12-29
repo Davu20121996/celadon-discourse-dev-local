@@ -7,6 +7,8 @@ import { CategoryGrid, CommunityHome } from './CommunityHome';
 import { Icon } from './icons';
 import { isZaloWebView, scanMiniAppQr } from './miniapp-api';
 import { Profile } from './Profile';
+import { PermissionSheet } from './Sheet';
+import { shouldPromptProfileConsent } from './profile-consent.mjs';
 import { HelpdeskPage } from './helpdesk/Helpdesk';
 import { withTicketApartment } from './helpdesk/catalog.mjs';
 import { CampaignPopup } from './campaigns/Campaigns';
@@ -98,6 +100,8 @@ function App() {
   const legacyCardRequest=crmRoute?.section==='card-request';
   const page = helpdeskTicket || businessTicket || crmRoute?.section==='requests' ? 'requests' : legacyCardRequest ? 'service-requests' : crmRoute ? 'minicrm' : category ? 'category' : selector ? 'topic' : path !== 'topic' && Object.prototype.hasOwnProperty.call(titles, path) ? path : 'home';
   const session = useResidentSession();
+  const [profilePromptDismissed,setProfilePromptDismissed] = useState(false);
+  const showProfilePrompt = page === 'home' && !profilePromptDismissed && shouldPromptProfileConsent(session);
   useEffect(()=>{
     const reset=()=>{if(document.visibilityState==='hidden')apartmentContext.current=null;};
     document.addEventListener('visibilitychange',reset);
@@ -130,7 +134,7 @@ function App() {
         : back.startsWith('privacy') ? 'Về quyền riêng tư'
           : back.startsWith('topic/') ? 'Về bài viết' : 'Về trang chủ';
   const section = (page === 'topic' ? back : feedPath).split('?')[0];
-  const memberSession = ['category/maintenance', 'category/management'].includes(section) ? session.status : undefined;
+  const memberSession = ['category/maintenance', 'category/management', 'category/review'].includes(section) ? session.status : undefined;
   const activeTab = section.startsWith('category/') && section !== 'category/management' ? 'forum' : section;
   const fallbackId = bannerByKey.get(selector)?.fallbackId;
 
@@ -271,7 +275,14 @@ function App() {
         <span className="forum-sync-toast__icon" aria-hidden="true"><Icon name="check" /></span>
         <div><strong>Đã cập nhật thông tin</strong><p>Hồ sơ của bạn đã đồng bộ với diễn đàn.</p></div>
       </div>}
-      <CampaignPopup enabled={isZaloWebView()} home={page==='home'} navigate={navigate} onTopic={showTopic}/>
+      {showProfilePrompt && <PermissionSheet
+        onClose={()=>setProfilePromptDismissed(true)}
+        onConfirm={sharePhone=>{setProfilePromptDismissed(true);session.syncProfile({sharePhone});}}
+        userName={session.member?.display_name} userAvatar={session.member?.avatar}
+        userPhone={session.member?.phone_masked} allowPhoneSharing={!session.member?.phone_verified}
+      />}
+      {page==='home' && profilePromptDismissed && (session.error || session.phoneNotice) && <p className="service-notice" role="status">{session.error || session.phoneNotice} <button type="button" className="secondary-button" onClick={()=>navigate('profile')}>Cá nhân</button></p>}
+      <CampaignPopup enabled={isZaloWebView() && session.status!=='loading' && !showProfilePrompt && !session.saving} home={page==='home'} navigate={navigate} onTopic={showTopic}/>
       <AppNavigation page={activeTab} navigate={navigate} requestCount={helpdeskSummary.payload?.data?.open_count ?? 0} />
     </div>
   );

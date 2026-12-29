@@ -95,7 +95,7 @@ export function Profile({ session, navigate }) {
       {sheetMode && <PermissionSheet
         onClose={() => setSheetMode(null)}
         onConfirm={handleConfirm}
-        allowPhoneSharing={sheetMode === 'profile'}
+        allowPhoneSharing={sheetMode === 'profile' || (sheetMode === 'name-avatar' && !member?.phone_verified)}
         userAvatar={member?.avatar}
         userName={member?.display_name}
         userPhone={member?.phone_masked}

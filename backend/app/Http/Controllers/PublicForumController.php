@@ -41,6 +41,7 @@ final class PublicForumController extends Controller
         abort_unless(in_array($category, DiscourseMiniAppSettings::categoryKeys(), true), 404);
         $settings = DiscourseMiniAppSettings::current();
         $path = $settings['categories'][$category] ?? null;
+        abort_if($category === 'review' && $path === null, 404);
         $memberIds = DiscourseMiniAppSettings::memberCategoryIds($settings);
         $protected = in_array($category, DiscourseMiniAppSettings::MEMBER_CATEGORIES, true)
             || ($path && in_array(basename($path), $memberIds, true));
