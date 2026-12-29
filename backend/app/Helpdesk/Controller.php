@@ -248,9 +248,12 @@ final class Controller
         if ($row->resident_roles===null && $row->sync_state==='queued') {
             (clone $q)->where('sync_state','queued')->whereNull('resident_roles')->update(['resident_roles'=>$residentRoles]);
         }
-        // Use the explicitly configured requester mode for unpinned tickets.
-        // Once a requester is pinned, preserve it across retries and mode changes.
-        $requesterMode=(int)$row->requester_id>0?$row->requester_mode:(string)config('helpdesk.requester_mode','service');
+        // A queued ticket has no remote ID and no ambiguous POST. Permit an
+        // explicitly configured move from resident requester to the shared account.
+        // Already created or uncertain tickets never change requester.
+        $configuredMode=(string)config('helpdesk.requester_mode','service');
+        $switchToService=$configuredMode==='service'&&$row->requester_mode==='resident'&&$row->sync_state==='queued'&&!$row->glpi_id;
+        $requesterMode=(int)$row->requester_id>0&&!$switchToService?$row->requester_mode:$configuredMode;
         if(!in_array($requesterMode,['service','resident'],true))return $this->queuedFailure($q,'Invalid HELPDESK_REQUESTER_MODE.');
         try {
             $client=GlpiClient::configured();
@@ -261,14 +264,14 @@ final class Controller
             if (!in_array($e->getStatusCode(),[409,503],true)) throw $e;
             return $this->queuedFailure($q,$e->getStatusCode()===409?'GLPI requester not found: check active Zalo-linked GLPI account and User read permission.':$e->getMessage());
         }
-        abort_unless((int)$row->requester_id===0 || (int)$row->requester_id===$requester,409,'helpdesk_key_conflict');
+        abort_unless($switchToService || (int)$row->requester_id===0 || (int)$row->requester_id===$requester,409,'helpdesk_key_conflict');
         // Use only a server-verified apartment mapping. Common-area tickets have no asset.
         $asset=null;$generalWithoutLink=false;
         if($row->apartment_id){
             // ITIL classification is independent of associated-item capability.
-            // Preserve a previously pinned asset, but do not block a new ticket
-            // merely because the deployed API has no associated-item endpoint.
-            try{$generalWithoutLink=!$row->glpi_apartment_asset_id&&!$row->glpi_target_asset_id&&!$client->supportsTicketAssetLinks();}
+            // A safely queued ticket has no confirmed remote creation; preserve
+            // the asset code in text even if a prior attempt pinned an asset.
+            try{$generalWithoutLink=!$client->supportsTicketAssetLinks();}
             catch(GlpiApiException $e){return $this->queuedFailure($q,$e->getMessage());}
         }
         if($row->apartment_id&&!$generalWithoutLink){
@@ -281,7 +284,7 @@ final class Controller
 
         try{$client->assertTicketCapabilities($requester,$asset);}
         catch(GlpiApiException $e){return $this->queuedFailure($q,$e->getMessage());}
-        if ((clone $q)->where('sync_state','queued')->whereNull('glpi_id')->whereIn('requester_id',[0,$requester])->update(['sync_state'=>'working','sync_error'=>null,'requester_id'=>$requester,'requester_mode'=>$requesterMode,($row->asset_kind?'glpi_target_asset_id':'glpi_apartment_asset_id')=>$asset,'updated_at'=>now()])) {
+        if ((clone $q)->where('sync_state','queued')->whereNull('glpi_id')->where('requester_id',(int)$row->requester_id)->update(['sync_state'=>'working','sync_error'=>null,'requester_id'=>$requester,'requester_mode'=>$requesterMode,($row->asset_kind?'glpi_target_asset_id':'glpi_apartment_asset_id')=>$asset,'updated_at'=>now()])) {
             $row=(clone $q)->first();
             $roleLabels=array_map(fn ($role)=>self::ROLE_LABELS[$role] ?? $role,json_decode($row->resident_roles,true) ?? []);
             $categoryLabel=$row->category_label??$category['label']??null;
@@ -449,13 +452,13 @@ final class Controller
                 $q->update(['sync_state'=>'blocked','sync_error'=>'GLPI ticket requester, entity or MiniApp reference verification failed.','remote_status'=>null,'remote_validation'=>null,'checked_at'=>now(),'updated_at'=>now()]);
                 return null;
             }
-            if($row->glpi_apartment_asset_id&&!$row->glpi_apartment_linked_at){
+            if($row->glpi_apartment_asset_id&&!$row->glpi_apartment_linked_at&&$client->supportsTicketAssetLinks()){
                 // Verify requester/entity via helpdeskSnapshot before writing the relationship.
                 if(GlpiSlots::ticketApartment($client,(int)$row->apartment_id,(int)$row->entity_id)!==(int)$row->glpi_apartment_asset_id)return null;
                 $client->ensureTicketApartment((int)$remote,(int)$row->glpi_apartment_asset_id);
                 $q->update(['glpi_apartment_linked_at'=>now()]);
             }
-            if($row->asset_kind&&$row->glpi_target_asset_id&&!$row->glpi_target_linked_at){
+            if($row->asset_kind&&$row->glpi_target_asset_id&&!$row->glpi_target_linked_at&&$client->supportsTicketAssetLinks()){
                 if(!$row->glpi_target_asset_id||GlpiSlots::ticketTarget($client,(int)$row->apartment_id,$row->asset_kind,(int)$row->asset_local_id,$row->asset_code,(int)$row->entity_id)!==(int)$row->glpi_target_asset_id)return null;
                 $client->ensureTicketAsset((int)$remote,$row->asset_kind,(int)$row->glpi_target_asset_id);
                 $q->update(['glpi_target_linked_at'=>now()]);

@@ -9,7 +9,7 @@ import './helpdesk.css';
 
 const status = {1:'Mới',2:'Đang xử lý',3:'Đã lên kế hoạch',4:'Đang chờ',5:'Đã giải quyết',6:'Đã đóng'};
 const sync = {queued:'Chờ gửi GLPI',working:'Đang gửi',uncertain:'Chờ đối chiếu GLPI',checking:'Chờ xác nhận ticket',blocked:'BQL cần kiểm tra quyền liên kết'};
-const kinds = {incident:'Báo sự cố', request:'Yêu cầu dịch vụ'};
+const kinds = {incident:'Báo sự cố', request:'Yêu cầu dịch vụ',card_request:'Cấp thẻ',card_lost:'Báo mất thẻ'};
 const categoryIcons={apartment:'home',parking:'parking',resident_card:'residentCard',car_card:'carCard'};
 const urgencies = ['','Rất thấp','Thấp','Bình thường','Cao','Rất cao'];
 function key() {
@@ -96,6 +96,7 @@ function Catalog({navigate,refreshSummary,apartmentId,kind,setKind}) {
           <div className="hd-categories" role="group" aria-labelledby="hd-category-title">
             <h2 id="hd-category-title">Chọn dịch vụ</h2>
             {['request','incident'].map(serviceKind=>{const items=slots.filter(slot=>slot.kind===serviceKind);return items.length>0&&<div key={serviceKind}><h3 className="hd-service-heading">{kinds[serviceKind]}</h3><div className="hd-service-list">{items.map(slot=><button key={slot.key} type="button" className={'hd-category-slot'+(selectedSlot?.key===slot.key?' selected':'')} aria-pressed={selectedSlot?.key===slot.key} onClick={()=>selectSlot(slot)}><span className="hd-category-icon"><Icon name={categoryIcons[slot.assetKind]??'serviceRequest'}/></span><strong>{slot.label}</strong>{selectedSlot?.key===slot.key&&<span className="hd-category-check"><Icon name="check"/></span>}</button>)}</div></div>;})}
+            {selectedApartment&&['owner','co_owner','tenant_representative'].includes(selectedApartment.role)&&<div className="hd-service-list"><button type="button" className="hd-category-slot" onClick={()=>navigate('minicrm/apartments/'+selectedApartment.id+'/request-card')}><span className="hd-category-icon"><Icon name="residentCard"/></span><strong>Cấp thẻ cư dân / thẻ ô tô</strong></button></div>}
           </div>
           {!slots.length&&<div className="hd-error" role="alert"><p>Chưa có dịch vụ được cấp quyền. Vui lòng liên hệ BQL.</p><button type="button" className="secondary-button" onClick={resource.reload}>Làm mới dịch vụ</button></div>}
           {selectedSlot&&<>

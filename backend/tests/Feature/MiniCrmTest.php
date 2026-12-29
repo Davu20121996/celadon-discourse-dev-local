@@ -85,6 +85,10 @@ final class MiniCrmTest extends TestCase
         $this->patchJson(self::ADMIN."/cards/$card", ['status'=>'active','code'=>'AUDIT-1'])->assertOk();
         $this->asResident($owner);
         $this->postJson(self::API."/cards/$card/report-lost")->assertOk();
+        $this->assertDatabaseHas('minicrm_service_requests',['reference'=>'card_lost:'.$card,'kind'=>'card_lost','apartment_id'=>$a,'workflow_stage'=>'submitted']);
+        $this->postJson(self::API."/cards/$card/report-lost")->assertConflict();
+        $this->assertSame(1,Crm::table('service_requests')->where('reference','card_lost:'.$card)->count());
+        $this->getJson(self::ADMIN.'/tickets?kind=card_lost')->assertOk()->assertJsonPath('data.0.reference','card_lost:'.$card);
         $logs = $this->getJson(self::ADMIN."/audit-logs?apartment_id=$a&per_page=20")->assertOk()->assertJsonPath('data.0.action','card.lost')->json('data');
         $context = json_decode($logs[0]['context'],true);
         $this->assertSame($a,$context['apartment_id']);
@@ -701,6 +705,45 @@ final class MiniCrmTest extends TestCase
         $this->assertSame(1,\App\MiniCrm\Services\ServiceRequests::sync('card:'.$pending));
         $this->assertSame([3,4,4],$decisions);
         $this->assertSame(4,$tickets);
+    }
+
+    public function test_lost_card_creates_separate_glpi_incident_and_feed_respects_roles(): void
+    {
+        $this->admin();
+        $a=$this->apartment('LOSS-TICKET');
+        $owner=User::factory()->create();$resident=User::factory()->create();$other=User::factory()->create();
+        $this->member($a,$owner,'owner');$m=$this->member($a,$resident);$this->member($a,$other);
+        $card=$this->postJson(self::ADMIN."/apartments/$a/cards",['membership_id'=>$m,'type'=>'resident'])->assertCreated()->json('data.id');
+        $this->patchJson(self::ADMIN."/cards/$card",['status'=>'active','code'=>'LOSS-01'])->assertOk();
+        $this->asResident($resident);
+        config(['minicrm.glpi_enabled'=>true,'minicrm.glpi_approver_id'=>11,'services.glpi.base_url'=>'https://glpi.example.test','services.glpi.user_token'=>'test-token']);
+        $created=0;
+        \Illuminate\Support\Facades\Http::fake(function($req) use (&$created){
+            $endpoint=basename($req->url());
+            if($endpoint==='Ticket'&&$req->method()==='POST'){
+                $created++;
+                $this->assertSame(1,$req['input']['type']);
+                $this->assertStringContainsString('card_lost:',$req['input']['name']);
+                $this->assertStringContainsString('LOSS-01',$req['input']['content']);
+                return \Illuminate\Support\Facades\Http::response(['id'=>501],201);
+            }
+            return match($endpoint){
+                'initSession'=>\Illuminate\Support\Facades\Http::response(['session_token'=>'test-session']),
+                'killSession'=>\Illuminate\Support\Facades\Http::response([]),
+                'getFullSession'=>\Illuminate\Support\Facades\Http::response(['session'=>['glpiID'=>11]]),
+                default=>\Illuminate\Support\Facades\Http::response([[$endpoint=>true]]),
+            };
+        });
+        $this->postJson(self::API."/cards/$card/report-lost")->assertOk();
+        $this->assertDatabaseHas('minicrm_service_requests',['reference'=>'card_lost:'.$card,'ticket_id'=>501,'sync_status'=>'synced']);
+        $this->assertSame(1,$created);
+        $this->postJson(self::API."/cards/$card/report-lost")->assertConflict();
+        $this->assertSame(1,$created);
+        foreach ([$resident,$owner,$other] as $viewer) {
+            $this->asResident($viewer);
+            $rows=\App\Helpdesk\RequestFeed::business($viewer->id)->get();
+            $this->assertSame($viewer->id===$other->id?0:1,$rows->count());
+        }
     }
 
     public function test_glpi_approval_is_independent_of_blocked_owner_change_and_link_retry(): void

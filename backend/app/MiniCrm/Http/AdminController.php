@@ -438,6 +438,13 @@ final class AdminController
             });
     }
 
+    public function retryBusinessTicket(Request $r,int $serviceRequest)
+    {
+        Crm::allow($r,'bql');
+        $row=\App\MiniCrm\Services\ServiceRequests::retryBusiness($serviceRequest);
+        return $this->ok(['ticket_id'=>$row->ticket_id,'sync_status'=>$row->sync_status,'sync_error'=>$row->sync_error]);
+    }
+
     public function serviceRequestProgress(Request $r,int $serviceRequest)
     {
         Crm::allow($r,'bql');
@@ -468,9 +475,9 @@ final class AdminController
     {
         Crm::allow($r,'bql');
         $row = \App\MiniCrm\Services\ServiceRequests::ensureVerificationTicket($verification);
-        abort_unless($row->ticket_id && $row->approval_id,409,
+        abort_unless(\App\MiniCrm\Services\ServiceRequests::approvalReady($row),409,
             str_starts_with($row->sync_status,'uncertain_') || $row->sync_status === 'working' ? 'glpi_sync_review' : 'glpi_ticket_not_ready');
-        return $this->ok(['ticket_id'=>$row->ticket_id,'approval_id'=>$row->approval_id,'sync_status'=>$row->sync_status]);
+        return $this->ok(['ticket_id'=>$row->ticket_id,'approval_id'=>$row->approval_id,'approval_mode'=>$row->glpi_approval_mode,'sync_status'=>$row->sync_status]);
     }
 
     public function verificationProgress(Request $r, int $verification)

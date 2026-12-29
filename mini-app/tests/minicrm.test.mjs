@@ -32,6 +32,7 @@ test('activation rejection is presented as a business permission error', async (
 test('Mini CRM route is internal to the Zalo Mini App', () => {
   assert.deepEqual(parseCrmRoute('minicrm'), { section: 'apartments' });
   assert.deepEqual(parseCrmRoute(apartmentRoute(42)), { section: 'apartment', id: '42' });
+  assert.deepEqual(parseCrmRoute(apartmentRoute(42)+'/request-card'), { section: 'apartment', id: '42', requestCard: true });
   assert.deepEqual(parseCrmRoute(verificationRoute(42)), { section: 'verifications', id: '42' });
   assert.deepEqual(parseCrmRoute('minicrm/cards'), { section: 'cards' });
   assert.deepEqual(parseCrmRoute('minicrm/members'), { section: 'members' });

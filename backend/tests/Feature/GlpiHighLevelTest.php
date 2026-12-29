@@ -211,6 +211,51 @@ final class GlpiHighLevelTest extends TestCase
         $this->assertDatabaseHas('minicrm_service_requests',['reference'=>'card:'.$id,'sync_status'=>'synced','approval_id'=>null,'glpi_apartment_linked_at'=>null]);
     }
 
+    public function test_checkout_retries_missing_asset_endpoint_using_shared_oauth_and_preserves_reference(): void
+    {
+        config(['minicrm.glpi_enabled'=>true,'minicrm.glpi_approver_id'=>42]);
+        $this->actingAs(BackendAdmin::forceCreate(['id'=>1,'email'=>'checkout-api@example.test','password'=>'password']),'backend_admin');
+        DB::table('minicrm_settings')->where('id',1)->update(['is_active'=>true]);
+        $apt=DB::table('minicrm_apartments')->insertGetId(['code'=>'S2-0-21','building'=>'S2','floor'=>'0','bedrooms'=>2,'is_active'=>true,'created_at'=>now(),'updated_at'=>now()]);
+        DB::table('helpdesk_categories')->where('kind','request')->where('asset_kind','apartment')->update(['glpi_id'=>17]);
+        $details=json_encode(['actor'=>'user:123','actor_name'=>'Test resident','user_id'=>123,'action'=>'membership.checked_out']);
+        $base=['kind'=>'member_removal','apartment_id'=>$apt,'details'=>$details,'status'=>'approved','workflow_stage'=>'submitted','created_at'=>now(),'updated_at'=>now()];
+        $id=DB::table('minicrm_service_requests')->insertGetId($base+['reference'=>'checkout:8','sync_status'=>'failed_create_ticket','sync_error'=>'GLPI High-Level API has no Ticket associated-item endpoint. Asset ticket remains queued; GLPI needs a version exposing this route.']);
+        DB::table('minicrm_service_requests')->insert($base+['reference'=>'checkout:9','sync_status'=>'uncertain_create_ticket']);
+        $posts=0;$title='';$status=1;$content='';
+        $schema=fn($fields)=>['requestBody'=>['content'=>['application/json'=>['schema'=>['properties'=>array_fill_keys($fields,['type'=>'string'])]]]]];
+        Http::fake(function(Request $r)use(&$posts,&$title,&$status,&$content,$schema){
+            $path=parse_url($r->url(),PHP_URL_PATH);
+            if($path==='/api.php/token')return $this->token($r);
+            if($path==='/api.php/v3.0/Administration/User/Me')return Http::response(['id'=>42]);
+            if($path==='/api.php/v3.0/doc.json')return Http::response(['paths'=>['/Assistance/Ticket'=>['post'=>$schema(['name','content','entity','type','category'])],'/Assistance/Ticket/{id}'=>['patch'=>$schema(['content','status'])]]]);
+            if($path==='/api.php/v3.0/Assistance/Ticket'&&$r->method()==='POST'){
+                $posts++;$title=$r['name'];$content=$r['content'];
+                $this->assertStringContainsString('checkout:8',$title);
+                $this->assertStringContainsString('S2-0-21',$content);
+                $this->assertStringContainsString('Test resident',$content);
+                $this->assertStringContainsString('not associated via API',$content);
+                $this->assertSame(17,$r['category']);
+                return Http::response(['id'=>88],201);
+            }
+            if($path==='/api.php/v3.0/Assistance/Ticket/88'){
+                $this->assertTrue($r->hasHeader('GLPI-Entity','4'));
+                if($r->method()==='PATCH'){if(isset($r['status']))$status=$r['status'];return Http::response([],200);}
+                return Http::response(['id'=>88,'name'=>$title,'entity'=>['id'=>4],'status'=>$status]);
+            }
+            $this->fail('Unexpected route '.$path);
+        });
+        $this->assertSame(1,\App\MiniCrm\Services\ServiceRequests::sync());
+        $this->assertDatabaseHas('minicrm_service_requests',['reference'=>'checkout:8','ticket_id'=>88,'sync_status'=>'synced','glpi_apartment_linked_at'=>null]);
+        $this->assertDatabaseHas('minicrm_service_requests',['reference'=>'checkout:9','sync_status'=>'uncertain_create_ticket','ticket_id'=>null]);
+        $this->assertSame(0,\App\MiniCrm\Services\ServiceRequests::sync());
+        $this->assertSame(1,$posts);
+        $path='/api/v1/minicrm/admin/service-requests/'.$id.'/progress';
+        $this->patchJson($path,['stage'=>'received'])->assertOk();
+        $this->assertSame(1,\App\MiniCrm\Services\ServiceRequests::sync('checkout:8'));
+        $this->assertSame(3,$status);$this->assertSame(1,$posts);
+    }
+
     public function test_bulk_clone_keeps_approved_demo_and_skips_other_dev_assets(): void
     {
         $this->actingAs(BackendAdmin::forceCreate(['id'=>1,'email'=>'default@example.test','password'=>'password']),'backend_admin');

@@ -1390,12 +1390,12 @@ async function decideVerification(id, decision, refresh, row=null) {
 /* ---------------- Unified ticket queue ---------------- */
 
 const ticketKinds = {
-  verification:'Xác minh căn hộ', card_request:'Cấp thẻ', member_unlink:'Tự hủy liên kết',
+  verification:'Xác minh căn hộ', card_request:'Cấp thẻ', card_lost:'Báo mất thẻ', member_unlink:'Tự hủy liên kết',
   member_removal:'Trả căn / xóa thành viên', member_change:'Phân loại cư dân',
   incident:'Báo sự cố', request:'Yêu cầu hỗ trợ',
 };
 const ticketTypeTabs = [
-  ['', 'Tất cả'], ['verification', 'Xác minh'], ['card_request', 'Cấp thẻ'],
+  ['', 'Tất cả'], ['verification', 'Xác minh'], ['card_request', 'Cấp thẻ'], ['card_lost', 'Báo mất thẻ'],
   ['unlink', 'Hủy liên kết / trả căn'], ['helpdesk', 'Hỗ trợ GLPI'], ['member_change', 'Phân loại cư dân'],
 ];
 const ticketTabForKind = kind => ({
@@ -1417,18 +1417,19 @@ function queueActions(row, glpiEnabled, glpiBase) {
     }
     return '<span class="small muted">Đã lưu nội bộ · Chờ đối chiếu GLPI</span>';
   }
-  if (['done','rejected'].includes(row.workflow_stage)) return openGlpi || '—';
+  const retryBusiness = row.source==='service' && glpiEnabled && ['queued','failed_create_ticket','retry_update','uncertain_create_ticket'].includes(row.sync_status) ? btn('retry-business',row.sync_status==='uncertain_create_ticket'?'Đối chiếu GLPI':'Đồng bộ lại GLPI') : '';
+  if (['done','rejected'].includes(row.workflow_stage)) return retryBusiness+openGlpi || '—';
   if (row.source==='verification' && row.status==='approved') {
     return `<div class="row-actions ticket-actions"><a class="btn btn--secondary btn--sm" href="#/apartments/${row.apartment_id}">Xử lý căn hộ</a>${row.link_status==='blocked'?btn('link','Hoàn thành liên kết','btn--primary'):''}${openGlpi}</div>`;
   }
   const stage=row.workflow_stage;
   const advance=stage==='submitted'?btn('received','Tiếp nhận'):stage==='received'?btn('processing','Đang xử lý'):'';
   if (row.source==='service') {
-    return `<div class="row-actions ticket-actions">${advance}${stage==='processing'?btn('done','Hoàn thành','btn--primary'):''}${btn('rejected','Từ chối','btn--danger-ghost')}${openGlpi}</div>`;
+    return `<div class="row-actions ticket-actions">${advance}${stage==='processing'?btn('done','Hoàn thành','btn--primary'):''}${btn('rejected','Từ chối','btn--danger-ghost')}${retryBusiness}${openGlpi}</div>`;
   }
   if (row.status!=='pending') return openGlpi || '—';
   const required=row.source==='verification'?glpiEnabled:Boolean(row.sync_status || (glpiEnabled && Number(row.operational)===1));
-  const ready=!required || (row.ticket_id && (row.approval_id || (row.source==='card' && row.glpi_approval_mode==='local_status' && row.sync_status==='synced')));
+  const ready=!required || (row.ticket_id && (row.approval_id || (row.glpi_approval_mode==='local_status' && row.sync_status==='synced')));
   return `<div class="row-actions ticket-actions">${advance}
     ${ready?btn('complete',row.source==='card'?'Cấp thẻ / hoàn thành':'Duyệt / hoàn thành','btn--primary'):''}
     ${ready?btn('rejected','Từ chối','btn--danger-ghost'):''}
@@ -1554,7 +1555,7 @@ async function renderTickets() {
       if(!meta.items.length){showEmpty(table,'Không tìm thấy ticket.');pager.innerHTML='';return;}
       table.innerHTML=`<table class="data-table ticket-table"><thead><tr><th>Ticket / yêu cầu</th><th>Căn hộ / cư dân</th><th>Nghiệp vụ</th><th>Tiến độ</th><th>Đồng bộ GLPI</th><th>Ngày tạo</th><th>Thao tác</th></tr></thead><tbody>${meta.items.map(r=>{
         const name=ticketKinds[r.kind]??r.kind;
-        const detail=r.source==='verification'?ROLE_LABELS[r.title]:r.source==='card'?CARD_TYPE_LABELS[r.title]:r.source==='helpdesk'?r.title:'';
+        const detail=r.source==='verification'?ROLE_LABELS[r.title]:r.source==='card'?CARD_TYPE_LABELS[r.title]:r.source==='helpdesk'||r.kind==='card_lost'?r.title:'';
         const status=r.sync_status==='demo'?demoStatuses[r.status]:r.source==='helpdesk'?({pending:'Chờ duyệt GLPI',approved:'Đã duyệt GLPI',rejected:'Từ chối GLPI'})[r.status]:r.source==='card'?CARD_STATUS_LABELS[r.status]:VERIFICATION_STATUS_LABELS[r.status]??r.status;
         return `<tr><td><strong>${esc(name)}</strong>${r.demo_number?` <span class="badge badge--pending">DEMO</span>`:''}${detail?`<div class="small">${esc(detail)}</div>`:''}${r.category_label?`<div class="small muted">Danh mục: ${esc(r.category_label)}</div>`:''}<div class="small muted">${r.demo_number?esc(r.demo_number):r.ticket_id?'GLPI #'+esc(r.ticket_id):esc(r.reference)}</div>${r.approval_id?`<div class="small muted">Approval #${esc(r.approval_id)}</div>`:''}</td>
         <td>${r.apartment_id?`<a href="#/apartments/${r.apartment_id}">${esc(r.apartment_code??'Căn hộ')}</a>`:'-'}${r.asset_kind?`<div class="small">${esc(assetLabels[r.asset_kind]??r.asset_kind)} ${esc(r.asset_code??'')}${r.asset_glpi_id?` · Asset GLPI #${esc(r.asset_glpi_id)}`:r.apartment_id&&r.sync_status==='synced'?(r.asset_code?' · Chưa xác minh liên kết Asset qua API':' · Chưa có tài sản (yêu cầu cấp mới)'):''}</div>`:''}<div class="small muted">${r.user_id?`<a href="#/users/${r.user_id}">${esc(r.user_name??'#'+r.user_id)}</a>`:esc(r.user_name??'')}</div>${r.bedrooms_defaulted?`<div>${provisionalBedroomBadge(r)}</div>`:''}${r.building_defaulted||r.floor_defaulted?`<div>${provisionalLocationBadge(r)}</div>`:''}${Array.isArray(r.resident_roles)&&r.resident_roles.length?`<div>${tagsHtml(r.resident_roles)}</div>`:''}</td>
@@ -1563,7 +1564,7 @@ async function renderTickets() {
         ${r.note?`<details class="ticket-note" ${r.status==='pending'?'open':''}><summary>Ghi chú yêu cầu</summary><p>${esc(r.note)}</p></details>`:''}
         ${r.decision_note?`<details class="ticket-note"><summary>Ghi chú quyết định</summary><p>${esc(r.decision_note)}</p></details>`:''}`:''}</td>
         <td>${ticketBadge(r.workflow_stage)}${r.link_error?`<div class="small ticket-block-reason">${esc(verificationLinkReasons[r.link_error]??'Cần kiểm tra hồ sơ căn hộ.')}</div>`:''}</td>
-        <td>${esc(glpiSyncLabel(r.sync_status))}${cardGlpiModeNote(r)}${r.sync_error?`<div class="small muted">${esc(r.sync_error)}</div>`:''}</td>
+        <td>${esc(glpiSyncLabel(r.sync_status))}${cardGlpiModeNote(r)}${r.source==='service'&&r.ticket_id&&r.apartment_id&&!r.glpi_apartment_linked_at?'<div class="small muted">Căn hộ ghi trong nội dung · Chưa gắn Asset qua API</div>':''}${r.sync_error?`<div class="small muted">${esc(r.sync_error)}</div>`:''}</td>
         <td>${fmtDateTime(r.created_at)}</td><td>${queueActions(r,result.glpi_enabled,result.glpi_public_base_url)}${canSuper()?`<button type="button" class="btn btn--danger-ghost btn--sm" data-ticket-action="delete-local" data-ticket-ref="${esc(r.reference)}">${['verification','card'].includes(r.source)?'Ẩn ticket':'Xóa ticket trong DB'}</button>`:''}</td></tr>`;
       }).join('')}</tbody></table>`;
       renderPagination(pager,meta,load);
@@ -1623,6 +1624,11 @@ async function renderTickets() {
         } else if(action==='sync'){await api.post('/verifications/'+id+'/glpi-ticket',{});toast('Đã đồng bộ GLPI.');}
         else {await api.patch('/verifications/'+id+'/progress',{stage:action});toast('Đã cập nhật tiến độ.');}
       } else if(row.source==='service'){
+        if(action==='retry-business'){
+          const result=dataOf(await api.post('/service-requests/'+id+'/glpi-ticket',{}));
+          toast(result.sync_status==='synced'?'Đã đồng bộ GLPI #'+result.ticket_id:(result.sync_error||'Chưa xác nhận đồng bộ GLPI.'),result.sync_status==='synced'?undefined:'error');
+          await load();return;
+        }
         if(action==='rejected'){
           const result=await formDialog({title:'Từ chối ticket',submitLabel:'Từ chối',fields:[{name:'note',label:'Lý do',type:'textarea',required:true}],onSubmit:v=>api.patch('/service-requests/'+id+'/progress',{stage:action,note:v.note.trim()})});
           if(!result)return;
@@ -1853,7 +1859,7 @@ function initApartmentHistory(host, apartmentId) {
           const meta=pageOf(await api.get('/apartments/'+apartmentId+'/service-requests',{page,per_page:20}));
           if (!panel.isConnected) return;
           if (!meta.items.length) {showEmpty(table,'Chưa có yêu cầu nghiệp vụ.');pager.replaceChildren(); return;}
-          const kinds={member_unlink:'Tự hủy liên kết căn hộ',member_invitation:'Mời cư dân',member_removal:'Trả căn / xóa thành viên',verification:'Xác minh',member_change:'Phân loại cư dân',card_request:'Yêu cầu cấp thẻ'};
+          const kinds={member_unlink:'Tự hủy liên kết căn hộ',member_invitation:'Mời cư dân',member_removal:'Trả căn / xóa thành viên',verification:'Xác minh',member_change:'Phân loại cư dân',card_request:'Yêu cầu cấp thẻ',card_lost:'Báo mất thẻ'};
           function requestActions(r) {
             if (r.sync_status==='local_only' || !isBql()) return '';
             if (['verification','card_request'].includes(r.kind)) {

@@ -17,7 +17,7 @@ final class TicketController
     {
         Crm::allow($r,'bql');
         $f=$r->validate([
-            'kind'=>'nullable|in:verification,card_request,member_unlink,member_removal,member_change,incident,request,helpdesk,unlink,demo',
+            'kind'=>'nullable|in:verification,card_request,card_lost,member_unlink,member_removal,member_change,incident,request,helpdesk,unlink,demo',
             'stage'=>'nullable|in:submitted,received,processing,done,rejected,unknown',
             'asset_kind'=>'nullable|in:apartment,parking,resident_card,car_card,common','apartment_id'=>'nullable|integer|min:1','reference'=>'nullable|string|max:120',
             'search'=>'nullable|string|max:100','page'=>'nullable|integer|min:1','per_page'=>'nullable|integer|between:1,100',
@@ -52,15 +52,19 @@ final class TicketController
             membership.user_id as user_id, CAST(NULL AS TEXT) as note, CAST(NULL AS TEXT) as decision_note, CAST(NULL AS TEXT) as valid_until, CAST(NULL AS TEXT) as resident_roles, CAST(NULL AS TEXT) as category_label, CAST(NULL AS TEXT) as asset_kind, CAST(NULL AS TEXT) as asset_code, CAST(NULL AS BIGINT) as asset_glpi_id, apartment.bedrooms_defaulted as bedrooms_defaulted, apartment.building_defaulted as building_defaulted, apartment.floor_defaulted as floor_defaulted
         ");
         $g=Crm::table('service_requests as sr')->leftJoin('minicrm_apartments as apt','apt.id','=','sr.apartment_id')
+            ->leftJoin('minicrm_cards as loss_card',fn($join)=>$join->on('sr.reference','=',DB::raw("'card_lost:' || loss_card.id")))
+            ->leftJoin('minicrm_memberships as loss_member','loss_member.id','=','loss_card.membership_id')
+            ->leftJoin('users as loss_user','loss_user.id','=','loss_member.user_id')
+            ->leftJoin('minicrm_household_members as loss_household','loss_household.id','=','loss_card.household_member_id')
             ->whereNotIn('sr.kind',['verification','card_request','member_invitation'])
             ->where(fn ($q)=>$q->where('sr.kind','!=','member_change')->orWhere(fn ($q)=>$q
                 ->where('sr.details','not like','%"action":"membership.assigned"%')
                 ->where('sr.details','not like','%"action":"household.saved"%')))
             ->selectRaw("
                 'service' as source, CAST(sr.id AS TEXT) as id, sr.kind, sr.reference, sr.apartment_id, apt.code as apartment_code,
-                CAST(NULL AS TEXT) as user_name, sr.kind as title, sr.status, sr.workflow_stage, sr.ticket_id, sr.approval_id, sr.glpi_approval_mode, sr.glpi_apartment_asset_id, sr.glpi_apartment_linked_at,
+                COALESCE(loss_user.name,loss_household.name) as user_name, COALESCE(loss_card.code,sr.kind) as title, sr.status, sr.workflow_stage, sr.ticket_id, sr.approval_id, sr.glpi_approval_mode, sr.glpi_apartment_asset_id, sr.glpi_apartment_linked_at,
                 sr.sync_status, sr.sync_error, CAST(NULL AS TEXT) as link_error, CAST(NULL AS TEXT) as link_status, sr.created_at, 1 as operational,
-                CAST(NULL AS BIGINT) as user_id, CAST(NULL AS TEXT) as note, CAST(NULL AS TEXT) as decision_note, CAST(NULL AS TEXT) as valid_until, CAST(NULL AS TEXT) as resident_roles, CAST(NULL AS TEXT) as category_label, CAST(NULL AS TEXT) as asset_kind, CAST(NULL AS TEXT) as asset_code, CAST(NULL AS BIGINT) as asset_glpi_id, apt.bedrooms_defaulted as bedrooms_defaulted, apt.building_defaulted as building_defaulted, apt.floor_defaulted as floor_defaulted
+                loss_member.user_id as user_id, CAST(NULL AS TEXT) as note, CAST(NULL AS TEXT) as decision_note, CAST(NULL AS TEXT) as valid_until, CAST(NULL AS TEXT) as resident_roles, CAST(NULL AS TEXT) as category_label, CASE WHEN loss_card.type='car' THEN 'car_card' WHEN loss_card.id IS NOT NULL THEN 'resident_card' ELSE NULL END as asset_kind, loss_card.code as asset_code, CAST(NULL AS BIGINT) as asset_glpi_id, apt.bedrooms_defaulted as bedrooms_defaulted, apt.building_defaulted as building_defaulted, apt.floor_defaulted as floor_defaulted
             ");
         $h=DB::table('helpdesk_tickets as ht')->leftJoin('users as u','u.id','=','ht.user_id')
             ->leftJoin('minicrm_apartments as apt','apt.id','=','ht.apartment_id')

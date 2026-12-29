@@ -393,6 +393,21 @@ final class HelpdeskTest extends TestCase
         $this->assertSame(0,$this->closes);
     }
 
+    public function test_explicitly_rejected_resident_request_can_retry_with_shared_account(): void
+    {
+        $resident=$this->resident();
+        $this->reject=true;
+        $id=$this->postJson(self::API.'/tickets',$this->payload())->assertAccepted()->json('data.id');
+        $this->assertDatabaseHas('helpdesk_tickets',['id'=>$id,'requester_mode'=>'resident','sync_state'=>'queued','glpi_id'=>null]);
+        // Simulate an older pinned resident requester different from the OAuth user.
+        DB::table('helpdesk_tickets')->where('id',$id)->update(['requester_id'=>99]);
+        config(['helpdesk.requester_mode'=>'service']);
+        $this->reject=false;
+        $this->postJson(self::API.'/tickets/'.$id.'/retry')->assertCreated()->assertJsonPath('data.ticket_number',41);
+        $this->assertDatabaseHas('helpdesk_tickets',['id'=>$id,'user_id'=>$resident->id,'requester_id'=>31,'requester_mode'=>'service','sync_state'=>'synced']);
+        $this->assertSame(2,$this->posts);
+    }
+
     public function test_demo_ticket_full_lifecycle_never_contacts_glpi(): void
     {
         config(['auth.backend_admin.enabled'=>true]);

@@ -57,6 +57,7 @@ Route::prefix('api/v1/minicrm/admin')->middleware([AuthenticateCrm::class.':staf
     Route::put('groups/{group}', [A::class, 'saveGroup'])->whereNumber('group');
     Route::match(['put', 'delete'], 'groups/{group}/users/{user}', [A::class, 'groupUser'])->whereNumber(['group', 'user']);
     Route::get('apartments/{apartment}/service-requests',[A::class,'serviceRequests'])->whereNumber('apartment');
+    Route::post('service-requests/{serviceRequest}/glpi-ticket',[A::class,'retryBusinessTicket'])->whereNumber('serviceRequest');
     Route::patch('service-requests/{serviceRequest}/progress',[A::class,'serviceRequestProgress'])->whereNumber('serviceRequest');
     Route::get('verifications', [A::class, 'verifications']);
     Route::post('verifications/{verification}/glpi-ticket',[A::class,'createVerificationTicket'])->whereNumber('verification');

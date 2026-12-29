@@ -57,7 +57,7 @@ final class RequestFeed
         if(in_array($stage,['done','rejected'],true))return 'unknown';
         return now()->gt(Carbon::parse($due))?'breached':'on_track';
     }
-    private const TITLES=['verification'=>'Xác minh căn hộ','card_request'=>'Cấp thẻ','member_unlink'=>'Hủy liên kết căn hộ','member_removal'=>'Trả căn / xóa thành viên','member_change'=>'Phân loại cư dân'];
+    private const TITLES=['verification'=>'Xác minh căn hộ','card_request'=>'Cấp thẻ','card_lost'=>'Báo mất thẻ','member_unlink'=>'Hủy liên kết căn hộ','member_removal'=>'Trả căn / xóa thành viên','member_change'=>'Phân loại cư dân'];
     private function uid(Request $r): int {return (int)$r->attributes->get('helpdesk_user')->id;}
     public function index(Request $r) {
         $d=$r->validate(['apartment_id'=>'nullable|integer|min:1','status'=>'nullable|in:all,submitted,received,processing,done,rejected,unknown','page'=>'nullable|integer|min:1|max:10000']);
@@ -66,7 +66,7 @@ final class RequestFeed
             ->leftJoin('minicrm_apartments as apt','apt.id','=','helpdesk_tickets.apartment_id')
             ->selectRaw("'helpdesk' as source, CAST(helpdesk_tickets.id AS TEXT) as id, helpdesk_tickets.apartment_id, apt.code as apartment_code, kind, title, category_label, glpi_id as ticket_number, helpdesk_tickets.created_at, sla_due_at, sla_resolved_at, CASE WHEN sync_state!='synced' THEN 'submitted' WHEN remote_validation=4 THEN 'rejected' WHEN remote_status IN (1,10) THEN 'submitted' WHEN remote_status=3 THEN 'received' WHEN remote_status IN (2,4) THEN 'processing' WHEN remote_status IN (5,6) THEN 'done' ELSE 'unknown' END as progress, CASE WHEN helpdesk_tickets.user_id=? AND sync_state='synced' AND glpi_id IS NOT NULL AND remote_status IN (2,4,5) AND (remote_validation IS NULL OR remote_validation NOT IN (2,4)) THEN 1 ELSE 0 END as can_close",[$uid]);
         $b=self::business($uid)->leftJoin('minicrm_apartments as apt','apt.id','=','sr.apartment_id')
-            ->selectRaw("'business' as source, CAST(sr.id AS TEXT) as id, sr.apartment_id, apt.code as apartment_code, sr.kind, sr.kind as title, CAST(NULL AS TEXT) as category_label, sr.ticket_id as ticket_number, sr.created_at, sr.sla_due_at, sr.sla_resolved_at, sr.workflow_stage as progress, 0 as can_close");
+            ->selectRaw("'business' as source, CAST(sr.id AS TEXT) as id, sr.apartment_id, apt.code as apartment_code, sr.kind, CASE WHEN sr.kind='card_request' AND sr.details LIKE '%\"replaces_card_id\":%' AND sr.details NOT LIKE '%\"replaces_card_id\":null%' THEN 'card_replacement' ELSE sr.kind END as title, CAST(NULL AS TEXT) as category_label, sr.ticket_id as ticket_number, sr.created_at, sr.sla_due_at, sr.sla_resolved_at, sr.workflow_stage as progress, 0 as can_close");
         $q=DB::query()->fromSub($h->unionAll($b),'feed')->when(isset($d['apartment_id']),fn($q)=>$q->where('apartment_id',$d['apartment_id']));
         $counts=(clone $q)->select('progress')->selectRaw('COUNT(*) as n')->groupBy('progress')->pluck('n','progress');
         // SLA is aggregated over the entire apartment-filtered scope, not just the current page.
@@ -75,7 +75,7 @@ final class RequestFeed
         $page=$q->when(($d['status']??'all')!=='all',fn($q)=>$q->where('progress',$d['status']))->orderByDesc('created_at')->orderByDesc('id')->paginate(20);
         $apartments=Crm::operationalMemberships()->where('user_id',$uid)->join('minicrm_apartments as apt','apt.id','=','minicrm_memberships.apartment_id')->distinct()->orderBy('apt.code')->get(['apt.id','apt.code']);
         return response()->json(['data'=>array_map(function($row){
-            if($row->source==='business')$row->title=self::TITLES[$row->kind]??'Yêu cầu dịch vụ';
+            if($row->source==='business')$row->title=($row->title==='card_replacement'?'Cấp lại thẻ':(self::TITLES[$row->kind]??'Yêu cầu dịch vụ'));
             $row->sla=self::sla($row->sla_due_at,$row->sla_resolved_at,$row->progress);
             $row->can_close=(bool)$row->can_close;
             return $row;
@@ -97,7 +97,7 @@ final class RequestFeed
         if($snapshot){$sla=self::slaFields($snapshot['ticket']);Crm::table('service_requests')->where('id',$id)->update($sla+['sla_checked_at'=>now()]);$row=(object)array_merge((array)$row,$sla);}
         $details=json_decode($row->details,true)??[];
         return response()->json(['data'=>[
-            'id'=>$id,'title'=>self::TITLES[$row->kind]??'Yêu cầu dịch vụ','kind'=>$row->kind,'apartment_code'=>$row->apartment_code,'ticket_number'=>$row->ticket_id,'progress'=>$row->workflow_stage,'created_at'=>$row->created_at,'sync_state'=>$row->sync_status,'live'=>!!$snapshot,
+            'id'=>$id,'title'=>($row->kind==='card_request'&&!empty($details['replaces_card_id']))?'Cấp lại thẻ':(self::TITLES[$row->kind]??'Yêu cầu dịch vụ'),'kind'=>$row->kind,'apartment_code'=>$row->apartment_code,'ticket_number'=>$row->ticket_id,'progress'=>$row->workflow_stage,'created_at'=>$row->created_at,'sync_state'=>$row->sync_status,'live'=>!!$snapshot,
             'description'=>isset($details['note'])&&is_string($details['note'])?$details['note']:null,
             'resident_closed_at'=>$row->resident_closed_at,
             'can_close'=>($details['actor']??null)==='user:'.$this->uid($r)&&$row->workflow_stage==='done'&&$row->ticket_id&&$row->sync_status==='synced'&&(int)$row->revision===(int)$row->synced_revision&&!$row->resident_closed_at&&$snapshot&&in_array((int)($snapshot['ticket']['status']??0),[5,6],true),

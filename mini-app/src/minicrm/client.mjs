@@ -157,6 +157,8 @@ export function parseCrmRoute(path) {
   if (path === 'minicrm') return { section: 'apartments' };
   const verification = /^minicrm\/apartments\/([1-9][0-9]{0,18})\/verifications$/.exec(path);
   if (verification) return { section: 'verifications', id: verification[1] };
+  const cardRequest = /^minicrm\/apartments\/([1-9][0-9]{0,18})\/request-card$/.exec(path);
+  if (cardRequest) return { section: 'apartment', id: cardRequest[1], requestCard: true };
   const apt = /^minicrm\/apartments\/([1-9][0-9]{0,18})$/.exec(path);
   if (apt) return { section: 'apartment', id: apt[1] };
   const tab = /^minicrm\/(cards|verifications|voting|members|requests)$/.exec(path);

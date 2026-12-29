@@ -222,4 +222,26 @@ Nếu tài khoản đã được gán profile riêng nhưng vẫn lỗi HTTP 403
 
 `GLPI_API_VERSION=v2` là chế độ High-Level/OAuth, `GLPI_HL_VERSION` là phiên bản endpoint thực tế từ Swagger của GLPI (ví dụ `3.0` hoặc `2.3`). Không tự fallback về legacy hoặc bật API legacy. Không điền secret vào code, Admin hay chat. Redeploy app, worker và scheduler để nhận ENV. Kiểm tra kết nối tại Backend Admin, sau đó Clone tất cả căn hộ trong MiniCRM.
 
-API V2/V3 không phải mọi phiên bản đều có route `GET/POST /Assistance/Ticket/{id}/Item`. Nếu không có hoặc schema không hỗ trợ liên kết Asset, ticket căn hộ được giữ chờ đồng bộ trước khi POST ticket. Cần GLPI hỗ trợ endpoint liên kết chính thức; không thay bằng ghi chú hoặc gắn sai requester. Xem OpenAPI đang cài ở `/api.php/v3.0/doc` (hoặc `/api.php/v2.3/doc`). Luồng approval, trash và Group_User chưa được chuyển sang các route High-Level đã xác minh. Legacy V1 vẫn được giữ khi cấu hình chọn `v1`.
+API V2/V3 không phải mọi phiên bản đều có route `GET/POST /Assistance/Ticket/{id}/Item`. Nếu Swagger không công bố endpoint ghi liên kết, MiniCRM vẫn gửi ticket bằng tài khoản dịch vụ, danh mục ITIL đã cấu hình và mã căn hộ/tài sản trong nội dung. Cột Admin phân biệt rõ chưa gắn Asset qua API; không đánh dấu đã liên kết nếu GLPI chưa xác nhận. Khi endpoint có hỗ trợ, vẫn kiểm tra mapping và entity trước khi gắn. Xác minh căn hộ và cấp thẻ được BQL duyệt tại MiniCRM, đồng bộ trạng thái GLPI High-Level; không gọi TicketValidation không được GLPI hỗ trợ. Legacy V1 vẫn giữ quy trình riêng.
+
+**Bàn giao MiniCRM/Helpdesk — một tài khoản GLPI dùng chung**
+
+Dùng OAuth username hiện có của backend, không tạo tài khoản cho từng cư dân. Thiết lập trong Dockhand (không đưa mật khẩu vào chat hoặc repo):
+
+```dotenv
+GLPI_API_VERSION=v2
+MINICRM_GLPI_ENABLED=true
+HELPDESK_ENABLED=true
+HELPDESK_REQUESTER_MODE=service
+MINICRM_GLPI_APPROVER_ID=0
+```
+
+`MINICRM_GLPI_APPROVER_ID=0` dùng ID người dùng thực của OAuth đã xác thực. Có thể giữ ID người dùng chính xác đã cấu hình nếu muốn khóa chặt danh tính. Đây không phải ID profile 9. Giữ nguyên OAuth secrets, profile, entity, danh mục ITIL và cấu hình unlink của hệ thống. Sau khi redeploy app/worker/scheduler, chạy:
+
+```sh
+php artisan config:clear
+php artisan minicrm:check-glpi
+php artisan minicrm:sync-glpi
+```
+
+Ticket cũ lỗi đúng do thiếu endpoint Asset/Approval (chưa POST) được đưa lại vào hàng chờ tự động. Ticket đã có GLPI ID không tạo mới; trường hợp POST không rõ kết quả chỉ đối chiếu theo reference. Có thể bấm **Đồng bộ lại GLPI** tại Admin cho yêu cầu trả căn hoặc nghiệp vụ khác. Không cấp thêm quyền cư dân GLPI.

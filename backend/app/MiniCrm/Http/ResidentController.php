@@ -799,6 +799,12 @@ final class ResidentController
             abort_unless(($m && $m->user_id === $this->uid($r)) || ($h && $h->status==='active' && in_array($actor->role,Crm::MANAGERS,true)),403);
             abort_unless(Crm::table('cards')->where('id', $card)->whereIn('status', ['active', 'locked'])->update(['status' => 'lost', 'updated_at' => now()]), 409);
             Crm::table('card_faces')->where('card_id',$card)->delete();
+            ServiceRequests::record($r,'card_lost:'.$card,'card_lost',$apartment,[
+                'card_id'=>$card,'type'=>$c->type,'code'=>$c->code,'user_id'=>$m->user_id ?? null,
+                'membership_id'=>$m->id ?? null,'household_member_id'=>$h->id ?? null,
+                'apartment_code'=>Crm::table('apartments')->where('id',$apartment)->value('code'),
+                'note'=>'Báo mất thẻ '.($c->code ?? ''),
+            ]);
             Crm::audit($r, 'card.lost', 'card', $card, [
                 'apartment_id'=>$apartment,
                 'apartment_code'=>Crm::table('apartments')->where('id',$apartment)->value('code'),
@@ -809,6 +815,9 @@ final class ResidentController
             ]);
         });
 
+        if (ServiceRequests::enabled()) {
+            try { ServiceRequests::sync('card_lost:'.$card); } catch (\Throwable $error) { report($error); }
+        }
         return $this->ok(Crm::table('cards')->find($card));
     }
 
