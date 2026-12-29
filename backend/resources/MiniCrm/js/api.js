@@ -72,7 +72,7 @@ const CODE_MESSAGES = {
   card_not_pending: 'Yêu cầu thẻ không còn chờ xử lý hoặc trạng thái không phù hợp.',
   minicrm_inactive: 'Mini CRM đang Inactive. Vui lòng liên hệ Ban Quản lý.',
   apartment_inactive: 'Căn hộ đang Inactive, chưa có quyền quản lý.',
-  apartment_owner_required: 'Căn hộ Active phải có đúng một chủ hộ chính. Khi đổi vai trò chủ hộ, hãy chọn chủ hộ mới; khi trả căn, cần chuyển Inactive trước.',
+  apartment_owner_required: 'Căn hộ chưa có chủ hộ chính hợp lệ. Super Admin có thể chọn BQT quản lý tạm hoặc Shophouse nếu chưa có chủ hộ. Khi chuyển chủ hộ hiện tại, hãy chọn chủ hộ mới hoặc chuyển Inactive trước.',
   owner_transfer_invalid: 'Chọn người khác làm chủ hộ chính. Chỉ áp dụng khi đổi vai trò chủ hộ hiện tại.',
   apartment_owner_exists: 'Căn hộ đã có chủ hộ chính. Hãy chọn vai trò đồng sở hữu hoặc đổi chủ hộ khi căn Inactive.',
   owner_no_expiry: 'Chủ hộ chính không có hạn liên kết.',

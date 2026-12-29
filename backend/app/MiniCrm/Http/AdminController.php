@@ -52,10 +52,28 @@ final class AdminController
         DB::transaction(function () use ($r, $apartment, $d) {
             $a=Crm::apartment($apartment, true);
             abort_if($a->archived_at,409,'apartment_archived');
-            if ($d['is_active']) Crm::requirePrimaryOwner($apartment);
+            if ($d['is_active']) Crm::requireApartmentManagement($apartment);
             Crm::table('apartments')->where('id', $apartment)->update(['is_active' => (bool) $d['is_active'], 'updated_at' => now()]);
             Crm::audit($r, 'apartment.activation', 'apartment', $apartment, ['is_active' => (bool) $d['is_active']]);
         });
+        return $this->ok(Crm::apartment($apartment));
+    }
+
+    public function setApartmentManagement(Request $r, int $apartment)
+    {
+        Crm::allow($r); // Same Super Admin authority as activation.
+        $d=$r->validate(['bqt_managed'=>'required|boolean','is_shophouse'=>'required|boolean']);
+        $flags=['bqt_managed'=>(bool)$d['bqt_managed'],'is_shophouse'=>(bool)$d['is_shophouse']];
+        DB::transaction(function () use ($r,$apartment,$flags) {
+            $a=Crm::apartment($apartment,true);
+            $owners=Crm::owners($apartment)->get();
+            abort_if($flags['bqt_managed'] && $owners->isNotEmpty(),409,'apartment_owner_exists');
+            $next=(object)array_replace((array)$a,$flags);
+            // Do not leave an active apartment with neither an owner nor an approved exception.
+            abort_if($a->is_active && !Crm::managementReady($next,$owners),409,'apartment_owner_required');
+            Crm::table('apartments')->where('id',$apartment)->update($flags+['updated_at'=>now()]);
+            Crm::audit($r,'apartment.management_updated','apartment',$apartment,['apartment_id'=>$apartment,'before'=>['bqt_managed'=>(bool)$a->bqt_managed,'is_shophouse'=>(bool)$a->is_shophouse],'after'=>$flags]);
+        },3);
         return $this->ok(Crm::apartment($apartment));
     }
 
@@ -133,7 +151,7 @@ final class AdminController
         $nonResidentOwners = Crm::nonResidentOwners()->whereIn('apartment_id', $p->pluck('id'))->selectRaw('apartment_id, count(*) as total')->groupBy('apartment_id')->pluck('total', 'apartment_id');
 
         $glpi = Crm::table('glpi_apartment_snapshots')->whereIn('apartment_id',$p->pluck('id'))->where('entity_id',(int)config('minicrm.glpi_entity_id'))->get()->keyBy('apartment_id');
-        return $p->through(fn ($a) => array_replace((array) $a, ['is_active' => (bool) $a->is_active, 'glpi_bedrooms_label'=>isset($glpi[$a->id])?(json_decode($glpi[$a->id]->fields,true)['so_phong_ngu']??null):null, 'glpi_asset_id' => isset($glpi[$a->id]) && $glpi[$a->id]->code===$a->code && $glpi[$a->id]->building===$a->building && $glpi[$a->id]->remote_code===\App\MiniCrm\Services\GlpiAssetSchema::apartmentCode($a) ? (int)$glpi[$a->id]->glpi_asset_id : null] + Crm::capacityStats($a, (int) ($counts[$a->id] ?? 0) + (int) ($localCounts[$a->id] ?? 0), (int) ($nonResidentOwners[$a->id] ?? 0))));
+        return $p->through(fn ($a) => array_replace((array) $a, ['is_active' => (bool) $a->is_active, 'bqt_managed'=>(bool)$a->bqt_managed,'is_shophouse'=>(bool)$a->is_shophouse, 'glpi_bedrooms_label'=>isset($glpi[$a->id])?(json_decode($glpi[$a->id]->fields,true)['so_phong_ngu']??null):null, 'glpi_asset_id' => isset($glpi[$a->id]) && $glpi[$a->id]->code===$a->code && $glpi[$a->id]->building===$a->building && $glpi[$a->id]->remote_code===\App\MiniCrm\Services\GlpiAssetSchema::apartmentCode($a) ? (int)$glpi[$a->id]->glpi_asset_id : null] + Crm::capacityStats($a, (int) ($counts[$a->id] ?? 0) + (int) ($localCounts[$a->id] ?? 0), (int) ($nonResidentOwners[$a->id] ?? 0))));
     }
 
     public function apartmentOptions(Request $r)
@@ -152,7 +170,8 @@ final class AdminController
         $operational = Crm::systemActive() && (bool) $a->is_active;
 
         $household = Crm::householdMembers($apartment)->orderBy('id')->get()->map([Crm::class,'householdView']);
-        return $this->ok((array) $a + Crm::capacityStats($a, Crm::occupancy($apartment), Crm::nonResidentOwners()->where('apartment_id', $apartment)->count()) + ['owner_count' => Crm::owners($apartment)->count(), 'owner_ready' => Crm::ownerReady(Crm::owners($apartment)->get()), 'household_members' => $household,'card_quota'=>CardPolicy::counts($apartment),'parking_spaces'=>CardPolicy::parking($apartment),
+        $owners=Crm::owners($apartment)->get();
+        return $this->ok((array) $a + Crm::capacityStats($a, Crm::occupancy($apartment), Crm::nonResidentOwners()->where('apartment_id', $apartment)->count()) + ['owner_count' => $owners->count(), 'owner_ready' => Crm::ownerReady($owners),'management_ready'=>Crm::managementReady($a,$owners), 'household_members' => $household,'card_quota'=>CardPolicy::counts($apartment),'parking_spaces'=>CardPolicy::parking($apartment),
             'members' => $members->map(fn ($m) => (array) $m + ['name' => $names[$m->user_id], 'record_active' => $active->contains($m->id), 'effective' => $operational && $active->contains($m->id)]),
             'cards' => array_intersect(['super_admin', 'bql'], $r->attributes->get('crm_roles')) ? Crm::cardRows()->where('apartment.id',$apartment)->where(fn ($q) => $q->whereIn('minicrm_cards.membership_id',$members->pluck('id'))->orWhere('household.status','active'))->get()->map([Crm::class, 'cardView']) : []]);
     }
@@ -213,6 +232,7 @@ final class AdminController
             $id = Crm::assign($apartment, $d['user_id'], $d['role'], isset($d['valid_until']) ? Carbon::parse($d['valid_until'])->utc()->toDateTimeString() : null, isset($d['starts_at']) ? Carbon::parse($d['starts_at'])->utc()->toDateTimeString() : null, isset($d['is_residing']) ? (bool) $d['is_residing'] : null);
             if (array_key_exists('relationship',$d)) Crm::table('memberships')->where('id',$id)->update(['relationship'=>$d['relationship']]);
             Crm::auditMembership($r, 'membership.assigned', $id, $apartment, $d['user_id'], $before);
+            Crm::clearTemporaryManagementIfOwned($r,$apartment);
 
             return $id;
         }, 3);
@@ -279,6 +299,7 @@ final class AdminController
                 Crm::audit($r, 'apartment.owner_transferred', 'apartment', $apartment, ['apartment_id'=>$apartment,'apartment_code'=>$a->code,'previous_membership_id'=>$id,'new_membership_id'=>$newId,'previous_owner_user_id'=>$old->user_id,'new_owner_user_id'=>(int) $replacement,'new_owner_is_residing'=>(bool) $d['replacement_owner_is_residing']]);
             }
             Crm::auditMembership($r, 'membership.updated', $id, $apartment, $old->user_id, $before, $replacement ? ['source'=>'owner_transfer','new_owner_user_id'=>(int) $replacement] : []);
+            Crm::clearTemporaryManagementIfOwned($r,$apartment);
             return $id;
         }, 3);
         $row = Crm::table('memberships')->find($id);
@@ -558,10 +579,11 @@ final class AdminController
     private function activateVerifiedApartment(Request $r, object $apartment): void
     {
         abort_if($apartment->archived_at,409,'apartment_archived');
+        Crm::clearTemporaryManagementIfOwned($r,$apartment->id);
         if ($apartment->is_active) return;
-        // Preserve the existing Super Admin activation permission and exactly-one-owner rule.
+        // Preserve Super Admin activation permission; explicit ownerless exceptions are local metadata.
         abort_unless(Crm::systemActive(true) && in_array('super_admin',$r->attributes->get('crm_roles',[]),true),409,'apartment_activation_required');
-        Crm::requirePrimaryOwner($apartment->id);
+        Crm::requireApartmentManagement($apartment->id);
         Crm::table('apartments')->where('id',$apartment->id)->update(['is_active'=>true,'updated_at'=>now()]);
         Crm::audit($r,'apartment.activation','apartment',$apartment->id,['is_active'=>true,'source'=>'verification']);
     }

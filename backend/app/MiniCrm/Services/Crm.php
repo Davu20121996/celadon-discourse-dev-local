@@ -177,6 +177,24 @@ final class Crm
         return $owners->count() === 1 && $owners->first()->valid_until === null && (! $owners->first()->starts_at || now()->gte($owners->first()->starts_at));
     }
 
+    /** No placeholder membership: only an empty owner slot may use the approved exception. */
+    public static function managementReady(object $apartment, $owners): bool
+    {
+        return self::ownerReady($owners) || ($owners->isEmpty() && ($apartment->bqt_managed || $apartment->is_shophouse));
+    }
+
+    public static function requireApartmentManagement(int $apt): void
+    {
+        abort_unless(self::managementReady(self::apartment($apt),self::owners($apt)->get()),409,'apartment_owner_required');
+    }
+
+    public static function clearTemporaryManagementIfOwned(Request $r, int $apt): void
+    {
+        if (self::ownerReady(self::owners($apt)->get()) && self::table('apartments')->where('id',$apt)->where('bqt_managed',true)->update(['bqt_managed'=>false,'updated_at'=>now()])) {
+            self::audit($r,'apartment.management_updated','apartment',$apt,['apartment_id'=>$apt,'before'=>['bqt_managed'=>true],'after'=>['bqt_managed'=>false],'reason'=>'primary_owner_assigned']);
+        }
+    }
+
     public static function residing(Builder $q): Builder
     {
         return $q->where(fn ($q) => $q->where('role', '!=', 'owner')->orWhere('is_residing', true));
@@ -213,6 +231,8 @@ final class Crm
         abort_unless($apt, 404);
         if($lock)abort_if($apt->archived_at,409,'apartment_archived');
         $apt->is_active = (bool) $apt->is_active;
+        $apt->bqt_managed = (bool) $apt->bqt_managed;
+        $apt->is_shophouse = (bool) $apt->is_shophouse;
 
         return $apt;
     }

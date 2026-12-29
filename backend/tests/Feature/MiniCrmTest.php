@@ -1199,6 +1199,48 @@ final class MiniCrmTest extends TestCase
         $this->assertDatabaseCount('minicrm_voting_ballots',1);
     }
 
+    public function test_ownerless_apartments_can_activate_with_explicit_bqt_or_shophouse_flags_without_fake_members(): void
+    {
+        $this->admin();
+        $a=$this->apartment('BQT-MANAGED',2,false);
+        $b=$this->apartment('SHOPHOUSE',2,false);
+        $path=self::ADMIN."/apartments/$a";
+        $shop=self::ADMIN."/apartments/$b";
+        $this->patchJson("$path/activation",['is_active'=>true])->assertConflict();
+        $this->patchJson("$path/management",['bqt_managed'=>true,'is_shophouse'=>false])->assertOk()->assertJsonPath('data.is_active',false);
+        $this->patchJson("$shop/management",['bqt_managed'=>false,'is_shophouse'=>true])->assertOk();
+        foreach([$path,$shop] as $url){
+            $this->patchJson("$url/activation",['is_active'=>true])->assertOk();
+            $this->getJson($url)->assertOk()->assertJsonPath('data.management_ready',true)->assertJsonPath('data.owner_ready',false)->assertJsonPath('data.owner_count',0)->assertJsonPath('data.member_count',0)->assertJsonCount(0,'data.members');
+            $this->patchJson("$url/management",['bqt_managed'=>false,'is_shophouse'=>false])->assertConflict()->assertJsonPath('message','apartment_owner_required');
+        }
+        $this->assertDatabaseCount('minicrm_memberships',0);
+        $this->assertDatabaseCount('minicrm_voting_eligibilities',0);
+        $u=User::factory()->create();
+        $this->asResident($u);
+        $this->getJson(self::API."/apartments/$a")->assertForbidden();
+        $this->member($a,$u,'owner');
+        $this->getJson($path)->assertOk()->assertJsonPath('data.bqt_managed',false)->assertJsonPath('data.owner_ready',true)->assertJsonPath('data.is_active',true);
+        $this->patchJson("$path/management",['bqt_managed'=>true,'is_shophouse'=>false])->assertConflict()->assertJsonPath('message','apartment_owner_exists');
+        $this->member($b,$u,'owner');
+        $this->getJson($shop)->assertOk()->assertJsonPath('data.is_shophouse',true)->assertJsonPath('data.owner_ready',true);
+        $this->assertDatabaseHas('minicrm_audit_logs',['action'=>'apartment.management_updated','entity_id'=>$a]);
+    }
+
+    public function test_only_super_admin_can_set_apartment_management_exceptions(): void
+    {
+        $this->admin();
+        $a=$this->apartment('BQT-SCOPE',2,false);
+        $staff=User::factory()->create();
+        $staff->forceFill(['bridge_subject'=>(string)\Illuminate\Support\Str::uuid()])->save();
+        ExternalIdentity::forceCreate(['user_id'=>$staff->id,'provider'=>'zalo','app_scope'=>'miniapp','external_subject'=>'management-staff']);
+        $this->putJson(self::ADMIN.'/users/'.$staff->id.'/staff',['roles'=>['bql','bqt']])->assertOk();
+        config(['auth.backend_admin.enabled'=>false]);
+        $this->actingAs($staff,'web')->withSession(['bridge.live_zalo_user'=>$staff->bridge_subject]);
+        $this->patchJson(self::ADMIN."/apartments/$a/management",['bqt_managed'=>true,'is_shophouse'=>true])->assertForbidden();
+        $this->assertDatabaseHas('minicrm_apartments',['id'=>$a,'bqt_managed'=>false,'is_shophouse'=>false]);
+    }
+
     public function test_owner_can_become_tenant_with_atomic_replacement_in_active_apartment(): void
     {
         $this->admin();
@@ -1574,6 +1616,21 @@ final class MiniCrmTest extends TestCase
         $this->assertFalse(Crm::apartment($a)->is_active);
         $this->assertDatabaseHas('minicrm_memberships',['apartment_id'=>$a,'user_id'=>$u->id,'role'=>'resident']);
         $this->getJson(self::API."/apartments/$a")->assertForbidden();
+    }
+
+    public function test_approved_verification_can_activate_ownerless_bqt_managed_apartment(): void
+    {
+        $this->admin();
+        $a=$this->apartment('OWNERLESS-VERIFICATION',2,false);
+        $path=self::ADMIN."/apartments/$a";
+        $u=User::factory()->create();
+        $this->member($a,$u,'resident');
+        $this->asResident($u);
+        $id=$this->postJson(self::API.'/verifications',['apartment_id'=>$a,'role'=>'co_owner'])->assertCreated()->json('data.id');
+        $this->patchJson("$path/management",['bqt_managed'=>true,'is_shophouse'=>false])->assertOk();
+        $this->patchJson(self::ADMIN."/verifications/$id",['status'=>'approved','decision_note'=>'Document verified'])->assertOk()->assertJsonPath('data.link_status','linked');
+        $this->getJson($path)->assertOk()->assertJsonPath('data.is_active',true)->assertJsonPath('data.bqt_managed',true)->assertJsonPath('data.owner_count',0)->assertJsonCount(1,'data.members');
+        $this->getJson(self::API."/apartments/$a")->assertOk()->assertJsonPath('data.membership.role','co_owner');
     }
 
     public function test_service_request_progress_is_distinct_from_business_decision_and_private(): void

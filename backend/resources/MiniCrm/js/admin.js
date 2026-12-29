@@ -593,6 +593,9 @@ async function renderUserDetail(userId) {
 /* ---------------- Apartments ---------------- */
 
 const aptsState = { page: 1, search: '', archived: 0, bedrooms_defaulted: 0 };
+function apartmentManagementBadges(a) {
+  return `${a.bqt_managed?'<span class="badge badge--pending">BQT quản lý tạm</span>':''}${a.is_shophouse?' <span class="badge badge--neutral">Shophouse</span>':''}`;
+}
 const isDevApartment=a=>['a6dev-1501','a6dev-1502','a6dev-1503','s2-0-28-dev'].includes(String(a.code).toLowerCase());
 const provisionalBedroomBadge=a=>a.bedrooms_defaulted?'<span class="badge badge--pending" title="Tạm mặc định 2 phòng ngủ. Kiểm tra và xác nhận khi có cư dân.">Dữ liệu mặc định · 2 PN</span>':'';
 const provisionalLocationBadge=a=>a.building_defaulted||a.floor_defaulted?`<span class="badge badge--pending" title="${a.building_defaulted?'Tháp chưa xác minh. ':''}${a.floor_defaulted?'Tầng chưa xác minh.':''}">Vị trí mặc định</span>`:'';
@@ -631,7 +634,7 @@ async function loadApartments() {
         <thead><tr><th>Mã căn</th><th>Tòa</th><th>Tầng</th><th>Phòng ngủ</th><th>GLPI Asset</th><th>Sức chứa</th><th>Trạng thái căn</th><th></th></tr></thead>
         <tbody>${meta.items.map((a) => `
           <tr>
-            <td><a href="#/apartments/${a.id}"><strong>${esc(a.code)}</strong></a>${String(a.code).toLowerCase()==='s2-0-28-dev'?' <span class="badge badge--neutral">Demo</span>':''}</td>
+            <td><a href="#/apartments/${a.id}"><strong>${esc(a.code)}</strong></a>${String(a.code).toLowerCase()==='s2-0-28-dev'?' <span class="badge badge--neutral">Demo</span>':''}${apartmentManagementBadges(a)?`<div>${apartmentManagementBadges(a)}</div>`:''}</td>
             <td>${esc(a.building)}${a.building_defaulted?'<div class="small muted">Chờ xác minh</div>':''}</td><td>${esc(a.floor)}${a.floor_defaulted?'<div class="small muted">Chờ xác minh</div>':''}</td><td>${esc(a.bedrooms)}${a.bedrooms_defaulted?`<div>${provisionalBedroomBadge(a)}</div>`:''}${a.glpi_asset_id&&a.glpi_bedrooms_label&&String(a.glpi_bedrooms_label).replace(/\s/g,'').toUpperCase()!==`${a.bedrooms}PN`?`<div class="small muted">GLPI: ${esc(a.glpi_bedrooms_label)}</div>`:''}</td><td>${a.glpi_asset_id?`#${esc(a.glpi_asset_id)}`:'<span class="muted">Chưa liên kết</span>'}${provisionalLocationBadge(a)?`<div>${provisionalLocationBadge(a)}</div>`:''}</td>
             <td>${capacityHtml(a)}</td>
             <td>${a.archived_at?'<span class="badge badge--neutral">Đã xóa mềm</span>':activationBadge(Boolean(a.is_active))}${a.is_active && !me.system_active ? '<div class="small muted">Hệ thống đang Inactive</div>' : ''}</td>
@@ -820,7 +823,7 @@ async function renderApartmentDetail(apartmentId) {
     host.innerHTML = `
       <div class="panel" style="margin-bottom:1.2rem">
         <div class="panel__head">
-          <div><h2>Căn hộ ${esc(a.code)}${String(a.code).toLowerCase()==='s2-0-28-dev'?' <span class="badge badge--neutral">Demo</span>':''}</h2><p class="muted">${esc(a.building)} · Tầng ${esc(a.floor)} · ${esc(a.bedrooms)} phòng ngủ</p></div>
+          <div><h2>Căn hộ ${esc(a.code)}${String(a.code).toLowerCase()==='s2-0-28-dev'?' <span class="badge badge--neutral">Demo</span>':''} ${apartmentManagementBadges(a)}</h2><p class="muted">${esc(a.building)} · Tầng ${esc(a.floor)} · ${esc(a.bedrooms)} phòng ngủ</p></div>
           <div class="row-actions">
             <a class="btn btn--secondary" href="#/apartments">← Danh sách căn hộ</a>
             ${isBql() ? '<button type="button" class="btn btn--secondary" data-open-apt-history>Lịch sử căn hộ</button>' : ''}
@@ -832,7 +835,8 @@ async function renderApartmentDetail(apartmentId) {
         ${a.archived_at?'<div class="notice notice--info">Căn dev đã xóa mềm. Khôi phục trước khi thao tác; không tự kích hoạt lại.</div>':''}
         <dl class="kv">
           <dt>Trạng thái căn</dt><dd>${activationBadge(Boolean(a.is_active))} ${canSuper() ? `<button type="button" class="btn btn--secondary btn--sm" data-action="apt-activation" data-id="${a.id}" data-active="${a.is_active ? '1' : '0'}">${a.is_active ? 'Chuyển Inactive' : 'Kích hoạt căn hộ'}</button>` : ''}<p class="small muted">${me.system_active && a.is_active ? 'Căn hộ đang được phép vận hành.' : 'Chỉ quản lý hồ sơ demo, chưa cấp quyền cư dân.'}</p></dd>
-          <dt>Chủ hộ chính</dt><dd>${a.owner_ready ? esc(a.members.find(m=>m.role==='owner' && m.record_active)?.name ?? 'Đã có chủ hộ') : '<span class="badge badge--pending">Cần đúng một chủ hộ chính có hiệu lực, không thời hạn</span>'}</dd>
+          <dt>Chủ hộ chính</dt><dd>${a.owner_ready ? esc(a.members.find(m=>m.role==='owner' && m.record_active)?.name ?? 'Đã có chủ hộ') : a.management_ready ? `<span class="badge badge--pending">${a.bqt_managed?'BQT quản lý tạm':'Shophouse chưa có chủ hộ'}</span>` : '<span class="badge badge--pending">Chưa có chủ hộ chính hợp lệ</span>'}</dd>
+          <dt>Quản lý / loại căn</dt><dd>${canSuper()&&!a.archived_at?`<div data-apt-management><div class="row-actions"><label><input type="checkbox" name="bqt_managed" ${a.bqt_managed?'checked':''} ${a.owner_count?'disabled':''}> BQT quản lý tạm</label><label><input type="checkbox" name="is_shophouse" ${a.is_shophouse?'checked':''}> Shophouse</label><button type="button" class="btn btn--secondary btn--sm" data-action="apt-management" data-id="${a.id}">Lưu</button></div><p class="small muted">BQT hoặc Shophouse cho phép kích hoạt căn chưa có chủ hộ. Không tạo người cư trú hoặc quyền bỏ phiếu.</p></div>`:apartmentManagementBadges(a)||'Căn hộ thông thường'}</dd>
           <dt>Sức chứa</dt><dd>${capacityHtml(a)}</dd>
         </dl>
       </div>
@@ -916,7 +920,7 @@ async function addMember(apartmentId) {
     title: 'Thêm thành viên vào căn hộ',
     submitLabel: 'Thêm liên kết',
     fields: [
-      { name: 'role', label: 'Vai trò tại căn', type: 'select', required: true, value: apartment.owner_count === 0 ? 'owner' : 'resident',
+      { name: 'role', label: 'Vai trò tại căn', type: 'select', required: true, value: apartment.owner_count === 0 && !apartment.bqt_managed && !apartment.is_shophouse ? 'owner' : 'resident',
         options: Object.entries(ROLE_LABELS).filter(([k]) => k !== 'visitor')
           .map(([value, label]) => ({ value, label })) },
       { name:'relationship', label:'Quan hệ với chủ hộ (BQL xác nhận)', type:'select', required:true, options:[{value:'',label:'Chọn quan hệ'},...Object.entries(RELATIONSHIP_LABELS).map(([value,label])=>({value,label}))] },
@@ -1360,7 +1364,7 @@ function openGroupMembers(groupId, groupName) {
 
 const verificationLinkReasons = {
   apartment_activation_required: 'Cần Super Admin kích hoạt căn hộ sau khi đủ điều kiện.',
-  apartment_owner_required: 'Cần chọn chủ hộ chính mới tại màn hình Căn hộ. Vai trò hiện tại được giữ nguyên.',
+  apartment_owner_required: 'Cần xác nhận chủ hộ chính, BQT quản lý tạm hoặc Shophouse tại màn hình Căn hộ. Vai trò hiện tại được giữ nguyên.',
   apartment_owner_exists: 'Căn hộ đã có chủ hộ chính. Xử lý chuyển chủ hộ trước khi liên kết.',
   apartment_capacity_reached: 'Căn hộ đã đủ số người. Kiểm tra lại sức chứa trước khi liên kết.',
   verification_expired: 'Hạn liên kết đã hết. Cập nhật hồ sơ tại màn hình Căn hộ trước khi liên kết.',
@@ -2059,6 +2063,13 @@ contentEl.addEventListener('click', async (event) => {
         await api.patch(`/apartments/${target.dataset.id}/archive-dev`,{archived});apartmentOptionsPromise=null;toast(archived?'Đã xóa mềm căn dev.':'Đã khôi phục căn dev.');
         if(document.querySelector('[data-apt-detail]'))window.location.hash='#/apartments';else loadApartments();
       }
+    } else if (action === 'apt-management' && canSuper()) {
+      const holder=target.closest('[data-apt-management]');
+      if(!holder)return;
+      const flags={bqt_managed:holder.querySelector('[name="bqt_managed"]').checked,is_shophouse:holder.querySelector('[name="is_shophouse"]').checked};
+      target.disabled=true;
+      try { await api.patch(`/apartments/${target.dataset.id}/management`,flags);toast('Đã lưu chế độ quản lý căn hộ.');renderApartmentDetail(Number(target.dataset.id)); }
+      finally {target.disabled=false;}
     } else if (action === 'apt-activation' && canSuper()) {
       const active = target.dataset.active !== '1';
       if (await confirmDialog({title: active ? 'Kích hoạt căn hộ?' : 'Chuyển căn hộ sang Inactive?', message: active ? 'Căn hộ chỉ có quyền thực tế khi toàn hệ thống cũng Active. Kiểm tra dữ liệu demo trước khi kích hoạt.' : 'Tạm ngừng quyền cư dân tại căn này, giữ nguyên hồ sơ.', confirmLabel: active ? 'Kích hoạt' : 'Chuyển Inactive', danger: !active})) {
