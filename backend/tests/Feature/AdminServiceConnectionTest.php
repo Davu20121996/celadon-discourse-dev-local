@@ -290,7 +290,7 @@ class AdminServiceConnectionTest extends TestCase
 
         $this->get('/admin')->assertOk()->assertSee('name="categories[privacy]"', false)
             ->assertSee('value="'.$policy.'"', false)->assertSee($forum.'/c/custom/7')
-            ->assertDontSee($forum.'/c/general/4');
+            ->assertDontSee($forum.'/c/bao-cao-van-hanh/4');
         $this->post('/admin/discourse-miniapp', [
             'discourse_url' => $forum, 'categories' => ['privacy' => $policy],
         ])->assertSessionHas('discourse_saved');

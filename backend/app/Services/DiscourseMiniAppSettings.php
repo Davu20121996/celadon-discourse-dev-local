@@ -93,6 +93,22 @@ final class DiscourseMiniAppSettings
                 $categories += array_intersect_key(self::defaultCategories($saved->base_url), ['management' => true]);
             }
 
+            // Alnata renamed the parent category. Its former slug now returns a
+            // redirect, which the forum reader intentionally does not follow.
+            // Repair only the exact legacy paths; keep custom mappings and disabled entries.
+            if (strtolower((string) parse_url($saved->base_url, PHP_URL_HOST)) === 'forum.alnataplus.com') {
+                $legacyPaths = [
+                    'operations' => '/c/general/4',
+                    'maintenance' => '/c/general/lich-bao-tri-dien-tap/46',
+                ];
+                $defaults = self::defaultCategories($saved->base_url);
+                foreach ($legacyPaths as $key => $oldPath) {
+                    if (($categories[$key] ?? null) === $oldPath) {
+                        $categories[$key] = $defaults[$key];
+                    }
+                }
+            }
+
             return [
                 'base_url' => $saved->base_url,
                 'callback' => $saved->base_url === '' ? '' : $saved->base_url.'/session/sso_login',

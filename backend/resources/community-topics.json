@@ -37,14 +37,14 @@
       "label": "Báo cáo vận hành",
       "icon": "report",
       "tone": "iris",
-      "path": "/c/general/4"
+      "path": "/c/bao-cao-van-hanh/4"
     },
     {
       "key": "maintenance",
       "label": "Lịch Bảo trì/Diễn tập",
       "icon": "calendar",
       "tone": "iris",
-      "path": "/c/general/lich-bao-tri-dien-tap/46"
+      "path": "/c/bao-cao-van-hanh/lich-bao-tri-dien-tap/46"
     },
     {
       "key": "feedback",

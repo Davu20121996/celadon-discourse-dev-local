@@ -43,7 +43,7 @@ final class PublicForumTest extends TestCase
         Http::preventStrayRequests();
         Http::fake([
             'http://forum_web:8080/site.json' => Http::response(['categories' => []]),
-            'http://forum_web:8080/c/general/4/l/latest.json*' => Http::response(['topic_list' => ['topics' => []]]),
+            'http://forum_web:8080/c/bao-cao-van-hanh/4/l/latest.json*' => Http::response(['topic_list' => ['topics' => []]]),
             'http://forum_web:8080/tags.json' => Http::response(['tags' => [
                 ['id' => 7, 'name' => 'Thông Báo', 'slug' => 'thong-bao'],
             ]]),

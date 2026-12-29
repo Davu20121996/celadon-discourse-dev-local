@@ -1236,6 +1236,46 @@ final class MiniAppForumInteractionTest extends TestCase
         Http::assertNotSent(fn (Request $request) => $request->method() !== 'GET');
     }
 
+    public function test_alnata_maintenance_uses_canonical_slug_after_parent_rename(): void
+    {
+        $forum = 'https://forum.alnataplus.com';
+        config(['services.discourse.base_url' => $forum]);
+        $saved = \App\Models\ServiceConnection::create([
+            'service' => 'discourse_miniapp', 'base_url' => $forum,
+            'credentials' => ['secret' => '', 'category_version' => 3, 'categories' => [
+                'operations' => '/c/general/4',
+                'maintenance' => '/c/general/lich-bao-tri-dien-tap/46',
+                'law' => '/c/custom/7',
+            ]],
+        ]);
+        $settings = \App\Services\DiscourseMiniAppSettings::current();
+        $this->assertSame('/c/bao-cao-van-hanh/4', $settings['categories']['operations']);
+        $this->assertSame('/c/bao-cao-van-hanh/lich-bao-tri-dien-tap/46', $settings['categories']['maintenance']);
+        $this->assertSame('/c/custom/7', $settings['categories']['law']);
+        Http::fake([
+            'https://graph.zalo.me/v2.0/me?fields=id' => Http::response(['id'=>'maintenance-reader']),
+            $forum.'/u/by-external/*' => Http::response(['user'=>['id'=>92,'username'=>'reader','active'=>true,'groups'=>[]]]),
+            $forum.'/c/general/lich-bao-tri-dien-tap/46/l/latest.json*' => Http::response([],301,[
+                'Location'=>$forum.'/c/bao-cao-van-hanh/lich-bao-tri-dien-tap/46/l/latest.json',
+            ]),
+            $forum.'/c/bao-cao-van-hanh/lich-bao-tri-dien-tap/46/l/latest.json*' => function (Request $request) {
+                $this->assertTrue($request->hasHeader('Api-Username', 'reader'));
+                return Http::response(['topic_list'=>['topics'=>[
+                    ['id'=>89,'title'=>'Maintenance introduction','category_id'=>46],
+                    ['id'=>88,'title'=>'Fire drill','category_id'=>46],
+                    ['id'=>99,'title'=>'Other category','category_id'=>4],
+                ]]]);
+            },
+        ]);
+        $this->postJson(self::API.'/read/category', ['category'=>'maintenance','access_token'=>'maintenance-token'])
+            ->assertOk()->assertJsonCount(2,'topics')->assertJsonPath('topics.0.id','89');
+        Http::assertNotSent(fn (Request $request) => str_contains($request->url(), '/c/general/lich-bao-tri-dien-tap/'));
+        $credentials = $saved->credentials;
+        $credentials['categories']['maintenance'] = '/c/custom/maintenance/99';
+        $saved->update(['credentials' => $credentials]);
+        $this->assertSame('/c/custom/maintenance/99', \App\Services\DiscourseMiniAppSettings::current()['categories']['maintenance']);
+    }
+
     private function topic(array $postIds = [15]): array
     {
         return ['id' => 42, 'title' => 'Tin cư dân', 'post_stream' => [
