@@ -68,6 +68,11 @@ final class DiscourseMiniAppSettings
     {
         unset($categories['review']);
         $configured = trim((string) config('services.discourse.review_category_path'));
+        // The old demo flag may enable only the deliberately shareable sample category.
+        if (DiscourseReviewReader::legacyEnabled($baseUrl) && ($configured === '' || $configured === '54'
+            || self::categoryPath($configured, $baseUrl) === '/c/dev/54')) {
+            $configured = DiscourseReviewReader::CATEGORY_PATH;
+        }
         // Numeric shorthand is specifically for the existing Dev category.
         if (preg_match('/\A[1-9][0-9]{0,18}\z/', $configured)) {
             $configured = '/c/dev/'.$configured;

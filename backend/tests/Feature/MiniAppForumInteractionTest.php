@@ -1367,6 +1367,64 @@ final class MiniAppForumInteractionTest extends TestCase
         Http::assertNotSent(fn (Request $request) => $request->method() !== 'GET');
     }
 
+    public function test_legacy_demo_env_enables_only_sample_category_for_guests_and_linked_visitors(): void
+    {
+        $forum = 'https://forum.alnataplus.com';
+        config(['services.discourse.base_url' => $forum,
+            'services.discourse.review_category_path' => '',
+            'services.discourse.review_api_key' => '',
+            'services.discourse.demo_category_id' => '54']);
+        $public = true;
+        $topics = ['topic_list'=>['topics'=>[
+            ['id'=>162,'title'=>'Demo','category_id'=>60],
+            ['id'=>130,'title'=>'Internal Dev','category_id'=>54],
+        ]]];
+        Http::fake([
+            'https://graph.zalo.me/v2.0/me?fields=id' => Http::response(['id'=>'demo-guest']),
+            $forum.'/u/by-external/*' => Http::response(['user'=>['id'=>92,'username'=>'demo-visitor','active'=>true,'groups'=>[['name'=>'visitor']]]]),
+            $forum.'/c/miniapp-review/60/l/latest.json*' => function (Request $request) use (&$public, $topics) {
+                if ($request->hasHeader('Api-Key')) {
+                    $this->assertTrue($request->hasHeader('Api-Key', 'writer-key'));
+                    $this->assertTrue($request->hasHeader('Api-Username', 'demo-visitor'));
+                    return Http::response($topics);
+                }
+                $this->assertFalse($request->hasHeader('Api-Username'));
+                return $public ? Http::response($topics) : Http::response([],403);
+            },
+            $forum.'/t/162.json' => function (Request $request) use (&$public) {
+                if ($request->hasHeader('Api-Key')) {
+                    $this->assertTrue($request->hasHeader('Api-Username', 'demo-visitor'));
+                } elseif (! $public) {
+                    return Http::response([],404);
+                }
+                return Http::response(['id'=>162,'category_id'=>60,'title'=>'Demo',
+                    'post_stream'=>['stream'=>[15],'posts'=>[['id'=>15,'post_number'=>1,'cooked'=>'<p>Demo</p>']]]]);
+            },
+            $forum.'/t/130.json' => Http::response(['id'=>130,'category_id'=>54,'title'=>'Internal Dev']),
+        ]);
+        $list = '/api/v1/forum/categories/review/topics?review_preview=1';
+        $topic = '/api/v1/forum/topics/162?review_preview=1';
+        $this->getJson('/api/v1/miniapp/features')->assertJsonPath('review_category_enabled', true);
+        $this->getJson($list)->assertOk()->assertJsonCount(1,'topics')->assertJsonPath('topics.0.id','162');
+        $this->getJson($topic)->assertOk()->assertJsonPath('topic.id','162');
+        $this->getJson('/api/v1/forum/topics/130?review_preview=1')->assertNotFound();
+        Http::assertNotSent(fn (Request $r) => $r->hasHeader('Api-Key'));
+        $public = false;
+        $this->getJson($list)->assertNotFound();
+        $this->getJson($topic)->assertNotFound();
+        $auth = ['access_token'=>'visitor-token'];
+        $this->postJson(self::API.'/read/category?category=review', $auth)->assertOk()->assertJsonCount(1,'topics');
+        $this->postJson(self::API.'/read/topic?topic_id=162&review_preview=1', $auth)->assertOk()->assertJsonPath('topic.id','162');
+        $this->postJson(self::API.'/read/topic?topic_id=130&review_preview=1', $auth)->assertNotFound();
+        config(['services.discourse.demo_category_id'=>'60']);
+        $this->getJson('/api/v1/miniapp/features')->assertJsonPath('review_category_enabled', true);
+        config(['services.discourse.demo_category_id'=>'0']);
+        $this->getJson('/api/v1/miniapp/features')->assertJsonPath('review_category_enabled', false);
+        $this->getJson($list)->assertNotFound();
+        $this->getJson($topic)->assertNotFound();
+        Http::assertNotSent(fn (Request $r) => str_contains($r->url(), '/c/dev/54'));
+    }
+
     private function topic(array $postIds = [15]): array
     {
         return ['id' => 42, 'title' => 'Tin cư dân', 'post_stream' => [

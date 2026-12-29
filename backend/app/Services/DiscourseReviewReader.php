@@ -11,11 +11,17 @@ final class DiscourseReviewReader
     public const CATEGORY_PATH = '/c/miniapp-review/60';
     private const FORUM = 'https://forum.alnataplus.com';
 
+    public static function legacyEnabled(string $forum): bool
+    {
+        return rtrim($forum, '/') === self::FORUM
+            && in_array((string) config('services.discourse.demo_category_id'), ['54', self::CATEGORY_ID], true);
+    }
+
     public static function configured(string $forum, string $path): bool
     {
         return rtrim($forum, '/') === self::FORUM && $path === self::CATEGORY_PATH
-            && filled(config('services.discourse.review_api_key'))
-            && preg_match('/\A[a-zA-Z0-9_-]+\z/', (string) config('services.discourse.review_api_username')) === 1;
+            && (self::legacyEnabled($forum) || (filled(config('services.discourse.review_api_key'))
+                && preg_match('/\A[a-zA-Z0-9_-]+\z/', (string) config('services.discourse.review_api_username')) === 1));
     }
 
     public function fetch(string $path): array
@@ -25,12 +31,19 @@ final class DiscourseReviewReader
         // No arbitrary URL, endpoint, method, actor, or credential from the client.
         abort_unless(preg_match('#\A(?:'.self::CATEGORY_PATH.'/l/latest\.json\?page=[0-9]+&per_page=8|/t/[1-9][0-9]{0,18}\.json)\z#', $path), 404);
         try {
-            $response = DiscourseHttp::client(self::FORUM)->acceptJson()->withoutRedirecting()
-                ->connectTimeout(3)->timeout(5)->withHeaders([
-                    'Api-Key' => config('services.discourse.review_api_key'),
+            $client = fn () => DiscourseHttp::client(self::FORUM)->acceptJson()->withoutRedirecting()
+                ->connectTimeout(3)->timeout(5)->withHeaders(['Cache-Control' => 'no-cache']);
+            $key = config('services.discourse.review_api_key');
+            // Compatibility mode reads only public demo posts as a guest. Never use
+            // the broad interactions key to bypass Discourse's private category ACL.
+            if (filled($key)) {
+                $response = $client()->withHeaders([
+                    'Api-Key' => $key,
                     'Api-Username' => config('services.discourse.review_api_username'),
-                    'Cache-Control' => 'no-cache',
                 ])->get($path);
+            } else {
+                $response = $client()->get($path);
+            }
         } catch (ConnectionException) {
             abort(503, 'forum_review_unavailable');
         }

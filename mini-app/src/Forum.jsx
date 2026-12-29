@@ -9,7 +9,7 @@ import { Icon } from './icons';
 
 const accessMessages = {
   forum_review_not_configured: 'Chuyên mục Dev chưa được cấu hình trên backend. Vui lòng báo quản trị viên kiểm tra đường dẫn chuyên mục.',
-  forum_review_access_denied: 'Chưa đọc được bài trong Dev. Tài khoản diễn đàn liên kết với Zalo cần có quyền Xem đúng chuyên mục; quản trị viên cũng cần kiểm tra đường dẫn và quyền API.',
+  forum_review_access_denied: 'Chưa đọc được bài mẫu. Vui lòng báo Ban Quản trị kiểm tra quyền xem chuyên mục MiniApp Review và kết nối API.',
   forum_api_denied: 'Diễn đàn từ chối yêu cầu xác minh tài khoản. Vui lòng báo Ban Quản trị kiểm tra kết nối.',
   forum_actor_denied: 'Diễn đàn từ chối yêu cầu xem nội dung. Nếu bạn đã được cấp quyền, vui lòng báo Ban Quản trị kiểm tra kết nối.',
   forum_account_required: 'Tài khoản Zalo chưa liên kết với tài khoản diễn đàn đang hoạt động. Hãy kiểm tra mục Cá nhân.',
@@ -130,7 +130,7 @@ function MaintenanceSection({ calendar, onCalendarChange, onTopic, memberSession
 export function ForumFeed({ categoryKey, subcategory, page, onPage, onTopic, onSubcategory, headingLabel, top, onSort,
   memberSession, sessionStatus, calendar, onCalendarChange }) {
   const heading = useRef(null);
-  const privateCategory = !memberSession && sessionStatus === 'verified' && categoryKey && !['notifications', 'review'].includes(categoryKey)
+  const privateCategory = !memberSession && sessionStatus === 'verified' && categoryKey && categoryKey !== 'notifications'
     && !subcategory ? memberReadUrl('category', { category: categoryKey, page }) : undefined;
   const result = useForum(memberSession ? memberReadUrl('category', { category: categoryKey, page })
     : forumFeedUrl(page, categoryKey, subcategory, top), memberSession || privateCategory ? 16000 : 7500, memberSession, privateCategory);
@@ -207,9 +207,9 @@ export function ForumFeed({ categoryKey, subcategory, page, onPage, onTopic, onS
 
 export function ForumTopic({ selector, fallbackId, onEnrollmentChanged, member, memberSession, sessionStatus, reviewPreview }) {
   const directId = /^[1-9]\d{0,18}$/.test(selector) ? selector : fallbackId;
-  const residentUrl = directId && memberReadUrl('topic', { topic_id: directId });
+  const residentUrl = directId && memberReadUrl('topic', { topic_id: directId, ...(reviewPreview ? { review_preview: 1 } : {}) });
   const result = useForum(memberSession ? residentUrl : forumTopicUrl(selector, fallbackId, reviewPreview), 16000, memberSession,
-    !reviewPreview && !memberSession && sessionStatus === 'verified' ? residentUrl : undefined);
+    !memberSession && sessionStatus === 'verified' ? residentUrl : undefined);
   const topic = result.data?.topic;
   const [replies, setReplies] = useState(null);
   useEffect(() => setReplies(null), [topic]);

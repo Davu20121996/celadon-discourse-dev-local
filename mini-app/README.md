@@ -115,7 +115,8 @@ với tài khoản Zalo thật đã được BQL liên kết căn hộ trong Adm
 
 Chỉ sử dụng các bài và ảnh mẫu được phép chia sẻ cho người kiểm duyệt. Không mở quyền public cho chuyên mục Dev nội bộ.
 
-- Backend/Dockhand: đặt `DISCOURSE_MINIAPP_REVIEW_CATEGORY_PATH=/c/miniapp-review/60`, `DISCOURSE_MINIAPP_REVIEW_API_USERNAME=miniapp-review-reader` và `DISCOURSE_MINIAPP_REVIEW_API_KEY` (khóa riêng). Không đưa khóa vào VITE ENV hoặc Mini App.
+- Chế độ tương thích (khách): đặt `DISCOURSE_DEMO_CATEGORY_ID=60` (giá trị cũ `54` cũng mở mục mẫu 60, không mở Dev nội bộ), giữ `DISCOURSE_INTERACTIONS_API_KEY` hiện tại cho chức năng tương tác. Không cần key Review nếu chuyên mục 60 có `everyone → See`; khách đọc bằng quyền công khai, không mượn quyền Staff. Nếu chuyên mục 60 private, tài khoản Zalo đã liên kết có quyền See (ví dụ nhóm `visitor`) được đọc bằng interactions key dưới chính tài khoản đó; khách chưa liên kết không thể đọc private. Xóa biến demo hoặc đặt `0` (và để trống đường dẫn Review nếu đã cấu hình) để tắt.
+- Chế độ API riêng cho chuyên mục private: đặt `DISCOURSE_MINIAPP_REVIEW_CATEGORY_PATH=/c/miniapp-review/60`, `DISCOURSE_MINIAPP_REVIEW_API_USERNAME=miniapp-review-reader` và `DISCOURSE_MINIAPP_REVIEW_API_KEY` (khóa riêng). Không đưa khóa vào VITE ENV hoặc Mini App.
 - Discourse: tạo nhóm riêng `miniapp-review-readers`, tài khoản thường `miniapp-review-reader` thuộc nhóm này, không cấp Staff/Admin. Chuyên mục 60: bỏ `everyone`, giữ `staff`, thêm nhóm riêng chỉ quyền See. Tạo API key riêng cho đúng user, quyền chỉ đọc Topics (list/detail); không dùng key All Users hoặc key quản trị.
 - API Review chỉ lấy danh sách và bài chính thuộc category 60, không đọc bình luận hoặc cho phép ghi, không dùng tài khoản cư dân. Nội dung demo được phép chia sẻ với mọi người dùng Mini App (API không yêu cầu xác thực Zalo).
 - Tải bản Mini App mới lên Zalo một lần; các build nhận trạng thái từ backend lúc mở/quay lại ứng dụng và định kỳ khi đang mở.

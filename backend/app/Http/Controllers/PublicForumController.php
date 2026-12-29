@@ -44,8 +44,15 @@ final class PublicForumController extends Controller
         $path = $settings['categories'][$category] ?? null;
         abort_if($category === 'review' && $path === null, 404);
         if ($category === 'review' && $path === DiscourseReviewReader::CATEGORY_PATH) {
-            abort_unless($request->boolean('review_preview'), 404);
             abort_if($request->has('subcategory'), 404);
+            // Old visitor mode uses the existing interactions key only as the
+            // verified user's actual forum identity, never as a shared staff account.
+            if ($this->reader->isMember() && DiscourseReviewReader::legacyEnabled($settings['base_url'])
+                && ! filled(config('services.discourse.review_api_key'))) {
+                return $this->feed($request, $path.'/l/latest.json', categoryId: DiscourseReviewReader::CATEGORY_ID, fresh: true)
+                    ->header('Cache-Control', 'private, no-store');
+            }
+            abort_unless($request->boolean('review_preview'), 404);
             return $this->feed($request, $path.'/l/latest.json', categoryId: DiscourseReviewReader::CATEGORY_ID, fresh: true, review: true)
                 ->header('Cache-Control', 'private, no-store');
         }
@@ -199,7 +206,10 @@ final class PublicForumController extends Controller
         $dedicatedReview = $request->boolean('review_preview')
             && ($settings['categories']['review'] ?? null) === DiscourseReviewReader::CATEGORY_PATH;
         if ($dedicatedReview) {
-            $topic = app(DiscourseReviewReader::class)->fetch($path.'.json');
+            $topic = $this->reader->isMember() && DiscourseReviewReader::legacyEnabled($settings['base_url'])
+                && ! filled(config('services.discourse.review_api_key'))
+                ? $this->reader->topic($settings['base_url'], $id, fresh: true)
+                : app(DiscourseReviewReader::class)->fetch($path.'.json');
             abort_unless($this->reader->canPreview($topic) && (string) $topic['id'] === $id
                 && DiscoursePublicReader::id($topic['category_id'] ?? null) === DiscourseReviewReader::CATEGORY_ID, 404);
         } elseif (! $this->reader->isMember() && $request->boolean('review_preview')) {
