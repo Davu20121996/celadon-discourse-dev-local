@@ -76,6 +76,8 @@ const CODE_MESSAGES = {
   owner_transfer_invalid: 'Chọn người khác làm chủ hộ chính. Chỉ áp dụng khi đổi vai trò chủ hộ hiện tại.',
   apartment_owner_exists: 'Căn hộ đã có chủ hộ chính. Hãy chọn vai trò đồng sở hữu hoặc đổi chủ hộ khi căn Inactive.',
   owner_no_expiry: 'Chủ hộ chính không có hạn liên kết.',
+  co_owner_slot_full: 'Căn hộ đã đủ 1 slot đồng sở hữu (kể cả lời mời đang chờ).',
+  tenant_representative_slot_full: 'Căn hộ đã đủ 1 slot người thuê ủy quyền (kể cả lời mời đang chờ).',
   apartment_capacity_reached: 'Căn hộ đã đủ số thành viên tối đa (2 phòng ngủ: 7 người, 3 phòng ngủ: 10 người).',
   verification_pending: 'Bạn đã có một yêu cầu xác minh đang chờ xử lý cho căn hộ này.',
   verification_expired: 'Yêu cầu xác minh đã hết hạn, không thể duyệt.',

@@ -32,6 +32,12 @@ final class GlpiClient
         return $this->highLevel?->supportsTicketAssetLinks()??true;
     }
 
+    /** Resolve only server-derived form data; no resident-supplied GLPI IDs. */
+    public function ticketFormFields(int $impact,?string $tower,string $reference,int $entity,string $openingDate): array
+    {
+        return $this->highLevel?->ticketFormFields($impact,$tower,$reference,$entity,$openingDate)??['impact'=>$impact];
+    }
+
     public function usesHighLevelApi(): bool { return $this->highLevel!==null; }
 
     public function verifyServiceTicket(int $id,string $title,int $entity,?int $status=null): void

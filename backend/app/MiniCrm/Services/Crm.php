@@ -246,6 +246,34 @@ final class Crm
         return $m;
     }
 
+    /** A pending phone offer reserves the same unique role as a linked member. */
+    public static function uniqueRoleTaken(int $apt, string $role, ?int $exceptUser = null, ?int $exceptHousehold = null): bool
+    {
+        if (!in_array($role, ['co_owner', 'tenant_representative'], true)) return false;
+
+        // Future-dated links reserve the role too; expired/revoked links do not.
+        return self::table('memberships')->where('apartment_id', $apt)->where('role', $role)->where('status', 'active')
+            ->where(fn ($q) => $q->whereNull('valid_until')->orWhere('valid_until', '>', now()))
+            ->when($exceptUser !== null, fn ($q) => $q->where('user_id', '!=', $exceptUser))->exists()
+            || self::householdMembers($apt)->where('invited_role', $role)->whereNotNull('phone_lookup_hash')
+                ->where(fn ($q) => $q->whereNull('invitation_expires_at')->orWhere('invitation_expires_at', '>', now()))
+                ->where(fn ($q) => $q->whereNull('invited_valid_until')->orWhere('invited_valid_until', '>', now()))
+                ->when($exceptHousehold !== null, fn ($q) => $q->where('id', '!=', $exceptHousehold))->exists();
+    }
+
+    public static function requireUniqueRoleSlot(int $apt, string $role, ?int $exceptUser = null, ?int $exceptHousehold = null): void
+    {
+        abort_if(self::uniqueRoleTaken($apt, $role, $exceptUser, $exceptHousehold), 409, $role.'_slot_full');
+    }
+
+    public static function roleSlots(int $apt): array
+    {
+        return [
+            'co_owner' => self::uniqueRoleTaken($apt, 'co_owner') ? 0 : 1,
+            'tenant_representative' => self::uniqueRoleTaken($apt, 'tenant_representative') ? 0 : 1,
+        ];
+    }
+
     public static function assign(int $apt, int $user, string $role, ?string $until = null, ?string $starts = null, ?bool $isResiding = null, bool $ownerTransfer = false): int
     {
         // Caller must be inside a transaction. All membership writes serialize on apartment.
@@ -265,6 +293,7 @@ final class Crm
         // Historical, expired memberships may be recorded even when the apartment is full.
         // They never count towards occupancy or grant operational access.
         $effective = $until === null || now()->lt($until);
+        if ($effective && !$ownerTransfer) self::requireUniqueRoleSlot($apt, $role, $user);
         $count = self::occupancy($apt, $user);
         abort_if(! $ownerTransfer && $effective && $residing && $count >= self::limit($a), 409, 'apartment_capacity_reached');
         $values = ['is_residing' => $residing, 'role' => $role, 'status' => 'active', 'valid_until' => $until, 'starts_at' => $start, 'updated_at' => now()];

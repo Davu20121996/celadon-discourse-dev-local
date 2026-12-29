@@ -37,7 +37,7 @@ final class Controller
     {
         return Crm::operationalMemberships()->where('user_id',$user)->whereIn('role',self::TICKET_ROLES)
             ->join('minicrm_apartments as apt','apt.id','=','minicrm_memberships.apartment_id')
-            ->orderBy('apt.code')->get(['apt.id','apt.code','minicrm_memberships.role','minicrm_memberships.id as membership_id'])->all();
+            ->orderBy('apt.code')->get(['apt.id','apt.code','apt.building','apt.building_defaulted','minicrm_memberships.role','minicrm_memberships.id as membership_id'])->all();
     }
 
     /** Residents may report shared apartment/parking assets and their own cards only. */
@@ -75,19 +75,27 @@ final class Controller
         foreach($apartments as $apt){
             $apt->can_request_services=$this->canRequestService($apartments,$apt);
             $apt->assets=array_map(fn($target)=>['kind'=>$target['kind'],'id'=>$target['id'],'code'=>$target['code'],'label'=>self::ASSET_LABELS[$target['kind']]],$this->ticketTargetsFor($apt));
-            unset($apt->membership_id);
+            $apt->tower=self::tower($apt);
+            unset($apt->membership_id,$apt->building,$apt->building_defaulted);
         }
         return response()->json(['data'=>[
             'types'=>[
                 ['id'=>'incident','label'=>'Báo sự cố','categories'=>$this->categories('incident')],
                 ...($canRequest ? [['id'=>'request','label'=>'Yêu cầu dịch vụ','categories'=>$this->categories('request')]] : []),
             ],
-            'apartments'=>$apartments,'resident_roles'=>$this->roles($apartments),
-            'urgencies'=>[1,2,3,4,5],
+            'apartments'=>$apartments,'resident_roles'=>$this->roles($apartments),'requester_name'=>$this->user($r)->name,
+            'urgencies'=>[1,2,3,4,5],'impacts'=>[1,2,3,4,5],
             'can_create_ticket'=>$this->canCreateTicket($uid),
             'can_request_services'=>$canRequest,
             'demo_enabled'=>Demo::enabled(),
         ]]);
+    }
+
+    private static function tower(?object $apt): ?string
+    {
+        if(!$apt||$apt->building_defaulted)return null;
+        $name=trim((string)$apt->building);
+        return preg_match('/^(?:Tháp\s+)?(A[5-8])$/iu',$name,$m)?'Tháp '.strtoupper($m[1]):null;
     }
 
     private function requester(Request $r, GlpiClient $client, bool $diagnostics=false): int
@@ -121,7 +129,7 @@ final class Controller
             'id'=>$row->id,'ticket_number'=>$row->sync_state === 'synced' ? $row->glpi_id : null,
             'is_demo'=>$demo,'demo_number'=>$demo?Demo::number($row):null,
             'title'=>$row->title,'kind'=>$row->kind,'location'=>$row->location,'category_label'=>$row->category_label??null,'resident_roles'=>json_decode($row->resident_roles ?? 'null',true),
-            'urgency'=>(int)$row->urgency,'status'=>$status,
+            'urgency'=>(int)$row->urgency,'impact'=>$row->impact===null?null:(int)$row->impact,'tower'=>$row->tower,'status'=>$status,
             'progress'=>$demo?($status===7?'rejected':self::progress($status,null)):($row->sync_state === 'synced' ? self::progress($row->remote_status,$row->remote_validation) : 'submitted'),
             'sync_state'=>$row->sync_state,'checked_at'=>$row->checked_at,
             'sla'=>RequestFeed::sla($row->sla_due_at??null,$row->sla_resolved_at??null,$demo?'unknown':self::progress($row->remote_status,$row->remote_validation)),
@@ -182,7 +190,7 @@ final class Controller
     {
         $d = $r->validate([
             'request_key'=>'required|uuid','kind'=>'required|in:incident,request',
-            'category_id'=>'required|integer|min:1','urgency'=>'required|integer|between:1,5',
+            'category_id'=>'required|integer|min:1','urgency'=>'required|integer|between:1,5','impact'=>'nullable|integer|between:1,5',
             'title'=>'required|string|max:140','description'=>'required|string|max:5000',
             'apartment_id'=>'nullable|integer|min:1',
             'asset_kind'=>'nullable|required_with:asset_local_id|in:parking,resident_card,car_card',
@@ -193,6 +201,7 @@ final class Controller
         $fingerprint=[$d['kind'],(int)$d['category_id'],(int)$d['urgency'],$d['title'],$d['description'],(int)($d['apartment_id'] ?? 0)];
         $assetKind=$d['asset_kind']??null;$assetLocalId=isset($d['asset_local_id'])?(int)$d['asset_local_id']:null;
         if($assetKind)$fingerprint=array_merge($fingerprint,[$assetKind,$assetLocalId]);
+        if(isset($d['impact']))$fingerprint[]=['impact'=>(int)$d['impact']];
         $hash = hash('sha256',json_encode($fingerprint,JSON_THROW_ON_ERROR));
         $existing = DB::table('helpdesk_tickets')->where('user_id',$uid)->where('request_key',$key)->first();
         abort_if($existing && $existing->deleted_at,410,'helpdesk_ticket_unavailable');
@@ -237,7 +246,7 @@ final class Controller
         $this->tickets()->insertOrIgnore([
             'id'=>(string)Str::uuid(),'user_id'=>$uid,'request_key'=>$key,'payload_hash'=>$hash,
             'requester_id'=>0,'entity_id'=>$entity,'kind'=>$d['kind'],'category_id'=>$d['category_id'],'category_label'=>$category['label']??null,
-            'urgency'=>$d['urgency'],'title'=>$d['title'],'description'=>$d['description'],'location'=>$location,'resident_roles'=>$residentRoles,
+            'urgency'=>$d['urgency'],'impact'=>$d['impact']??null,'tower'=>self::tower($apt),'title'=>$d['title'],'description'=>$d['description'],'location'=>$location,'resident_roles'=>$residentRoles,
             'apartment_id'=>$d['apartment_id'] ?? null,'asset_kind'=>$assetKind,'asset_local_id'=>$assetLocalId,'asset_code'=>$target['code']??null,'sync_state'=>$demo?'demo':'queued','demo_status'=>$demo?1:null,'created_at'=>now(),'updated_at'=>now(),
         ]);
         $row = $this->tickets()->where('user_id',$uid)->where('request_key',$key)->first();
@@ -291,12 +300,13 @@ final class Controller
             // A local category is classified in the ticket text; GLPI receives
             // category 0 (general) until an explicit remote mapping is added.
             try {
+                $formFields=$row->impact!==null?$client->ticketFormFields((int)$row->impact,$row->tower,$row->id,$entity,\Illuminate\Support\Carbon::parse($row->created_at)->toISOString()):[];
                 $remote = $client->createItem('Ticket',[
-                    'name'=>self::remoteTitle($row),'content'=>self::html($row->description."\n\nVị trí: ".$row->location."\nPhân loại cư dân: ".implode(', ',$roleLabels).($requesterMode==='service'?"\nNgười gửi Mini App: ".$this->user($r)->name." (MiniCRM #".$row->user_id.")":'').($categoryLabel?"\nDanh mục: ".$categoryLabel:'').($generalWithoutLink?"\n".(!empty($category['glpi_id'])?'Danh mục ITIL GLPI':'GLPI chung').": thông tin tài sản được ghi trong nội dung, chưa có quan hệ asset qua API.":'')),
+                    'name'=>self::remoteTitle($row),'content'=>self::html($row->description."\n\nVị trí: ".$row->location.($row->tower?"\nTháp: ".$row->tower:'').($row->impact!==null?"\nMức độ ảnh hưởng: ".$row->impact."/5":'')."\nPhân loại cư dân: ".implode(', ',$roleLabels).($requesterMode==='service'?"\nNgười gửi Mini App: ".$this->user($r)->name." (MiniCRM #".$row->user_id.")":'').($categoryLabel?"\nDanh mục: ".$categoryLabel:'').($generalWithoutLink?"\n".(!empty($category['glpi_id'])?'Danh mục ITIL GLPI':'GLPI chung').": thông tin tài sản được ghi trong nội dung, chưa có quan hệ asset qua API.":'')),
                     'type'=>Categories::ticketType($row->kind),'urgency'=>(int)$row->urgency,
                     'itilcategories_id'=>(int)($category['glpi_id']??0),'entities_id'=>$entity,
                     '_users_id_requester'=>$requester,
-                ]);
+                ]+$formFields);
                 $q->update(['glpi_id'=>$remote,'sync_state'=>'checking','description'=>null,'updated_at'=>now()]);
             } catch (GlpiApiException $e) {
                 $q->update(['sync_state'=>$e->createRejected ? 'queued' : 'uncertain','sync_error'=>$e->getMessage(),'updated_at'=>now()]);
@@ -314,7 +324,7 @@ final class Controller
         abort_unless($row->sync_state === 'queued' && !$row->glpi_id && $row->description !== null,409,'helpdesk_ticket_unavailable');
         $r->replace([
             'request_key'=>$row->request_key,'kind'=>$row->kind,'category_id'=>(int)$row->category_id,
-            'urgency'=>(int)$row->urgency,'title'=>$row->title,'description'=>$row->description,
+            'urgency'=>(int)$row->urgency,'impact'=>$row->impact,'title'=>$row->title,'description'=>$row->description,
             'apartment_id'=>$row->apartment_id === null ? null : (int)$row->apartment_id,
             'asset_kind'=>$row->asset_kind,'asset_local_id'=>$row->asset_local_id,
         ]);
@@ -520,6 +530,7 @@ final class Controller
         $snapshot = self::refresh($row,$client,true);
         $row = $this->own($r,$id);
         $data = $this->presentation($row);
+        $data['priority']=$snapshot&&isset($snapshot['ticket']['priority'])?(int)$snapshot['ticket']['priority']:null;
         $data['description'] = $snapshot ? self::residentDescription($snapshot['ticket']['content'] ?? '') : ($row->glpi_id ? null : $row->description);
         $data['can_reply'] = $snapshot && $data['progress']!=='rejected' && in_array((int)$row->remote_status,[1,2,3,4],true);
         $data['can_close'] = (int)$row->user_id===(int)$this->user($r)->id && $snapshot !== null && ($snapshot['ticket']['name']??null)===self::remoteTitle($row) && !in_array((int)$row->remote_validation,[2,4],true) && in_array((int)$row->remote_status,[2,4,5],true);

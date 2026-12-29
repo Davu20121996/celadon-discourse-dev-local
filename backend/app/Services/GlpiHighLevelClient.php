@@ -113,7 +113,7 @@ final class GlpiHighLevelClient
             $name=substr($type,strrpos($type,'\\')+1,-5); // CanHoAsset -> CanHo
             return '/Assets/Custom/'.$name;
         }
-        return match($type){'User'=>'/Administration/User','Group'=>'/Administration/Group','Ticket'=>'/Assistance/Ticket','ITILCategory'=>'/Dropdowns/ITILCategory',default=>throw new GlpiApiException('GLPI High-Level API does not expose a verified route for '.$type.'.',true)};
+        return match($type){'User'=>'/Administration/User','Group'=>'/Administration/Group','Ticket'=>'/Assistance/Ticket','ITILCategory'=>'/Dropdowns/ITILCategory','Location'=>'/Dropdowns/Location','RequestType'=>'/Dropdowns/RequestType',default=>throw new GlpiApiException('GLPI High-Level API does not expose a verified route for '.$type.'.',true)};
     }
 
     private function id(mixed $value): ?int
@@ -297,6 +297,33 @@ final class GlpiHighLevelClient
         if(!$this->operation('/Assistance/Ticket','post'))throw new GlpiApiException('GLPI High-Level ticket create endpoint unavailable.',true);
     }
 
+    public function ticketFormFields(int $impact,?string $tower,string $reference,int $entity,string $openingDate): array
+    {
+        $props=$this->props($this->operation('/Assistance/Ticket','post')??[]);
+        $writable=fn($field)=>isset($props[$field])&&!($props[$field]['readOnly']??false);
+        $fields=[];
+        if($writable('impact'))$fields['impact']=$impact;
+        if($writable('external_id'))$fields['external_id']=$reference;
+        if($writable('date'))$fields['date']=$openingDate;
+        // Location and request source are optional metadata. Never guess IDs or
+        // block the resident's ticket if the dropdown is unavailable or ambiguous.
+        if($tower&&$writable('location')&&$this->operation('/Dropdowns/Location','get')!==null){
+            try{
+                $page=$this->page('Location',0,50,$entity,'name=='.$this->exact($tower));
+                $rows=array_values(array_filter($page['rows'],fn($r)=>($r['name']??null)===$tower&&isset($r['entities_id'])&&(int)$r['entities_id']===$entity));
+                if($page['next']===null&&count($rows)===1)$fields['locations_id']=(int)$rows[0]['id'];
+            }catch(GlpiApiException $e){report($e);}
+        }
+        if($writable('request_type')&&$this->operation('/Dropdowns/RequestType','get')!==null){
+            try{
+                $page=$this->page('RequestType',0,50,$entity,'name=='.$this->exact('Helpdesk'));
+                $rows=array_values(array_filter($page['rows'],fn($r)=>($r['name']??null)==='Helpdesk'&&(int)($r['is_active']??0)===1&&in_array($r['is_visible_ticket']??false,[true,1,'1'],true)));
+                if($page['next']===null&&count($rows)===1)$fields['requesttypes_id']=(int)$rows[0]['id'];
+            }catch(GlpiApiException $e){report($e);}
+        }
+        return $fields;
+    }
+
     public function createItem(string $type,array $input): int
     {
         if($type==='ITILFollowup'){
@@ -311,6 +338,12 @@ final class GlpiHighLevelClient
         $contentKey=isset($props['content_html'])?'content_html':'content';
         $payload=['name'=>$input['name'],$contentKey=>$input['content'],'entity'=>(int)$input['entities_id'],'type'=>(int)$input['type']];
         if(isset($input['urgency']))$payload['urgency']=(int)$input['urgency'];
+        if(isset($input['impact']))$payload['impact']=(int)$input['impact'];
+        if(isset($input['external_id']))$payload['external_id']=(string)$input['external_id'];
+        if(isset($input['date']))$payload['date']=(string)$input['date'];
+        foreach(['locations_id'=>'location','requesttypes_id'=>'request_type'] as $key=>$field){
+            if(!empty($input[$key]))$payload[$field]=($props[$field]['type']??null)==='object'?['id'=>(int)$input[$key]]:(int)$input[$key];
+        }
         if(!empty($input['itilcategories_id'])){
             $category=(int)$input['itilcategories_id'];
             // GLPI 3.0's live Ticket schema describes category as an object with an ID.

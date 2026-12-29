@@ -49,6 +49,8 @@ const codes = {
 
   minicrm_inactive: 'Mini CRM đang tạm ngưng. Vui lòng liên hệ Ban Quản lý.',
   apartment_inactive: 'Căn hộ đang Inactive, chưa có quyền sử dụng chức năng quản lý.',
+  co_owner_slot_full: 'Căn hộ đã có đồng sở hữu hoặc lời mời đang chờ. Chỉ có 1 slot.',
+  tenant_representative_slot_full: 'Căn hộ đã có người thuê ủy quyền hoặc lời mời đang chờ. Chỉ có 1 slot.',
   apartment_capacity_reached: 'Căn hộ đã đủ số thành viên tối đa.',
   already_member: 'Bạn đã là thành viên của căn hộ này.',
   glpi_request_pending: 'Yêu cầu đang chờ tiếp nhận. Vui lòng làm mới và thử lại.',

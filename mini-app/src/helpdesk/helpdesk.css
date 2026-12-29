@@ -18,6 +18,15 @@
 .hd-form label{display:grid;gap:6px;font-weight:600;font-size:14px}
 .hd-form input,.hd-form select,.hd-form textarea,.hd-search{width:100%;min-width:0;box-sizing:border-box;background:white;color:#25202a;border:1px solid #d8cfdc;border-radius:9px;padding:11px 12px;font:inherit;font-weight:400}
 .hd-form textarea{resize:vertical}
+.hd-field-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;min-width:0}
+.hd-field-summary{display:grid;gap:4px;padding:8px 0;border-top:1px solid #e7dfe9}
+.hd-field-summary small{color:#746b78;font-size:12px}
+.hd-automatic-fields{border-top:1px solid #e7dfe9;padding-top:10px;font-size:13px}
+.hd-automatic-fields summary{color:#51265c;font-weight:600;cursor:pointer}
+.hd-automatic-fields dl,.hd-ticket-fields{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.2fr);gap:7px 12px;margin:8px 0 0;font-size:13px}
+.hd-automatic-fields dt,.hd-ticket-fields dt{color:#746b78}
+.hd-automatic-fields dd,.hd-ticket-fields dd{margin:0;overflow-wrap:anywhere}
+@media(max-width:350px){.hd-field-pair{grid-template-columns:1fr}}
 .hd-primary{border:0;border-radius:10px;background:#59166a;color:white;padding:11px 14px;font:inherit;font-weight:700;min-height:44px}
 .hd button:disabled{opacity:.65}
 .hd-filters{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;border:0;padding:0;margin:0;min-width:0}

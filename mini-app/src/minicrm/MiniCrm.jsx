@@ -232,11 +232,13 @@ function InvitationPanel({ apartment, full, allowCreate = true, onChanged }) {
     </>}</State>
   </Panel>;
 }
-function InvitationRoleFields({ canChoose }) {
+function InvitationRoleFields({ canChoose, roleSlots }) {
   const [role,setRole] = useState('resident');
+  const occupied = value => roleSlots?.[value] === 0;
+  useEffect(()=>{if (roleSlots?.[role] === 0) setRole('resident');},[role,roleSlots]);
   return canChoose ? <>
     <label>Vai trò thành viên<select name="role" value={role} onChange={e=>setRole(e.target.value)}>
-      {['resident','co_owner','tenant_representative'].map(value=><option key={value} value={value}>{ROLE_LABELS[value]}</option>)}
+      {['resident','co_owner','tenant_representative'].map(value=><option key={value} value={value} disabled={occupied(value)}>{ROLE_LABELS[value]}{occupied(value) ? ' (đã đủ 1 slot)' : ''}</option>)}
     </select></label>
     {role==='tenant_representative' && <label>Hạn ủy quyền (giờ Việt Nam)<input type="datetime-local" name="valid_until" min={nextLocalMinute()} required/></label>}
     {role!=='resident' && <p className="mc-muted">Người nhận cần gửi yêu cầu và chủ hộ xác nhận trước khi được cấp quyền.</p>}
@@ -246,7 +248,7 @@ function invitationRolePayload(data) {
   const role=data.role || 'resident';
   return {role,...(role==='tenant_representative' ? {valid_until:verificationExpiry(data.valid_until)} : {})};
 }
-function HouseholdMembers({ apartment, members, canManage, canChooseRole = false, full, onChanged, onInvitationCreated, onInvitationClosed, showAdd = true }) {
+function HouseholdMembers({ apartment, members, canManage, canChooseRole = false, roleSlots, full, onChanged, onInvitationCreated, onInvitationClosed, showAdd = true }) {
   const [showForm,setShowForm] = useState(false);
   const [phoneSlot,setPhoneSlot] = useState(null);
   const [link,setLink] = useState(null);
@@ -289,7 +291,7 @@ function HouseholdMembers({ apartment, members, canManage, canChooseRole = false
         action.run(`apartments/${apartment}/phone-invitations`,'POST',{phone:data.phone,household_member_id:m.id,...invitationRolePayload(data)},()=>{setPhoneSlot(null);onChanged();});
       }}>
         <label>Số điện thoại được mời<input name="phone" type="tel" inputMode="numeric" pattern="(?:0|84)[0-9]{9}" maxLength={11} required defaultValue={/^(?:0|84)[0-9]{9}$/.test(m.name)?m.name:''} autoComplete="off"/></label>
-        <InvitationRoleFields canChoose={canChooseRole}/>
+        <InvitationRoleFields canChoose={canChooseRole} roleSlots={roleSlots}/>
         <p className="mc-muted">Giữ nguyên hồ sơ và thẻ hiện có. Người nhận nhập số trong Mini App, chủ hộ xác nhận trước khi liên kết.</p>
         <div className="mc-actions"><Button secondary onClick={()=>setPhoneSlot(null)}>Hủy</Button><Button type="submit" disabled={action.busy}>Gửi lời mời</Button></div>
       </form>}
@@ -468,7 +470,7 @@ function Apartment({ id, navigate }) {
         {a.can_manage_members && m.can_remove && <ConfirmAction busy={action.busy} label="Trả căn" message="Lưu lịch sử rời căn và xóa thẻ, mã mời, yêu cầu xác minh tại căn này? Phiếu đã gửi và tài khoản Zalo vẫn được giữ." onConfirm={() => action.run(`apartments/${id}/members/${m.id}`,'DELETE',undefined,resource.reload)}/>}
       </div>)}
       <HiddenRoles counts={a.hidden_role_counts}/>
-      <HouseholdMembers apartment={id} members={a.household_members ?? []} canManage={a.can_manage_members} canChooseRole={a.membership.role==='owner'} full={a.member_count >= a.capacity} onChanged={resource.reload} onInvitationCreated={() => setInvitationVersion(v => v + 1)}/>
+      <HouseholdMembers apartment={id} members={a.household_members ?? []} canManage={a.can_manage_members} canChooseRole={a.membership.role==='owner'} roleSlots={a.role_slots} full={a.member_count >= a.capacity} onChanged={resource.reload} onInvitationCreated={() => setInvitationVersion(v => v + 1)}/>
       {!a.can_manage_members && <p className="mc-muted">Bạn có thể xem danh sách thành viên. Chỉ người quản lý căn hộ được thêm thành viên.</p>}
     </Panel>
     {a.membership.role === 'owner' && <OwnerPhoneRequests apartment={id} reload={resource.reload}/>}
@@ -625,7 +627,7 @@ function MemberSlots({ id, navigate }) {
         }}>
           <h3>Thêm thành viên</h3>
           <div className="mc-heading"><ApartmentCode code={a.code}/></div>
-          <InvitationRoleFields canChoose={a.membership.role==='owner'}/>
+          <InvitationRoleFields canChoose={a.membership.role==='owner'} roleSlots={a.role_slots}/>
           <label>Số điện thoại<input name="phone" type="tel" inputMode="numeric" required maxLength={11} pattern="(?:0|84)[0-9]{9}" placeholder="0912345678" autoComplete="off" onChange={()=>setPhoneError('')}/></label>
           <label>Lời mời (không bắt buộc)<textarea name="message" maxLength={1000} rows={3} placeholder="Nhập lời mời tham gia căn hộ"/></label>
           <Feedback error={phoneError || action.error}/>
@@ -638,7 +640,7 @@ function MemberSlots({ id, navigate }) {
         {selectedSlot && selectedSlot.kind !== 'empty' && <div className="mc-card mc-member-detail" ref={detailRef} key={slot}>
           <div className="mc-heading"><h3>Chi tiết thành viên</h3><Button secondary onClick={()=>setSlot(null)}>Đóng</Button></div>
           {selectedSlot.kind==='hidden' ? <><Role value={selectedSlot.role}/><p className="mc-muted">Thông tin cá nhân của chủ hộ và đồng sở hữu được bảo mật. Bạn chỉ được xem số lượng.</p></> : selectedSlot.kind==='household' ? <>
-            <HouseholdMembers apartment={id} members={[detail.id===localInvite ? {...detail,invitation_status:'code_pending'} : detail]} canManage={a.can_manage_members} canChooseRole={a.membership.role==='owner'} full={free===0} showAdd={false} onChanged={()=>{setSlot(null);resource.reload();}} onInvitationCreated={householdId=>{setLocalInvite(householdId);}} onInvitationClosed={resource.reload}/>
+            <HouseholdMembers apartment={id} members={[detail.id===localInvite ? {...detail,invitation_status:'code_pending'} : detail]} canManage={a.can_manage_members} canChooseRole={a.membership.role==='owner'} roleSlots={a.role_slots} full={free===0} showAdd={false} onChanged={()=>{setSlot(null);resource.reload();}} onInvitationCreated={householdId=>{setLocalInvite(householdId);}} onInvitationClosed={resource.reload}/>
             {a.membership.role === 'owner' && detail.id!==localInvite && memberInvitationStatus(detail).status==='waiting_approval' && <OwnerPhoneRequests apartment={id} householdId={detail.id} reload={resource.reload}/>}
           </> : <>
             <strong>{detail.name}</strong>
@@ -760,7 +762,7 @@ function ApartmentInvitations({ id }) {
     return <>
       <Panel title="Mời/xác nhận thành viên" action={<Button secondary onClick={resource.reload}>Làm mới</Button>}>
         <p className="mc-muted">Lời mời qua số điện thoại được xác nhận trực tiếp trong Mini App.</p>
-        {offers.length === 0 ? <p className="mc-muted">Không có lời mời đang chờ.</p> : <HouseholdMembers apartment={id} members={offers} canManage={a.can_manage_members} canChooseRole={a.membership.role==='owner'} full={a.member_count>=a.capacity} showAdd={false} onChanged={resource.reload}/>}
+        {offers.length === 0 ? <p className="mc-muted">Không có lời mời đang chờ.</p> : <HouseholdMembers apartment={id} members={offers} canManage={a.can_manage_members} canChooseRole={a.membership.role==='owner'} roleSlots={a.role_slots} full={a.member_count>=a.capacity} showAdd={false} onChanged={resource.reload}/>}
       </Panel>
       {a.membership.role==='owner' && <OwnerPhoneRequests apartment={id} reload={resource.reload}/>}
       <InvitationPanel apartment={id} full={a.member_count>=a.capacity} allowCreate={false} onChanged={resource.reload}/>

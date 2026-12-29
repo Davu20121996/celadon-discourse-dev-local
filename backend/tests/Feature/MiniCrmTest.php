@@ -934,6 +934,38 @@ final class MiniCrmTest extends TestCase
         }
     }
 
+    public function test_unique_management_role_slots_include_pending_offers(): void
+    {
+        $this->withoutMiddleware(\Illuminate\Routing\Middleware\ThrottleRequests::class);
+        $this->admin();
+        $a = $this->apartment('UNIQUE-ROLES');
+        $b = $this->apartment('UNIQUE-OTHER');
+        $owner = User::factory()->create();
+        $first = User::factory()->create();
+        $second = User::factory()->create();
+        $this->member($a,$owner,'owner');
+        $this->asResident($owner);
+        $path = self::API."/apartments/$a";
+        $adminPath = self::ADMIN."/apartments/$a";
+        $until = now()->addMonth()->toISOString();
+        $this->postJson("$path/phone-invitations",['phone'=>'0911111111','role'=>'co_owner'])->assertCreated();
+        $this->postJson("$path/phone-invitations",['phone'=>'0911111112','role'=>'co_owner'])->assertConflict()->assertJsonPath('message','co_owner_slot_full');
+        $this->postJson("$adminPath/members",['user_id'=>$first->id,'role'=>'co_owner'])->assertConflict();
+        $this->getJson($path)->assertJsonPath('data.role_slots.co_owner',0)->assertJsonPath('data.role_slots.tenant_representative',1);
+        $this->postJson("$adminPath/members",['user_id'=>$first->id,'role'=>'tenant_representative','valid_until'=>$until])->assertOk();
+        $this->postJson("$path/phone-invitations",['phone'=>'0911111113','role'=>'tenant_representative','valid_until'=>$until])->assertConflict()->assertJsonPath('message','tenant_representative_slot_full');
+        $this->postJson("$adminPath/members",['user_id'=>$second->id,'role'=>'tenant_representative','valid_until'=>$until])->assertConflict();
+        $this->postJson("$adminPath/members",['user_id'=>$second->id,'role'=>'resident'])->assertOk();
+        $this->postJson(self::ADMIN."/apartments/$b/members",['user_id'=>$second->id,'role'=>'co_owner'])->assertOk();
+
+        Crm::table('household_members')->where('apartment_id',$a)->where('invited_role','co_owner')->update(['invitation_expires_at'=>now()->subMinute()]);
+        $this->postJson("$adminPath/members",['user_id'=>$second->id,'role'=>'co_owner'])->assertOk();
+        $this->postJson("$adminPath/members",['user_id'=>$second->id,'role'=>'co_owner'])->assertOk();
+        Crm::table('memberships')->where('apartment_id',$a)->where('user_id',$first->id)->update(['valid_until'=>now()->subMinute()]);
+        $this->getJson($adminPath)->assertJsonPath('data.role_slots.tenant_representative',1);
+        $this->postJson("$path/phone-invitations",['phone'=>'0911111114','role'=>'tenant_representative','valid_until'=>$until])->assertCreated();
+    }
+
     public function test_phone_request_requires_owner_approval_and_is_bound_to_one_profile(): void
     {
         $this->withoutMiddleware(\Illuminate\Routing\Middleware\ThrottleRequests::class);

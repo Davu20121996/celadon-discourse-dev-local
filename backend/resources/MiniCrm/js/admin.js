@@ -921,8 +921,8 @@ async function addMember(apartmentId) {
     submitLabel: 'Thêm liên kết',
     fields: [
       { name: 'role', label: 'Vai trò tại căn', type: 'select', required: true, value: apartment.owner_count === 0 && !apartment.bqt_managed && !apartment.is_shophouse ? 'owner' : 'resident',
-        options: Object.entries(ROLE_LABELS).filter(([k]) => k !== 'visitor')
-          .map(([value, label]) => ({ value, label })) },
+        options: Object.entries(ROLE_LABELS).filter(([k]) => k !== 'visitor' && apartment.role_slots?.[k] !== 0)
+          .map(([value, label]) => ({ value, label })), hint: 'Đồng sở hữu và Người thuê ủy quyền: mỗi vai trò tối đa 1 slot/căn, kể cả lời mời đang chờ.' },
       { name:'relationship', label:'Quan hệ với chủ hộ (BQL xác nhận)', type:'select', required:true, options:[{value:'',label:'Chọn quan hệ'},...Object.entries(RELATIONSHIP_LABELS).map(([value,label])=>({value,label}))] },
       { name: 'is_residing', label: 'Tình trạng cư trú của chủ hộ', type: 'checkboxes', value: ['yes'], options: [{value:'yes',label:'Chủ hộ đang ở tại căn hộ'}], hint: 'Bỏ tích nếu chủ hộ không ở. Vẫn giữ quyền quản lý và biểu quyết, không tính vào sức chứa.', showIf: v => v.role === 'owner' },
       { name: 'starts_at', label: 'Ngày bắt đầu liên kết (giờ Việt Nam)', type: 'datetime-local', value: toLocalInput(new Date()), required: true },
@@ -1364,6 +1364,8 @@ const verificationLinkReasons = {
   apartment_activation_required: 'Cần Super Admin kích hoạt căn hộ sau khi đủ điều kiện.',
   apartment_owner_required: 'Cần xác nhận chủ hộ chính, BQT quản lý tạm hoặc Shophouse tại màn hình Căn hộ. Vai trò hiện tại được giữ nguyên.',
   apartment_owner_exists: 'Căn hộ đã có chủ hộ chính. Xử lý chuyển chủ hộ trước khi liên kết.',
+  co_owner_slot_full: 'Căn hộ đã đủ 1 slot đồng sở hữu.',
+  tenant_representative_slot_full: 'Căn hộ đã đủ 1 slot người thuê ủy quyền.',
   apartment_capacity_reached: 'Căn hộ đã đủ số người. Kiểm tra lại sức chứa trước khi liên kết.',
   verification_expired: 'Hạn liên kết đã hết. Cập nhật hồ sơ tại màn hình Căn hộ trước khi liên kết.',
 };

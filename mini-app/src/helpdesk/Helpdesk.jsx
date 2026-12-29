@@ -38,7 +38,7 @@ function State({resource,children}) {
 }
 function Catalog({navigate,refreshSummary,apartmentId}) {
   const resource = useCrmResource('catalog',true,helpdeskRequest);
-  const [form,setForm] = useState({category_id:'',urgency:'3',apartment_id:null,asset_target:'',title:'',description:''});
+  const [form,setForm] = useState({category_id:'',urgency:'3',impact:'3',apartment_id:null,asset_target:'',title:'',description:''});
   const [notice,setNotice] = useState('');
   const [kind,setKind] = useState('');
   const attempt = useRef(null);
@@ -91,7 +91,7 @@ function Catalog({navigate,refreshSummary,apartmentId}) {
     setNotice('');
     setKind(type.id);
     setForm(f=>({...f,apartment_id:apartmentValue,category_id:categoryValue}));
-    action.run('tickets','POST',{...form,asset_kind:selectedAsset?.kind??null,asset_local_id:selectedAsset?.id??null,category_id:Number(categoryValue),urgency:Number(form.urgency),apartment_id:selectedApartment ? Number(selectedApartment.id) : null,kind:type.id,request_key:attempt.current},t=>{
+    action.run('tickets','POST',{...form,asset_kind:selectedAsset?.kind??null,asset_local_id:selectedAsset?.id??null,category_id:Number(categoryValue),urgency:Number(form.urgency),impact:Number(form.impact),apartment_id:selectedApartment ? Number(selectedApartment.id) : null,kind:type.id,request_key:attempt.current},t=>{
       refreshSummary();
       if(t.sync_state==='queued') { setNotice('Yêu cầu đã được lưu. Bạn có thể gửi lại chính yêu cầu này nếu cần.'); }
       navigate('requests/'+t.id);
@@ -117,11 +117,30 @@ function Catalog({navigate,refreshSummary,apartmentId}) {
           </div>
           {(!forms.length||(type&&!slots.length))&&!cardServices&&<div className="hd-error" role="alert"><p>Chưa có dịch vụ được cấp quyền. Vui lòng liên hệ BQL.</p><button type="button" className="secondary-button" onClick={resource.reload}>Làm mới dịch vụ</button></div>}
           {selectedSlot&&<>
-          <label>Mức độ khẩn<select value={form.urgency} onChange={e=>change('urgency',e.target.value)}>{catalog.urgencies.map(u=><option key={u} value={u}>{urgencies[u]}</option>)}</select></label>
+          <div className="hd-field-pair">
+            <label>Mức độ khẩn<select value={form.urgency} onChange={e=>change('urgency',e.target.value)}>{catalog.urgencies.map(u=><option key={u} value={u}>{urgencies[u]}</option>)}</select></label>
+            <label>Mức độ ảnh hưởng<select value={form.impact} onChange={e=>change('impact',e.target.value)}>{(catalog.impacts??[1,2,3,4,5]).map(u=><option key={u} value={u}>{urgencies[u]}</option>)}</select></label>
+          </div>
+          {selectedApartment&&requiredAssetKind==='apartment'&&<div className="hd-field-summary"><small>Tài sản liên quan</small><strong>Căn hộ {selectedApartment.code}</strong></div>}
           {selectedApartment&&requiredAssetKind!=='apartment'&&(assetTargets.length>0?<label>Tài sản liên quan (không bắt buộc)<select value={selectedAsset?form.asset_target:''} onChange={e=>change('asset_target',e.target.value)}><option value="">Không chọn / chưa xác định</option>{[['parking','Ô xe ô tô'],['resident_card','Thẻ cư dân'],['car_card','Thẻ xe ô tô']].filter(([kind])=>assetTargets.some(a=>a.kind===kind)).map(([kind,label])=><optgroup key={kind} label={label}>{assetTargets.filter(a=>a.kind===kind).map(a=><option key={`${a.kind}:${a.id}`} value={`${a.kind}:${a.id}`}>{a.label} {a.code}</option>)}</optgroup>)}</select><small>Có thể gửi yêu cầu ngay cả khi chưa biết mã tài sản.</small></label>:requiredAssetKind&&<p className="hd-auto-location">Chưa có tài sản phù hợp được gắn với căn hộ. Bạn vẫn có thể gửi yêu cầu.</p>)}
           {!!roles?.length&&<div className="hd-role-summary"><small>Phân loại cư dân (tự động)</small><ResidentRoles roles={roles}/></div>}
           <label>Tiêu đề<input required maxLength={140} value={form.title} onChange={e=>change('title',e.target.value)} /></label>
           <label>Mô tả<textarea required maxLength={5000} rows={5} value={form.description} onChange={e=>change('description',e.target.value)} /></label>
+          <details className="hd-automatic-fields">
+            <summary>Thông tin xử lý tự động</summary>
+            <dl>
+              <dt>Ngày mở</dt><dd>Khi gửi yêu cầu</dd>
+              <dt>Trạng thái</dt><dd>Chờ tiếp nhận</dd>
+              <dt>Nguồn yêu cầu</dt><dd>Mini App</dd>
+              <dt>Độ ưu tiên</dt><dd>Hệ thống tính</dd>
+              <dt>Vị trí</dt><dd>{selectedApartment?.tower??(selectedApartment?'Căn hộ '+selectedApartment.code:'Khu vực chung')}</dd>
+              <dt>Người gửi</dt><dd>{catalog.requester_name||'Tài khoản của bạn'}</dd>
+              <dt>Người theo dõi</dt><dd>BQL quản lý</dd>
+              <dt>Người phụ trách</dt><dd>BQL phân công</dd>
+              <dt>Thời gian xử lý</dt><dd>BQL cập nhật</dd>
+              <dt>Mã tham chiếu</dt><dd>Tự tạo khi gửi</dd>
+            </dl>
+          </details>
           </>}
           </fieldset>
           {(notice||action.error)&&<p className="hd-error" role="alert">{notice||action.error}</p>}
@@ -219,7 +238,8 @@ function Detail({id,refreshSummary}) {
     <section className="surface flow-card hd-card">
       <div className="hd-heading"><small>{t.is_demo?t.demo_number:t.ticket_number?'Yêu cầu #'+t.ticket_number:'Chờ tiếp nhận'}</small><span className="hd-tag">{label(t)}</span></div>
       {t.is_demo&&<p className="hd-demo-notice" role="status">Yêu cầu thử nghiệm · Không chuyển đến BQL.</p>}
-      <h2>{t.title}</h2><small>{kinds[t.kind]} · {t.location} · {urgencies[t.urgency]}</small>
+      <h2>{t.title}</h2><small>{kinds[t.kind]} · {t.location}</small>
+      <dl className="hd-ticket-fields"><dt>Mức độ khẩn</dt><dd>{urgencies[t.urgency]??'Chưa xác định'}</dd>{t.impact!=null&&<><dt>Mức độ ảnh hưởng</dt><dd>{urgencies[t.impact]}</dd></>}{t.priority>0&&<><dt>Độ ưu tiên</dt><dd>{urgencies[t.priority]}</dd></>}{t.tower&&<><dt>Vị trí</dt><dd>{t.tower}</dd></>}</dl>
       <ResidentRoles roles={t.resident_roles}/><SlaTag value={t.sla}/>
       {t.category_label&&<small>Danh mục: {t.category_label}</small>}
       <TicketProgress stage={t.progress} statusLabel={completionLabel(t)}/>

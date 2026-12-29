@@ -115,7 +115,7 @@ final class ResidentController
             }
             return ['id'=>$row->id,'name'=>$row->name,'relationship'=>$row->relationship,'phone_pending'=>$row->phone_lookup_hash !== null,'invitation_status'=>$status,'can_remove'=>$canManage,'phone_offer'=>$row->invitation_expires_at !== null,'invitation_message'=>$canManage ? $row->invitation_message : null,'invited_role'=>$canManage ? $row->invited_role : 'resident','invited_valid_until'=>$canManage ? $row->invited_valid_until : null,'glpi_request'=>null];
         });
-        return $this->ok((array) $a + Crm::capacityStats($a, Crm::occupancy($apartment), Crm::nonResidentOwners()->where('apartment_id', $apartment)->count()) + ['glpi_apartment'=>GlpiSlots::apartmentSnapshot($a),'membership' => array_diff_key((array) $m,['added_by'=>true]), 'can_manage_members' => $manager, 'can_manage_cards'=>$cardManager, 'household_members'=>$household,'pending_invitation_count'=>$household->where('phone_offer',true)->count(),'card_quota'=>CardPolicy::counts($apartment),'parking_spaces'=>CardPolicy::parking($apartment), 'hidden_role_counts'=>$hidden->groupBy('role')->map(fn ($rows) => $rows->count()),
+        return $this->ok((array) $a + Crm::capacityStats($a, Crm::occupancy($apartment), Crm::nonResidentOwners()->where('apartment_id', $apartment)->count()) + ['glpi_apartment'=>GlpiSlots::apartmentSnapshot($a),'membership' => array_diff_key((array) $m,['added_by'=>true]), 'role_slots' => $manager ? Crm::roleSlots($apartment) : null, 'can_manage_members' => $manager, 'can_manage_cards'=>$cardManager, 'household_members'=>$household,'pending_invitation_count'=>$household->where('phone_offer',true)->count(),'card_quota'=>CardPolicy::counts($apartment),'parking_spaces'=>CardPolicy::parking($apartment), 'hidden_role_counts'=>$hidden->groupBy('role')->map(fn ($rows) => $rows->count()),
             'members' => $members->map(fn ($member) => ($cardManager || $member->id === $m->id
                 ? array_diff_key((array) $member, ['added_by'=>true]) : ['id' => $member->id, 'user_id' => $member->user_id, 'role' => $member->role, 'relationship'=>$member->relationship, 'is_residing'=>(bool) $member->is_residing]) + ['name' => $names[$member->user_id], 'can_remove'=>$manager && $member->role === 'resident' && $this->mayManage($m,$member)]),
             'cards' => Crm::cardRows()->where('apartment.id',$apartment)->where(fn ($q) => $q->whereIn('minicrm_cards.membership_id',$cardMembershipIds)->when($cardManager,fn ($q) => $q->orWhere('household.status','active')))->orderByDesc('minicrm_cards.id')->get()->map(fn ($card) => $this->visibleCard($card, $this->uid($r), $m->role))]);
@@ -233,6 +233,7 @@ final class ResidentController
                 abort_unless($this->mayManage($actor,$row),403);
                 abort_if($row->phone_lookup_hash||$row->invitation_expires_at,409,'phone_profile_exists');
             }else abort_if(Crm::occupancy($apartment) >= Crm::limit($a),409,'apartment_capacity_reached');
+            Crm::requireUniqueRoleSlot($apartment,$role,null,$row?->id);
             // Reserve a household slot without requiring an existing Zalo account.
             $knownUsers = ExternalIdentity::query()->where('provider','zalo')->whereIn('app_scope',[config('bridge.zalo.web_app_scope'),config('bridge.zalo.miniapp_app_scope')])->whereNotNull('phone_verified_at')->whereIn('phone_lookup_hash',$hashes)->distinct()->pluck('user_id');
             abort_if($knownUsers->count() === 1 && Crm::active(Crm::table('memberships'))->where('apartment_id',$apartment)->where('user_id',$knownUsers->first())->exists(),409,'already_member');
@@ -331,6 +332,7 @@ final class ResidentController
             $row = Crm::householdMembers($a->id)->where('id',$row->id)->whereIn('phone_lookup_hash',$hashes)->lockForUpdate()->first();
             abort_unless($row && $row->added_by && (!$row->invitation_expires_at || now()->lt($row->invitation_expires_at)),409,'phone_request_unavailable');
             $role = $this->invitationRole($row,Crm::member($a->id,$row->added_by,true));
+            Crm::requireUniqueRoleSlot($a->id,$role,null,$row->id);
             abort_if(Crm::active(Crm::table('memberships'))->where('apartment_id',$a->id)->where('user_id',$uid)->exists(),409,'already_member');
             $pending = Crm::table('invitations')->where('household_member_id',$row->id)->where('requires_owner_approval',true)
                 ->whereNull('accepted_by')->whereNull('revoked_at')->where('expires_at','>',now())->lockForUpdate()->first();
@@ -463,6 +465,7 @@ final class ResidentController
                 return $this->ok(['status'=>'rejected']);
             }
             $role = $this->invitationRole($offer,Crm::member($offer->apartment_id,$offer->added_by,true));
+            Crm::requireUniqueRoleSlot($offer->apartment_id,$role,null,$household);
             if ($role !== 'resident') {
                 $pending = Crm::table('invitations')->where('household_member_id',$household)->where('requires_owner_approval',true)->whereNull('accepted_by')->whereNull('revoked_at')->where('expires_at','>',now())->lockForUpdate()->first();
                 if ($pending) {

@@ -171,7 +171,7 @@ final class AdminController
 
         $household = Crm::householdMembers($apartment)->orderBy('id')->get()->map([Crm::class,'householdView']);
         $owners=Crm::owners($apartment)->get();
-        return $this->ok((array) $a + Crm::capacityStats($a, Crm::occupancy($apartment), Crm::nonResidentOwners()->where('apartment_id', $apartment)->count()) + ['owner_count' => $owners->count(), 'owner_ready' => Crm::ownerReady($owners),'management_ready'=>Crm::managementReady($a,$owners), 'household_members' => $household,'card_quota'=>CardPolicy::counts($apartment),'parking_spaces'=>CardPolicy::parking($apartment),
+        return $this->ok((array) $a + Crm::capacityStats($a, Crm::occupancy($apartment), Crm::nonResidentOwners()->where('apartment_id', $apartment)->count()) + ['role_slots' => Crm::roleSlots($apartment), 'owner_count' => $owners->count(), 'owner_ready' => Crm::ownerReady($owners),'management_ready'=>Crm::managementReady($a,$owners), 'household_members' => $household,'card_quota'=>CardPolicy::counts($apartment),'parking_spaces'=>CardPolicy::parking($apartment),
             'members' => $members->map(fn ($m) => (array) $m + ['name' => $names[$m->user_id], 'record_active' => $active->contains($m->id), 'effective' => $operational && $active->contains($m->id)]),
             'cards' => array_intersect(['super_admin', 'bql'], $r->attributes->get('crm_roles')) ? Crm::cardRows()->where('apartment.id',$apartment)->where(fn ($q) => $q->whereIn('minicrm_cards.membership_id',$members->pluck('id'))->orWhere('household.status','active'))->get()->map([Crm::class, 'cardView']) : []]);
     }
@@ -294,6 +294,7 @@ final class AdminController
                 $newId = Crm::assign($apartment, (int) $replacement, 'owner', null, null, (bool) $d['replacement_owner_is_residing'], true);
                 Crm::table('memberships')->where('id', $newId)->update(['relationship'=>'self', 'updated_at'=>now()]);
                 Crm::requirePrimaryOwner($apartment);
+                if (empty($d['valid_until']) || now()->lt(Carbon::parse($d['valid_until']))) Crm::requireUniqueRoleSlot($apartment,$d['role'],$old->user_id);
                 abort_if(Crm::occupancy($apartment) > Crm::limit($a), 409, 'apartment_capacity_reached');
                 Crm::auditMembership($r, 'membership.updated', $newId, $apartment, (int) $replacement, $replacementBefore, ['source'=>'owner_transfer','previous_owner_user_id'=>$old->user_id]);
                 Crm::audit($r, 'apartment.owner_transferred', 'apartment', $apartment, ['apartment_id'=>$apartment,'apartment_code'=>$a->code,'previous_membership_id'=>$id,'new_membership_id'=>$newId,'previous_owner_user_id'=>$old->user_id,'new_owner_user_id'=>(int) $replacement,'new_owner_is_residing'=>(bool) $d['replacement_owner_is_residing']]);
@@ -333,6 +334,7 @@ final class AdminController
                     preg_match('/\A(?:0|84)([0-9]{9})\z/',$phone,$match);
                     $hashes=array_map(fn($prefix)=>hash_hmac('sha256',$prefix.$match[1],(string)config('app.key')),['0','84']);
                     abort_if(Crm::householdMembers($apartment)->where('id','!=',$household)->whereIn('phone_lookup_hash',$hashes)->where(fn($q)=>$q->whereNull('invitation_expires_at')->orWhere('invitation_expires_at','>',now()))->exists(),409,'phone_profile_exists');
+                    if (!$row->invited_valid_until || now()->lt($row->invited_valid_until)) Crm::requireUniqueRoleSlot($apartment,$row->invited_role,null,$household);
                     $renew=['phone_lookup_hash'=>$hashes[1],'added_by'=>$inviter,'invitation_expires_at'=>$row->invitation_expires_at?now()->addDays(7):null];
                     if(preg_match('/\A\x{2022}{4}[0-9]{4}\z/u',$d['name']))$d['name']="\u{2022}\u{2022}\u{2022}\u{2022}".substr($phone,-4);
                     // Explicit reissue invalidates pending requests/codes but preserves the slot and its cards.
@@ -596,7 +598,7 @@ final class AdminController
                 return ['link_status'=>'linked','link_error'=>null,'valid_until'=>$until];
             });
         } catch (HttpExceptionInterface $error) {
-            if ($error->getStatusCode() !== 409 || !in_array($error->getMessage(),['apartment_owner_required','apartment_owner_exists','apartment_capacity_reached','verification_expired','apartment_activation_required'],true)) throw $error;
+            if ($error->getStatusCode() !== 409 || !in_array($error->getMessage(),['apartment_owner_required','apartment_owner_exists','apartment_capacity_reached','co_owner_slot_full','tenant_representative_slot_full','verification_expired','apartment_activation_required'],true)) throw $error;
             return ['link_status'=>'blocked','link_error'=>$error->getMessage(),'valid_until'=>$v->valid_until];
         }
     }
