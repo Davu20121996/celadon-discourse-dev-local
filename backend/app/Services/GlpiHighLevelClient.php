@@ -409,7 +409,7 @@ final class GlpiHighLevelClient
     public function updateItem(string $type,int $id,array $input,?int $entity=null): void
     {
         if($type!=='Ticket'||$id<1)throw new GlpiApiException('GLPI High-Level update is not verified.',true);
-        $fields=array_intersect_key($input,array_flip(['content','status']));
+        $fields=array_intersect_key($input,array_flip(['content','status','global_validation']));
         if(count($fields)!==count($input))throw new GlpiApiException('Unsupported GLPI High-Level ticket fields.',true);
         $op=$this->operation('/Assistance/Ticket/{}','patch');
         if(!$op)throw new GlpiApiException('GLPI High-Level ticket update endpoint unavailable.',true);

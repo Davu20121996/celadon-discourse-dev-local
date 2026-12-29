@@ -58,6 +58,8 @@ export const CARD_STATUS_BADGE = {
 
 // Keep the physical-card status separate from the replacement lifecycle.
 export function cardReplacementLabel(card) {
+  // A lost card remains lost even if a replacement was issued.
+  if(card.status==='lost'||card.effective_status==='lost')return '';
   if(card.replacement_state==='issued')return 'Đã cấp lại';
   if(card.replacement_state==='pending')return 'Chờ cấp lại';
   if(card.replaces_card_id&&card.issued_at)return 'Đã cấp lại';

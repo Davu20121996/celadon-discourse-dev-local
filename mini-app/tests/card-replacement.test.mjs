@@ -4,8 +4,10 @@ import { cardReplacementLabel, cardReplacementPayload } from '../../backend/reso
 
 test('replacement tag is independent of the physical card status and only marks completion after issuance',()=>{
   assert.equal(cardReplacementLabel({status:'lost'}),'');
-  assert.equal(cardReplacementLabel({status:'lost',replacement_state:'pending'}),'Chờ cấp lại');
-  assert.equal(cardReplacementLabel({status:'lost',replacement_state:'issued'}),'Đã cấp lại');
+  assert.equal(cardReplacementLabel({status:'lost',replaces_card_id:7,issued_at:'2026-12-28'}),'');
+  assert.equal(cardReplacementLabel({status:'active',effective_status:'lost',replacement_state:'issued'}),'');
+  assert.equal(cardReplacementLabel({status:'lost',replacement_state:'pending'}),'');
+  assert.equal(cardReplacementLabel({status:'lost',replacement_state:'issued'}),'');
   assert.equal(cardReplacementLabel({status:'pending',replaces_card_id:7}),'Chờ cấp lại');
   assert.equal(cardReplacementLabel({status:'active',replaces_card_id:7,issued_at:'2026-12-28'}),'Đã cấp lại');
   assert.equal(cardReplacementLabel({status:'active',issued_at:'2026-12-28'}),'');

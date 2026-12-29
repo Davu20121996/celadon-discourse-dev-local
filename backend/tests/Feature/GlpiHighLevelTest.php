@@ -353,20 +353,20 @@ final class GlpiHighLevelTest extends TestCase
 
     public static function oauthMeCases(): array
     {
-        return ['me allowed'=>[false],'me denied with User read allowed'=>[true]];
+        return ['resident closes'=>[false,'resident'],'admin solves and closes'=>[true,'solve'],'admin rejects'=>[false,'reject'],'GLPI ignores rejection'=>[true,'unconfirmed']];
     }
 
     #[\PHPUnit\Framework\Attributes\DataProvider('oauthMeCases')]
-    public function test_helpdesk_uses_current_oauth_account_without_resident_user_lookup(bool $meDenied): void
+    public function test_helpdesk_uses_current_oauth_account_without_resident_user_lookup(bool $meDenied,string $resolution): void
     {
         config(['helpdesk.enabled'=>true,'helpdesk.requester_mode'=>'service','helpdesk.entity_id'=>4,'bridge.mock_mode'=>false]);
         $user=\App\Models\User::factory()->create();
         $this->mock(\App\Services\ZaloMiniAppService::class,fn($m)=>$m->shouldReceive('authenticate')->with('test-zalo-token',null,true)->andReturn(new \App\Services\IdentityLinkResult($user,new \App\Models\ExternalIdentity,false)));
         $this->withToken('test-zalo-token');
         $category=DB::table('helpdesk_categories')->insertGetId(['kind'=>'incident','glpi_id'=>null,'is_local'=>true,'label'=>'Common','is_active'=>true,'created_at'=>now(),'updated_at'=>now()]);
-        $title='';$status=1;$updates=0;
+        $title='';$status=1;$validation=1;$updates=0;
         $schema=['requestBody'=>['content'=>['application/json'=>['schema'=>['properties'=>array_fill_keys(['name','content','entity','type','urgency'],['type'=>'string'])]]]]];
-        Http::fake(function(Request $r)use(&$title,&$status,&$updates,$schema,$user,$meDenied){
+        Http::fake(function(Request $r)use(&$title,&$status,&$validation,&$updates,$schema,$user,$meDenied,$resolution){
             $path=parse_url($r->url(),PHP_URL_PATH);
             if($path==='/api.php/token')return $this->token($r);
             if($path==='/api.php/v3.0/Administration/User/Me')return $meDenied?Http::response(['status'=>'ERROR_RIGHT_MISSING'],403):Http::response(['id'=>42,'username'=>'api-user']);
@@ -375,13 +375,20 @@ final class GlpiHighLevelTest extends TestCase
                 $this->assertSame('username=="api-user"',$query['filter']);
                 return Http::response([['id'=>42,'username'=>'api-user','is_active'=>true,'is_deleted'=>false]]);
             }
-            if($path==='/api.php/v3.0/doc.json')return Http::response(['paths'=>['/Assistance/Ticket'=>['post'=>$schema],'/Assistance/Ticket/{id}'=>['patch'=>['requestBody'=>['content'=>['application/json'=>['schema'=>['properties'=>['status'=>['type'=>'integer']]]]]]]]]]);
+            if($path==='/api.php/v3.0/doc.json')return Http::response(['paths'=>['/Assistance/Ticket'=>['post'=>$schema],'/Assistance/Ticket/{id}'=>['patch'=>['requestBody'=>['content'=>['application/json'=>['schema'=>['properties'=>['status'=>['type'=>'integer'],'global_validation'=>['type'=>'integer']]]]]]]]]]);
             if($path==='/api.php/v3.0/Assistance/Ticket'&&$r->method()==='POST'){
                 $title=$r['name'];$this->assertStringContainsString('MiniCRM #'.$user->id,$r['content']);return Http::response(['id'=>41],201);
             }
             if($path==='/api.php/v3.0/Assistance/Ticket/41'){
-                if($r->method()==='PATCH'){$this->assertTrue($r->hasHeader('GLPI-Entity','4'));$this->assertSame(['status'=>2],$r->data());$status=2;$updates++;return Http::response([],200);}
-                return Http::response(['id'=>41,'name'=>$title,'entity'=>['id'=>4],'status'=>['id'=>$status]]);
+                if($r->method()==='PATCH'){
+                    $this->assertTrue($r->hasHeader('GLPI-Entity','4'));
+                    $expected=$status===1?['status'=>2]:($resolution==='solve'&&$status===2?['status'=>5]:['status'=>6]);
+                    if($status!==1&&in_array($resolution,['reject','unconfirmed'],true)&&$validation===1)$expected=['global_validation'=>4];
+                    $this->assertSame($expected,$r->data());$status=$r['status']??$status;
+                    if(isset($r['global_validation'])&&$resolution!=='unconfirmed')$validation=$r['global_validation'];
+                    $updates++;return Http::response([],200);
+                }
+                return Http::response(['id'=>41,'name'=>$title,'entity'=>['id'=>4],'status'=>['id'=>$status],'global_validation'=>$validation]);
             }
             if($path==='/api.php/v3.0/Assistance/Ticket/41/TeamMember')return Http::response([['type'=>'User','id'=>42,'role'=>'requester']]);
             $this->fail('Unexpected route '.$path);
@@ -395,6 +402,30 @@ final class GlpiHighLevelTest extends TestCase
         $this->postJson($path)->assertOk()->assertJsonPath('data.accepted',true);
         $this->assertSame(1,$updates);
         $this->assertDatabaseHas('helpdesk_tickets',['id'=>$id,'remote_status'=>2]);
+        $adminStatus='/api/v1/minicrm/admin/helpdesk/tickets/'.$id.'/status';
+        if($resolution==='solve'){
+            $this->postJson($adminStatus,['action'=>'solve'])->assertOk()->assertJsonPath('data.status',5)->assertJsonPath('data.updated',true);
+            $this->postJson($adminStatus,['action'=>'close'])->assertOk()->assertJsonPath('data.status',6)->assertJsonPath('data.progress','done');
+            $this->postJson($adminStatus,['action'=>'close'])->assertOk()->assertJsonPath('data.updated',true);
+            $this->assertSame(3,$updates);
+        }elseif($resolution==='reject'){
+            $this->postJson($adminStatus,['action'=>'reject'])->assertOk()->assertJsonPath('data.status',6)->assertJsonPath('data.progress','rejected');
+            $this->postJson($adminStatus,['action'=>'reject'])->assertOk()->assertJsonPath('data.updated',true);
+            $this->assertDatabaseHas('helpdesk_tickets',['id'=>$id,'remote_validation'=>4]);
+            $this->assertSame(3,$updates);
+            return;
+        }elseif($resolution==='unconfirmed'){
+            $this->postJson($adminStatus,['action'=>'reject'])->assertStatus(202)->assertJsonPath('data.updated',false);
+            $this->assertDatabaseHas('helpdesk_tickets',['id'=>$id,'remote_validation'=>1,'remote_status'=>2]);
+            $this->assertSame(2,$updates);
+            return;
+        }else{
+            $this->postJson('/api/v1/helpdesk/tickets/'.$id.'/close')->assertOk()->assertJsonPath('data.status',6)->assertJsonPath('data.progress','done');
+            $this->postJson('/api/v1/helpdesk/tickets/'.$id.'/close')->assertOk()->assertJsonPath('data.status',6);
+            $this->assertSame(2,$updates);
+        }
+        $this->getJson('/api/v1/helpdesk/request-feed?status=done')->assertOk()->assertJsonPath('data.0.can_close',false);
+        $this->assertDatabaseHas('helpdesk_tickets',['id'=>$id,'remote_status'=>6]);
     }
 
     public function test_me_permission_fallback_rejects_missing_ambiguous_or_inactive_accounts(): void

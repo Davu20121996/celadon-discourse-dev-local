@@ -1410,8 +1410,13 @@ function queueActions(row, glpiEnabled, glpiBase) {
     if(row.sync_status==='demo')return btn('demo','Xử lý demo','btn--primary');
     if(row.sync_status==='queued'&&!row.ticket_id)return btn('retry-helpdesk','Đồng bộ lại GLPI');
     if(row.ticket_id||row.sync_status==='uncertain'){
-      const accept=row.ticket_id&&row.sync_status==='synced'&&row.workflow_stage==='submitted'&&row.status!=='pending'&&row.status!=='rejected';
-      return `<div class="row-actions ticket-actions">${accept?btn('accept-helpdesk','Duyệt / tiếp nhận','btn--primary'):''}${btn('refresh-helpdesk',row.ticket_id?'Cập nhật từ GLPI':'Đối chiếu GLPI')}${openGlpi}${row.status==='pending'?'<span class="small muted">Phê duyệt ITIL trong GLPI</span>':''}</div>`;
+      const editable=row.ticket_id&&row.sync_status==='synced'&&row.status!=='pending'&&row.status!=='rejected';
+      const accept=editable&&Number(row.remote_status)===1;
+      const processing=editable&&[2,3,4].includes(Number(row.remote_status));
+      const close=processing||(editable&&Number(row.remote_status)===5);
+      const reject=(accept||processing)&&row.status!=='approved';
+      const finishReject=row.ticket_id&&row.sync_status==='synced'&&row.status==='rejected'&&[1,2,3,4].includes(Number(row.remote_status));
+      return `<div class="row-actions ticket-actions">${accept?btn('accept-helpdesk','Duyệt / tiếp nhận','btn--primary'):''}${processing?btn('solve-helpdesk','Đã giải quyết (Solved)'):''}${close?btn('close-helpdesk','Hoàn thành / đóng','btn--primary'):''}${reject?btn('reject-helpdesk','Từ chối','btn--danger-ghost'):''}${finishReject?btn('reject-helpdesk','Đóng ticket đã từ chối','btn--danger-ghost'):''}${btn('refresh-helpdesk',row.ticket_id?'Cập nhật từ GLPI':'Đối chiếu GLPI')}${openGlpi}${row.status==='pending'?'<span class="small muted">Phê duyệt ITIL trong GLPI</span>':''}</div>`;
     }
     return '<span class="small muted">Đã lưu nội bộ · Chờ đối chiếu GLPI</span>';
   }
@@ -1561,7 +1566,7 @@ async function renderTickets() {
         ${r.source==='verification'?`<div class="small muted">Hạn: ${r.valid_until?fmtDate(r.valid_until):'Chưa ghi hạn'}</div>
         ${r.note?`<details class="ticket-note" ${r.status==='pending'?'open':''}><summary>Ghi chú yêu cầu</summary><p>${esc(r.note)}</p></details>`:''}
         ${r.decision_note?`<details class="ticket-note"><summary>Ghi chú quyết định</summary><p>${esc(r.decision_note)}</p></details>`:''}`:''}</td>
-        <td>${ticketBadge(r.workflow_stage)}${r.link_error?`<div class="small ticket-block-reason">${esc(verificationLinkReasons[r.link_error]??'Cần kiểm tra hồ sơ căn hộ.')}</div>`:''}</td>
+        <td>${ticketBadge(r.workflow_stage)}${r.source==='helpdesk'&&r.sync_status==='synced'&&[5,6].includes(Number(r.remote_status))?`<div class="small muted">GLPI: ${Number(r.remote_status)===6?'Closed':'Solved'}</div>`:''}${r.link_error?`<div class="small ticket-block-reason">${esc(verificationLinkReasons[r.link_error]??'Cần kiểm tra hồ sơ căn hộ.')}</div>`:''}</td>
         <td>${esc(glpiSyncLabel(r.sync_status))}${cardGlpiModeNote(r)}${r.source==='service'&&r.ticket_id&&r.apartment_id&&!r.glpi_apartment_linked_at?'<div class="small muted">Căn hộ ghi trong nội dung · Chưa gắn Asset qua API</div>':''}${r.sync_error?`<div class="small muted">${esc(r.sync_error)}</div>`:''}</td>
         <td>${fmtDateTime(r.created_at)}</td><td>${queueActions(r,result.glpi_enabled,result.glpi_public_base_url)}${canSuper()?`<button type="button" class="btn btn--danger-ghost btn--sm" data-ticket-action="delete-local" data-ticket-ref="${esc(r.reference)}">${['verification','card'].includes(r.source)?'Ẩn ticket':'Xóa ticket trong DB'}</button>`:''}</td></tr>`;
       }).join('')}</tbody></table>`;
@@ -1608,6 +1613,14 @@ async function renderTickets() {
         if(!await confirmDialog({title:'Duyệt / tiếp nhận ticket?',message:'Chuyển ticket GLPI #'+row.ticket_id+' sang Đang xử lý. Không tạo ticket mới.',confirmLabel:'Duyệt / tiếp nhận'}))return;
         const result=dataOf(await api.post('/helpdesk/tickets/'+encodeURIComponent(row.id)+'/accept',{}));
         toast(result.accepted?'Đã tiếp nhận và cập nhật GLPI #'+result.ticket_number+'.':(result.sync_error||'Chưa xác nhận được GLPI đã tiếp nhận ticket.'),result.accepted?undefined:'error');
+        await load();return;
+      }
+      if(row.source==='helpdesk' && ['solve-helpdesk','close-helpdesk','reject-helpdesk'].includes(action)){
+        const target=action.split('-')[0];
+        const label={solve:'Đã giải quyết (Solved)',close:'Hoàn thành / đóng (Closed)',reject:'Từ chối (Closed / Refused)'}[target];
+        if(!await confirmDialog({title:label+'?',message:'Cập nhật trạng thái ticket GLPI #'+row.ticket_id+' thành '+label+'. Không tạo ticket mới.',confirmLabel:label}))return;
+        const result=dataOf(await api.post('/helpdesk/tickets/'+encodeURIComponent(row.id)+'/status',{action:target}));
+        toast(result.updated?'Đã cập nhật GLPI #'+result.ticket_number+'.':(result.sync_error||'GLPI chưa xác nhận trạng thái.'),result.updated?undefined:'error');
         await load();return;
       }
       if(row.source==='card') {

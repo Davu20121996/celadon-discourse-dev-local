@@ -363,15 +363,26 @@ final class Controller
     /** Operational acceptance of a new support ticket, not an ITIL validation decision. */
     public function acceptForAdmin(Request $r,string $id)
     {
+        return $this->changeForAdmin($r,$id,'accept');
+    }
+
+    public function statusForAdmin(Request $r,string $id)
+    {
+        $data=$r->validate(['action'=>'required|in:solve,close,reject']);
+        return $this->changeForAdmin($r,$id,$data['action']);
+    }
+
+    private function changeForAdmin(Request $r,string $id,string $action)
+    {
         Crm::allow($r,'bql');
         abort_unless(config('helpdesk.enabled')&&!config('bridge.mock_mode'),503,'helpdesk_disabled');
         $lock=\Illuminate\Support\Facades\Cache::lock('helpdesk-admin-accept-'.$id,120);
-        abort_unless($lock->get(),409,'Ticket đang được tiếp nhận. Vui lòng làm mới.');
+        abort_unless($lock->get(),409,'Ticket is being updated. Reload and retry.');
         try {
             $q=$this->tickets()->where('id',$id);
             $row=(clone $q)->first();
             abort_unless($row&&!Crm::table('ticket_trash')->where('reference','helpdesk:'.$id)->exists(),404);
-            abort_unless($row->sync_state==='synced'&&$row->glpi_id&&$row->requester_id>0,409,'Ticket chưa đồng bộ GLPI.');
+            abort_unless($row->sync_state==='synced'&&$row->glpi_id&&$row->requester_id>0,409,'Ticket not synced to GLPI.');
             $client=GlpiClient::configured();
             $read=function()use($client,$row){
                 $snapshot=$client->helpdeskSnapshot((int)$row->glpi_id,(int)$row->requester_id,(int)$row->entity_id,false);
@@ -381,29 +392,47 @@ final class Controller
             $save=function(array $ticket)use($q){
                 (clone $q)->update(['remote_status'=>(int)($ticket['status']??0),'remote_validation'=>isset($ticket['global_validation'])?(int)$ticket['global_validation']:null,'checked_at'=>now(),'updated_at'=>now(),'sync_error'=>null]+RequestFeed::slaFields($ticket));
             };
-            $attempted=false;
+            $target=match($action){'accept'=>2,'solve'=>5,default=>6};
+            $confirmed=function(array $ticket)use($target,$action){
+                $status=(int)($ticket['status']??0);$validation=(int)($ticket['global_validation']??0);
+                if($action==='reject')return $status===6&&$validation===4;
+                return !in_array($validation,[2,4],true)&&($status===$target||($action==='accept'&&in_array($status,[3,4],true)));
+            };
             try {
                 $ticket=$read();$save($ticket);
                 $status=(int)($ticket['status']??0);$validation=(int)($ticket['global_validation']??0);
-                // Never bypass a separate GLPI approval workflow or reopen a resolved ticket.
-                abort_if(in_array($validation,[2,4],true)||$status===10,409,'Ticket cần xử lý phê duyệt ITIL trực tiếp trên GLPI.');
-                abort_unless(in_array($status,[1,2,3,4],true),409,'Ticket không còn ở trạng thái có thể tiếp nhận.');
-                if($status===1){
-                    $attempted=true;
-                    try{$client->updateItem('Ticket',(int)$row->glpi_id,['status'=>2],(int)$row->entity_id);}
+                if(!$confirmed($ticket)){
+                    // Do not overwrite an independent GLPI approval or reopen a finished ticket.
+                    abort_if($validation===2||($validation===4&&$action!=='reject')||$status===10,409,'Handle the ITIL approval directly in GLPI.');
+                    abort_if($action==='reject'&&!in_array($validation,[0,1,4],true),409,'Existing GLPI approval must be handled directly in GLPI.');
+                    $allowed=match($action){'accept'=>[1],'solve'=>[2,3,4],'close'=>[2,3,4,5],default=>[1,2,3,4]};
+                    abort_unless(in_array($status,$allowed,true),409,'Ticket state does not allow this action.');
+                    // Confirm refusal first: a server ignoring this field must not silently close
+                    // a ticket as successful. A confirmed refusal can safely retry closure.
+                    if($action==='reject'&&$validation!==4){
+                        try{$client->updateItem('Ticket',(int)$row->glpi_id,['global_validation'=>4],(int)$row->entity_id);}
+                        catch(GlpiApiException $e){
+                            $ticket=$read();$save($ticket);
+                            if((int)($ticket['global_validation']??0)!==4)throw $e;
+                        }
+                        $ticket=$read();$save($ticket);
+                        if((int)($ticket['global_validation']??0)!==4)throw new GlpiApiException('GLPI did not confirm ticket refusal; ticket was not closed.');
+                    }
+                    $input=['status'=>$target];
+                    try{$client->updateItem('Ticket',(int)$row->glpi_id,$input,(int)$row->entity_id);}
                     catch(GlpiApiException $e){
                         // A lost response can still mean the write succeeded; read before retrying.
-                        $ticket=$read();
-                        if((int)($ticket['status']??0)!==2)throw $e;
+                        $ticket=$read();$save($ticket);
+                        if(!$confirmed($ticket))throw $e;
                     }
                     $ticket=$read();$save($ticket);
-                    if((int)($ticket['status']??0)!==2||in_array((int)($ticket['global_validation']??0),[2,4],true))throw new GlpiApiException('GLPI did not confirm ticket acceptance.');
+                    if(!$confirmed($ticket))throw new GlpiApiException('GLPI did not confirm ticket status: '.$action.'.');
+                    Crm::audit($r,'helpdesk.'.$action,'settings',1,['reference'=>'helpdesk:'.$id,'glpi_id'=>$row->glpi_id,'remote_status'=>$target]);
                 }
-                if($attempted)Crm::audit($r,'helpdesk.accept','settings',1,['reference'=>'helpdesk:'.$id,'glpi_id'=>$row->glpi_id,'remote_status'=>2]);
-                return response()->json(['data'=>$this->presentation((clone $q)->first())+['live'=>true,'accepted'=>true]],200)->header('Cache-Control','private, no-store');
+                return response()->json(['data'=>$this->presentation((clone $q)->first())+['live'=>true,'accepted'=>$action==='accept','updated'=>true]],200)->header('Cache-Control','private, no-store');
             } catch(GlpiApiException $e) {
                 (clone $q)->update(['sync_error'=>$e->getMessage()]);
-                return response()->json(['data'=>$this->presentation((clone $q)->first())+['live'=>false,'accepted'=>false,'sync_error'=>$e->getMessage()]],202)->header('Cache-Control','private, no-store');
+                return response()->json(['data'=>$this->presentation((clone $q)->first())+['live'=>false,'accepted'=>false,'updated'=>false,'sync_error'=>$e->getMessage()]],202)->header('Cache-Control','private, no-store');
             }
         } finally {$lock->release();}
     }
