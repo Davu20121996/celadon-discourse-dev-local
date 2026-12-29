@@ -39,7 +39,8 @@ const codes = {
   phone_request_unavailable: 'Chưa đối chiếu được lời mời. Hãy kiểm tra số điện thoại hoặc nhờ chủ hộ/BQL gửi lại lời mời.',
   phone_owner_approval_required: 'Yêu cầu cần chủ hộ duyệt trước khi tham gia.',
   phone_verification_required: 'Chưa xác minh được số điện thoại này thuộc tài khoản Zalo của bạn. Hãy xác minh số Zalo hoặc xin chủ hộ mã liên kết.',
-  member_role_not_allowed: 'Chỉ được thêm thành viên với vai trò Cư dân.',
+  member_role_not_allowed: 'Chỉ chủ hộ được mời Đồng sở hữu hoặc Khách thuê ủy quyền. Người nhận không được tự chọn quyền.',
+  invitation_expiry_invalid: 'Hạn ủy quyền phải ở trong tương lai.',
   invalid_phone: 'Số điện thoại phải có 10 số bắt đầu bằng 0 hoặc 11 số bắt đầu bằng 84.',
   phone_confirmation_mismatch: 'Số điện thoại xác nhận không trùng khớp.',
   phone_profile_exists: 'Số điện thoại này đã được đăng ký cho một hồ sơ chờ liên kết. Hãy dùng hồ sơ hiện có hoặc mã liên kết.',
@@ -210,7 +211,7 @@ export function buildMemberSlots(apartment) {
     ...members.map(member => ({ key:'member:'+member.id, kind:'member', role:member.role, member })),
     ...Object.entries(apartment.hidden_role_counts ?? {}).flatMap(([role,count]) =>
       Array.from({length:Math.max(0,Number(count)||0)},(_,index)=>({key:'hidden:'+role+':'+index,kind:'hidden',role}))),
-    ...household.map(member => ({key:'household:'+member.id,kind:'household',role:'resident',member})),
+    ...household.map(member => ({key:'household:'+member.id,kind:'household',role:member.invited_role??'resident',member})),
   ];
   const free = Math.max(0, Number(apartment.capacity || 0) - Number(apartment.member_count || 0));
   for (let i=0;i<free;i++) slots.push({key:'empty:'+i,kind:'empty'});

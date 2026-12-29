@@ -880,6 +880,60 @@ final class MiniCrmTest extends TestCase
         $this->assertDatabaseMissing('minicrm_memberships',['apartment_id'=>$a,'user_id'=>$other->id]);
     }
 
+    public function test_verified_phone_offer_for_privileged_role_still_requires_owner_approval(): void
+    {
+        $this->withoutMiddleware(\Illuminate\Routing\Middleware\ThrottleRequests::class);
+        $this->admin();
+        $a = $this->apartment('VERIFIED-ROLE-INVITE');
+        $owner = User::factory()->create();
+        $guest = User::factory()->create();
+        $this->member($a,$owner,'owner');
+        ExternalIdentity::forceCreate(['user_id'=>$guest->id,'provider'=>'zalo','app_scope'=>config('bridge.zalo.miniapp_app_scope'),'external_subject'=>'verified-role-invite','phone_encrypted'=>'0912345678','phone_verified_at'=>now(),'phone_lookup_hash'=>hash_hmac('sha256','0912345678',(string)config('app.key'))]);
+        $this->asResident($owner);
+        $slot = $this->postJson(self::API."/apartments/$a/phone-invitations",['phone'=>'0912345678','role'=>'co_owner'])->assertCreated()->json('data.id');
+        $this->asResident($guest);
+        $this->getJson(self::API.'/invitations/incoming')->assertJsonPath('data.0.invited_role','co_owner');
+        $id = $this->postJson(self::API."/phone-offers/$slot/decision",['decision'=>'accept'])->assertStatus(202)->json('data.id');
+        $this->getJson(self::API.'/invitations/incoming')->assertJsonCount(0,'data');
+        $this->assertDatabaseMissing('minicrm_memberships',['user_id'=>$guest->id]);
+        $this->asResident($owner);
+        $this->postJson(self::API."/apartments/$a/phone-requests/$id",['decision'=>'approve'])->assertCreated()->assertJsonPath('data.role','co_owner');
+    }
+
+    public function test_owner_can_invite_co_owner_and_authorized_tenant_by_phone(): void
+    {
+        $this->withoutMiddleware(\Illuminate\Routing\Middleware\ThrottleRequests::class);
+        $this->admin();
+        $a = $this->apartment('ROLE-INVITE');
+        $owner = User::factory()->create();
+        $co = User::factory()->create();
+        $tenant = User::factory()->create();
+        $this->member($a,$owner,'owner');
+        $path = self::API."/apartments/$a";
+        $this->asResident($owner);
+        $this->postJson("$path/phone-invitations",['phone'=>'0911111111','role'=>'tenant_representative'])->assertUnprocessable();
+        $until = now()->addMonth()->utc()->toDateTimeString();
+        $this->postJson("$path/phone-invitations",['phone'=>'0911111111','role'=>'tenant_representative','valid_until'=>now()->subDay()->toISOString()])->assertUnprocessable();
+        $this->postJson("$path/phone-invitations",['phone'=>'0911111111','role'=>'co_owner'])->assertCreated();
+        $this->postJson("$path/phone-invitations",['phone'=>'0922222222','role'=>'tenant_representative','valid_until'=>$until])->assertCreated();
+        $this->getJson($path)->assertJsonPath('data.household_members.0.invited_role','co_owner');
+        foreach ([[$co,'0911111111','co_owner'],[$tenant,'0922222222','tenant_representative']] as [$user,$phone,$role]) {
+            $this->asResident($user);
+            $this->postJson(self::API.'/invitations/phone-request',['phone'=>$phone,'role'=>$role])->assertUnprocessable();
+            $id = $this->postJson(self::API.'/invitations/phone-request',['phone'=>$phone])->assertStatus(202)->json('data.id');
+            $this->assertDatabaseMissing('minicrm_memberships',['user_id'=>$user->id]);
+            $this->postJson(self::API."/invitations/$id/accept")->assertNotFound();
+            $this->asResident($owner);
+            $this->getJson("$path/phone-requests")->assertJsonPath('data.0.invited_role',$role);
+            $this->postJson("$path/phone-requests/$id",['decision'=>'approve'])->assertCreated()->assertJsonPath('data.role',$role);
+            $this->assertDatabaseHas('minicrm_memberships',['user_id'=>$user->id,'role'=>$role,'valid_until'=>$role==='tenant_representative'?$until:null]);
+        }
+        foreach ([$co,$tenant] as $user) {
+            $this->asResident($user);
+            $this->postJson("$path/phone-invitations",['phone'=>'0933333333','role'=>'co_owner'])->assertForbidden();
+        }
+    }
+
     public function test_phone_request_requires_owner_approval_and_is_bound_to_one_profile(): void
     {
         $this->withoutMiddleware(\Illuminate\Routing\Middleware\ThrottleRequests::class);
@@ -899,7 +953,7 @@ final class MiniCrmTest extends TestCase
         $this->asResident($owner);
         $path = self::API."/apartments/$a/phone-invitations";
         $data = ['phone'=>'0912345678','name'=>'Guest','relationship'=>'child'];
-        foreach (['owner','co_owner','tenant_representative','visitor'] as $role) {
+        foreach (['owner','visitor'] as $role) {
             $this->postJson($path,$data+['role'=>$role])->assertUnprocessable()->assertJsonPath('message','member_role_not_allowed');
         }
         $row = $this->postJson($path,$data+['role'=>'resident'])->assertCreated()->assertJsonPath('data.status','offline')->assertJsonMissingPath('data.token')->json('data.id');

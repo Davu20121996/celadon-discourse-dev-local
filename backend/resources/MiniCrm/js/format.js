@@ -5,7 +5,7 @@
 export const ROLE_LABELS = {
   owner: 'Chủ hộ',
   co_owner: 'Đồng sở hữu',
-  tenant_representative: 'Khách thuê đại diện',
+  tenant_representative: 'Khách thuê ủy quyền',
   resident: 'Cư dân',
   visitor: 'Khách vãng lai',
 };

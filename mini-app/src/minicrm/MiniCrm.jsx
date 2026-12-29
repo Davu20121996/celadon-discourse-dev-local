@@ -1,7 +1,7 @@
 import { Fragment, createContext, useContext, useEffect, useRef, useState } from 'react';
 import { isZaloWebView } from '../miniapp-api';
 import { prepareFacePhoto, canSubmitFace, readNativeFace, faceFileName, nativeFacePaths } from './face-photo.mjs';
-import { ROLE_LABELS, RELATIONSHIP_LABELS, CARD_TYPE_LABELS, CARD_STATUS_LABELS, VERIFICATION_STATUS_LABELS, verificationProgress, cardReplacementLabel, cardReplacementPayload, fmtDateTime, fmtDate } from '../../../backend/resources/MiniCrm/js/format.js';
+import { ROLE_LABELS, RELATIONSHIP_LABELS, CARD_TYPE_LABELS, CARD_STATUS_LABELS, VERIFICATION_STATUS_LABELS, verificationProgress, cardReplacementLabel, cardReplacementPayload, fmtDateTime, fmtDate, verificationExpiry, nextLocalMinute } from '../../../backend/resources/MiniCrm/js/format.js';
 import { TicketProgress } from '../TicketProgress';
 import { apartmentRoute, verificationRoute, verificationApartment, crmEntry, crmApartments, buildMemberSlots, memberInvitationStatus, apartmentCardGroups, apartmentCardsRoute, apartmentVisibleCards, cardServiceRoute } from './client.mjs';
 import { useCrmResource, useCrmAction } from './hooks';
@@ -148,7 +148,7 @@ function PhoneInvitation({ reload }) {
     <p className="mc-muted">Chủ hộ cần xác nhận một lần trước khi bạn được liên kết căn hộ. Không cần chia sẻ số điện thoại Zalo.</p>
     <State resource={requests}>{items=>items.length ? <>
       <div className="mc-heading"><strong>Yêu cầu của bạn</strong><Button secondary onClick={()=>{requests.reload();reload();}}>Làm mới</Button></div>
-      {items.map(r=><div className="mc-row" key={r.id}><div><strong>{({pending:'Chờ chủ hộ duyệt',accepted:'Đã liên kết',revoked:'Đã từ chối hoặc hủy',expired:'Hết hạn'})[r.status] ?? r.status}</strong><small>{fmtDateTime(r.created_at)}</small></div></div>)}
+      {items.map(r=><div className="mc-row" key={r.id}><div><strong>{({pending:'Chờ chủ hộ duyệt',accepted:'Đã liên kết',revoked:'Đã từ chối hoặc hủy',expired:'Hết hạn'})[r.status] ?? r.status}</strong><small>{fmtDateTime(r.created_at)}</small>{r.invited_role && <Role value={r.invited_role}/>}</div></div>)}
     </> : null}</State>
     <p className="mc-muted">Nếu không gửi được yêu cầu, hãy kiểm tra số điện thoại đã được mời hoặc liên hệ chủ hộ.</p>
   </Panel>;
@@ -162,9 +162,9 @@ function OwnerPhoneRequests({ apartment, reload, householdId }) {
     <Feedback error={action.error}/>
     <State resource={resource}>{items=>{const visible = householdId == null ? items : items.filter(r=>String(r.household_member_id)===String(householdId)); return visible.length ? visible.map(r=><div className="mc-card" key={r.id}>
       <div className="mc-heading"><strong>{r.household_name}</strong><span className="mc-status mc-status--pending">Chờ duyệt</span></div>
-      <p>Tài khoản yêu cầu: {r.requester_name} (#{r.target_user_id})</p>
+      <p>Tài khoản yêu cầu: {r.requester_name} (#{r.target_user_id})</p><Role value={r.invited_role??'resident'}/>{r.invited_valid_until && <p>Hạn ủy quyền: {fmtDateTime(r.invited_valid_until)}</p>}
       <p className="mc-muted">{fmtDateTime(r.created_at)} · Kiểm tra đúng người trước khi duyệt.</p>
-      {confirm===r.id ? <div className="mc-actions"><Button secondary onClick={()=>setConfirm(null)} disabled={action.busy}>Hủy</Button><Button disabled={action.busy} onClick={()=>decide(r.id,'approve')}>Xác nhận cấp quyền cư dân</Button></div> : <div className="mc-actions"><Button disabled={action.busy} onClick={()=>setConfirm(r.id)}>Duyệt</Button><ConfirmAction label="Từ chối" message="Từ chối yêu cầu này để người đúng có thể gửi lại?" busy={action.busy} onConfirm={()=>decide(r.id,'reject')}/></div>}
+      {confirm===r.id ? <div className="mc-actions"><Button secondary onClick={()=>setConfirm(null)} disabled={action.busy}>Hủy</Button><Button disabled={action.busy} onClick={()=>decide(r.id,'approve')}>Xác nhận cấp quyền {ROLE_LABELS[r.invited_role??'resident']}</Button></div> : <div className="mc-actions"><Button disabled={action.busy} onClick={()=>setConfirm(r.id)}>Duyệt</Button><ConfirmAction label="Từ chối" message="Từ chối yêu cầu này để người đúng có thể gửi lại?" busy={action.busy} onConfirm={()=>decide(r.id,'reject')}/></div>}
     </div>) : <p className="mc-muted">Không có yêu cầu chờ duyệt.</p>;}}</State>
   </Panel>;
 }
@@ -232,7 +232,21 @@ function InvitationPanel({ apartment, full, allowCreate = true, onChanged }) {
     </>}</State>
   </Panel>;
 }
-function HouseholdMembers({ apartment, members, canManage, full, onChanged, onInvitationCreated, onInvitationClosed, showAdd = true }) {
+function InvitationRoleFields({ canChoose }) {
+  const [role,setRole] = useState('resident');
+  return canChoose ? <>
+    <label>Vai trò thành viên<select name="role" value={role} onChange={e=>setRole(e.target.value)}>
+      {['resident','co_owner','tenant_representative'].map(value=><option key={value} value={value}>{ROLE_LABELS[value]}</option>)}
+    </select></label>
+    {role==='tenant_representative' && <label>Hạn ủy quyền (giờ Việt Nam)<input type="datetime-local" name="valid_until" min={nextLocalMinute()} required/></label>}
+    {role!=='resident' && <p className="mc-muted">Người nhận cần gửi yêu cầu và chủ hộ xác nhận trước khi được cấp quyền.</p>}
+  </> : <Role value="resident"/>;
+}
+function invitationRolePayload(data) {
+  const role=data.role || 'resident';
+  return {role,...(role==='tenant_representative' ? {valid_until:verificationExpiry(data.valid_until)} : {})};
+}
+function HouseholdMembers({ apartment, members, canManage, canChooseRole = false, full, onChanged, onInvitationCreated, onInvitationClosed, showAdd = true }) {
   const [showForm,setShowForm] = useState(false);
   const [phoneSlot,setPhoneSlot] = useState(null);
   const [link,setLink] = useState(null);
@@ -263,18 +277,19 @@ function HouseholdMembers({ apartment, members, canManage, full, onChanged, onIn
     <Feedback error={action.error}/>
     {members.map(m => <div key={m.id} className="mc-card">
       <div className="mc-row">
-        <div><strong>{m.name}</strong><small>{!m.phone_offer && <span className="mc-tag mc-tag--resident">{RELATIONSHIP_LABELS[m.relationship]}</span>} <InvitationStatus member={m}/></small></div>
+        <div><strong>{m.name}</strong><small>{!m.phone_offer && <span className="mc-tag mc-tag--resident">{RELATIONSHIP_LABELS[m.relationship]}</span>} {m.invited_role && m.invited_role!=='resident' && <Role value={m.invited_role}/>} <InvitationStatus member={m}/></small></div>
         {canManage && m.can_remove && <div className="mc-actions">
           {!m.phone_offer && !m.phone_pending && <Button secondary disabled={action.busy} onClick={()=>setPhoneSlot(phoneSlot===m.id?null:m.id)}>Mời qua SĐT</Button>}
-          {!m.phone_offer && <Button secondary disabled={action.busy} onClick={() => {setLink(null);action.run(`apartments/${apartment}/invitations`,'POST',{household_member_id:m.id},data=>{setLink({id:m.id,token:data.token});setCopied(false);onInvitationCreated?.(m.id);});}}>Liên kết Zalo</Button>}
+          {!m.phone_offer && (!m.invited_role || m.invited_role==='resident') && <Button secondary disabled={action.busy} onClick={() => {setLink(null);action.run(`apartments/${apartment}/invitations`,'POST',{household_member_id:m.id},data=>{setLink({id:m.id,token:data.token});setCopied(false);onInvitationCreated?.(m.id);});}}>Liên kết Zalo</Button>}
           <ConfirmAction label={m.phone_offer?"Hủy lời mời":"Trả căn"} message={m.phone_offer?"Hủy lời mời và giải phóng slot?":"Gỡ hồ sơ này khỏi căn hộ, lưu lịch sử và hủy mã liên kết chưa dùng?"} busy={action.busy} onConfirm={() => action.run(`apartments/${apartment}/household-members/${m.id}`,'DELETE',undefined,onChanged)}/>
         </div>}
       </div>
       {phoneSlot===m.id&&canManage&&m.can_remove&&<form className="mc-form" onSubmit={e=>{
         e.preventDefault();const data=Object.fromEntries(new FormData(e.currentTarget));
-        action.run(`apartments/${apartment}/phone-invitations`,'POST',{phone:data.phone,household_member_id:m.id},()=>{setPhoneSlot(null);onChanged();});
+        action.run(`apartments/${apartment}/phone-invitations`,'POST',{phone:data.phone,household_member_id:m.id,...invitationRolePayload(data)},()=>{setPhoneSlot(null);onChanged();});
       }}>
         <label>Số điện thoại được mời<input name="phone" type="tel" inputMode="numeric" pattern="(?:0|84)[0-9]{9}" maxLength={11} required defaultValue={/^(?:0|84)[0-9]{9}$/.test(m.name)?m.name:''} autoComplete="off"/></label>
+        <InvitationRoleFields canChoose={canChooseRole}/>
         <p className="mc-muted">Giữ nguyên hồ sơ và thẻ hiện có. Người nhận nhập số trong Mini App, chủ hộ xác nhận trước khi liên kết.</p>
         <div className="mc-actions"><Button secondary onClick={()=>setPhoneSlot(null)}>Hủy</Button><Button type="submit" disabled={action.busy}>Gửi lời mời</Button></div>
       </form>}
@@ -453,7 +468,7 @@ function Apartment({ id, navigate }) {
         {a.can_manage_members && m.can_remove && <ConfirmAction busy={action.busy} label="Trả căn" message="Lưu lịch sử rời căn và xóa thẻ, mã mời, yêu cầu xác minh tại căn này? Phiếu đã gửi và tài khoản Zalo vẫn được giữ." onConfirm={() => action.run(`apartments/${id}/members/${m.id}`,'DELETE',undefined,resource.reload)}/>}
       </div>)}
       <HiddenRoles counts={a.hidden_role_counts}/>
-      <HouseholdMembers apartment={id} members={a.household_members ?? []} canManage={a.can_manage_members} full={a.member_count >= a.capacity} onChanged={resource.reload} onInvitationCreated={() => setInvitationVersion(v => v + 1)}/>
+      <HouseholdMembers apartment={id} members={a.household_members ?? []} canManage={a.can_manage_members} canChooseRole={a.membership.role==='owner'} full={a.member_count >= a.capacity} onChanged={resource.reload} onInvitationCreated={() => setInvitationVersion(v => v + 1)}/>
       {!a.can_manage_members && <p className="mc-muted">Bạn có thể xem danh sách thành viên. Chỉ người quản lý căn hộ được thêm thành viên.</p>}
     </Panel>
     {a.membership.role === 'owner' && <OwnerPhoneRequests apartment={id} reload={resource.reload}/>}
@@ -547,11 +562,11 @@ function IncomingInvitations({ reload }) {
     <Feedback error={action.error}/>
     {items.map(i => <div className="mc-card" key={i.id}>
       <ApartmentCode code={i.apartment_code}/>
-      <p>Vai trò: Cư dân{ i.relationship && i.relationship !== "other" ? " · "+RELATIONSHIP_LABELS[i.relationship] : "" }</p><p className="mc-muted">Hạn: {fmtDateTime(i.expires_at)}</p>
+      <p>Vai trò: {ROLE_LABELS[i.invited_role??'resident']}{ i.relationship && i.relationship !== "other" ? " · "+RELATIONSHIP_LABELS[i.relationship] : "" }</p><p className="mc-muted">Hạn: {fmtDateTime(i.expires_at)}</p>{i.invited_valid_until && <p>Hạn ủy quyền: {fmtDateTime(i.invited_valid_until)}</p>}
             {i.message && <p style={{whiteSpace:'pre-wrap'}}>{i.message}</p>}
       <div className="mc-actions">
         {i.offer_id && <Button secondary disabled={action.busy} onClick={()=>action.run('phone-offers/'+i.offer_id+'/decision','POST',{decision:'reject'},()=>{resource.reload();reload();})}>Từ chối</Button>}
-        <Button disabled={action.busy} onClick={() => action.run(i.offer_id?'phone-offers/'+i.offer_id+'/decision':'invitations/'+i.id+'/accept','POST',i.offer_id?{decision:'accept'}:{},()=>{resource.reload();reload();})}>Đồng ý tham gia</Button>
+        <Button disabled={action.busy} onClick={() => action.run(i.offer_id?'phone-offers/'+i.offer_id+'/decision':'invitations/'+i.id+'/accept','POST',i.offer_id?{decision:'accept'}:{},()=>{resource.reload();reload();})}>{i.invited_role && i.invited_role!=='resident'?'Gửi yêu cầu tham gia':'Đồng ý tham gia'}</Button>
       </div>
     </div>)}
   </Panel> : null}</State>;
@@ -604,12 +619,13 @@ function MemberSlots({ id, navigate }) {
           e.preventDefault(); const data=Object.fromEntries(new FormData(e.currentTarget));
           if (!/^(?:0|84)[0-9]{9}$/.test(data.phone)) {setPhoneError('Nhập 10 số bắt đầu bằng 0 hoặc 11 số bắt đầu bằng 84.');return;}
           setPhoneError('');
-          action.run('apartments/'+id+'/phone-invitations','POST',{phone:data.phone,message:data.message.trim()},()=>{
+          action.run('apartments/'+id+'/phone-invitations','POST',{phone:data.phone,message:data.message.trim(),...invitationRolePayload(data)},()=>{
             setSlot(null);setNotice('Đã gửi lời mời, đang chờ người nhận xác nhận.');resource.reload();
           });
         }}>
-          <h3>Thêm cư dân</h3>
-          <div className="mc-heading"><ApartmentCode code={a.code}/><Role value="resident"/></div>
+          <h3>Thêm thành viên</h3>
+          <div className="mc-heading"><ApartmentCode code={a.code}/></div>
+          <InvitationRoleFields canChoose={a.membership.role==='owner'}/>
           <label>Số điện thoại<input name="phone" type="tel" inputMode="numeric" required maxLength={11} pattern="(?:0|84)[0-9]{9}" placeholder="0912345678" autoComplete="off" onChange={()=>setPhoneError('')}/></label>
           <label>Lời mời (không bắt buộc)<textarea name="message" maxLength={1000} rows={3} placeholder="Nhập lời mời tham gia căn hộ"/></label>
           <Feedback error={phoneError || action.error}/>
@@ -622,7 +638,7 @@ function MemberSlots({ id, navigate }) {
         {selectedSlot && selectedSlot.kind !== 'empty' && <div className="mc-card mc-member-detail" ref={detailRef} key={slot}>
           <div className="mc-heading"><h3>Chi tiết thành viên</h3><Button secondary onClick={()=>setSlot(null)}>Đóng</Button></div>
           {selectedSlot.kind==='hidden' ? <><Role value={selectedSlot.role}/><p className="mc-muted">Thông tin cá nhân của chủ hộ và đồng sở hữu được bảo mật. Bạn chỉ được xem số lượng.</p></> : selectedSlot.kind==='household' ? <>
-            <HouseholdMembers apartment={id} members={[detail.id===localInvite ? {...detail,invitation_status:'code_pending'} : detail]} canManage={a.can_manage_members} full={free===0} showAdd={false} onChanged={()=>{setSlot(null);resource.reload();}} onInvitationCreated={householdId=>{setLocalInvite(householdId);}} onInvitationClosed={resource.reload}/>
+            <HouseholdMembers apartment={id} members={[detail.id===localInvite ? {...detail,invitation_status:'code_pending'} : detail]} canManage={a.can_manage_members} canChooseRole={a.membership.role==='owner'} full={free===0} showAdd={false} onChanged={()=>{setSlot(null);resource.reload();}} onInvitationCreated={householdId=>{setLocalInvite(householdId);}} onInvitationClosed={resource.reload}/>
             {a.membership.role === 'owner' && detail.id!==localInvite && memberInvitationStatus(detail).status==='waiting_approval' && <OwnerPhoneRequests apartment={id} householdId={detail.id} reload={resource.reload}/>}
           </> : <>
             <strong>{detail.name}</strong>
@@ -744,7 +760,7 @@ function ApartmentInvitations({ id }) {
     return <>
       <Panel title="Mời/xác nhận thành viên" action={<Button secondary onClick={resource.reload}>Làm mới</Button>}>
         <p className="mc-muted">Lời mời qua số điện thoại được xác nhận trực tiếp trong Mini App.</p>
-        {offers.length === 0 ? <p className="mc-muted">Không có lời mời đang chờ.</p> : <HouseholdMembers apartment={id} members={offers} canManage={a.can_manage_members} full={a.member_count>=a.capacity} showAdd={false} onChanged={resource.reload}/>}
+        {offers.length === 0 ? <p className="mc-muted">Không có lời mời đang chờ.</p> : <HouseholdMembers apartment={id} members={offers} canManage={a.can_manage_members} canChooseRole={a.membership.role==='owner'} full={a.member_count>=a.capacity} showAdd={false} onChanged={resource.reload}/>}
       </Panel>
       {a.membership.role==='owner' && <OwnerPhoneRequests apartment={id} reload={resource.reload}/>}
       <InvitationPanel apartment={id} full={a.member_count>=a.capacity} allowCreate={false} onChanged={resource.reload}/>
