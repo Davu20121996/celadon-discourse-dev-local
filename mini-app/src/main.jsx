@@ -13,7 +13,7 @@ import { CampaignPopup } from './campaigns/Campaigns';
 import { helpdeskRequest, campaignRequest } from './miniapp-api';
 import { MiniCrmPage } from './minicrm/MiniCrm';
 import { useCrmResource } from './minicrm/hooks';
-import { parseCrmRoute } from './minicrm/client.mjs';
+import { parseCrmRoute, apartmentCardsRoute } from './minicrm/client.mjs';
 import { useResidentSession } from './useResidentSession';
 import diamondLogo from './assets/Diamond-Alnata-Plus.png';
 
@@ -95,7 +95,8 @@ function App() {
   const crmRoute = parseCrmRoute(path);
   const helpdeskTicket = /^requests\/([a-f0-9-]{36})$/.exec(path)?.[1];
   const businessTicket = /^requests\/business\/([1-9]\d*)$/.exec(path)?.[1];
-  const page = helpdeskTicket || businessTicket || crmRoute?.section==='requests' ? 'requests' : crmRoute ? 'minicrm' : category ? 'category' : selector ? 'topic' : path !== 'topic' && Object.prototype.hasOwnProperty.call(titles, path) ? path : 'home';
+  const legacyCardRequest=crmRoute?.section==='card-request';
+  const page = helpdeskTicket || businessTicket || crmRoute?.section==='requests' ? 'requests' : legacyCardRequest ? 'service-requests' : crmRoute ? 'minicrm' : category ? 'category' : selector ? 'topic' : path !== 'topic' && Object.prototype.hasOwnProperty.call(titles, path) ? path : 'home';
   const session = useResidentSession();
   useEffect(()=>{
     const reset=()=>{if(document.visibilityState==='hidden')apartmentContext.current=null;};
@@ -119,11 +120,11 @@ function App() {
   const feedPage = Number.isInteger(requestedPage) && requestedPage > 0 && requestedPage <= 1000 ? requestedPage : 1;
   const from = params.get('from') ?? '';
   const fromFeed = /^(forum|notifications|privacy|category\/[a-z0-9-]{1,60})(\?(sort=top&)?(subcategory=[1-9][0-9]{0,18}(&page=[1-9][0-9]*)?|page=[1-9][0-9]*|sort=top))?$/.test(from);
-  const back = helpdeskTicket || businessTicket || (page==='service-requests' && params.get('new')==='1') ? 'requests' : page === 'minicrm' ? (crmRoute.section === 'requests' ? 'requests' : crmRoute.section === 'apartment' || (crmRoute.section === 'verifications' && crmRoute.id) ? 'minicrm' : crmRoute.section === 'members' ? 'home' : 'profile')
+  const back = page==='service-requests'&&['lost','replacement'].includes(params.get('card_action'))&&/^[1-9]\d*$/.test(params.get('apartment_id')??'') ? apartmentCardsRoute(params.get('apartment_id')) : legacyCardRequest || (page==='service-requests'&&['resident','car','all'].includes(params.get('card_type'))) ? withTicketApartment('service-requests?new=1',legacyCardRequest?crmRoute.id:params.get('apartment_id')) : helpdeskTicket || businessTicket || (page==='service-requests' && params.get('new')==='1') ? 'requests' : page === 'minicrm' ? (crmRoute.section === 'requests' ? 'requests' : crmRoute.section === 'apartment' || (['verifications','cards'].includes(crmRoute.section) && crmRoute.id) ? 'minicrm' : crmRoute.section === 'members' ? 'home' : 'profile')
     : page === 'topic' ? (fromFeed ? from : 'forum')
     : page === 'profile' && /^topic\/[a-z0-9-]{1,60}(\?.*)?$/.test(from) ? from
       : subcategory ? feedPath : category && category.key !== 'management' ? 'forum' : 'home';
-  const backLabel = back === 'requests' ? 'Về yêu cầu của tôi' : back.startsWith('minicrm') ? 'Về căn hộ của tôi' : back === 'profile' ? 'Về hồ sơ' : back.startsWith('category/') ? 'Về chuyên mục'
+  const backLabel = back.startsWith('service-requests') ? 'Về dịch vụ' : back === 'requests' ? 'Về yêu cầu của tôi' : back.startsWith('minicrm') ? 'Về căn hộ của tôi' : back === 'profile' ? 'Về hồ sơ' : back.startsWith('category/') ? 'Về chuyên mục'
     : back.startsWith('forum') ? 'Về diễn đàn'
       : back.startsWith('notifications') ? 'Về thông báo'
         : back.startsWith('privacy') ? 'Về quyền riêng tư'
@@ -153,7 +154,7 @@ function App() {
 
   function navigate(next) {
     setQrError('');
-    const currentApartment=crmRoute?.section==='apartment'?crmRoute.id:params.get('apartment_id');
+    const currentApartment=['apartment','cards'].includes(crmRoute?.section)?crmRoute.id:params.get('apartment_id');
     if (/^[1-9]\d*$/.test(String(currentApartment??''))) rememberApartment(currentApartment);
     // Landing on the request list defaults to all permitted apartments.
     // Explicit apartment links keep their filter; only creation inherits context.
@@ -218,12 +219,12 @@ function App() {
           <header className="inner-header">
             <button className="icon-button" aria-label={backLabel}
               onClick={() => navigate(back)}><Icon name="back" /></button>
-          <h1>{crmRoute ? (crmRoute.section === 'members' ? 'Thành viên' : crmRoute.section === 'cards' ? 'Thẻ của tôi' : crmRoute.section === 'verifications' ? 'Xác minh căn hộ' : crmRoute.section === 'requests' ? 'Yêu cầu căn hộ' : crmRoute.section === 'voting' ? 'Biểu quyết' : 'Căn hộ của tôi') : category?.label ?? titles[page]}</h1>
+          <h1>{legacyCardRequest ? 'Yêu cầu dịch vụ' : crmRoute ? (crmRoute.section === 'members' ? 'Thành viên' : crmRoute.section === 'cards' ? 'Thẻ căn hộ' : crmRoute.section === 'verifications' ? 'Xác minh căn hộ' : crmRoute.section === 'requests' ? 'Yêu cầu căn hộ' : crmRoute.section === 'voting' ? 'Biểu quyết' : 'Căn hộ của tôi') : category?.label ?? titles[page]}</h1>
           </header>
           <main className="inner-content" id="main-content">
             {page === 'profile' && <Profile session={session} navigate={navigate} />}
             {page === 'minicrm' && <MiniCrmPage route={crmRoute} apartmentFilter={params.get('apartment_id')} navigate={navigate} session={session} onApartmentContext={rememberApartment} />}
-            {['service-requests','requests'].includes(page) && <HelpdeskPage key={route} page={page} ticket={helpdeskTicket} businessTicket={businessTicket} createNew={params.get('new')==='1'} apartmentId={params.get('apartment_id')} navigate={navigate} session={session} refreshSummary={helpdeskSummary.reload} />}
+            {['service-requests','requests'].includes(page) && <HelpdeskPage key={route} page={page} ticket={helpdeskTicket} businessTicket={businessTicket} createNew={legacyCardRequest||params.get('new')==='1'} apartmentId={legacyCardRequest?crmRoute.id:params.get('apartment_id')} cardType={legacyCardRequest?'all':params.get('card_type')} cardAction={params.get('card_action')} cardId={params.get('card_id')} navigate={navigate} session={session} refreshSummary={helpdeskSummary.reload} />}
             {page === 'qr' && (
               <section className="surface flow-card">
                 {qrContent && <p className="qr-content">{qrContent}</p>}

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createCrmClient, parseCrmRoute, apartmentRoute, verificationRoute, verificationApartment, crmEntry, crmApartments, buildMemberSlots, memberInvitationStatus, apartmentCardGroups } from '../src/minicrm/client.mjs';
+import { createCrmClient, parseCrmRoute, apartmentRoute, verificationRoute, verificationApartment, crmEntry, crmApartments, buildMemberSlots, memberInvitationStatus, apartmentCardGroups, apartmentCardsRoute, apartmentVisibleCards, cardServiceRoute } from '../src/minicrm/client.mjs';
 import { toLocalInput, fromLocalInput, fmtDate, nextLocalMinute, verificationExpiry, verificationProgress, cardProgress } from '../../backend/resources/MiniCrm/js/format.js';
 
 
@@ -32,8 +32,9 @@ test('activation rejection is presented as a business permission error', async (
 test('Mini CRM route is internal to the Zalo Mini App', () => {
   assert.deepEqual(parseCrmRoute('minicrm'), { section: 'apartments' });
   assert.deepEqual(parseCrmRoute(apartmentRoute(42)), { section: 'apartment', id: '42' });
-  assert.deepEqual(parseCrmRoute(apartmentRoute(42)+'/request-card'), { section: 'apartment', id: '42', requestCard: true });
+  assert.deepEqual(parseCrmRoute(apartmentRoute(42)+'/request-card'), { section: 'card-request', id: '42' });
   assert.deepEqual(parseCrmRoute(verificationRoute(42)), { section: 'verifications', id: '42' });
+  assert.deepEqual(parseCrmRoute(apartmentCardsRoute(42)), { section: 'cards', id: '42' });
   assert.deepEqual(parseCrmRoute('minicrm/cards'), { section: 'cards' });
   assert.deepEqual(parseCrmRoute('minicrm/members'), { section: 'members' });
   assert.equal(parseCrmRoute('minicrm/apartments/0'), null);
@@ -257,4 +258,25 @@ test('legacy motorcycle records stay visible with resident cards', () => {
   const resident={id:1,type:'resident'}, motorcycle={id:2,type:'motorcycle'}, car={id:3,type:'car',parking_position:'B1-03'};
   assert.deepEqual(apartmentCardGroups([resident,motorcycle,car]),{resident:[resident,motorcycle],car:[car]});
   assert.deepEqual(apartmentCardGroups(null),{resident:[],car:[]});
+});
+
+test('apartment card inventory uses the server scope for managers and own membership for residents', () => {
+  const own={id:1,type:'resident',membership_id:7,is_own_card:true};
+  const car={id:2,type:'car',membership_id:8,is_own_card:false};
+  const other={id:3,type:'resident',household_member_id:9,is_own_card:false};
+  const cards=[own,car,other];
+  for (const role of ['owner','co_owner','tenant_representative']) {
+    assert.deepEqual(apartmentVisibleCards({membership:{id:7,role},can_manage_cards:true,cards}),cards);
+  }
+  assert.deepEqual(apartmentVisibleCards({membership:{id:7,role:'resident'},can_manage_cards:false,cards}),[own]);
+  assert.deepEqual(apartmentVisibleCards({membership:{id:7,role:'resident'},can_manage_cards:true,cards}),[own]);
+  assert.deepEqual(apartmentVisibleCards({membership:{id:9,role:'resident'},cards}),[]);
+});
+
+test('card actions navigate to service requests with the exact apartment and card', () => {
+  assert.equal(cardServiceRoute(42,'resident'),'service-requests?new=1&apartment_id=42&card_type=resident');
+  assert.equal(cardServiceRoute(42,'car'),'service-requests?new=1&apartment_id=42&card_type=car');
+  assert.equal(cardServiceRoute(42,'lost',8),'service-requests?new=1&apartment_id=42&card_action=lost&card_id=8');
+  assert.equal(cardServiceRoute(42,'replacement',8),'service-requests?new=1&apartment_id=42&card_action=replacement&card_id=8');
+  assert.equal(cardServiceRoute('abc','lost',8),'service-requests?new=1');
 });

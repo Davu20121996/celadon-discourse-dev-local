@@ -3,8 +3,10 @@ import { helpdeskRequest } from '../miniapp-api';
 import { useCrmResource, useCrmAction } from '../minicrm/hooks';
 import { TicketProgress } from '../TicketProgress';
 import { Icon } from '../icons';
+import { CardServiceRequest, CardActionRequest } from '../minicrm/MiniCrm';
+import { cardServiceRoute } from '../minicrm/client.mjs';
 import { ROLE_LABELS, TICKET_PROGRESS_LABELS } from '../../../backend/resources/MiniCrm/js/format.js';
-import { ticketType, ticketCategories, ticketApartmentValue, withTicketApartment, ticketServiceSlots } from './catalog.mjs';
+import { ticketType, ticketCategories, ticketApartmentValue, withTicketApartment, ticketServiceSlots, canRequestService } from './catalog.mjs';
 import './helpdesk.css';
 
 const status = {1:'Mới',2:'Đang xử lý',3:'Đã lên kế hoạch',4:'Đang chờ',5:'Đã giải quyết',6:'Đã đóng'};
@@ -50,6 +52,10 @@ function Catalog({navigate,refreshSummary,apartmentId,kind,setKind}) {
   const type = ticketType(catalog?.types,kind);
   const categories = ticketCategories(type);
   const slots=ticketServiceSlots(catalog,selectedApartment);
+  const cardManager=selectedApartment&&canRequestService(catalog,selectedApartment)&&['owner','co_owner','tenant_representative'].includes(selectedApartment.role);
+  // Ordinary residents keep their existing right to request a card for themselves; this is not access to the full service catalog.
+  const selfCardService=selectedApartment?.role==='resident';
+  const cardServices=cardManager||selfCardService;
   const categoryValue = form.category_id;
   const selectedSlot=slots.find(slot=>slot.kind===type?.id&&slot.id===categoryValue);
   const category=categories.find(c=>String(c.id)===categoryValue);
@@ -96,9 +102,9 @@ function Catalog({navigate,refreshSummary,apartmentId,kind,setKind}) {
           <div className="hd-categories" role="group" aria-labelledby="hd-category-title">
             <h2 id="hd-category-title">Chọn dịch vụ</h2>
             {['request','incident'].map(serviceKind=>{const items=slots.filter(slot=>slot.kind===serviceKind);return items.length>0&&<div key={serviceKind}><h3 className="hd-service-heading">{kinds[serviceKind]}</h3><div className="hd-service-list">{items.map(slot=><button key={slot.key} type="button" className={'hd-category-slot'+(selectedSlot?.key===slot.key?' selected':'')} aria-pressed={selectedSlot?.key===slot.key} onClick={()=>selectSlot(slot)}><span className="hd-category-icon"><Icon name={categoryIcons[slot.assetKind]??'serviceRequest'}/></span><strong>{slot.label}</strong>{selectedSlot?.key===slot.key&&<span className="hd-category-check"><Icon name="check"/></span>}</button>)}</div></div>;})}
-            {selectedApartment&&['owner','co_owner','tenant_representative'].includes(selectedApartment.role)&&<div className="hd-service-list"><button type="button" className="hd-category-slot" onClick={()=>navigate('minicrm/apartments/'+selectedApartment.id+'/request-card')}><span className="hd-category-icon"><Icon name="residentCard"/></span><strong>Cấp thẻ cư dân / thẻ ô tô</strong></button></div>}
+            {cardServices&&<div><h3 className="hd-service-heading">{selfCardService?'Cấp thẻ cho bản thân':'Cấp thẻ'}</h3><div className="hd-service-list">{[['resident','residentCard','Cấp thẻ cư dân'],['car','carCard','Cấp thẻ ô tô']].map(([type,icon,label])=><button key={type} type="button" className="hd-category-slot" onClick={()=>navigate(cardServiceRoute(selectedApartment.id,type))}><span className="hd-category-icon"><Icon name={icon}/></span><strong>{label}</strong></button>)}</div></div>}
           </div>
-          {!slots.length&&<div className="hd-error" role="alert"><p>Chưa có dịch vụ được cấp quyền. Vui lòng liên hệ BQL.</p><button type="button" className="secondary-button" onClick={resource.reload}>Làm mới dịch vụ</button></div>}
+          {!slots.length&&!cardServices&&<div className="hd-error" role="alert"><p>Chưa có dịch vụ được cấp quyền. Vui lòng liên hệ BQL.</p><button type="button" className="secondary-button" onClick={resource.reload}>Làm mới dịch vụ</button></div>}
           {selectedSlot&&<>
           <label>Mức độ khẩn<select value={form.urgency} onChange={e=>change('urgency',e.target.value)}>{catalog.urgencies.map(u=><option key={u} value={u}>{urgencies[u]}</option>)}</select></label>
           {selectedApartment&&requiredAssetKind!=='apartment'&&(assetTargets.length>0?<label>Tài sản liên quan (không bắt buộc)<select value={selectedAsset?form.asset_target:''} onChange={e=>change('asset_target',e.target.value)}><option value="">Không chọn / chưa xác định</option>{[['parking','Ô xe ô tô'],['resident_card','Thẻ cư dân'],['car_card','Thẻ xe ô tô']].filter(([kind])=>assetTargets.some(a=>a.kind===kind)).map(([kind,label])=><optgroup key={kind} label={label}>{assetTargets.filter(a=>a.kind===kind).map(a=><option key={`${a.kind}:${a.id}`} value={`${a.kind}:${a.id}`}>{a.label} {a.code}</option>)}</optgroup>)}</select><small>Có thể gửi yêu cầu ngay cả khi chưa biết mã tài sản.</small></label>:requiredAssetKind&&<p className="hd-auto-location">Chưa có tài sản phù hợp được gắn với căn hộ. Bạn vẫn có thể gửi yêu cầu.</p>)}
@@ -226,7 +232,7 @@ function Detail({id,refreshSummary}) {
     </section>
   </>}</State></div>;
 }
-export function HelpdeskPage({page,ticket,businessTicket,createNew,apartmentId,navigate,session,refreshSummary}) {
+export function HelpdeskPage({page,ticket,businessTicket,createNew,apartmentId,cardType,cardAction,cardId,navigate,session,refreshSummary}) {
   // Zalo may resume the WebView under another account. Discard drafts and
   // cancel UI waits on backgrounding; server idempotency remains in force.
   const [epoch,setEpoch] = useState(0);
@@ -239,5 +245,7 @@ export function HelpdeskPage({page,ticket,businessTicket,createNew,apartmentId,n
   if(['preview','loading'].includes(session.status)) return <section className="surface flow-card"><h2>Yêu cầu hỗ trợ</h2><p>{session.status==='loading'?'Đang xác thực Zalo…':'Vui lòng mở Mini App trong Zalo và xác thực tài khoản.'}</p></section>;
   if(businessTicket) return <BusinessDetail key={epoch} id={businessTicket} refreshSummary={refreshSummary}/>;
   if(ticket) return <Detail key={epoch} id={ticket} refreshSummary={refreshSummary}/>;
+  if(page==='service-requests'&&createNew&&['lost','replacement'].includes(cardAction))return <CardActionRequest key={epoch+':'+apartmentId+':'+cardId+':'+cardAction} id={apartmentId} cardId={cardId} kind={cardAction} navigate={navigate} refreshSummary={refreshSummary}/>;
+  if(page==='service-requests'&&createNew&&['resident','car','all'].includes(cardType))return <CardServiceRequest key={epoch+':'+apartmentId+':'+cardType} id={apartmentId} type={cardType} navigate={navigate} refreshSummary={refreshSummary}/>;
   return page==='service-requests'&&createNew?<Catalog key={epoch} apartmentId={apartmentId} navigate={navigate} refreshSummary={refreshSummary} kind={kind} setKind={setKind}/>:<Tickets key={epoch} navigate={navigate} apartmentId={apartmentId} refreshSummary={refreshSummary}/>;
 }

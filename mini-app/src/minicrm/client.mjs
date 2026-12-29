@@ -150,6 +150,18 @@ export function createCrmClient({ urlFor, getToken, invalidateToken = () => {}, 
 export function apartmentRoute(id) {
   return 'minicrm/apartments/' + id;
 }
+export function apartmentCardsRoute(id) {
+  return id == null ? 'minicrm/cards' : apartmentRoute(id) + '/cards';
+}
+export function cardServiceRoute(apartmentId, type, cardId) {
+  if (!/^[1-9]\d*$/.test(String(apartmentId))) return 'service-requests?new=1';
+  const params=new URLSearchParams({new:'1',apartment_id:String(apartmentId)});
+  if (['resident','car'].includes(type)) params.set('card_type',type);
+  else if (['lost','replacement'].includes(type) && /^[1-9]\d*$/.test(String(cardId))) {
+    params.set('card_action',type);params.set('card_id',String(cardId));
+  }
+  return 'service-requests?'+params.toString();
+}
 export function verificationRoute(id) {
   return apartmentRoute(id) + '/verifications';
 }
@@ -158,7 +170,9 @@ export function parseCrmRoute(path) {
   const verification = /^minicrm\/apartments\/([1-9][0-9]{0,18})\/verifications$/.exec(path);
   if (verification) return { section: 'verifications', id: verification[1] };
   const cardRequest = /^minicrm\/apartments\/([1-9][0-9]{0,18})\/request-card$/.exec(path);
-  if (cardRequest) return { section: 'apartment', id: cardRequest[1], requestCard: true };
+  if (cardRequest) return { section: 'card-request', id: cardRequest[1] };
+  const cards = /^minicrm\/apartments\/([1-9][0-9]{0,18})\/cards$/.exec(path);
+  if (cards) return { section: 'cards', id: cards[1] };
   const apt = /^minicrm\/apartments\/([1-9][0-9]{0,18})$/.exec(path);
   if (apt) return { section: 'apartment', id: apt[1] };
   const tab = /^minicrm\/(cards|verifications|voting|members|requests)$/.exec(path);
@@ -224,4 +238,13 @@ export function apartmentCardGroups(cards) {
     resident: list.filter(c=>['resident','motorcycle'].includes(c.type)),
     car: list.filter(c=>c.type==='car'),
   };
+}
+
+// Server-scoped cards are authoritative; never display another holder's card
+// for a resident even if a stale or malformed response includes one.
+export function apartmentVisibleCards(apartment) {
+  const cards = Array.isArray(apartment?.cards) ? apartment.cards : [];
+  if (apartment?.can_manage_cards === true && ['owner','co_owner','tenant_representative'].includes(apartment?.membership?.role)) return cards;
+  const own = apartment?.membership?.id;
+  return own == null ? [] : cards.filter(c => c.is_own_card === true && String(c.membership_id) === String(own));
 }

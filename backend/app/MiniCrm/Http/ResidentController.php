@@ -116,6 +116,13 @@ final class ResidentController
     {
         $this->requireResidentRole($r);
         $d = $r->validate(['name'=>'required|string|max:200', 'relationship'=>'required|in:parent,child,spouse,tenant,other']);
+        // Older clients let users paste a phone into the offline name field.
+        // Treat a valid phone-shaped name as an intentional invitation, never
+        // save it as a plain name or let an unauthenticated lookup claim it.
+        if(preg_match('/\A(?:0|84)[0-9]{9}\z/',trim($d['name']))){
+            $r->replace(['phone'=>trim($d['name']),'relationship'=>$d['relationship']]);
+            return $this->phoneInvite($r,$apartment);
+        }
         $id = DB::transaction(function () use ($r, $apartment, $d) {
             $a = Crm::apartment($apartment, true);
             $actor = Crm::member($apartment, $this->uid($r), true);
@@ -186,6 +193,7 @@ final class ResidentController
             'name'=>'sometimes|required|string|max:200',
             'relationship'=>'sometimes|required|in:parent,child,spouse,tenant,other',
             'message'=>'nullable|string|max:1000',
+            'household_member_id'=>'nullable|integer|min:1',
         ]);
         abort_unless(preg_match('/\A(?:0|84)([0-9]{9})\z/', $d['phone'], $match), 422, 'invalid_phone');
         abort_if(isset($d['phone_confirmation']) && $d['phone'] !== $d['phone_confirmation'], 422, 'phone_confirmation_mismatch');
@@ -193,16 +201,46 @@ final class ResidentController
         $result = DB::transaction(function () use ($r,$apartment,$d,$hashes) {
             $a = Crm::apartment($apartment,true);
             $actor = Crm::member($apartment,$this->uid($r),true);
-            abort_if(Crm::occupancy($apartment) >= Crm::limit($a),409,'apartment_capacity_reached');
+            // Convert an existing offline slot explicitly, or recover a legacy
+            // profile whose name was exactly this phone. Only its manager can do so.
+            $row=null;
+            if(!empty($d['household_member_id'])){
+                $row=Crm::householdMembers($apartment)->where('id',$d['household_member_id'])->lockForUpdate()->first();
+                abort_unless($row,404);
+            }else{
+                $digits=substr($d['phone'],-9);
+                $legacyRows=Crm::householdMembers($apartment)->whereNull('phone_lookup_hash')->whereNull('invitation_expires_at')
+                    ->whereIn('name',['0'.$digits,'84'.$digits])->limit(2)->lockForUpdate()->get();
+                abort_if($legacyRows->count()>1,409,'phone_profile_exists');
+                $row=$legacyRows->first();
+            }
+            if($row){
+                abort_unless($this->mayManage($actor,$row),403);
+                abort_if($row->phone_lookup_hash||$row->invitation_expires_at,409,'phone_profile_exists');
+            }else abort_if(Crm::occupancy($apartment) >= Crm::limit($a),409,'apartment_capacity_reached');
             // Reserve a household slot without requiring an existing Zalo account.
             $knownUsers = ExternalIdentity::query()->where('provider','zalo')->whereIn('app_scope',[config('bridge.zalo.web_app_scope'),config('bridge.zalo.miniapp_app_scope')])->whereNotNull('phone_verified_at')->whereIn('phone_lookup_hash',$hashes)->distinct()->pluck('user_id');
             abort_if($knownUsers->count() === 1 && Crm::active(Crm::table('memberships'))->where('apartment_id',$apartment)->where('user_id',$knownUsers->first())->exists(),409,'already_member');
             // Keep backwards compatibility for older clients sending a full offline profile.
             $legacy = isset($d['name']);
             $duplicates = $legacy ? Crm::table('household_members')->where('status','active') : Crm::householdMembers($apartment);
-            abort_if($duplicates->where('phone_lookup_hash',$hashes[1])->exists(),409,'phone_profile_exists');
+            abort_if($duplicates->whereIn('phone_lookup_hash',$hashes)->exists(),409,'phone_profile_exists');
+            $masked='••••'.substr($d['phone'],-4);
+            if($row){
+                $name=preg_match('/\A(?:0|84)[0-9]{9}\z/',$row->name)?$masked:$row->name;
+                $before=clone $row;$before->name=$name;
+                Crm::table('household_members')->where('id',$row->id)->update([
+                    'name'=>$name,'phone_lookup_hash'=>$hashes[1],'added_by'=>$actor->user_id,
+                    'invitation_message'=>$d['message']??null,'updated_at'=>now(),
+                ]);
+                // Existing offline profiles keep their slot and any cards; their
+                // individual owner-approval requests expire after 24 hours.
+                Crm::table('invitations')->where('household_member_id',$row->id)->whereNull('accepted_by')->whereNull('revoked_at')->update(['revoked_at'=>now(),'updated_at'=>now()]);
+                Crm::auditHousehold($r,'household.saved',$row->id,$apartment,$before,['source'=>'phone_reissued','actor_apartment_role'=>$actor->role]);
+                return ['id'=>$row->id,'status'=>'pending'];
+            }
             $id = Crm::table('household_members')->insertGetId([
-                'apartment_id'=>$apartment,'name'=>$d['name'] ?? ('••••'.substr($d['phone'],-4)),'relationship'=>$d['relationship'] ?? 'other',
+                'apartment_id'=>$apartment,'name'=>isset($d['name'])&&!preg_match('/\A(?:0|84)[0-9]{9}\z/',$d['name'])?$d['name']:$masked,'relationship'=>$d['relationship'] ?? 'other',
                 'phone_lookup_hash'=>$hashes[1],'added_by'=>$actor->user_id,'status'=>'active',
                 'invitation_message'=>$d['message'] ?? null,'invitation_expires_at'=>$legacy ? null : now()->addDays(7),
                 'created_at'=>now(),'updated_at'=>now(),

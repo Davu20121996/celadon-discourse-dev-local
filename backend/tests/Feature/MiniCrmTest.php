@@ -110,27 +110,37 @@ final class MiniCrmTest extends TestCase
         $b = $this->apartment('CARD-SCOPE-B');
         $users = [];
         $cards = [];
+        $memberships = [];
         foreach (Crm::ROLES as $role) {
             $users[$role] = User::factory()->create(['name'=>'Holder '.$role]);
             $membership = $this->member($a,$users[$role],$role,$role==='tenant_representative' ? now()->addMonth()->toISOString() : null);
+            $memberships[$role]=$membership;
             $cards[$role] = $this->postJson(self::ADMIN."/apartments/$a/cards",['membership_id'=>$membership,'type'=>'resident'])->assertCreated()->json('data.id');
             $this->patchJson(self::ADMIN.'/cards/'.$cards[$role],['status'=>'active','code'=>'SCOPE-'.$role])->assertOk();
+        }
+        $space=$this->parking($a,'SCOPE-PARKING');
+        $carCards=[];
+        foreach (['owner','resident'] as $role) {
+            $carCards[$role]=$this->postJson(self::ADMIN."/apartments/$a/cards",['membership_id'=>$memberships[$role],'type'=>'car','plate'=>'CAR-'.$role,'parking_space_id'=>$space])->assertCreated()->json('data.id');
         }
         $outside = $this->member($b,$users['resident']);
         $other = $this->postJson(self::ADMIN."/apartments/$b/cards",['membership_id'=>$outside,'type'=>'resident'])->assertCreated()->json('data.id');
         $this->patchJson(self::ADMIN.'/cards/'.$other,['status'=>'active','code'=>'OUTSIDE-SCOPE'])->assertOk();
-        $this->getJson(self::ADMIN."/apartments/$a")->assertOk()->assertJsonCount(4,'data.cards');
+        $this->getJson(self::ADMIN."/apartments/$a")->assertOk()->assertJsonCount(6,'data.cards');
 
         foreach ($users as $role=>$user) {
             $this->asResident($user);
             $manager = in_array($role,Crm::MANAGERS,true);
-            $apartment = $this->getJson(self::API."/apartments/$a")->assertOk()->assertJsonCount($manager ? 4 : 1,'data.cards');
-            $list = $this->getJson(self::API.'/cards')->assertOk()->assertJsonPath('total',$manager ? 4 : 2);
+            $apartment = $this->getJson(self::API."/apartments/$a")->assertOk()->assertJsonCount($manager ? 6 : 2,'data.cards');
+            $list = $this->getJson(self::API.'/cards')->assertOk()->assertJsonPath('total',$manager ? 6 : 3);
             $rows = collect($apartment->json('data.cards'))->keyBy('id');
             $this->assertTrue($rows[$cards[$role]]['is_own_card']);
             $this->assertTrue($rows[$cards[$role]]['can_manage_card']);
             $this->assertNotNull($rows[$cards[$role]]['issued_at']);
             $this->assertFalse($rows->has($other));
+            $this->assertTrue($rows->has($carCards['resident']));
+            $this->assertSame($manager,$rows->has($carCards['owner']));
+            if (!$manager) $this->assertTrue($rows[$carCards['resident']]['is_own_card']);
             if ($manager) {
                 foreach ($cards as $holder=>$id) {
                     $this->assertSame($holder===$role,$rows[$id]['can_manage_card']);
@@ -824,6 +834,50 @@ final class MiniCrmTest extends TestCase
         $this->asResident($guest);
         $this->getJson(self::API.'/me')->assertJsonPath('data.apartments.0.apartment.id',$a);
         $this->getJson(self::API.'/invitations/my-phone-requests')->assertJsonPath('data.0.status','accepted');
+    }
+
+    public function test_phone_entered_as_offline_name_creates_an_approvable_invitation(): void
+    {
+        $this->admin();
+        $a=$this->apartment('PHONE-AS-NAME');
+        $owner=User::factory()->create();$guest=User::factory()->create();
+        $this->member($a,$owner,'owner');$this->asResident($owner);
+        $path=self::API."/apartments/$a";
+        $offer=$this->postJson("$path/household-members",['name'=>'0912345678','relationship'=>'parent'])
+            ->assertCreated()->assertJsonPath('data.status','pending')->json('data.id');
+        $this->assertDatabaseHas('minicrm_household_members',['id'=>$offer,'relationship'=>'parent','phone_lookup_hash'=>hash_hmac('sha256','84912345678',(string)config('app.key'))]);
+        $this->assertDatabaseMissing('minicrm_household_members',['id'=>$offer,'name'=>'0912345678']);
+        $this->asResident($guest);
+        $id=$this->postJson(self::API.'/invitations/phone-request',['phone'=>'84912345678'])->assertStatus(202)->json('data.id');
+        $this->assertDatabaseMissing('minicrm_memberships',['apartment_id'=>$a,'user_id'=>$guest->id]);
+        $this->asResident($owner);
+        $this->postJson("$path/phone-requests/$id",['decision'=>'approve'])->assertCreated();
+        $this->assertDatabaseHas('minicrm_memberships',['apartment_id'=>$a,'user_id'=>$guest->id,'role'=>'resident']);
+    }
+
+    public function test_existing_offline_slot_can_be_converted_by_manager_or_admin_without_duplication(): void
+    {
+        $this->admin();$a=$this->apartment('PHONE-RECOVERY');
+        $owner=User::factory()->create();$guest=User::factory()->create();$other=User::factory()->create();
+        $this->member($a,$owner,'owner');$this->asResident($owner);
+        $path=self::API."/apartments/$a";
+        $legacy=Crm::table('household_members')->insertGetId(['apartment_id'=>$a,'name'=>'0912345678','relationship'=>'parent','added_by'=>$owner->id,'status'=>'active','created_at'=>now(),'updated_at'=>now()]);
+        $named=$this->postJson("$path/household-members",['name'=>'Guest','relationship'=>'child'])->assertCreated()->json('data.id');
+        $this->postJson("$path/phone-invitations",['phone'=>'0912345678'])->assertCreated()->assertJsonPath('data.id',$legacy);
+        $this->assertDatabaseHas('minicrm_household_members',['id'=>$legacy,'invitation_expires_at'=>null,'phone_lookup_hash'=>hash_hmac('sha256','84912345678',(string)config('app.key'))]);
+        $this->assertDatabaseMissing('minicrm_household_members',['id'=>$legacy,'name'=>'0912345678']);
+        $this->actingAs(BackendAdmin::findOrFail(1),'backend_admin');
+        $this->patchJson(self::ADMIN."/apartments/$a/household-members/$named",['name'=>'Guest','relationship'=>'child','phone'=>'0901234567','phone_confirmation'=>'0901234567'])->assertOk()->assertJsonPath('data.id',$named);
+        $this->asResident($owner);
+        $existing=$this->postJson("$path/household-members",['name'=>'Another guest','relationship'=>'other'])->assertCreated()->json('data.id');
+        $this->postJson("$path/phone-invitations",['phone'=>'0987654321','household_member_id'=>$existing])->assertCreated()->assertJsonPath('data.id',$existing);
+        $this->postJson("$path/phone-invitations",['phone'=>'0987654321','household_member_id'=>$existing])->assertConflict();
+        $this->assertDatabaseCount('minicrm_household_members',3);
+        $this->asResident($guest);
+        $this->postJson(self::API.'/invitations/phone-request',['phone'=>'0912345678'])->assertStatus(202);
+        $this->asResident($other);
+        $this->postJson(self::API.'/invitations/phone-request',['phone'=>'0901234567'])->assertStatus(202);
+        $this->assertDatabaseMissing('minicrm_memberships',['apartment_id'=>$a,'user_id'=>$other->id]);
     }
 
     public function test_phone_request_requires_owner_approval_and_is_bound_to_one_profile(): void
