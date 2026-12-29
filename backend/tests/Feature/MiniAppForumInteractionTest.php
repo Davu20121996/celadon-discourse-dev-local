@@ -1276,6 +1276,52 @@ final class MiniAppForumInteractionTest extends TestCase
         $this->assertSame('/c/custom/maintenance/99', \App\Services\DiscourseMiniAppSettings::current()['categories']['maintenance']);
     }
 
+    public function test_review_feature_is_runtime_only_and_public_preview_respects_discourse_acl(): void
+    {
+        \App\Models\ServiceConnection::create([
+            'service' => 'discourse_miniapp', 'base_url' => self::FORUM,
+            'credentials' => ['secret' => '', 'category_version' => 3, 'categories' => ['management' => '/c/board/5']],
+        ]);
+        config(['services.discourse.review_category_path' => '']);
+        $this->getJson('/api/v1/miniapp/features')->assertOk()
+            ->assertExactJson(['review_category_enabled'=>false])->assertHeader('Cache-Control', 'no-store, private');
+        $this->getJson('/api/v1/forum/categories/review/topics?review_preview=1')->assertNotFound();
+        config(['services.discourse.review_category_path' => '54']);
+        $this->getJson('/api/v1/miniapp/features')->assertOk()->assertExactJson(['review_category_enabled'=>true]);
+
+        $public = true;
+        Http::fake([
+            self::FORUM.'/c/dev/54/l/latest.json*' => function (Request $request) use (&$public) {
+                $this->assertFalse($request->hasHeader('Api-Key'));
+                $this->assertFalse($request->hasHeader('Api-Username'));
+                return $public ? Http::response(['topic_list'=>['topics'=>[
+                    ['id'=>121,'title'=>'Demo','category_id'=>54],
+                    ['id'=>99,'title'=>'Outside','category_id'=>5],
+                ]]]) : Http::response([],403);
+            },
+            self::FORUM.'/t/121.json' => function (Request $request) use (&$public) {
+                $this->assertFalse($request->hasHeader('Api-Key'));
+                return $public ? Http::response([
+                    'id'=>121,'title'=>'Demo','category_id'=>54,
+                    'post_stream'=>['stream'=>[15],'posts'=>[['id'=>15,'post_number'=>1,'cooked'=>'<p>Demo</p>']]],
+                ]) : Http::response([],404);
+            },
+            self::FORUM.'/t/99.json' => Http::response(['id'=>99,'title'=>'Outside','category_id'=>5]),
+        ]);
+        $list = '/api/v1/forum/categories/review/topics?review_preview=1';
+        $topic = '/api/v1/forum/topics/121?review_preview=1';
+        $this->getJson($list)->assertOk()->assertJsonCount(1,'topics')->assertJsonPath('topics.0.id','121');
+        $this->getJson($topic)->assertOk()->assertJsonPath('topic.id','121');
+        $this->getJson('/api/v1/forum/topics/99?review_preview=1')->assertNotFound();
+        $public = false;
+        $this->getJson($list)->assertNotFound();
+        $this->getJson($topic)->assertNotFound();
+        config(['services.discourse.review_category_path' => '']);
+        $this->getJson('/api/v1/miniapp/features')->assertOk()->assertExactJson(['review_category_enabled'=>false]);
+        $this->getJson($list)->assertNotFound();
+        $this->getJson($topic)->assertNotFound();
+    }
+
     private function topic(array $postIds = [15]): array
     {
         return ['id' => 42, 'title' => 'Tin cư dân', 'post_stream' => [

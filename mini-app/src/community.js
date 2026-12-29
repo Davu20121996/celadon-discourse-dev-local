@@ -41,16 +41,18 @@ export const forumInteractionUrl = (path) => serviceUrl(backendUrl, '/api/v1/aut
 export const forumEmojiUrl = params => serviceUrl(backendUrl, '/api/v1/forum/emojis', params);
 export const memberReadUrl = (resource, params) => serviceUrl(backendUrl,
   '/api/v1/auth/zalo/miniapp/forum/read/' + resource, params);
-export const forumTopicUrl = (selector, fallbackId) => serviceUrl(backendUrl,
+export const forumTopicUrl = (selector, fallbackId, reviewPreview = false) => serviceUrl(backendUrl,
   '/api/v1/forum/topics' + (selector ? '/' + encodeURIComponent(selector) : ''),
-  fallbackId ? { topic_id: fallbackId } : {});
+  { ...(fallbackId ? { topic_id: fallbackId } : {}), ...(reviewPreview ? { review_preview: 1 } : {}) });
 export const forumFeedUrl = (page, categoryKey, subcategory, top) => serviceUrl(backendUrl,
   categoryKey ? '/api/v1/forum/categories/' + encodeURIComponent(categoryKey) + '/topics' : '/api/v1/forum/topics',
-  { page, ...(categoryKey && subcategory ? { subcategory } : {}), ...(categoryKey && !top ? { sort: 'latest' } : {}) });
+  { page, ...(categoryKey && subcategory ? { subcategory } : {}), ...(categoryKey && !top ? { sort: 'latest' } : {}),
+    ...(categoryKey === 'review' ? { review_preview: 1 } : {}) });
 export const campaignUrl = path => {
   if (!/^[a-z0-9/-]+$/.test(path)) return null;
   return serviceUrl(backendUrl,'/api/v1/miniapp/campaigns/'+path);
 };
+export const miniAppFeaturesUrl = serviceUrl(backendUrl, '/api/v1/miniapp/features');
 export const miniAppContentUrl = serviceUrl(backendUrl, '/api/v1/miniapp/content');
 export const heroCopy = topicCatalog.hero;
 
@@ -93,11 +95,10 @@ export const banners = topicCatalog.banners.map(({ key, label: title, heading, d
 });
 
 // Privacy has its own tab and should not be duplicated in the category grids.
-const reviewFlag = import.meta.env.VITE_MINIAPP_REVIEW_CATEGORY;
 export const categories = topicCatalog.categories.filter(({ key }) => key !== 'privacy');
 const reviewCategory = { key:'review', label:'Dev · Kiểm thử', icon:'message', tone:'amethyst' };
 
 export function visibleCategories(serverEnabled) {
-  return shouldShowReviewCategory({ mode: import.meta.env.MODE, flag: reviewFlag, serverEnabled })
+  return shouldShowReviewCategory({ serverEnabled })
     ? [...categories, reviewCategory] : categories;
 }

@@ -17,6 +17,7 @@ import { MiniCrmPage } from './minicrm/MiniCrm';
 import { useCrmResource } from './minicrm/hooks';
 import { parseCrmRoute, apartmentCardsRoute } from './minicrm/client.mjs';
 import { useResidentSession } from './useResidentSession';
+import { useMiniAppFeatures } from './useMiniAppFeatures';
 import diamondLogo from './assets/Diamond-Alnata-Plus.png';
 
 import '@fontsource/great-vibes/400.css';
@@ -92,7 +93,8 @@ function App() {
   const [path, query] = route.split('?', 2);
   const params = new URLSearchParams(query);
   const session = useResidentSession();
-  const categories = visibleCategories(session.reviewCategoryEnabled);
+  const { reviewCategoryEnabled } = useMiniAppFeatures();
+  const categories = visibleCategories(reviewCategoryEnabled);
   const categoryByKey = new Map(categories.map(category => [category.key, category]));
   const selector = path.match(/^topic\/([a-z0-9-]{1,60})$/)?.[1];
   const category = categoryByKey.get(path.match(/^category\/([a-z0-9-]{1,60})$/)?.[1] ?? selector);
@@ -100,7 +102,9 @@ function App() {
   const helpdeskTicket = /^requests\/([a-f0-9-]{36})$/.exec(path)?.[1];
   const businessTicket = /^requests\/business\/([1-9]\d*)$/.exec(path)?.[1];
   const legacyCardRequest=crmRoute?.section==='card-request';
-  const page = helpdeskTicket || businessTicket || crmRoute?.section==='requests' ? 'requests' : legacyCardRequest ? 'service-requests' : crmRoute ? 'minicrm' : category ? 'category' : selector ? 'topic' : path !== 'topic' && Object.prototype.hasOwnProperty.call(titles, path) ? path : 'home';
+  const reviewRouteDisabled = !reviewCategoryEnabled && (path === 'category/review'
+    || (selector && /^category\/review(?:\?|$)/.test(params.get('from') ?? '')));
+  const page = reviewRouteDisabled ? 'home' : helpdeskTicket || businessTicket || crmRoute?.section==='requests' ? 'requests' : legacyCardRequest ? 'service-requests' : crmRoute ? 'minicrm' : category ? 'category' : selector ? 'topic' : path !== 'topic' && Object.prototype.hasOwnProperty.call(titles, path) ? path : 'home';
   const [profilePromptDismissed,setProfilePromptDismissed] = useState(false);
   const showProfilePrompt = page === 'home' && !profilePromptDismissed && shouldPromptProfileConsent(session);
   useEffect(()=>{
@@ -135,7 +139,7 @@ function App() {
         : back.startsWith('privacy') ? 'Về quyền riêng tư'
           : back.startsWith('topic/') ? 'Về bài viết' : 'Về trang chủ';
   const section = (page === 'topic' ? back : feedPath).split('?')[0];
-  const memberSession = ['category/maintenance', 'category/management', 'category/review'].includes(section) ? session.status : undefined;
+  const memberSession = ['category/maintenance', 'category/management'].includes(section) ? session.status : undefined;
   const activeTab = section.startsWith('category/') && section !== 'category/management' ? 'forum' : section;
   const fallbackId = bannerByKey.get(selector)?.fallbackId;
 
@@ -265,7 +269,7 @@ function App() {
             )}
             {page === 'topic' && (
               <ForumTopic selector={selector} fallbackId={/^[1-9]\d{0,18}$/.test(fallbackId ?? '') ? fallbackId : undefined}
-                memberSession={memberSession} sessionStatus={session.status}
+                memberSession={memberSession} sessionStatus={session.status} reviewPreview={section === 'category/review'}
                 onEnrollmentChanged={session.updateForumEnrollment} member={session.member} />
             )}
           </main>

@@ -61,7 +61,9 @@ function useForum(url, timeoutMs = 7500, memberSession, memberFallback) {
           return;
         }
         if (response.status === 404 || response.status === 403) {
-          if (active) setResult({ url, attempt, unavailable: true });
+          if (active) setResult({ url, attempt, ...(url.includes('review_preview=1')
+            ? { reason: 'Dev chưa có nội dung công khai cho tất cả người dùng Mini App. Vui lòng kiểm tra quyền xem trên diễn đàn.' }
+            : { unavailable: true }) });
           return;
         }
         if (!response.ok) throw new Error('Forum unavailable');
@@ -203,10 +205,10 @@ export function ForumFeed({ categoryKey, subcategory, page, onPage, onTopic, onS
   );
 }
 
-export function ForumTopic({ selector, fallbackId, onEnrollmentChanged, member, memberSession, sessionStatus }) {
+export function ForumTopic({ selector, fallbackId, onEnrollmentChanged, member, memberSession, sessionStatus, reviewPreview }) {
   const directId = /^[1-9]\d{0,18}$/.test(selector) ? selector : fallbackId;
   const residentUrl = directId && memberReadUrl('topic', { topic_id: directId });
-  const result = useForum(memberSession ? residentUrl : forumTopicUrl(selector, fallbackId), 16000, memberSession,
+  const result = useForum(memberSession ? residentUrl : forumTopicUrl(selector, fallbackId, reviewPreview), 16000, memberSession,
     !memberSession && sessionStatus === 'verified' ? residentUrl : undefined);
   const topic = result.data?.topic;
   const [replies, setReplies] = useState(null);
@@ -227,7 +229,7 @@ export function ForumTopic({ selector, fallbackId, onEnrollmentChanged, member, 
               : <p>Bài viết này chưa có nội dung văn bản.</p>}
           <ForumDiscussion key={topic.id} topicId={topic.id} topicAuthor={topic.author} topicAuthorUsername={topic.author_username}
             onEnrollmentChanged={onEnrollmentChanged} onReplyCount={setReplies}
-            member={member} memberOnly={result.memberOnly} onAccessLost={result.retry} />
+            member={member} memberOnly={result.memberOnly || reviewPreview} onAccessLost={result.retry} />
         </>
       ) : (
         <ForumStatus result={result} message="Bài viết này chưa có bản đọc trong Mini App." />

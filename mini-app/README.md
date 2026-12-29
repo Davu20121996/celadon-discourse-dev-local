@@ -117,10 +117,8 @@ Chỉ sử dụng các bài và ảnh mẫu được phép chia sẻ cho ngườ
 
 - Backend/Dockhand: đặt `DISCOURSE_MINIAPP_REVIEW_CATEGORY_PATH=/c/miniapp-review/ID_THUC_TE`
   theo đường dẫn chuyên mục thật trên cùng diễn đàn (để trống để tắt). Với Dev hiện tại có thể dùng `DISCOURSE_MINIAPP_REVIEW_CATEGORY_PATH=54` hoặc `/c/dev/54`.
-- Mini App: chạy `npm run build:review` hoặc `npm run build:testing`, rồi tải phiên bản mới lên Zalo. Cả hai mặc định hiện Dev tại Trang chủ và Diễn đàn. Backend có đường dẫn review hợp lệ sẽ bật mục Dev sau xác minh Zalo, kể cả khi dùng build thường; chỉ bật biến backend ở môi trường staging/review. Bản cư dân chính thức để biến backend và frontend trống. `VITE_MINIAPP_REVIEW_CATEGORY=false` tắt mặc định theo mode (không ghi đè cấu hình backend).
-- Người review đăng nhập bằng Zalo, hoàn tất đồng bộ hồ sơ diễn đàn và phải được
-  Ban Quản trị cấp quyền **See** cho chuyên mục đó trong Discourse. Mini App gọi
-  API theo tài khoản Discourse đã liên kết, không dùng tài khoản staff để đọc thay.
+- Mini App: tải bản mới lên Zalo một lần. Mọi build (testing/review/production) nhận trạng thái từ backend qua API features; không còn dùng `VITE_MINIAPP_REVIEW_CATEGORY`. Bật bằng đường dẫn backend hợp lệ, tắt bằng cách xóa/để trống biến. Sau khi cập nhật container backend, Mini App tự đọc trạng thái khi mở, quay lại ứng dụng hoặc sau tối đa khoảng một phút khi đang mở. Chỉ bật biến ở môi trường staging/review.
+- Để mọi người dùng đều đọc được bài kể cả chưa đồng bộ hồ sơ, dùng chuyên mục mẫu có nội dung được phép công khai. Mini App đọc bản công khai bằng quyền khách; nếu không có quyền đọc công khai thì chỉ tài khoản Zalo đã liên kết và có quyền **See** trên Discourse mới đọc được. Không dùng tài khoản staff để đọc thay. Phản hồi vẫn dùng quyền của tài khoản đã liên kết.
   Bài ngoài chuyên mục và chuyên mục private không được mở quyền bởi biến cấu hình.
 - Trong container backend, chạy `php artisan forum:check-review ID_USER_DISCOURSE` để kiểm tra đúng tài khoản review. Lệnh chỉ đọc danh sách và báo số chủ đề, không in nội dung hay thay đổi quyền. Nếu Dev chỉ dành cho staff thì cần cấp riêng quyền See cho nhóm review hoặc dùng chuyên mục mẫu khác.
 - Kiểm tra bài mẫu, ảnh được phép đọc, trang chi tiết, popup đồng ý tên/ảnh đại diện

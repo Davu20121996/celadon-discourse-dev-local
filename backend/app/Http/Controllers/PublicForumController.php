@@ -42,6 +42,12 @@ final class PublicForumController extends Controller
         $settings = DiscourseMiniAppSettings::current();
         $path = $settings['categories'][$category] ?? null;
         abort_if($category === 'review' && $path === null, 404);
+        // Review preview is deliberately a guest request, not a staff proxy.
+        // Only a category that Discourse itself exposes publicly can be read this way.
+        if ($category === 'review' && ! $this->reader->isMember() && $request->boolean('review_preview')) {
+            return $this->feed($request, $path.'/l/latest.json', categoryId: basename($path), fresh: true)
+                ->header('Cache-Control', 'no-store');
+        }
         $memberIds = DiscourseMiniAppSettings::memberCategoryIds($settings);
         $protected = in_array($category, DiscourseMiniAppSettings::MEMBER_CATEGORIES, true)
             || ($path && in_array(basename($path), $memberIds, true));
@@ -129,7 +135,7 @@ final class PublicForumController extends Controller
         return '/tag/thong-bao.json';
     }
 
-    private function feed(Request $request, ?string $path, array $filters = [], array $metadata = [], ?string $categoryId = null): JsonResponse
+    private function feed(Request $request, ?string $path, array $filters = [], array $metadata = [], ?string $categoryId = null, bool $fresh = false): JsonResponse
     {
         $validated = $request->validate(['page' => ['sometimes', 'integer', 'min:1', 'max:'.self::MAX_PAGE]]);
         $page = (int) ($validated['page'] ?? 1);
@@ -140,7 +146,7 @@ final class PublicForumController extends Controller
         $query = http_build_query(['page' => $page - 1, 'per_page' => self::PAGE_SIZE] + $filters);
         $settings = DiscourseMiniAppSettings::current();
         $fullPath = $path.'?'.$query;
-        $list = $this->reader->fetch($settings['base_url'], $fullPath)['topic_list'] ?? null;
+        $list = $this->reader->fetch($settings['base_url'], $fullPath, fresh: $fresh)['topic_list'] ?? null;
         $memberIds = DiscourseMiniAppSettings::memberCategoryIds($settings);
         $topics = $list['topics'] ?? null;
         abort_unless(is_array($topics), 503);
@@ -182,7 +188,15 @@ final class PublicForumController extends Controller
         abort_unless(is_string($id) && preg_match('/\A[1-9][0-9]{0,18}\z/', $id), 404);
 
         $path = '/t/'.$id;
-        $topic = $this->reader->topic($settings['base_url'], $id);
+        if (! $this->reader->isMember() && $request->boolean('review_preview')) {
+            $review = $settings['categories']['review'] ?? null;
+            abort_if($review === null, 404);
+            $topic = $this->reader->fetch($settings['base_url'], '/t/'.$id.'.json', fresh: true);
+            abort_unless($this->reader->canPreview($topic) && (string) $topic['id'] === $id
+                && DiscoursePublicReader::id($topic['category_id'] ?? null) === basename($review), 404);
+        } else {
+            $topic = $this->reader->topic($settings['base_url'], $id);
+        }
         $first = $this->reader->firstPost($topic);
         abort_unless(is_array($first) && is_string($first['cooked'] ?? null) && empty($first['hidden']) && empty($first['deleted_at']), 404);
 

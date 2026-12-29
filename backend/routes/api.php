@@ -28,6 +28,13 @@ Route::middleware('throttle:120,1')->prefix('v1/miniapp/content')->group(functio
         ->where('filename', MiniAppContent::IMAGE_PATTERN)->name('api.miniapp.content.image');
 });
 
+// Only expose a feature flag, never private category content or credentials.
+Route::get('v1/miniapp/features', function () {
+    return response()->json([
+        'review_category_enabled' => isset(\App\Services\DiscourseMiniAppSettings::current()['categories']['review']),
+    ])->header('Cache-Control', 'no-store');
+})->middleware('throttle:120,1');
+
 Route::get('v1/forum/emojis', ForumEmojiController::class)->middleware('throttle:180,1')->name('api.forum.emojis');
 
 Route::middleware('throttle:90,1')->prefix('v1/forum')->group(function (): void {
