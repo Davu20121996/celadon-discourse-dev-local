@@ -122,6 +122,7 @@ Chỉ sử dụng các bài và ảnh mẫu được phép chia sẻ cho ngườ
   Ban Quản trị cấp quyền **See** cho chuyên mục đó trong Discourse. Mini App gọi
   API theo tài khoản Discourse đã liên kết, không dùng tài khoản staff để đọc thay.
   Bài ngoài chuyên mục và chuyên mục private không được mở quyền bởi biến cấu hình.
+- Trong container backend, chạy `php artisan forum:check-review ID_USER_DISCOURSE` để kiểm tra đúng tài khoản review. Lệnh chỉ đọc danh sách và báo số chủ đề, không in nội dung hay thay đổi quyền. Nếu Dev chỉ dành cho staff thì cần cấp riêng quyền See cho nhóm review hoặc dùng chuyên mục mẫu khác.
 - Kiểm tra bài mẫu, ảnh được phép đọc, trang chi tiết, popup đồng ý tên/ảnh đại diện
   cho tài khoản Zalo mới và bước chia sẻ số điện thoại tùy chọn. Chọn Để sau/Bỏ qua
   không gửi số điện thoại; có thể đồng bộ lại tại Cá nhân.

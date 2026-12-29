@@ -1191,13 +1191,49 @@ final class MiniAppForumInteractionTest extends TestCase
             ]),
         ]);
         $path = self::API.'/read/category?category=review';
-        $this->postJson($path,['access_token'=>'reviewer-token','admin'=>true])->assertNotFound();
+        config(['services.discourse.review_category_path' => '']);
+        $this->postJson($path,['access_token'=>'reviewer-token'])->assertNotFound()
+            ->assertJsonPath('error', 'forum_review_not_configured');
+        config(['services.discourse.review_category_path' => '/c/miniapp-review/54']);
+        $this->postJson($path,['access_token'=>'reviewer-token','admin'=>true])->assertNotFound()
+            ->assertJsonPath('error', 'forum_review_access_denied');
         $allowed = true;
         $this->postJson($path,['access_token'=>'reviewer-token'])->assertOk()
             ->assertJsonCount(1,'topics')->assertJsonPath('topics.0.id','93');
         $this->getJson('/api/v1/forum/topics/93')->assertNotFound();
         $this->postJson(self::API.'/read/topic?topic_id=93',['access_token'=>'reviewer-token'])
             ->assertOk()->assertJsonPath('topic.id','93');
+    }
+
+    public function test_review_check_command_uses_reviewer_actor_without_changes(): void
+    {
+        config(['services.discourse.review_category_path' => '']);
+        $this->artisan('forum:check-review', ['discourse_user_id' => '92'])
+            ->expectsOutput('Review category not configured. Check DISCOURSE_MINIAPP_REVIEW_CATEGORY_PATH.')
+            ->assertExitCode(1);
+        config(['services.discourse.review_category_path' => '54']);
+        \App\Models\ServiceConnection::create([
+            'service' => 'discourse_miniapp', 'base_url' => self::FORUM,
+            'credentials' => ['secret' => '', 'category_version' => 3, 'categories' => ['management' => '/c/board/5']],
+        ]);
+        $allowed = false;
+        Http::fake([
+            self::FORUM.'/admin/users/92.json' => Http::response(['id'=>92,'username'=>'reviewer','admin'=>false,'active'=>true]),
+            self::FORUM.'/c/dev/54/l/latest.json*' => function (Request $request) use (&$allowed) {
+                $this->assertTrue($request->hasHeader('Api-Username', 'reviewer'));
+                $this->assertTrue($request->hasHeader('Api-Key', 'writer-key'));
+                return $allowed ? Http::response(['topic_list'=>['topics'=>[
+                    ['id'=>121,'title'=>'Demo','category_id'=>54],
+                    ['id'=>93,'title'=>'Other','category_id'=>5],
+                ]]]) : Http::response([],403);
+            },
+        ]);
+        $this->artisan('forum:check-review', ['discourse_user_id' => '92'])->assertExitCode(1);
+        $allowed = true;
+        $this->artisan('forum:check-review', ['discourse_user_id' => '92'])
+            ->expectsOutput('Review category read OK. Visible topics on first page: 1.')
+            ->assertExitCode(0);
+        Http::assertNotSent(fn (Request $request) => $request->method() !== 'GET');
     }
 
     private function topic(array $postIds = [15]): array

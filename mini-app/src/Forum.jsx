@@ -8,6 +8,8 @@ import { ForumHtml } from './ForumHtml';
 import { Icon } from './icons';
 
 const accessMessages = {
+  forum_review_not_configured: 'Chuyên mục Dev chưa được cấu hình trên backend. Vui lòng báo quản trị viên kiểm tra đường dẫn chuyên mục.',
+  forum_review_access_denied: 'Chưa đọc được bài trong Dev. Tài khoản diễn đàn liên kết với Zalo cần có quyền Xem đúng chuyên mục; quản trị viên cũng cần kiểm tra đường dẫn và quyền API.',
   forum_api_denied: 'Diễn đàn từ chối yêu cầu xác minh tài khoản. Vui lòng báo Ban Quản trị kiểm tra kết nối.',
   forum_actor_denied: 'Diễn đàn từ chối yêu cầu xem nội dung. Nếu bạn đã được cấp quyền, vui lòng báo Ban Quản trị kiểm tra kết nối.',
   forum_account_required: 'Tài khoản Zalo chưa liên kết với tài khoản diễn đàn đang hoạt động. Hãy kiểm tra mục Cá nhân.',

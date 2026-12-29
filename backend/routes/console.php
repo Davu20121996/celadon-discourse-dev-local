@@ -38,6 +38,49 @@ Artisan::command('forum:sync-emojis {--if-due}', function (DiscourseEmojiCatalog
 
 Schedule::command('forum:sync-emojis --if-due')->everyMinute()->withoutOverlapping(2);
 
+Artisan::command('forum:check-review {discourse_user_id : ID of the linked Discourse reviewer}', function (
+    \App\Services\DiscourseUserDirectory $directory, \App\Services\DiscoursePublicReader $reader
+): int {
+    $id = \App\Services\DiscoursePublicReader::id($this->argument('discourse_user_id'));
+    if ($id === null) {
+        $this->error('Specify a valid Discourse user ID, not a MiniCRM user ID.');
+        return 1;
+    }
+    try {
+        $settings = \App\Services\DiscourseMiniAppSettings::current();
+        $path = $settings['categories']['review'] ?? null;
+        if ($path === null) {
+            $this->error('Review category not configured. Check DISCOURSE_MINIAPP_REVIEW_CATEGORY_PATH.');
+            return 1;
+        }
+        $account = $directory->findUser($id);
+        if ($account === null || ($account['active'] ?? false) !== true) {
+            $this->error('Discourse reviewer not found or inactive.');
+            return 1;
+        }
+        $this->line('Review path: '.$path);
+        $this->line('Discourse user ID: '.$id);
+        // Use the same actor-scoped reader and category filtering as Zalo.
+        $member = $reader->forMember($settings['base_url'], $account, $directory);
+        $controller = new \App\Http\Controllers\PublicForumController($member, new \App\Services\PublicForumContent($member));
+        $response = $controller->category(\Illuminate\Http\Request::create('/', 'GET'), 'review');
+        $count = count($response->getData(true)['topics'] ?? []);
+        $this->info('Review category read OK. Visible topics on first page: '.$count.'.');
+        $this->line('No content, credentials or permissions were changed.');
+        return 0;
+    } catch (\App\Exceptions\DiscourseApiAccessDenied $error) {
+        $this->error('Discourse directory API denied access. Check directory configuration.');
+    } catch (\Symfony\Component\HttpKernel\Exception\HttpExceptionInterface $error) {
+        $status = $error->getStatusCode();
+        $this->error(in_array($status, [403, 404], true)
+            ? 'Review category access denied or path not found. Check the linked reviewer\'s View permission and API scope.'
+            : 'Review check failed (HTTP '.$status.'). Check backend connection.');
+    } catch (Throwable $error) {
+        $this->error('Review check failed. Check backend configuration.');
+    }
+    return 1;
+})->purpose('Check review category access as the selected Discourse user without changing permissions');
+
 Artisan::command('inspire', function () {
     $this->comment(Inspiring::quote());
 })->purpose('Display an inspiring quote');

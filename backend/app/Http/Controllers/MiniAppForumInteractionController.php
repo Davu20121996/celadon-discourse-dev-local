@@ -41,6 +41,10 @@ final class MiniAppForumInteractionController extends Controller
         abort_if($resource === 'events' && ! isset($data['month']), 422);
 
         $resident = $this->resident($request);
+        $review = $resource === 'category' && ($data['category'] ?? null) === 'review';
+        if ($review && ! isset(DiscourseMiniAppSettings::current()['categories']['review'])) {
+            return response()->json(['error' => 'forum_review_not_configured'], 404)->header('Cache-Control', 'private, no-store');
+        }
         $forum = $delivery->forum();
         try {
             $account = $visitors->accountFor($resident->identity, $resident->user, $forum);
@@ -76,8 +80,11 @@ final class MiniAppForumInteractionController extends Controller
                 'comments' => $controller->comments($request, $data['topic_id']),
             };
         } catch (HttpExceptionInterface $error) {
-            $code = $error->getMessage() === 'forum_actor_denied'
-                ? $error->getMessage() : 'forum_read_unavailable';
+            $code = match (true) {
+                $review && in_array($error->getStatusCode(), [403, 404], true) => 'forum_review_access_denied',
+                $error->getMessage() === 'forum_actor_denied' => 'forum_actor_denied',
+                default => 'forum_read_unavailable',
+            };
 
             return response()->json(['error' => $code], $error->getStatusCode())->header('Cache-Control', 'private, no-store');
         }
