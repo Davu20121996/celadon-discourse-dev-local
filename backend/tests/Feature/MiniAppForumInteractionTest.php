@@ -1322,6 +1322,51 @@ final class MiniAppForumInteractionTest extends TestCase
         $this->getJson($topic)->assertNotFound();
     }
 
+    public function test_dedicated_review_api_only_reads_category_60_and_is_disabled_by_env(): void
+    {
+        $forum = 'https://forum.alnataplus.com';
+        config(['services.discourse.base_url' => $forum,
+            'services.discourse.review_category_path' => '/c/miniapp-review/60',
+            'services.discourse.review_api_key' => '',
+            'services.discourse.review_api_username' => 'miniapp-review-reader']);
+        $list = '/api/v1/forum/categories/review/topics?review_preview=1';
+        $topic = '/api/v1/forum/topics/162?review_preview=1';
+        Http::fake([
+            $forum.'/c/miniapp-review/60/l/latest.json*' => function (Request $request) {
+                $this->assertTrue($request->hasHeader('Api-Key', 'review-only-key'));
+                $this->assertTrue($request->hasHeader('Api-Username', 'miniapp-review-reader'));
+                return Http::response(['topic_list' => ['topics' => [
+                    ['id'=>162,'title'=>'Demo','category_id'=>60],
+                    ['id'=>93,'title'=>'Outside','category_id'=>54],
+                    ['id'=>164,'title'=>'Private','category_id'=>60,'archetype'=>'private_message'],
+                ]]]);
+            },
+            $forum.'/t/162.json' => function (Request $request) {
+                $this->assertTrue($request->hasHeader('Api-Key', 'review-only-key'));
+                return Http::response(['id'=>162,'title'=>'Demo','category_id'=>60,
+                    'post_stream'=>['stream'=>[15,16],'posts'=>[['id'=>15,'post_number'=>1,'cooked'=>'<p>Demo</p>']]]]);
+            },
+            $forum.'/t/93.json' => Http::response(['id'=>93,'title'=>'Outside','category_id'=>54]),
+        ]);
+        $this->getJson('/api/v1/miniapp/features')->assertJsonPath('review_category_enabled', false);
+        $this->getJson($list)->assertNotFound();
+        Http::assertNothingSent();
+        config(['services.discourse.review_api_key' => 'review-only-key']);
+        $this->getJson('/api/v1/miniapp/features')->assertJsonPath('review_category_enabled', true);
+        $this->getJson($list)->assertOk()->assertJsonCount(1, 'topics')->assertJsonPath('topics.0.id', '162');
+        $this->getJson($topic.'&include_comments=1')->assertOk()->assertJsonPath('topic.id', '162')
+            ->assertJsonMissingPath('discussion')->assertJsonMissingPath('topic.replies');
+        $this->getJson('/api/v1/forum/topics/93?review_preview=1')->assertNotFound();
+        $this->getJson($list.'&subcategory=54')->assertNotFound();
+        $this->getJson('/api/v1/forum/categories/review/topics')->assertNotFound();
+        $this->artisan('forum:check-review-api')->expectsOutput('Review API OK. Visible topics: 1.')->assertExitCode(0);
+        config(['services.discourse.review_category_path' => '']);
+        $this->getJson('/api/v1/miniapp/features')->assertJsonPath('review_category_enabled', false);
+        $this->getJson($list)->assertNotFound();
+        $this->getJson($topic)->assertNotFound();
+        Http::assertNotSent(fn (Request $request) => $request->method() !== 'GET');
+    }
+
     private function topic(array $postIds = [15]): array
     {
         return ['id' => 42, 'title' => 'Tin cư dân', 'post_stream' => [

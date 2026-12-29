@@ -60,6 +60,8 @@ return [
         'resident_group' => env('DISCOURSE_RESIDENT_GROUP', 'cu-dan'),
         'demo_category_id' => env('DISCOURSE_DEMO_CATEGORY_ID', '0'),
         'review_category_path' => env('DISCOURSE_MINIAPP_REVIEW_CATEGORY_PATH', ''),
+        'review_api_key' => env('DISCOURSE_MINIAPP_REVIEW_API_KEY', ''),
+        'review_api_username' => env('DISCOURSE_MINIAPP_REVIEW_API_USERNAME', 'miniapp-review-reader'),
         'base_url' => env('FORUM_BASE_URL'),
         'api_key' => env('DISCOURSE_API_KEY'),
         'api_username' => env('DISCOURSE_API_USERNAME'),

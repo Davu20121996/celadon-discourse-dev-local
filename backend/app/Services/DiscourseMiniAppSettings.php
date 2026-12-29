@@ -30,7 +30,11 @@ final class DiscourseMiniAppSettings
 
     public static function memberCategoryIds(array $settings): array
     {
-        return array_map('basename', array_intersect_key($settings['categories'], array_flip(self::MEMBER_CATEGORIES)));
+        $ids = array_map('basename', array_intersect_key($settings['categories'], array_flip(self::MEMBER_CATEGORIES)));
+        if (rtrim($settings['base_url'], '/') === 'https://forum.alnataplus.com') {
+            $ids[] = DiscourseReviewReader::CATEGORY_ID;
+        }
+        return array_values(array_unique($ids));
     }
 
     public static function catalog(): array
@@ -59,7 +63,7 @@ final class DiscourseMiniAppSettings
         return array_column(self::catalog()['categories'], 'path', 'key');
     }
 
-    /** The review build uses an explicitly configured category, never a staff proxy. */
+    /** A separate non-staff read-only account serves the dedicated sample category. */
     private static function withReviewCategory(array $categories, string $baseUrl): array
     {
         unset($categories['review']);
@@ -69,6 +73,10 @@ final class DiscourseMiniAppSettings
             $configured = '/c/dev/'.$configured;
         }
         $review = self::categoryPath($configured, $baseUrl);
+        if ($review !== null && basename($review) === DiscourseReviewReader::CATEGORY_ID
+            && ! DiscourseReviewReader::configured($baseUrl, $review)) {
+            return $categories;
+        }
         if ($review !== null && !in_array(basename($review), array_map('basename', $categories), true)) {
             $categories['review'] = $review;
         }

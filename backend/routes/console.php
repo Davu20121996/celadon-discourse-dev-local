@@ -81,6 +81,24 @@ Artisan::command('forum:check-review {discourse_user_id : ID of the linked Disco
     return 1;
 })->purpose('Check review category access as the selected Discourse user without changing permissions');
 
+Artisan::command('forum:check-review-api', function (): int {
+    try {
+        $settings = \App\Services\DiscourseMiniAppSettings::current();
+        if (($settings['categories']['review'] ?? null) !== \App\Services\DiscourseReviewReader::CATEGORY_PATH) {
+            $this->error('Review API disabled or incomplete. Check the category path, API key and username.');
+            return 1;
+        }
+        $reader = app(\App\Services\DiscoursePublicReader::class);
+        $controller = new \App\Http\Controllers\PublicForumController($reader, new \App\Services\PublicForumContent($reader));
+        $response = $controller->category(\Illuminate\Http\Request::create('/', 'GET', ['review_preview' => 1]), 'review');
+        $this->info('Review API OK. Visible topics: '.count($response->getData(true)['topics'] ?? []).'.');
+        return 0;
+    } catch (Throwable) {
+        $this->error('Review API failed. Check the dedicated account, API scope and category View permission.');
+        return 1;
+    }
+})->purpose('Check the dedicated MiniApp Review read-only API without printing credentials');
+
 Artisan::command('inspire', function () {
     $this->comment(Inspiring::quote());
 })->purpose('Display an inspiring quote');

@@ -115,12 +115,11 @@ với tài khoản Zalo thật đã được BQL liên kết căn hộ trong Adm
 
 Chỉ sử dụng các bài và ảnh mẫu được phép chia sẻ cho người kiểm duyệt. Không mở quyền public cho chuyên mục Dev nội bộ.
 
-- Backend/Dockhand: đặt `DISCOURSE_MINIAPP_REVIEW_CATEGORY_PATH=/c/miniapp-review/ID_THUC_TE`
-  theo đường dẫn chuyên mục thật trên cùng diễn đàn (để trống để tắt). Với Dev hiện tại có thể dùng `DISCOURSE_MINIAPP_REVIEW_CATEGORY_PATH=54` hoặc `/c/dev/54`.
-- Mini App: tải bản mới lên Zalo một lần. Mọi build (testing/review/production) nhận trạng thái từ backend qua API features; không còn dùng `VITE_MINIAPP_REVIEW_CATEGORY`. Bật bằng đường dẫn backend hợp lệ, tắt bằng cách xóa/để trống biến. Sau khi cập nhật container backend, Mini App tự đọc trạng thái khi mở, quay lại ứng dụng hoặc sau tối đa khoảng một phút khi đang mở. Chỉ bật biến ở môi trường staging/review.
-- Để mọi người dùng đều đọc được bài kể cả chưa đồng bộ hồ sơ, dùng chuyên mục mẫu có nội dung được phép công khai. Mini App đọc bản công khai bằng quyền khách; nếu không có quyền đọc công khai thì chỉ tài khoản Zalo đã liên kết và có quyền **See** trên Discourse mới đọc được. Không dùng tài khoản staff để đọc thay. Phản hồi vẫn dùng quyền của tài khoản đã liên kết.
-  Bài ngoài chuyên mục và chuyên mục private không được mở quyền bởi biến cấu hình.
-- Trong container backend, chạy `php artisan forum:check-review ID_USER_DISCOURSE` để kiểm tra đúng tài khoản review. Lệnh chỉ đọc danh sách và báo số chủ đề, không in nội dung hay thay đổi quyền. Nếu Dev chỉ dành cho staff thì cần cấp riêng quyền See cho nhóm review hoặc dùng chuyên mục mẫu khác.
+- Backend/Dockhand: đặt `DISCOURSE_MINIAPP_REVIEW_CATEGORY_PATH=/c/miniapp-review/60`, `DISCOURSE_MINIAPP_REVIEW_API_USERNAME=miniapp-review-reader` và `DISCOURSE_MINIAPP_REVIEW_API_KEY` (khóa riêng). Không đưa khóa vào VITE ENV hoặc Mini App.
+- Discourse: tạo nhóm riêng `miniapp-review-readers`, tài khoản thường `miniapp-review-reader` thuộc nhóm này, không cấp Staff/Admin. Chuyên mục 60: bỏ `everyone`, giữ `staff`, thêm nhóm riêng chỉ quyền See. Tạo API key riêng cho đúng user, quyền chỉ đọc Topics (list/detail); không dùng key All Users hoặc key quản trị.
+- API Review chỉ lấy danh sách và bài chính thuộc category 60, không đọc bình luận hoặc cho phép ghi, không dùng tài khoản cư dân. Nội dung demo được phép chia sẻ với mọi người dùng Mini App (API không yêu cầu xác thực Zalo).
+- Tải bản Mini App mới lên Zalo một lần; các build nhận trạng thái từ backend lúc mở/quay lại ứng dụng và định kỳ khi đang mở.
+- Trong container backend, chạy `php artisan forum:check-review-api` để kiểm tra. Xóa biến đường dẫn hoặc API key rồi redeploy để tắt chức năng; thu hồi key sau kiểm duyệt nếu không dùng nữa.
 - Kiểm tra bài mẫu, ảnh được phép đọc, trang chi tiết, popup đồng ý tên/ảnh đại diện
   cho tài khoản Zalo mới và bước chia sẻ số điện thoại tùy chọn. Chọn Để sau/Bỏ qua
   không gửi số điện thoại; có thể đồng bộ lại tại Cá nhân.

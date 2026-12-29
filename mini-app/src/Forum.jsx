@@ -62,7 +62,7 @@ function useForum(url, timeoutMs = 7500, memberSession, memberFallback) {
         }
         if (response.status === 404 || response.status === 403) {
           if (active) setResult({ url, attempt, ...(url.includes('review_preview=1')
-            ? { reason: 'Dev chưa có nội dung công khai cho tất cả người dùng Mini App. Vui lòng kiểm tra quyền xem trên diễn đàn.' }
+            ? { reason: 'Chưa đọc được bài mẫu. Vui lòng báo Ban Quản trị kiểm tra cấu hình API Review.' }
             : { unavailable: true }) });
           return;
         }
@@ -130,7 +130,7 @@ function MaintenanceSection({ calendar, onCalendarChange, onTopic, memberSession
 export function ForumFeed({ categoryKey, subcategory, page, onPage, onTopic, onSubcategory, headingLabel, top, onSort,
   memberSession, sessionStatus, calendar, onCalendarChange }) {
   const heading = useRef(null);
-  const privateCategory = !memberSession && sessionStatus === 'verified' && categoryKey && categoryKey !== 'notifications'
+  const privateCategory = !memberSession && sessionStatus === 'verified' && categoryKey && !['notifications', 'review'].includes(categoryKey)
     && !subcategory ? memberReadUrl('category', { category: categoryKey, page }) : undefined;
   const result = useForum(memberSession ? memberReadUrl('category', { category: categoryKey, page })
     : forumFeedUrl(page, categoryKey, subcategory, top), memberSession || privateCategory ? 16000 : 7500, memberSession, privateCategory);
@@ -209,7 +209,7 @@ export function ForumTopic({ selector, fallbackId, onEnrollmentChanged, member, 
   const directId = /^[1-9]\d{0,18}$/.test(selector) ? selector : fallbackId;
   const residentUrl = directId && memberReadUrl('topic', { topic_id: directId });
   const result = useForum(memberSession ? residentUrl : forumTopicUrl(selector, fallbackId, reviewPreview), 16000, memberSession,
-    !memberSession && sessionStatus === 'verified' ? residentUrl : undefined);
+    !reviewPreview && !memberSession && sessionStatus === 'verified' ? residentUrl : undefined);
   const topic = result.data?.topic;
   const [replies, setReplies] = useState(null);
   useEffect(() => setReplies(null), [topic]);
@@ -227,9 +227,9 @@ export function ForumTopic({ selector, fallbackId, onEnrollmentChanged, member, 
             : topic.body
               ? <p className="forum-copy">{topic.body}</p>
               : <p>Bài viết này chưa có nội dung văn bản.</p>}
-          <ForumDiscussion key={topic.id} topicId={topic.id} topicAuthor={topic.author} topicAuthorUsername={topic.author_username}
+          {!reviewPreview && <ForumDiscussion key={topic.id} topicId={topic.id} topicAuthor={topic.author} topicAuthorUsername={topic.author_username}
             onEnrollmentChanged={onEnrollmentChanged} onReplyCount={setReplies}
-            member={member} memberOnly={result.memberOnly || reviewPreview} onAccessLost={result.retry} />
+            member={member} memberOnly={result.memberOnly} onAccessLost={result.retry} />}
         </>
       ) : (
         <ForumStatus result={result} message="Bài viết này chưa có bản đọc trong Mini App." />

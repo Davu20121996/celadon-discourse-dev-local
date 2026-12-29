@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\ServiceConnection;
 use App\Services\DiscourseMiniAppSettings;
 use App\Services\DiscoursePublicReader;
+use App\Services\DiscourseReviewReader;
 use App\Services\PublicForumContent;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -42,7 +43,13 @@ final class PublicForumController extends Controller
         $settings = DiscourseMiniAppSettings::current();
         $path = $settings['categories'][$category] ?? null;
         abort_if($category === 'review' && $path === null, 404);
-        // Review preview is deliberately a guest request, not a staff proxy.
+        if ($category === 'review' && $path === DiscourseReviewReader::CATEGORY_PATH) {
+            abort_unless($request->boolean('review_preview'), 404);
+            abort_if($request->has('subcategory'), 404);
+            return $this->feed($request, $path.'/l/latest.json', categoryId: DiscourseReviewReader::CATEGORY_ID, fresh: true, review: true)
+                ->header('Cache-Control', 'private, no-store');
+        }
+        // Legacy public preview for other explicitly configured categories.
         // Only a category that Discourse itself exposes publicly can be read this way.
         if ($category === 'review' && ! $this->reader->isMember() && $request->boolean('review_preview')) {
             return $this->feed($request, $path.'/l/latest.json', categoryId: basename($path), fresh: true)
@@ -135,7 +142,7 @@ final class PublicForumController extends Controller
         return '/tag/thong-bao.json';
     }
 
-    private function feed(Request $request, ?string $path, array $filters = [], array $metadata = [], ?string $categoryId = null, bool $fresh = false): JsonResponse
+    private function feed(Request $request, ?string $path, array $filters = [], array $metadata = [], ?string $categoryId = null, bool $fresh = false, bool $review = false): JsonResponse
     {
         $validated = $request->validate(['page' => ['sometimes', 'integer', 'min:1', 'max:'.self::MAX_PAGE]]);
         $page = (int) ($validated['page'] ?? 1);
@@ -146,7 +153,8 @@ final class PublicForumController extends Controller
         $query = http_build_query(['page' => $page - 1, 'per_page' => self::PAGE_SIZE] + $filters);
         $settings = DiscourseMiniAppSettings::current();
         $fullPath = $path.'?'.$query;
-        $list = $this->reader->fetch($settings['base_url'], $fullPath, fresh: $fresh)['topic_list'] ?? null;
+        $list = ($review ? app(DiscourseReviewReader::class)->fetch($fullPath)
+            : $this->reader->fetch($settings['base_url'], $fullPath, fresh: $fresh))['topic_list'] ?? null;
         $memberIds = DiscourseMiniAppSettings::memberCategoryIds($settings);
         $topics = $list['topics'] ?? null;
         abort_unless(is_array($topics), 503);
@@ -188,7 +196,13 @@ final class PublicForumController extends Controller
         abort_unless(is_string($id) && preg_match('/\A[1-9][0-9]{0,18}\z/', $id), 404);
 
         $path = '/t/'.$id;
-        if (! $this->reader->isMember() && $request->boolean('review_preview')) {
+        $dedicatedReview = $request->boolean('review_preview')
+            && ($settings['categories']['review'] ?? null) === DiscourseReviewReader::CATEGORY_PATH;
+        if ($dedicatedReview) {
+            $topic = app(DiscourseReviewReader::class)->fetch($path.'.json');
+            abort_unless($this->reader->canPreview($topic) && (string) $topic['id'] === $id
+                && DiscoursePublicReader::id($topic['category_id'] ?? null) === DiscourseReviewReader::CATEGORY_ID, 404);
+        } elseif (! $this->reader->isMember() && $request->boolean('review_preview')) {
             $review = $settings['categories']['review'] ?? null;
             abort_if($review === null, 404);
             $topic = $this->reader->fetch($settings['base_url'], '/t/'.$id.'.json', fresh: true);
@@ -210,7 +224,9 @@ final class PublicForumController extends Controller
             'html' => $this->content->sanitizeHtml($first['cooked'], $settings['base_url']),
             'replies' => max(0, (int) ($topic['posts_count'] ?? 1) - 1),
         ]];
-        if ($this->reader->isMember() && $this->reader->replyPermission($topic) !== true) {
+        if ($dedicatedReview) {
+            unset($response['topic']['replies']);
+        } elseif ($this->reader->isMember() && $this->reader->replyPermission($topic) !== true) {
             unset($response['topic']['replies']);
         } elseif ($request->boolean('include_comments')) {
             try {
