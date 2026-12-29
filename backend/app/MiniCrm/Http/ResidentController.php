@@ -52,11 +52,19 @@ final class ResidentController
         $apts = Crm::table('apartments')->whereIn('id', $members->pluck('apartment_id'))->get()->keyBy('id');
         $counts = Crm::residing(Crm::active(Crm::table('memberships')))->whereIn('apartment_id', $apts->keys())->selectRaw('apartment_id, count(*) as total')->groupBy('apartment_id')->pluck('total', 'apartment_id');
         $localCounts = Crm::table('household_members')->where('status','active')->whereIn('apartment_id',$apts->keys())->selectRaw('apartment_id, count(*) as total')->groupBy('apartment_id')->pluck('total','apartment_id');
-        $pendingCounts = Crm::table('household_members')->where('status','active')->whereNotNull('invitation_expires_at')->whereIn('apartment_id',$apts->keys())->selectRaw('apartment_id, count(*) as total')->groupBy('apartment_id')->pluck('total','apartment_id');
+        $phoneProfiles = Crm::table('household_members')->where('status','active')->whereIn('apartment_id',$apts->keys())
+            ->where(fn ($q) => $q->whereNotNull('phone_lookup_hash')->orWhereNotNull('invitation_expires_at'));
+        $reservedCounts = (clone $phoneProfiles)->selectRaw('apartment_id, count(*) as total')->groupBy('apartment_id')->pluck('total','apartment_id');
+        $pendingCounts = (clone $phoneProfiles)->where(fn ($q) => $q->whereNull('invitation_expires_at')->orWhere('invitation_expires_at','>',now()))
+            ->where(fn ($q) => $q->whereNull('invited_valid_until')->orWhere('invited_valid_until','>',now()))
+            ->selectRaw('apartment_id, count(*) as total')->groupBy('apartment_id')->pluck('total','apartment_id');
         $nonResidentOwners = Crm::nonResidentOwners()->whereIn('apartment_id', $apts->keys())->selectRaw('apartment_id, count(*) as total')->groupBy('apartment_id')->pluck('total', 'apartment_id');
 
         return $this->ok(['id' => $u->id, 'name' => $u->name, 'system_active' => true, 'tags' => $members->pluck('role')->unique()->values()->all() ?: ['visitor'],
-            'apartments' => $members->map(fn ($m) => ['membership' => array_diff_key((array) $m,['added_by'=>true]), 'apartment' => $apts->get($m->apartment_id), 'pending_invitation_count'=>(int)($pendingCounts[$m->apartment_id] ?? 0), 'can_manage_members' => in_array($m->role, Crm::MEMBER_MANAGERS, true), 'can_manage_cards' => in_array($m->role, Crm::MANAGERS, true)] + Crm::capacityStats($apts->get($m->apartment_id), (int) ($counts[$m->apartment_id] ?? 0) + (int) ($localCounts[$m->apartment_id] ?? 0), (int) ($nonResidentOwners[$m->apartment_id] ?? 0))),
+            'apartments' => $members->map(fn ($m) => ['membership' => array_diff_key((array) $m,['added_by'=>true]), 'apartment' => $apts->get($m->apartment_id), 'pending_invitation_count'=>(int)($pendingCounts[$m->apartment_id] ?? 0),
+                'expired_invitation_count'=>(int)($reservedCounts[$m->apartment_id] ?? 0)-(int)($pendingCounts[$m->apartment_id] ?? 0),
+                'linked_member_count'=>(int)($counts[$m->apartment_id] ?? 0)+(int)($nonResidentOwners[$m->apartment_id] ?? 0),
+                'offline_member_count'=>(int)($localCounts[$m->apartment_id] ?? 0)-(int)($reservedCounts[$m->apartment_id] ?? 0), 'can_manage_members' => in_array($m->role, Crm::MEMBER_MANAGERS, true), 'can_manage_cards' => in_array($m->role, Crm::MANAGERS, true)] + Crm::capacityStats($apts->get($m->apartment_id), (int) ($counts[$m->apartment_id] ?? 0) + (int) ($localCounts[$m->apartment_id] ?? 0), (int) ($nonResidentOwners[$m->apartment_id] ?? 0))),
             'groups' => Crm::table('groups')->whereIn('id', Crm::table('group_users')->where('user_id', $u->id)->select('group_id'))->get()]);
     }
 
@@ -101,21 +109,26 @@ final class ResidentController
             ->get(['i.household_member_id','i.requires_owner_approval','i.revoked_at','i.expires_at','im.role','im.status','im.starts_at','im.valid_until'])->groupBy('household_member_id') : collect();
         $household = $households->map(function ($row) use ($manager,$m,$invites) {
             $canManage = $manager && $this->mayManage($m,$row);
-            $status = $row->phone_lookup_hash !== null ? 'waiting_phone' : 'offline';
+            $isPhoneInvitation = $row->phone_lookup_hash !== null || $row->invitation_expires_at !== null;
+            $expired = ($row->invitation_expires_at && now()->gte($row->invitation_expires_at)) || ($row->invited_valid_until && now()->gte($row->invited_valid_until));
+            $status = $expired ? 'expired' : ($row->phone_lookup_hash !== null ? 'waiting_phone' : 'offline');
             if ($canManage) {
                 $history = $invites->get($row->id,collect());
                 $pending = $history->filter(fn ($v) => !$v->revoked_at && now()->lt($v->expires_at)
                     && $v->status === 'active' && in_array($v->role,Crm::MEMBER_MANAGERS,true)
                     && (!$v->starts_at || now()->gte($v->starts_at)) && (!$v->valid_until || now()->lt($v->valid_until)));
-                if (($row->invitation_expires_at && now()->gte($row->invitation_expires_at)) || ($row->invited_valid_until && now()->gte($row->invited_valid_until))) $status = 'expired';
+                if ($expired) $status = 'expired';
                 elseif ($pending->contains(fn ($v) => (bool)$v->requires_owner_approval)) $status = 'waiting_approval';
                 elseif ($pending->isNotEmpty()) $status = 'code_pending';
                 elseif ($row->invitation_expires_at) $status = 'waiting_confirmation';
                 elseif ($history->isNotEmpty()) $status = $history->first()->revoked_at ? 'revoked' : 'expired';
             }
-            return ['id'=>$row->id,'name'=>$row->name,'relationship'=>$row->relationship,'phone_pending'=>$row->phone_lookup_hash !== null,'invitation_status'=>$status,'can_remove'=>$canManage,'phone_offer'=>$row->invitation_expires_at !== null,'invitation_message'=>$canManage ? $row->invitation_message : null,'invited_role'=>$canManage ? $row->invited_role : 'resident','invited_valid_until'=>$canManage ? $row->invited_valid_until : null,'glpi_request'=>null];
+            return ['id'=>$row->id,'name'=>$row->name,'relationship'=>$row->relationship,'phone_pending'=>$row->phone_lookup_hash !== null,'invitation_status'=>$status,'can_remove'=>$canManage,'phone_offer'=>$row->invitation_expires_at !== null,'is_phone_invitation'=>$isPhoneInvitation,'phone_invitation_expired'=>(bool)($isPhoneInvitation && $expired),'invitation_message'=>$canManage ? $row->invitation_message : null,'invited_role'=>$canManage ? $row->invited_role : 'resident','invited_valid_until'=>$canManage ? $row->invited_valid_until : null,'glpi_request'=>null];
         });
-        return $this->ok((array) $a + Crm::capacityStats($a, Crm::occupancy($apartment), Crm::nonResidentOwners()->where('apartment_id', $apartment)->count()) + ['glpi_apartment'=>GlpiSlots::apartmentSnapshot($a),'membership' => array_diff_key((array) $m,['added_by'=>true]), 'role_slots' => $manager ? Crm::roleSlots($apartment) : null, 'can_manage_members' => $manager, 'can_manage_cards'=>$cardManager, 'household_members'=>$household,'pending_invitation_count'=>$household->where('phone_offer',true)->count(),'card_quota'=>CardPolicy::counts($apartment),'parking_spaces'=>CardPolicy::parking($apartment), 'hidden_role_counts'=>$hidden->groupBy('role')->map(fn ($rows) => $rows->count()),
+        $phoneProfiles = $household->where('is_phone_invitation',true);
+        $expired = $phoneProfiles->where('phone_invitation_expired',true)->count();
+        return $this->ok((array) $a + Crm::capacityStats($a, Crm::occupancy($apartment), Crm::nonResidentOwners()->where('apartment_id', $apartment)->count()) + ['glpi_apartment'=>GlpiSlots::apartmentSnapshot($a),'membership' => array_diff_key((array) $m,['added_by'=>true]), 'role_slots' => $manager ? Crm::roleSlots($apartment) : null, 'can_manage_members' => $manager, 'can_manage_cards'=>$cardManager, 'household_members'=>$household,'pending_invitation_count'=>$phoneProfiles->count()-$expired,'expired_invitation_count'=>$expired,
+                'linked_member_count'=>$members->count()+$hidden->count(),'offline_member_count'=>$household->count()-$phoneProfiles->count(),'card_quota'=>CardPolicy::counts($apartment),'parking_spaces'=>CardPolicy::parking($apartment), 'hidden_role_counts'=>$hidden->groupBy('role')->map(fn ($rows) => $rows->count()),
             'members' => $members->map(fn ($member) => ($cardManager || $member->id === $m->id
                 ? array_diff_key((array) $member, ['added_by'=>true]) : ['id' => $member->id, 'user_id' => $member->user_id, 'role' => $member->role, 'relationship'=>$member->relationship, 'is_residing'=>(bool) $member->is_residing]) + ['name' => $names[$member->user_id], 'can_remove'=>$manager && $member->role === 'resident' && $this->mayManage($m,$member)]),
             'cards' => Crm::cardRows()->where('apartment.id',$apartment)->where(fn ($q) => $q->whereIn('minicrm_cards.membership_id',$cardMembershipIds)->when($cardManager,fn ($q) => $q->orWhere('household.status','active')))->orderByDesc('minicrm_cards.id')->get()->map(fn ($card) => $this->visibleCard($card, $this->uid($r), $m->role))]);

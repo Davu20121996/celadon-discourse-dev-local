@@ -206,6 +206,27 @@ export function crmEntry(profile) {
 }
 
 
+// Both current phone offers and older offline phone reservations appear in invitations.
+export function isPhoneInvitation(member) {
+  return Boolean(member?.is_phone_invitation || member?.phone_offer || member?.phone_pending);
+}
+
+export function phoneInvitationRows(apartment) {
+  return (Array.isArray(apartment?.household_members) ? apartment.household_members : [])
+    .filter(member => isPhoneInvitation(member) && member.can_remove);
+}
+
+export function memberCapacitySummary(apartment) {
+  const used = Math.max(0, Number(apartment.member_count) || 0);
+  const capacity = Math.max(0, Number(apartment.capacity) || 0);
+  const pending = Math.max(0, Number(apartment.pending_invitation_count) || 0);
+  const expired = Math.max(0, Number(apartment.expired_invitation_count) || 0);
+  const offline = Math.max(0, Number(apartment.offline_member_count) || 0);
+  const actual = Math.max(0, used - pending - expired);
+  const linked = Math.max(0, Number(apartment.linked_member_count ?? (Number(apartment.total_member_count ?? used) - pending - expired - offline)) || 0);
+  return { used, capacity, pending, expired, offline, actual, linked, free: Math.max(0, capacity - used) };
+}
+
 // Slots are a view of the current roster; never invent member identifiers for hidden roles.
 export function buildMemberSlots(apartment) {
   const members = Array.isArray(apartment.members) ? apartment.members : [];

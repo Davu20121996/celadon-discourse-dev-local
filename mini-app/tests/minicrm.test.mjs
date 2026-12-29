@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createCrmClient, parseCrmRoute, apartmentRoute, verificationRoute, verificationApartment, crmEntry, crmApartments, buildMemberSlots, memberInvitationStatus, apartmentCardGroups, apartmentCardsRoute, apartmentVisibleCards, cardServiceRoute } from '../src/minicrm/client.mjs';
+import { createCrmClient, parseCrmRoute, apartmentRoute, verificationRoute, verificationApartment, crmEntry, crmApartments, buildMemberSlots, memberInvitationStatus, phoneInvitationRows, memberCapacitySummary, apartmentCardGroups, apartmentCardsRoute, apartmentVisibleCards, cardServiceRoute } from '../src/minicrm/client.mjs';
 import { toLocalInput, fromLocalInput, fmtDate, nextLocalMinute, verificationExpiry, verificationProgress, cardProgress } from '../../backend/resources/MiniCrm/js/format.js';
 
 
@@ -279,4 +279,21 @@ test('card actions navigate to service requests with the exact apartment and car
   assert.equal(cardServiceRoute(42,'lost',8),'service-requests?new=1&apartment_id=42&card_action=lost&card_id=8');
   assert.equal(cardServiceRoute(42,'replacement',8),'service-requests?new=1&apartment_id=42&card_action=replacement&card_id=8');
   assert.equal(cardServiceRoute('abc','lost',8),'service-requests?new=1');
+});
+
+test('capacity distinguishes three real linked members from four reserved invitations', () => {
+  const a = {capacity:7,member_count:7,total_member_count:7,linked_member_count:3,offline_member_count:0,pending_invitation_count:3,expired_invitation_count:1};
+  assert.deepEqual(memberCapacitySummary(a), {capacity:7,used:7,actual:3,linked:3,offline:0,pending:3,expired:1,free:0});
+  assert.equal(memberCapacitySummary({...a,member_count:3,pending_invitation_count:0,expired_invitation_count:0}).free,4);
+});
+
+test('phone invitation tab includes legacy reservations but respects manager scope', () => {
+  const household_members = [
+    {id:1,phone_pending:true,phone_offer:false,can_remove:true},
+    {id:2,phone_offer:true,can_remove:true},
+    {id:3,is_phone_invitation:true,can_remove:true},
+    {id:4,phone_pending:true,can_remove:false},
+    {id:5,can_remove:true},
+  ];
+  assert.deepEqual(phoneInvitationRows({household_members}).map(m=>m.id),[1,2,3]);
 });

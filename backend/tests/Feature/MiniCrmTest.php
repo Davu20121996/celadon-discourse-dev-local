@@ -934,6 +934,36 @@ final class MiniCrmTest extends TestCase
         }
     }
 
+    public function test_resident_roster_separates_linked_members_from_legacy_and_current_phone_invites(): void
+    {
+        $this->withoutMiddleware(\Illuminate\Routing\Middleware\ThrottleRequests::class);
+        $this->admin();
+        $a = $this->apartment('ROSTER-COUNT');
+        $owner = User::factory()->create();
+        $this->member($a,$owner,'owner');
+        $this->member($a,User::factory()->create(),'resident');
+        $this->member($a,User::factory()->create(),'resident');
+        $this->asResident($owner);
+        $path = self::API."/apartments/$a";
+        $this->postJson("$path/phone-invitations",['phone'=>'0911111111','name'=>'Legacy','relationship'=>'child'])->assertCreated();
+        $this->postJson("$path/phone-invitations",['phone'=>'0911111112'])->assertCreated();
+        $this->postJson("$path/phone-invitations",['phone'=>'0911111113'])->assertCreated();
+        $id = $this->postJson("$path/phone-invitations",['phone'=>'0911111114'])->assertCreated()->json('data.id');
+        Crm::table('household_members')->where('id',$id)->update(['invitation_expires_at'=>now()->subMinute()]);
+        $this->getJson($path)->assertOk()->assertJsonPath('data.member_count',7)
+            ->assertJsonPath('data.linked_member_count',3)->assertJsonPath('data.offline_member_count',0)
+            ->assertJsonPath('data.pending_invitation_count',3)->assertJsonPath('data.expired_invitation_count',1)
+            ->assertJsonPath('data.household_members.0.phone_offer',false)
+            ->assertJsonPath('data.household_members.0.is_phone_invitation',true)
+            ->assertJsonCount(4,'data.household_members');
+        $this->getJson(self::API.'/me')->assertOk()->assertJsonPath('data.apartments.0.member_count',7)
+            ->assertJsonPath('data.apartments.0.linked_member_count',3)
+            ->assertJsonPath('data.apartments.0.pending_invitation_count',3)
+            ->assertJsonPath('data.apartments.0.expired_invitation_count',1);
+        $this->deleteJson("$path/household-members/$id")->assertOk();
+        $this->getJson($path)->assertJsonPath('data.member_count',6)->assertJsonPath('data.expired_invitation_count',0);
+    }
+
     public function test_unique_management_role_slots_include_pending_offers(): void
     {
         $this->withoutMiddleware(\Illuminate\Routing\Middleware\ThrottleRequests::class);
