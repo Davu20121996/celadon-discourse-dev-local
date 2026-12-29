@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ticketType, ticketCategories, ticketCategoryValue, ticketApartmentValue, withTicketApartment, ticketServiceSlots, canRequestService } from '../src/helpdesk/catalog.mjs';
+import { ticketType, ticketCategories, ticketCategoryValue, ticketApartmentValue, withTicketApartment, ticketServiceSlots, ticketCatalogForms, canRequestService } from '../src/helpdesk/catalog.mjs';
 
 const incident = {id:'incident',categories:[{id:7,label:'Electrical'}]};
 const request = {id:'request',categories:[{id:8,label:'Service'},{id:9,label:'Other'}]};
@@ -49,4 +49,14 @@ test('service actions display distinct IDs and service labels rather than bare a
   for(const role of ['owner','co_owner','tenant_representative'])assert.equal(canRequestService(catalog,{role}),true);
   assert.equal(canRequestService(catalog,{role:'visitor'}),false);
   assert.equal(canRequestService(catalog,{role:'owner',can_request_services:false}),false);
+});
+
+test('catalog exposes the two actual form types only for authorized memberships',()=>{
+  const catalog={types:[incident,request,{id:'unknown'}],can_request_services:true};
+  for(const role of ['owner','co_owner','tenant_representative']){
+    assert.deepEqual(ticketCatalogForms(catalog,{role}).map(f=>f.id),['incident','request']);
+  }
+  assert.deepEqual(ticketCatalogForms(catalog,{role:'resident'}).map(f=>f.id),['incident']);
+  assert.deepEqual(ticketCatalogForms(catalog,{role:'owner',can_request_services:false}).map(f=>f.id),['incident']);
+  assert.deepEqual(ticketCatalogForms(null),[]);
 });

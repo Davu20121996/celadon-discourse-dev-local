@@ -293,7 +293,7 @@ final class Controller
             try {
                 $remote = $client->createItem('Ticket',[
                     'name'=>self::remoteTitle($row),'content'=>self::html($row->description."\n\nVị trí: ".$row->location."\nPhân loại cư dân: ".implode(', ',$roleLabels).($requesterMode==='service'?"\nNgười gửi Mini App: ".$this->user($r)->name." (MiniCRM #".$row->user_id.")":'').($categoryLabel?"\nDanh mục: ".$categoryLabel:'').($generalWithoutLink?"\n".(!empty($category['glpi_id'])?'Danh mục ITIL GLPI':'GLPI chung').": thông tin tài sản được ghi trong nội dung, chưa có quan hệ asset qua API.":'')),
-                    'type'=>$row->kind === 'incident' ? 1 : 2,'urgency'=>(int)$row->urgency,
+                    'type'=>Categories::ticketType($row->kind),'urgency'=>(int)$row->urgency,
                     'itilcategories_id'=>(int)($category['glpi_id']??0),'entities_id'=>$entity,
                     '_users_id_requester'=>$requester,
                 ]);
@@ -462,6 +462,12 @@ final class Controller
         // GLPI stores HTML, sometimes entity encoded. Return text, never HTML.
         return trim(strip_tags(html_entity_decode(preg_replace('/<br\s*\/?\s*>/i',"\n",$s ?? ''),ENT_QUOTES | ENT_HTML5,'UTF-8')));
     }
+    private static function residentDescription(?string $s): string
+    {
+        // The integration adds this diagnostic as the final line of the remote ticket.
+        // Keep it available to staff, but not in the resident-facing description.
+        return trim(preg_replace('/(?:\r?\n)+(?:Danh mục ITIL GLPI|GLPI chung): thông tin tài sản được ghi trong nội dung, chưa có quan hệ asset qua API\.\s*\z/u','',self::plain($s)));
+    }
     public static function refresh(object $row, GlpiClient $client, bool $timeline = false): ?array
     {
         if ($row->sync_state==='demo') return null;
@@ -514,7 +520,7 @@ final class Controller
         $snapshot = self::refresh($row,$client,true);
         $row = $this->own($r,$id);
         $data = $this->presentation($row);
-        $data['description'] = $snapshot ? self::plain($snapshot['ticket']['content'] ?? '') : ($row->glpi_id ? null : $row->description);
+        $data['description'] = $snapshot ? self::residentDescription($snapshot['ticket']['content'] ?? '') : ($row->glpi_id ? null : $row->description);
         $data['can_reply'] = $snapshot && $data['progress']!=='rejected' && in_array((int)$row->remote_status,[1,2,3,4],true);
         $data['can_close'] = (int)$row->user_id===(int)$this->user($r)->id && $snapshot !== null && ($snapshot['ticket']['name']??null)===self::remoteTitle($row) && !in_array((int)$row->remote_validation,[2,4],true) && in_array((int)$row->remote_status,[2,4,5],true);
         $data['can_retry'] = (int)$row->user_id===(int)$this->user($r)->id && $row->sync_state==='queued';

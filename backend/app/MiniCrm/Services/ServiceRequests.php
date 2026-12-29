@@ -286,14 +286,12 @@ final class ServiceRequests
                     $row->glpi_apartment_asset_id=$asset;
                     $q->update(['glpi_apartment_asset_id'=>$asset]);
 
+                    $formKind=$row->kind==='card_lost'?'incident':'request';
+                    $details=json_decode($row->details,true)??[];
+                    $kind=in_array($row->kind,['card_request','card_lost'],true)?(($details['type']??null)==='car'?'car_card':'resident_card'):'apartment';
                     $category=$row->kind==='member_unlink'?(int)config('minicrm.glpi_unlink_category_id'):0;
-                    if($row->kind!=='member_unlink'){
-                        $details=json_decode($row->details,true)??[];
-                        $kind=in_array($row->kind,['card_request','card_lost'],true)?(($details['type']??null)==='car'?'car_card':'resident_card'):'apartment';
-                        $matches=array_values(array_filter(\App\Helpdesk\Categories::all($row->kind==='card_lost'?'incident':'request'),fn($c)=>$c['is_active']&&$c['asset_kind']===$kind&&!empty($c['glpi_id'])));
-                        if(count($matches)===1)$category=(int)$matches[0]['glpi_id'];
-                    }
-                    $row->ticket_id = $client->createItem('Ticket',['name'=>self::title($row),'type'=>$row->kind==='card_lost'?1:2,'entities_id'=>config('minicrm.glpi_entity_id'),'content'=>self::content($row),'_users_id_requester'=>$apiUser]+($category?['itilcategories_id'=>$category]:[]));
+                    if(!$category)$category=\App\Helpdesk\Categories::mappedAssetCategory($formKind,$kind);
+                    $row->ticket_id = $client->createItem('Ticket',['name'=>self::title($row),'type'=>\App\Helpdesk\Categories::ticketType($formKind),'entities_id'=>config('minicrm.glpi_entity_id'),'content'=>self::content($row),'_users_id_requester'=>$apiUser]+($category?['itilcategories_id'=>$category]:[]));
                     $q->update(['ticket_id'=>$row->ticket_id]);
                 }
                 $stage='update';

@@ -6,11 +6,11 @@ import { Icon } from '../icons';
 import { CardServiceRequest, CardActionRequest } from '../minicrm/MiniCrm';
 import { cardServiceRoute } from '../minicrm/client.mjs';
 import { ROLE_LABELS, TICKET_PROGRESS_LABELS } from '../../../backend/resources/MiniCrm/js/format.js';
-import { ticketType, ticketCategories, ticketApartmentValue, withTicketApartment, ticketServiceSlots, canRequestService } from './catalog.mjs';
+import { ticketCategories, ticketApartmentValue, withTicketApartment, ticketServiceSlots, ticketCatalogForms, canRequestService } from './catalog.mjs';
 import './helpdesk.css';
 
 const status = {1:'Mới',2:'Đang xử lý',3:'Đã lên kế hoạch',4:'Đang chờ',5:'Đã giải quyết',6:'Đã đóng'};
-const sync = {queued:'Chờ gửi GLPI',working:'Đang gửi',uncertain:'Chờ đối chiếu GLPI',checking:'Chờ xác nhận ticket',blocked:'BQL cần kiểm tra quyền liên kết'};
+const sync = {queued:'Đã lưu · Chờ tiếp nhận',working:'Đang gửi',uncertain:'Chờ kiểm tra yêu cầu',checking:'Chờ xác nhận',blocked:'BQL cần kiểm tra quyền liên kết'};
 const kinds = {incident:'Báo sự cố', request:'Yêu cầu dịch vụ',card_request:'Cấp thẻ',card_lost:'Báo mất thẻ'};
 const categoryIcons={apartment:'home',parking:'parking',resident_card:'residentCard',car_card:'carCard'};
 const urgencies = ['','Rất thấp','Thấp','Bình thường','Cao','Rất cao'];
@@ -36,10 +36,11 @@ function State({resource,children}) {
   if (resource.error) return <section className="surface flow-card" role="alert"><p>{resource.error}</p><button className="secondary-button" onClick={resource.reload}>Thử lại</button></section>;
   return children;
 }
-function Catalog({navigate,refreshSummary,apartmentId,kind,setKind}) {
+function Catalog({navigate,refreshSummary,apartmentId}) {
   const resource = useCrmResource('catalog',true,helpdeskRequest);
   const [form,setForm] = useState({category_id:'',urgency:'3',apartment_id:null,asset_target:'',title:'',description:''});
   const [notice,setNotice] = useState('');
+  const [kind,setKind] = useState('');
   const attempt = useRef(null);
   const action = useCrmAction(helpdeskRequest);
   const catalog = resource.payload?.data;
@@ -49,9 +50,10 @@ function Catalog({navigate,refreshSummary,apartmentId,kind,setKind}) {
   const allAssetTargets=selectedApartment?.assets??[];
   const apartmentAvailable = apartmentValue==='common' || !!selectedApartment;
   const roles=apartmentValue==='common' ? catalog?.resident_roles : (selectedApartment?.role?[selectedApartment.role]:[]);
-  const type = ticketType(catalog?.types,kind);
+  const forms=ticketCatalogForms(catalog,selectedApartment);
+  const type = forms.some(f=>f.id===kind)?catalog?.types?.find(t=>t.id===kind):null;
   const categories = ticketCategories(type);
-  const slots=ticketServiceSlots(catalog,selectedApartment);
+  const slots=ticketServiceSlots(catalog,selectedApartment).filter(slot=>slot.kind===type?.id);
   const cardManager=selectedApartment&&canRequestService(catalog,selectedApartment)&&['owner','co_owner','tenant_representative'].includes(selectedApartment.role);
   // Ordinary residents keep their existing right to request a card for themselves; this is not access to the full service catalog.
   const selfCardService=selectedApartment?.role==='resident';
@@ -66,8 +68,16 @@ function Catalog({navigate,refreshSummary,apartmentId,kind,setKind}) {
   function change(k,v) {
     if(k!=='apartment_id'){setForm(f=>({...f,[k]:v}));return;}
     const nextApartment=catalog.apartments.find(a=>String(a.id)===v);
-    const keep=selectedSlot&&ticketServiceSlots(catalog,nextApartment).some(slot=>slot.key===selectedSlot.key)&&!(v==='common'&&selectedSlot.assetKind);
+    const allowed=ticketCatalogForms(catalog,nextApartment).some(item=>item.id===kind);
+    if(!allowed)setKind('');
+    const keep=allowed&&selectedSlot&&ticketServiceSlots(catalog,nextApartment).some(slot=>slot.key===selectedSlot.key)&&!(v==='common'&&selectedSlot.assetKind);
     setForm(f=>({...f,apartment_id:v,asset_target:'',...(keep?{}:{category_id:'',title:f.title===selectedSlot?.label.slice(0,140)?'':f.title})}));
+  }
+  function selectForm(nextKind) {
+    if(nextKind===kind)return;
+    setKind(nextKind);
+    setForm(f=>({...f,category_id:'',asset_target:'',title:f.title===selectedSlot?.label.slice(0,140)?'':f.title}));
+    action.clearError();
   }
   function selectSlot(slot) {
     setKind(slot.kind);
@@ -83,7 +93,7 @@ function Catalog({navigate,refreshSummary,apartmentId,kind,setKind}) {
     setForm(f=>({...f,apartment_id:apartmentValue,category_id:categoryValue}));
     action.run('tickets','POST',{...form,asset_kind:selectedAsset?.kind??null,asset_local_id:selectedAsset?.id??null,category_id:Number(categoryValue),urgency:Number(form.urgency),apartment_id:selectedApartment ? Number(selectedApartment.id) : null,kind:type.id,request_key:attempt.current},t=>{
       refreshSummary();
-      if(t.sync_state==='queued') { setNotice('Yêu cầu đã lưu trong hệ thống, đang chờ gửi GLPI. Bấm Gửi lại để dùng chính yêu cầu này.'); }
+      if(t.sync_state==='queued') { setNotice('Yêu cầu đã được lưu. Bạn có thể gửi lại chính yêu cầu này nếu cần.'); }
       navigate('requests/'+t.id);
     });
   }
@@ -95,16 +105,17 @@ function Catalog({navigate,refreshSummary,apartmentId,kind,setKind}) {
         <button className="secondary-button" onClick={()=>navigate(withTicketApartment('requests',apartmentId))}>Yêu cầu của tôi</button>
       </section>}
       {catalog && canCreate && <section className="surface flow-card hd-card">
-        {catalog.demo_enabled&&<p className="hd-demo-notice" role="status">DEMO · Yêu cầu thử nghiệm, không gửi GLPI.</p>}
+        {catalog.demo_enabled&&<p className="hd-demo-notice" role="status">Yêu cầu thử nghiệm · Không chuyển đến BQL.</p>}
         <form className="hd-form" onSubmit={submit}>
           <fieldset disabled={!!attempt.current || action.busy}>
           <label>Vị trí<select required value={apartmentValue} onChange={e=>change('apartment_id',e.target.value)}><option value="" disabled>Chọn căn hộ hoặc khu vực chung</option>{apartmentValue&&!apartmentAvailable&&<option value={apartmentValue} disabled>Căn hộ không còn khả dụng</option>}{catalog.apartments.map(a=><option key={a.id} value={String(a.id)}>Căn hộ {a.code}</option>)}<option value="common">Khu vực chung</option></select>{selectedApartment&&form.apartment_id===null&&<small className="hd-auto-location">Đã tự nhận diện căn hộ {selectedApartment.code}</small>}</label>
           <div className="hd-categories" role="group" aria-labelledby="hd-category-title">
-            <h2 id="hd-category-title">Chọn dịch vụ</h2>
-            {['request','incident'].map(serviceKind=>{const items=slots.filter(slot=>slot.kind===serviceKind);return items.length>0&&<div key={serviceKind}><h3 className="hd-service-heading">{kinds[serviceKind]}</h3><div className="hd-service-list">{items.map(slot=><button key={slot.key} type="button" className={'hd-category-slot'+(selectedSlot?.key===slot.key?' selected':'')} aria-pressed={selectedSlot?.key===slot.key} onClick={()=>selectSlot(slot)}><span className="hd-category-icon"><Icon name={categoryIcons[slot.assetKind]??'serviceRequest'}/></span><strong>{slot.label}</strong>{selectedSlot?.key===slot.key&&<span className="hd-category-check"><Icon name="check"/></span>}</button>)}</div></div>;})}
-            {cardServices&&<div><h3 className="hd-service-heading">{selfCardService?'Cấp thẻ cho bản thân':'Cấp thẻ'}</h3><div className="hd-service-list">{[['resident','residentCard','Cấp thẻ cư dân'],['car','carCard','Cấp thẻ ô tô']].map(([type,icon,label])=><button key={type} type="button" className="hd-category-slot" onClick={()=>navigate(cardServiceRoute(selectedApartment.id,type))}><span className="hd-category-icon"><Icon name={icon}/></span><strong>{label}</strong></button>)}</div></div>}
+            <h2 id="hd-category-title">Chọn yêu cầu</h2>
+            <div className="hd-service-list">{forms.map(item=><button key={item.id} type="button" className={'hd-category-slot hd-catalog-form'+(kind===item.id?' selected':'')} aria-pressed={kind===item.id} onClick={()=>selectForm(item.id)}><span className="hd-category-icon"><Icon name="serviceRequest"/></span><span><strong>{item.label}</strong><small>{item.description}</small></span>{kind===item.id&&<span className="hd-category-check"><Icon name="check"/></span>}</button>)}</div>
+            {type&&<div><h3 className="hd-service-heading">Danh mục · {kinds[type.id]}</h3><div className="hd-service-list">{slots.map(slot=><button key={slot.key} type="button" className={'hd-category-slot'+(selectedSlot?.key===slot.key?' selected':'')} aria-pressed={selectedSlot?.key===slot.key} onClick={()=>selectSlot(slot)}><span className="hd-category-icon"><Icon name={categoryIcons[slot.assetKind]??'serviceRequest'}/></span><strong>{slot.label}</strong>{selectedSlot?.key===slot.key&&<span className="hd-category-check"><Icon name="check"/></span>}</button>)}</div></div>}
+            {cardServices&&(selfCardService||type?.id==='request')&&<div><h3 className="hd-service-heading">{selfCardService?'Cấp thẻ cho bản thân':'Cấp thẻ mới'}</h3><div className="hd-service-list">{[['resident','residentCard','Cấp thẻ cư dân'],['car','carCard','Cấp thẻ ô tô']].map(([type,icon,label])=><button key={type} type="button" className="hd-category-slot" onClick={()=>navigate(cardServiceRoute(selectedApartment.id,type))}><span className="hd-category-icon"><Icon name={icon}/></span><strong>{label}</strong></button>)}</div></div>}
           </div>
-          {!slots.length&&!cardServices&&<div className="hd-error" role="alert"><p>Chưa có dịch vụ được cấp quyền. Vui lòng liên hệ BQL.</p><button type="button" className="secondary-button" onClick={resource.reload}>Làm mới dịch vụ</button></div>}
+          {(!forms.length||(type&&!slots.length))&&!cardServices&&<div className="hd-error" role="alert"><p>Chưa có dịch vụ được cấp quyền. Vui lòng liên hệ BQL.</p><button type="button" className="secondary-button" onClick={resource.reload}>Làm mới dịch vụ</button></div>}
           {selectedSlot&&<>
           <label>Mức độ khẩn<select value={form.urgency} onChange={e=>change('urgency',e.target.value)}>{catalog.urgencies.map(u=><option key={u} value={u}>{urgencies[u]}</option>)}</select></label>
           {selectedApartment&&requiredAssetKind!=='apartment'&&(assetTargets.length>0?<label>Tài sản liên quan (không bắt buộc)<select value={selectedAsset?form.asset_target:''} onChange={e=>change('asset_target',e.target.value)}><option value="">Không chọn / chưa xác định</option>{[['parking','Ô xe ô tô'],['resident_card','Thẻ cư dân'],['car_card','Thẻ xe ô tô']].filter(([kind])=>assetTargets.some(a=>a.kind===kind)).map(([kind,label])=><optgroup key={kind} label={label}>{assetTargets.filter(a=>a.kind===kind).map(a=><option key={`${a.kind}:${a.id}`} value={`${a.kind}:${a.id}`}>{a.label} {a.code}</option>)}</optgroup>)}</select><small>Có thể gửi yêu cầu ngay cả khi chưa biết mã tài sản.</small></label>:requiredAssetKind&&<p className="hd-auto-location">Chưa có tài sản phù hợp được gắn với căn hộ. Bạn vẫn có thể gửi yêu cầu.</p>)}
@@ -151,9 +162,9 @@ function Tickets({navigate,apartmentId,refreshSummary}) {
       <div className="hd-sla-summary"><div className="hd-heading"><strong>SLA</strong><small>{ratio===null?'Chưa có dữ liệu SLA':ratio+'% trong hạn / đúng hạn'}</small></div><div className="hd-chart" aria-label="Tỷ lệ SLA">{['met','on_track','breached','unknown'].map(k=>Number(sla[k])>0&&<span key={k} className={'hd-sla-'+k} style={{flex:Number(sla[k])}} title={slaLabels[k]+': '+sla[k]}/>)}</div><div className="hd-sla-legend">{['met','on_track','breached','unknown'].map(k=><small key={k}><i className={'hd-sla-'+k}/>{slaLabels[k]} ({sla[k]??0})</small>)}</div></div>
       {notice&&<p className="hd-complete-notice" role="status">{notice}</p>}
       <div className="hd-list hd-feed-list">{!resource.payload?.data?.length&&<p>Không có yêu cầu phù hợp.</p>}{(resource.payload?.data??[]).map(t=><article className="hd-ticket-row" key={t.source+':'+t.id}><button type="button" className="hd-ticket" onClick={()=>navigate(t.source==='business'?'requests/business/'+t.id:'requests/'+t.id)}>
-        <span className="hd-heading"><small>{t.ticket_number?'#'+t.ticket_number:'Chờ mã GLPI'} · {date(t.created_at)}</small><span className="hd-tag">{feedStages.find(([id])=>id===t.progress)?.[1]??'Chưa rõ'}</span></span>
+        <span className="hd-heading"><small>{t.ticket_number?'#'+t.ticket_number:'Chờ tiếp nhận'} · {date(t.created_at)}</small><span className="hd-tag">{feedStages.find(([id])=>id===t.progress)?.[1]??'Chưa rõ'}</span></span>
         <strong>{t.title}</strong><span className="hd-role-tags"><span className="hd-tag">{kinds[t.kind]??'Yêu cầu dịch vụ'}</span>{t.category_label&&<span className="hd-tag">{t.category_label}</span>}<span className="hd-tag">{t.apartment_code??'Khu vực chung'}</span><SlaTag value={t.sla}/></span>
-      </button>{t.source==='helpdesk'&&t.can_close&&<div className="hd-ticket-complete">{confirmClose===t.id?<><p>Bạn xác nhận yêu cầu đã được xử lý xong? Ticket sẽ được đóng trên GLPI.</p><div className="hd-heading"><button type="button" className="secondary-button" disabled={closeAction.busy} onClick={()=>{setConfirmClose(null);closeAction.clearError();}}>Hủy</button><button type="button" className="hd-complete-button" disabled={closeAction.busy} onClick={()=>complete(t)}>{closeAction.busy?'Đang xác nhận…':'Xác nhận'}</button></div>{closeAction.error&&<p role="alert" className="hd-error">{closeAction.error}</p>}</>:<button type="button" className="hd-complete-button" disabled={closeAction.busy} onClick={()=>{setConfirmClose(t.id);closeAction.clearError();setNotice('');}}><Icon name="check"/> Hoàn thành</button>}</div>}</article>)}</div>
+      </button>{t.source==='helpdesk'&&t.can_close&&<div className="hd-ticket-complete">{confirmClose===t.id?<><p>Bạn xác nhận yêu cầu đã được xử lý xong? Yêu cầu sẽ được đóng.</p><div className="hd-heading"><button type="button" className="secondary-button" disabled={closeAction.busy} onClick={()=>{setConfirmClose(null);closeAction.clearError();}}>Hủy</button><button type="button" className="hd-complete-button" disabled={closeAction.busy} onClick={()=>complete(t)}>{closeAction.busy?'Đang xác nhận…':'Xác nhận'}</button></div>{closeAction.error&&<p role="alert" className="hd-error">{closeAction.error}</p>}</>:<button type="button" className="hd-complete-button" disabled={closeAction.busy} onClick={()=>{setConfirmClose(t.id);closeAction.clearError();setNotice('');}}><Icon name="check"/> Hoàn thành</button>}</div>}</article>)}</div>
       {meta?.last_page>1&&<div className="hd-heading"><button className="secondary-button" disabled={page<=1} onClick={()=>setPage(p=>p-1)}>Trước</button><span>{page}/{meta.last_page}</span><button className="secondary-button" disabled={page>=meta.last_page} onClick={()=>setPage(p=>p+1)}>Sau</button></div>}
       <button className="secondary-button" onClick={resource.reload}>Làm mới</button>
     </State>
@@ -169,15 +180,15 @@ function BusinessDetail({id,refreshSummary}) {
   const attempt=useRef(null);
   const t=resource.payload?.data;
   return <div className="hd hd-feed"><State resource={resource}>{t&&<>
-    <div className="hd-heading"><small>{t.ticket_number?'#'+t.ticket_number:'Chờ mã GLPI'}</small><SlaTag value={t.sla}/></div>
+    <div className="hd-heading"><small>{t.ticket_number?'#'+t.ticket_number:'Chờ tiếp nhận'}</small><SlaTag value={t.sla}/></div>
     <h2>{t.title}</h2><span className="hd-role-tags"><span className="hd-tag">{t.apartment_code??'Khu vực chung'}</span><span className="hd-tag">Yêu cầu dịch vụ</span></span>
     <TicketProgress stage={t.progress}/><small>{date(t.created_at)}</small>{t.description&&<p className="hd-description">{t.description}</p>}
     {t.resident_closed_at&&<span className="hd-tag">Đã đóng ticket</span>}
     {t.can_close&&<>{confirmClose?<div className="hd-heading"><button className="secondary-button" onClick={()=>setConfirmClose(false)}>Hủy</button><button className="hd-primary" disabled={closeAction.busy} onClick={()=>closeAction.run('my-service-requests/'+id+'/close','POST',{},()=>{setConfirmClose(false);resource.reload();refreshSummary();})}>Đồng ý đóng ticket</button></div>:<button className="secondary-button" onClick={()=>setConfirmClose(true)}>Xác nhận hoàn thành</button>}</>}
     {closeAction.error&&<p role="alert">{closeAction.error}</p>}
-    {!t.live&&<p role="status">Chưa tải được trao đổi từ GLPI hoặc yêu cầu chưa đồng bộ.</p>}
+    {!t.live&&<p role="status">Chưa tải được trao đổi. Vui lòng làm mới.</p>}
     <h3>Trao đổi</h3>{t.timeline?.length?t.timeline.map(f=><article className="hd-message" key={f.id}><small>{date(f.created_at)}</small><p>{f.body}</p></article>):<p>Chưa có phản hồi công khai.</p>}
-    {t.can_reply&&<form className="hd-form" onSubmit={e=>{e.preventDefault();if(!attempt.current)attempt.current=key();action.run('business-requests/'+id+'/replies','POST',{request_key:attempt.current,body},r=>{setNotice(r.sync_state==='synced'?'Đã gửi phản hồi.':r.sync_state==='failed'?'GLPI từ chối phản hồi. Vui lòng kiểm tra rồi gửi lại.':'Đang chờ kiểm tra phản hồi, không gửi trùng.');attempt.current=null;setBody('');resource.reload();refreshSummary();});}}><label>Phản hồi<textarea required maxLength={4000} rows={4} value={body} disabled={action.busy||!!attempt.current} onChange={e=>setBody(e.target.value)}/></label><button className="hd-primary" disabled={action.busy}>Gửi phản hồi</button></form>}
+    {t.can_reply&&<form className="hd-form" onSubmit={e=>{e.preventDefault();if(!attempt.current)attempt.current=key();action.run('business-requests/'+id+'/replies','POST',{request_key:attempt.current,body},r=>{setNotice(r.sync_state==='synced'?'Đã gửi phản hồi.':r.sync_state==='failed'?'Chưa gửi được phản hồi. Vui lòng kiểm tra rồi gửi lại.':'Đang chờ kiểm tra phản hồi, không gửi trùng.');attempt.current=null;setBody('');resource.reload();refreshSummary();});}}><label>Phản hồi<textarea required maxLength={4000} rows={4} value={body} disabled={action.busy||!!attempt.current} onChange={e=>setBody(e.target.value)}/></label><button className="hd-primary" disabled={action.busy}>Gửi phản hồi</button></form>}
     {(notice||action.error)&&<p role="status">{notice||action.error}</p>}<button className="secondary-button" onClick={resource.reload}>Làm mới</button>
   </>}</State></div>;
 }
@@ -206,16 +217,16 @@ function Detail({id,refreshSummary}) {
   }
   return <div className="hd"><State resource={resource}>{t&&<>
     <section className="surface flow-card hd-card">
-      <div className="hd-heading"><small>{t.is_demo?t.demo_number:t.ticket_number?'Ticket #'+t.ticket_number:'Chưa có mã GLPI'}</small><span className="hd-tag">{label(t)}</span></div>
-      {t.is_demo&&<p className="hd-demo-notice" role="status">DEMO · Ticket thử nghiệm nội bộ, không gửi GLPI.</p>}
+      <div className="hd-heading"><small>{t.is_demo?t.demo_number:t.ticket_number?'Yêu cầu #'+t.ticket_number:'Chờ tiếp nhận'}</small><span className="hd-tag">{label(t)}</span></div>
+      {t.is_demo&&<p className="hd-demo-notice" role="status">Yêu cầu thử nghiệm · Không chuyển đến BQL.</p>}
       <h2>{t.title}</h2><small>{kinds[t.kind]} · {t.location} · {urgencies[t.urgency]}</small>
       <ResidentRoles roles={t.resident_roles}/><SlaTag value={t.sla}/>
       {t.category_label&&<small>Danh mục: {t.category_label}</small>}
       <TicketProgress stage={t.progress} statusLabel={completionLabel(t)}/>
-      {t.checked_at&&<small>Lần kiểm tra GLPI: {date(t.checked_at)}</small>}
+      {t.checked_at&&<small>Cập nhật lúc: {date(t.checked_at)}</small>}
       <p className="hd-description">{t.description}</p><small>Ngày gửi: {date(t.created_at)}</small>
-      {!t.live&&<p role="status">Chưa thể tải dữ liệu trực tiếp từ GLPI. Vui lòng làm mới hoặc liên hệ BQL. Không tạo lại yêu cầu này.</p>}
-      {t.can_retry&&<><p role="status">Yêu cầu đã lưu trong hệ thống, đang chờ kết nối hoặc tài khoản GLPI.</p><button className="hd-primary" disabled={action.busy} onClick={()=>action.run('tickets/'+id+'/retry','POST',{},()=>{resource.reload();refreshSummary();})}>Gửi lại yêu cầu đã lưu</button></>}
+      {!t.live&&<p role="status">Chưa thể tải thông tin mới nhất. Vui lòng làm mới hoặc liên hệ BQL. Không cần tạo lại yêu cầu.</p>}
+      {t.can_retry&&<><p role="status">Yêu cầu đã được lưu và đang chờ tiếp nhận.</p><button className="hd-primary" disabled={action.busy} onClick={()=>action.run('tickets/'+id+'/retry','POST',{},()=>{resource.reload();refreshSummary();})}>Gửi lại yêu cầu đã lưu</button></>}
       {t.live&&t.can_close&&<div className="hd-confirm-close">
         <strong>{t.progress==='processing'?'Yêu cầu đã được giải quyết?':'BQL đã xử lý xong yêu cầu'}</strong>
         <p>{confirmClose?'Bạn xác nhận yêu cầu đã được giải quyết? Sau khi đóng ticket, bạn sẽ không thể gửi thêm phản hồi.':'Vui lòng kiểm tra kết quả xử lý trước khi xác nhận hoàn thành.'}</p>
@@ -236,7 +247,6 @@ export function HelpdeskPage({page,ticket,businessTicket,createNew,apartmentId,c
   // Zalo may resume the WebView under another account. Discard drafts and
   // cancel UI waits on backgrounding; server idempotency remains in force.
   const [epoch,setEpoch] = useState(0);
-  const [kind,setKind] = useState('');
   useEffect(()=>{
     const changed=()=>{if(document.visibilityState==='hidden') setEpoch(x=>x+1);};
     document.addEventListener('visibilitychange',changed);
@@ -247,5 +257,5 @@ export function HelpdeskPage({page,ticket,businessTicket,createNew,apartmentId,c
   if(ticket) return <Detail key={epoch} id={ticket} refreshSummary={refreshSummary}/>;
   if(page==='service-requests'&&createNew&&['lost','replacement'].includes(cardAction))return <CardActionRequest key={epoch+':'+apartmentId+':'+cardId+':'+cardAction} id={apartmentId} cardId={cardId} kind={cardAction} navigate={navigate} refreshSummary={refreshSummary}/>;
   if(page==='service-requests'&&createNew&&['resident','car','all'].includes(cardType))return <CardServiceRequest key={epoch+':'+apartmentId+':'+cardType} id={apartmentId} type={cardType} navigate={navigate} refreshSummary={refreshSummary}/>;
-  return page==='service-requests'&&createNew?<Catalog key={epoch} apartmentId={apartmentId} navigate={navigate} refreshSummary={refreshSummary} kind={kind} setKind={setKind}/>:<Tickets key={epoch} navigate={navigate} apartmentId={apartmentId} refreshSummary={refreshSummary}/>;
+  return page==='service-requests'&&createNew?<Catalog key={epoch} apartmentId={apartmentId} navigate={navigate} refreshSummary={refreshSummary}/>:<Tickets key={epoch} navigate={navigate} apartmentId={apartmentId} refreshSummary={refreshSummary}/>;
 }

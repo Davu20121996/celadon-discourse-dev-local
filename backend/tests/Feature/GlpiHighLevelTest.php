@@ -287,7 +287,7 @@ final class GlpiHighLevelTest extends TestCase
 
     public static function ticketCategoryCases(): array
     {
-        return ['unmapped general'=>[null,null,'incident',false], 'apartment incident'=>[1,'apartment','incident',false], 'parking request'=>[2,'parking','request',false], 'resident card request'=>[3,'resident_card','request',false], 'car card request'=>[4,'car_card','request',false], 'parking incident without asset'=>[2,'parking','incident',false], 'resident card incident without asset'=>[3,'resident_card','incident',false], 'car card incident without asset'=>[4,'car_card','incident',false], 'existing parking incident'=>[2,'parking','incident',true]];
+        return ['unmapped general'=>[null,null,'incident',false], 'apartment incident'=>[1,'apartment','incident',false], 'apartment request'=>[1,'apartment','request',false], 'parking request'=>[2,'parking','request',false], 'resident card request'=>[3,'resident_card','request',false], 'car card request'=>[4,'car_card','request',false], 'parking incident without asset'=>[2,'parking','incident',false], 'resident card incident without asset'=>[3,'resident_card','incident',false], 'car card incident without asset'=>[4,'car_card','incident',false], 'existing parking incident'=>[2,'parking','incident',true]];
     }
 
     #[\PHPUnit\Framework\Attributes\DataProvider('ticketCategoryCases')]
@@ -300,9 +300,9 @@ final class GlpiHighLevelTest extends TestCase
         DB::table('minicrm_settings')->where('id',1)->update(['is_active'=>true]);
         $apt=DB::table('minicrm_apartments')->insertGetId(['code'=>'A6-15-03','building'=>'A6','floor'=>'15','bedrooms'=>2,'is_active'=>true,'created_at'=>now(),'updated_at'=>now()]);
         DB::table('minicrm_memberships')->insert(['apartment_id'=>$apt,'user_id'=>$user->id,'role'=>'owner','status'=>'active','created_at'=>now(),'updated_at'=>now()]);
-        $title='';$team=[];$posts=0;
+        $title='';$content='';$team=[];$posts=0;
         $schema=fn($fields)=>['requestBody'=>['content'=>['application/json'=>['schema'=>['properties'=>array_fill_keys($fields,['type'=>'string'])]]]]];
-        Http::fake(function(Request $r)use(&$title,&$team,&$posts,$schema,$remoteCategory,$kind,$existingAsset,$assetKind){
+        Http::fake(function(Request $r)use(&$title,&$content,&$team,&$posts,$schema,$remoteCategory,$kind,$existingAsset,$assetKind){
             $path=parse_url($r->url(),PHP_URL_PATH);
             if($path==='/api.php/token')return $this->token($r);
             if($path==='/api.php/v3.0/Administration/User/Me')return Http::response(['id'=>42]);
@@ -317,16 +317,17 @@ final class GlpiHighLevelTest extends TestCase
                 return Http::response(['paths'=>['/Assistance/Ticket'=>['post'=>$ticket],'/Assistance/Ticket/{id}/TeamMember'=>['get'=>[],'post'=>$schema(['type','id','role'])]]]);
             }
             if($path==='/api.php/v3.0/Assistance/Ticket'&&$r->method()==='POST'){
-                $posts++;$title=$r['name'];$this->assertStringContainsString('A6-15-03',$r['content']);
+                $posts++;$title=$r['name'];$content=$r['content'];$this->assertStringContainsString('A6-15-03',$r['content']);
                 $this->assertSame($kind==='incident'?1:2,$r['type']);
                 if($remoteCategory){$this->assertSame(['id'=>$remoteCategory],$r['category']);$this->assertStringContainsString('Danh mục ITIL GLPI',$r['content']);}
                 else {$this->assertTrue(!isset($r['category']));$this->assertStringContainsString('GLPI chung',$r['content']);}
-                if($kind==='request')$this->assertStringContainsString('yêu cầu cấp mới',$r['content']);
+                if($kind==='request'&&$assetKind!=='apartment'&&!$existingAsset)$this->assertStringContainsString('yêu cầu cấp mới',$r['content']);
                 if($assetKind&&$assetKind!=='apartment'&&!$existingAsset)$this->assertStringContainsString('chưa chọn tài sản cụ thể',$r['content']);
                 if($existingAsset)$this->assertStringContainsString('P-01',$r['content']);
                 return Http::response(['id'=>41],201);
             }
-            if($path==='/api.php/v3.0/Assistance/Ticket/41')return Http::response(['id'=>41,'name'=>$title,'entity'=>['id'=>4],'status'=>1]);
+            if($path==='/api.php/v3.0/Assistance/Ticket/41')return Http::response(['id'=>41,'name'=>$title,'content'=>$content,'entity'=>['id'=>4],'status'=>1]);
+            if($path==='/api.php/v3.0/Assistance/Ticket/41/Timeline')return Http::response([]);
             if($path==='/api.php/v3.0/Assistance/Ticket/41/TeamMember'){
                 if($r->method()==='POST'){$team[]=['id'=>90,'_type'=>'UserTeamMember','role'=>'requester','user'=>['id'=>31,'username'=>'zalo-test-subject']];return Http::response(null,201);}return Http::response($team);
             }
@@ -340,7 +341,10 @@ final class GlpiHighLevelTest extends TestCase
             $space=DB::table('minicrm_parking_spaces')->insertGetId(['apartment_id'=>$apt,'code'=>'P-01','created_at'=>now(),'updated_at'=>now()]);
             $payload+=['asset_kind'=>'parking','asset_local_id'=>$space];
         }
-        $this->postJson('/api/v1/helpdesk/tickets',$payload)->assertCreated()->assertJsonPath('data.sync_state','synced')->assertJsonPath('data.ticket_number',41);
+        $ticketId=$this->postJson('/api/v1/helpdesk/tickets',$payload)->assertCreated()->assertJsonPath('data.sync_state','synced')->assertJsonPath('data.ticket_number',41)->json('data.id');
+        $description=$this->getJson('/api/v1/helpdesk/tickets/'.$ticketId)->assertOk()->json('data.description');
+        $this->assertStringContainsString('Water leak',$description);
+        $this->assertStringNotContainsString('GLPI',$description);
         $this->postJson('/api/v1/helpdesk/tickets',$payload)->assertOk();$this->assertSame(1,$posts);
         $this->assertDatabaseHas('helpdesk_tickets',['apartment_id'=>$apt,'glpi_id'=>41,'glpi_apartment_asset_id'=>null,'sync_state'=>'synced']);
         if($assetKind&&$assetKind!=='apartment'&&!$existingAsset){

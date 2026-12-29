@@ -19,14 +19,14 @@ const codes = {
   face_changed: 'Ảnh đã được cập nhật. Vui lòng tải lại.',
 
   helpdesk_disabled: 'Dịch vụ Helpdesk chưa được bật.',
-  helpdesk_identity_missing: 'Tài khoản Zalo chưa được liên kết với GLPI. Vui lòng liên hệ BQL.',
-  helpdesk_glpi_unavailable: 'Chưa kết nối được GLPI. Vui lòng thử lại sau.',
+  helpdesk_identity_missing: 'Tài khoản Zalo chưa được xác nhận để gửi yêu cầu. Vui lòng liên hệ BQL.',
+  helpdesk_glpi_unavailable: 'Chưa kết nối được hệ thống hỗ trợ. Vui lòng thử lại sau.',
   helpdesk_ticket_unavailable: 'Không thể đọc ticket hoặc quyền truy cập đã thay đổi.',
   helpdesk_ticket_closed: 'Ticket đã giải quyết hoặc đóng, không thể phản hồi.',
   helpdesk_ticket_not_solved: 'Ticket chưa sẵn sàng để đóng. Vui lòng làm mới và kiểm tra trạng thái.',
-  helpdesk_close_unconfirmed: 'Chưa xác nhận được ticket đã đóng trên GLPI. Vui lòng làm mới trước khi thử lại hoặc liên hệ BQL.',
-  ticket_not_ready_to_close: 'Ticket chưa hoàn thành trên GLPI hoặc đang chờ đồng bộ. Vui lòng làm mới.',
-  glpi_workflow_disabled: 'Chức năng GLPI đang tạm ngưng. Vui lòng liên hệ BQL.',
+  helpdesk_close_unconfirmed: 'Chưa xác nhận được yêu cầu đã đóng. Vui lòng làm mới trước khi thử lại hoặc liên hệ BQL.',
+  ticket_not_ready_to_close: 'Yêu cầu chưa hoàn thành hoặc đang chờ cập nhật. Vui lòng làm mới.',
+  glpi_workflow_disabled: 'Chức năng gửi yêu cầu đang tạm ngưng. Vui lòng liên hệ BQL.',
   helpdesk_category_asset_mismatch: 'Vui lòng chọn tài sản đúng loại danh mục.',
   helpdesk_asset_requires_apartment: 'Vui lòng chọn căn hộ trước khi gửi yêu cầu.',
   helpdesk_category_invalid: 'Danh mục chưa được cấp. Vui lòng làm mới.',
@@ -51,8 +51,8 @@ const codes = {
   apartment_inactive: 'Căn hộ đang Inactive, chưa có quyền sử dụng chức năng quản lý.',
   apartment_capacity_reached: 'Căn hộ đã đủ số thành viên tối đa.',
   already_member: 'Bạn đã là thành viên của căn hộ này.',
-  glpi_request_pending: 'Yêu cầu đang chờ đồng bộ GLPI. Vui lòng làm mới và thử lại.',
-  glpi_approval_pending: 'Yêu cầu đang chờ phê duyệt trên GLPI.',
+  glpi_request_pending: 'Yêu cầu đang chờ tiếp nhận. Vui lòng làm mới và thử lại.',
+  glpi_approval_pending: 'Yêu cầu đang chờ BQL phê duyệt.',
   invitation_pending: 'Thành viên chưa xác nhận lời mời.',
   invitation_unavailable: 'Lời mời đã hết hạn, đã hủy hoặc đã được sử dụng.',
   verification_pending: 'Bạn đã có yêu cầu xác minh đang chờ đối với căn hộ này.',
@@ -129,7 +129,8 @@ export function createCrmClient({ urlFor, getToken, invalidateToken = () => {}, 
     if (signal.aborted) throw cancelled();
     if (response.status === 401) invalidateToken(token);
     if (!response.ok) {
-      const details = response.status === 422 && payload?.errors ? Object.values(payload.errors).flat().join(' ') : '';
+      const validationDetails = response.status === 422 && payload?.errors ? Object.values(payload.errors).flat().join(' ') : '';
+      const details = /\bGLPI\b/i.test(validationDetails) ? 'Không thể xử lý yêu cầu. Vui lòng kiểm tra thông tin hoặc liên hệ BQL.' : validationDetails;
       throw new CrmApiError(response.status, codes[payload?.message] ?? (details || (response.status === 404 && moduleName === 'Helpdesk' ? 'Không tìm thấy ticket.' : errors[response.status]) || `Máy chủ ${moduleName} chưa sẵn sàng. Vui lòng thử lại.`));
     }
     // Older iOS WebViews may not implement Object.hasOwn. Validate list shape

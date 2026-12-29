@@ -62,9 +62,9 @@ function ResidentTicketClosure({request, stage, reload, showUnavailable=false}) 
   const requestId=request.service_request_id ?? request.id;
   if (request.resident_closed_at) return <p className="mc-status mc-status--active">Đã xác nhận hoàn thành · Đã đóng ticket</p>;
   if (stage==='rejected') return null;
-  if (stage!=='done' || !(request.glpi_ticket_id || request.ticket_id)) return showUnavailable ? <div className="mc-confirm"><Button disabled>Xác nhận hoàn thành và đóng ticket</Button><p className="mc-muted">{stage==='done'?'Chưa có ticket GLPI để đóng.':'Chỉ xác nhận sau khi BQL hoàn thành xử lý yêu cầu.'}</p></div> : null;
+  if (stage!=='done' || !(request.glpi_ticket_id || request.ticket_id)) return showUnavailable ? <div className="mc-confirm"><Button disabled>Xác nhận hoàn thành và đóng ticket</Button><p className="mc-muted">{stage==='done'?'Chưa có mã yêu cầu để đóng.':'Chỉ xác nhận sau khi BQL hoàn thành xử lý yêu cầu.'}</p></div> : null;
   return <div className="mc-confirm">
-    {Number(request.ticket_ready_to_close)!==1 ? <><Button disabled>Xác nhận hoàn thành và đóng ticket</Button><p className="mc-muted">Chờ đồng bộ GLPI để xác nhận hoàn thành.</p></> : confirm ? <>
+    {Number(request.ticket_ready_to_close)!==1 ? <><Button disabled>Xác nhận hoàn thành và đóng ticket</Button><p className="mc-muted">Chờ cập nhật để xác nhận hoàn thành.</p></> : confirm ? <>
       <p>Bạn xác nhận BQL đã hoàn thành yêu cầu này và đồng ý đóng ticket?</p>
       <div className="mc-actions"><Button secondary disabled={action.busy} onClick={()=>{setConfirm(false);action.clearError();}}>Quay lại</Button><Button disabled={action.busy} onClick={()=>action.run(`my-service-requests/${requestId}/close`,'POST',{},()=>{setConfirm(false);reload();})}>{action.busy?'Đang xác nhận…':'Đồng ý đóng ticket'}</Button></div>
     </> : <Button onClick={()=>{action.clearError();setConfirm(true);}}>Xác nhận hoàn thành và đóng ticket</Button>}
@@ -446,7 +446,7 @@ function GlpiApartmentDetails({ snapshot }) {
   if(!snapshot)return null;
   const fields=Object.entries(snapshot.fields??{}).filter(([key,value])=>glpiApartmentLabels[key]&&value!=null&&value!=='');
   if(!fields.length)return null;
-  return <Panel title="Thông tin căn hộ">{snapshot.remote_code&&snapshot.remote_code!==snapshot.code&&<p className="mc-muted">Mã căn hộ GLPI: {snapshot.remote_code}</p>}<dl className="mc-kv">{fields.map(([key,value])=><Fragment key={key}><dt>{glpiApartmentLabels[key]}</dt><dd>{value}</dd></Fragment>)}</dl><p className="mc-muted">Dữ liệu GLPI · {fmtDateTime(snapshot.checked_at)}</p></Panel>;
+  return <Panel title="Thông tin căn hộ">{snapshot.remote_code&&snapshot.remote_code!==snapshot.code&&<p className="mc-muted">Mã căn hộ: {snapshot.remote_code}</p>}<dl className="mc-kv">{fields.map(([key,value])=><Fragment key={key}><dt>{glpiApartmentLabels[key]}</dt><dd>{value}</dd></Fragment>)}</dl><p className="mc-muted">Cập nhật · {fmtDateTime(snapshot.checked_at)}</p></Panel>;
 }
 function Apartment({ id, navigate }) {
   const resource = useCrmResource(`apartments/${id}`);
@@ -499,7 +499,7 @@ function Verifications({id,navigate,profile}) {
         setNotice('');
         setFormError('');
         if (!selected || !role || selected.verification_state !== 'available') {setFormError('Căn hộ hiện tại chưa đủ điều kiện gửi xác minh.');return;}
-        action.run('verifications','POST',{apartment_id:selected.id,note:fields.note.trim() || undefined}, v => {setNotice(v?.glpi_ticket_id ? `Đã gửi yêu cầu xác minh đến BQL. Ticket GLPI #${v.glpi_ticket_id}.` : 'Đã gửi yêu cầu xác minh đến BQL.');form.reset();setPage(1);resource.reload();options.reload();});
+        action.run('verifications','POST',{apartment_id:selected.id,note:fields.note.trim() || undefined}, v => {setNotice(v?.glpi_ticket_id ? `Đã gửi yêu cầu xác minh đến BQL. Mã yêu cầu #${v.glpi_ticket_id}.` : 'Đã gửi yêu cầu xác minh đến BQL.');form.reset();setPage(1);resource.reload();options.reload();});
       }}>
         {selected ? <div><ApartmentCode code={selected.code}/><p className="mc-muted">{selected.is_active===false||selected.is_active===0?'Căn hộ chưa kích hoạt. Admin sẽ duyệt và kích hoạt nếu đủ điều kiện.':'Yêu cầu áp dụng cho căn hộ này. BQL kiểm tra trước khi cấp quyền.'}</p></div> : <p className="mc-muted">{options.loading?'Đang kiểm tra căn hộ…':'Mở căn hộ cần xác minh từ mục Căn hộ.'}</p>}
         {!selected&&!options.loading&&<Button secondary onClick={()=>navigate('minicrm')}>Về căn hộ của tôi</Button>}
@@ -516,7 +516,7 @@ function Verifications({id,navigate,profile}) {
     <Panel title="Lịch sử xác minh" action={<Button secondary onClick={resource.reload}>Làm mới</Button>}>
       <State resource={resource}>{(items,payload) => <>
         {!items.length && <p className="mc-muted">Chưa có yêu cầu.</p>}
-        {items.map(v => <div key={v.id} className="mc-card"><div className="mc-heading"><strong>{v.apartment_code}</strong><span className="mc-status">{VERIFICATION_STATUS_LABELS[v.status]}</span></div><Role value={v.role}/><TicketProgress stage={verificationProgress(v)} statusLabel={v.resident_closed_at?'Đã đóng':undefined}/><p className="mc-muted">{fmtDateTime(v.created_at)}</p>{v.link_status === 'blocked' && <p className="mc-muted">Đã duyệt yêu cầu, chờ BQL hoàn tất liên kết. Vai trò hiện tại chưa thay đổi.</p>}{v.glpi_ticket_id ? <p className="mc-muted">Ticket GLPI #{v.glpi_ticket_id}</p> : v.glpi_sync_status && <p className="mc-muted">Yêu cầu đang chờ đồng bộ GLPI.</p>}{v.decision_note && <p>{v.decision_note}</p>}<ResidentTicketClosure request={v} stage={verificationProgress(v)} reload={resource.reload}/></div>)}
+        {items.map(v => <div key={v.id} className="mc-card"><div className="mc-heading"><strong>{v.apartment_code}</strong><span className="mc-status">{VERIFICATION_STATUS_LABELS[v.status]}</span></div><Role value={v.role}/><TicketProgress stage={verificationProgress(v)} statusLabel={v.resident_closed_at?'Đã đóng':undefined}/><p className="mc-muted">{fmtDateTime(v.created_at)}</p>{v.link_status === 'blocked' && <p className="mc-muted">Đã duyệt yêu cầu, chờ BQL hoàn tất liên kết. Vai trò hiện tại chưa thay đổi.</p>}{v.glpi_ticket_id ? <p className="mc-muted">Mã yêu cầu #{v.glpi_ticket_id}</p> : v.glpi_sync_status && <p className="mc-muted">Yêu cầu đang chờ tiếp nhận.</p>}{v.decision_note && <p>{v.decision_note}</p>}<ResidentTicketClosure request={v} stage={verificationProgress(v)} reload={resource.reload}/></div>)}
         <PageNav page={page} setPage={setPage} payload={payload}/>
       </>}</State>
     </Panel>
@@ -731,14 +731,14 @@ export function CardActionRequest({id,cardId,kind,navigate,refreshSummary}) {
   }}</State></div>;
 }
 function requestSyncLabel(request) {
-  if (request.sync_status==='synced') return 'Đã đồng bộ GLPI';
-  if (request.sync_status==='working') return 'Đang đồng bộ GLPI';
+  if (request.sync_status==='synced') return 'Đã gửi yêu cầu';
+  if (request.sync_status==='working') return 'Đang gửi yêu cầu';
   if (request.sync_status?.startsWith('uncertain_') || request.sync_status==='retry_update') return 'Đang chờ BQL kiểm tra đồng bộ';
-  return 'Chờ đồng bộ GLPI';
+  return 'Chờ tiếp nhận';
 }
 function RequestProgress({ request }) {
   if (!request) return null;
-  return <small className="mc-muted">{request.ticket_id ? 'GLPI #'+request.ticket_id+' · ' : ''}{requestSyncLabel(request)}</small>;
+  return <small className="mc-muted">{request.ticket_id ? '#'+request.ticket_id+' · ' : ''}{requestSyncLabel(request)}</small>;
 }
 function MyCrmRequests({navigate,apartmentFilter,profile}) {
   const [page,setPage]=useState(1);

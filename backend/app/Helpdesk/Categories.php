@@ -32,6 +32,21 @@ final class Categories
         return array_values(array_map(fn ($item)=>(['id'=>$item['id'],'label'=>$item['label'],'service_label'=>$item['service_label']]+($item['asset_kind']?['asset_kind'=>$item['asset_kind']]:[])),array_filter(self::all($kind),fn ($item)=>$item['is_active'])));
     }
 
+    /** Catalog forms use the same ITIL routing for support and business tickets. */
+    public static function ticketType(string $kind): int
+    {
+        return match($kind){'incident'=>1,'request'=>2};
+    }
+
+    /** Multiple service labels may share one category; never guess between different IDs. */
+    public static function mappedAssetCategory(string $kind,string $assetKind): int
+    {
+        $ids=array_values(array_unique(array_column(array_filter(self::all($kind),fn($c)=>
+            $c['is_active']&&$c['asset_kind']===$assetKind&&!empty($c['glpi_id'])
+        ),'glpi_id')));
+        return count($ids)===1?(int)$ids[0]:0;
+    }
+
     // The GLPI category stays a routing key. Display a service/action name instead
     // of the bare asset name, and preserve custom service names configured by BQL.
     private static function serviceLabel(array $item): string
@@ -41,7 +56,7 @@ final class Categories
         return ($item['kind']==='incident' ? [
             'apartment'=>'Báo sự cố trong căn hộ','parking'=>'Báo sự cố ô xe ô tô','resident_card'=>'Báo sự cố thẻ cư dân','car_card'=>'Báo sự cố thẻ xe ô tô',
         ] : [
-            'apartment'=>'Yêu cầu hỗ trợ căn hộ','parking'=>'Yêu cầu đăng ký / thay đổi ô xe ô tô','resident_card'=>'Yêu cầu cấp / thay đổi thẻ cư dân','car_card'=>'Yêu cầu cấp / thay đổi thẻ xe ô tô',
+            'apartment'=>'Yêu cầu hỗ trợ căn hộ','parking'=>'Yêu cầu đăng ký / thay đổi ô xe ô tô','resident_card'=>'Yêu cầu hỗ trợ / thay đổi thẻ cư dân','car_card'=>'Yêu cầu hỗ trợ / thay đổi thẻ xe ô tô',
         ])[$asset];
     }
 

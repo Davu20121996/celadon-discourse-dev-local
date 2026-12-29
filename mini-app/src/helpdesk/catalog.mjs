@@ -48,3 +48,15 @@ export function ticketServiceSlots(catalog,apartment) {
     return ticketCategories(type).map(category=>({key:`${type.id}:${category.id}`,kind:type.id,id:String(category.id),label:category.service_label??`${type.id==='incident'?'Báo sự cố':'Yêu cầu dịch vụ'}: ${category.label}`,assetKind:category.asset_kind??null}));
   });
 }
+
+// The two native Service Catalog forms are represented by ticket types.
+// The resident never submits a form ID or a GLPI category ID directly.
+export function ticketCatalogForms(catalog,apartment) {
+  return (Array.isArray(catalog?.types)?catalog.types:[]).filter(type=>
+    type?.id==='incident'||(type?.id==='request'&&canRequestService(catalog,apartment))
+  ).map(type=>({
+    id:type.id,
+    label:type.id==='incident'?'Báo sự cố':'Yêu cầu dịch vụ',
+    description:type.id==='incident'?'Báo hỏng hoặc sự cố cần xử lý':'Đăng ký, thay đổi hoặc yêu cầu hỗ trợ',
+  }));
+}

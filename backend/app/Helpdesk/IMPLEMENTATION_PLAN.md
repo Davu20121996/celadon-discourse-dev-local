@@ -128,3 +128,27 @@ Bảng đề xuất: helpdesk_identities (user_id, glpi_user_id, entity, status;
 5. Tạm thời chưa code, chưa tạo ticket, chưa chỉnh GLPI. Chờ duyệt plan và xác nhận API test/whitelist, identity, quyền đọc/ghi trước khi bắt đầu.
 
 Tài liệu tham khảo chính thức: https://help.glpi-project.org/documentation/modules/administration/forms ; https://help.glpi-project.org/documentation/modules/assistance/service-catalog ; https://www.glpi-project.org/en/integration/api/
+# Service Catalog mapping (29/12/2026)
+
+Verified on the deployed GLPI Service Catalog:
+
+- `/Form/Render/1` — Report an issue → incident, ticket type 1.
+- `/Form/Render/2` — Request a service → request, ticket type 2.
+- Both forms offer the same ITIL categories: apartment (1), parking (2),
+  resident card (3), car card (4). These IDs were observed in MiniCRM staging
+  and remain environment-specific Admin configuration, not client constants.
+
+The deployed High-Level OpenAPI document exposes ticket creation, but no
+Form/ServiceCatalog submission endpoint. Mini App therefore presents the two
+form types natively, posts the authorized local category to MiniCRM, and creates
+the corresponding typed and categorized ticket via the existing API account.
+It does not submit a native GLPI form answer or emulate browser sessions. Form
+destination rules, attachment fields and observer/device selectors are not
+automatically inherited through this API path. Native asset associations still
+depend on the advertised ticket-associated-item API capability.
+
+Card issuance, loss and replacement keep their dedicated business flows and
+use the same ITIL category mapping. General card support does not issue a card.
+Resident screens use business-facing status messages; technical diagnostics
+remain available to Admin.
+
