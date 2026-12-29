@@ -2,6 +2,7 @@ import lobbyPhoto from './assets/DSC00944-HDR-scaled.jpg';
 import poolPhoto from './assets/ho-boi-diamond-alnata-plus.jpg';
 import communityPhoto from './assets/20240910153023-4bf0_wm.jpg';
 import topicCatalog from '../../backend/resources/community-topics.json';
+import { shouldShowReviewCategory } from './review-category.mjs';
 
 const backendUrl = import.meta.env.VITE_API_BASE_URL?.trim();
 if (!backendUrl && import.meta.env.PROD) {
@@ -93,9 +94,10 @@ export const banners = topicCatalog.banners.map(({ key, label: title, heading, d
 
 // Privacy has its own tab and should not be duplicated in the category grids.
 const reviewFlag = import.meta.env.VITE_MINIAPP_REVIEW_CATEGORY;
-// Review builds show the review entry by default; production/testing remain opt-in.
-export const reviewCategoryEnabled = reviewFlag === 'true' || (import.meta.env.MODE === 'review' && reviewFlag !== 'false');
-export const categories = [
-  ...topicCatalog.categories.filter(({ key }) => key !== 'privacy'),
-  ...(reviewCategoryEnabled ? [{ key:'review', label:'Dev · Kiểm thử', icon:'message', tone:'amethyst' }] : []),
-];
+export const categories = topicCatalog.categories.filter(({ key }) => key !== 'privacy');
+const reviewCategory = { key:'review', label:'Dev · Kiểm thử', icon:'message', tone:'amethyst' };
+
+export function visibleCategories(serverEnabled) {
+  return shouldShowReviewCategory({ mode: import.meta.env.MODE, flag: reviewFlag, serverEnabled })
+    ? [...categories, reviewCategory] : categories;
+}

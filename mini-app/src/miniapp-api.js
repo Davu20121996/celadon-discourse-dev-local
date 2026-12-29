@@ -158,6 +158,7 @@ export async function verifyMiniAppSession(signal, { reconcileAuthentik = false 
     member: profile ? { display_name: profile.display_name, avatar: profile.avatar,
       ...sharedPhone(profile), forum_profile_synced: Boolean(response.forum_profile) } : null,
     forumProfileAvailable: response.forum_profile_available === true,
+    reviewCategoryEnabled: response.review_category_enabled === true,
     forumEnrollment: response.forum_enrollment,
     showForumSyncNotice: response.show_forum_sync_notice === true,
   };

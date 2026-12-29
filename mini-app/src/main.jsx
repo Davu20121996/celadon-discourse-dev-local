@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 
-import { banners, categories } from './community';
+import { banners, visibleCategories } from './community';
 import { ForumFeed, ForumTopic } from './Forum';
 import { CategoryGrid, CommunityHome } from './CommunityHome';
 import { Icon } from './icons';
@@ -52,7 +52,6 @@ const titles = {
 };
 
 const bannerByKey = new Map(banners.map(banner => [banner.key, banner]));
-const categoryByKey = new Map(categories.map(category => [category.key, category]));
 
 function currentRoute() {
   return window.location.hash.slice(1);
@@ -92,6 +91,9 @@ function App() {
   const qrScan = useRef(null);
   const [path, query] = route.split('?', 2);
   const params = new URLSearchParams(query);
+  const session = useResidentSession();
+  const categories = visibleCategories(session.reviewCategoryEnabled);
+  const categoryByKey = new Map(categories.map(category => [category.key, category]));
   const selector = path.match(/^topic\/([a-z0-9-]{1,60})$/)?.[1];
   const category = categoryByKey.get(path.match(/^category\/([a-z0-9-]{1,60})$/)?.[1] ?? selector);
   const crmRoute = parseCrmRoute(path);
@@ -99,7 +101,6 @@ function App() {
   const businessTicket = /^requests\/business\/([1-9]\d*)$/.exec(path)?.[1];
   const legacyCardRequest=crmRoute?.section==='card-request';
   const page = helpdeskTicket || businessTicket || crmRoute?.section==='requests' ? 'requests' : legacyCardRequest ? 'service-requests' : crmRoute ? 'minicrm' : category ? 'category' : selector ? 'topic' : path !== 'topic' && Object.prototype.hasOwnProperty.call(titles, path) ? path : 'home';
-  const session = useResidentSession();
   const [profilePromptDismissed,setProfilePromptDismissed] = useState(false);
   const showProfilePrompt = page === 'home' && !profilePromptDismissed && shouldPromptProfileConsent(session);
   useEffect(()=>{
@@ -217,7 +218,7 @@ function App() {
       {page !== 'home' && <div className="app-status-bar" aria-hidden="true" />}
       {page === 'home' ? (
         <CommunityHome member={session.member} navigate={navigate} onProfile={() => navigate('profile')} onTopic={showTopic}
-          onCategory={showCategory} shortcuts={shortcuts} campaigns={campaignBanners.payload?.data} />
+          onCategory={showCategory} categories={categories} shortcuts={shortcuts} campaigns={campaignBanners.payload?.data} />
       ) : (
         <>
           <header className="inner-header">
@@ -242,7 +243,7 @@ function App() {
                 {page === 'forum' && (
                   <section className="forum-categories" aria-labelledby="forum-categories-title">
                     <div className="section-heading"><h2 id="forum-categories-title">Chuyên mục cộng đồng</h2></div>
-                    <CategoryGrid onCategory={showCategory} />
+                    <CategoryGrid onCategory={showCategory} items={categories} />
                   </section>
                 )}
                 <ForumFeed key={feedRoute(1)} categoryKey={feedCategory} subcategory={subcategory} page={feedPage}

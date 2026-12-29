@@ -342,8 +342,13 @@ final class MiniAppForumInteractionTest extends TestCase
 
         $this->postJson(self::API.'/account', $credentials)->assertOk()
             ->assertJsonPath('registered', true)->assertJsonPath('email_required', false);
+        config(['services.discourse.review_category_path' => '']);
         $this->postJson('/api/v1/auth/zalo/miniapp/session', $credentials + ['include_forum_profile' => true])->assertOk()
-            ->assertJsonPath('forum_profile_available', true)->assertJsonPath('forum_email_required', false);
+            ->assertJsonPath('forum_profile_available', true)->assertJsonPath('forum_email_required', false)
+            ->assertJsonPath('review_category_enabled', false);
+        config(['services.discourse.review_category_path' => '54']);
+        $this->postJson('/api/v1/auth/zalo/miniapp/session', $credentials + ['include_forum_profile' => true])->assertOk()
+            ->assertJsonPath('review_category_enabled', true);
         Http::assertNotSent(fn (Request $request) => $request->method() === 'POST' || str_contains($request->url(), 'by-external'));
     }
 

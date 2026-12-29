@@ -117,7 +117,7 @@ Chỉ sử dụng các bài và ảnh mẫu được phép chia sẻ cho ngườ
 
 - Backend/Dockhand: đặt `DISCOURSE_MINIAPP_REVIEW_CATEGORY_PATH=/c/miniapp-review/ID_THUC_TE`
   theo đường dẫn chuyên mục thật trên cùng diễn đàn (để trống để tắt). Với Dev hiện tại có thể dùng `DISCOURSE_MINIAPP_REVIEW_CATEGORY_PATH=54` hoặc `/c/dev/54`.
-- Mini App: chạy `npm run build:review` (mặc định hiện Dev), rồi tải phiên bản mới lên Zalo. Nếu dùng `build:testing` để review thì đặt `VITE_MINIAPP_REVIEW_CATEGORY=true`. Bản cư dân thông thường để biến trống hoặc `false`. Mục Dev nằm trong tab Diễn đàn.
+- Mini App: chạy `npm run build:review` hoặc `npm run build:testing`, rồi tải phiên bản mới lên Zalo. Cả hai mặc định hiện Dev tại Trang chủ và Diễn đàn. Backend có đường dẫn review hợp lệ sẽ bật mục Dev sau xác minh Zalo, kể cả khi dùng build thường; chỉ bật biến backend ở môi trường staging/review. Bản cư dân chính thức để biến backend và frontend trống. `VITE_MINIAPP_REVIEW_CATEGORY=false` tắt mặc định theo mode (không ghi đè cấu hình backend).
 - Người review đăng nhập bằng Zalo, hoàn tất đồng bộ hồ sơ diễn đàn và phải được
   Ban Quản trị cấp quyền **See** cho chuyên mục đó trong Discourse. Mini App gọi
   API theo tài khoản Discourse đã liên kết, không dùng tài khoản staff để đọc thay.

@@ -85,7 +85,6 @@ function CommunityBanners({ onTopic, slides }) {
 }
 
 const promotedCategories = new Set(['operations', 'feedback', 'maintenance']);
-const homeCategories = categories.filter(({ key }) => !promotedCategories.has(key) && key !== 'review');
 
 export function CategoryGrid({ onCategory, items = categories }) {
   return (
@@ -99,7 +98,8 @@ export function CategoryGrid({ onCategory, items = categories }) {
   );
 }
 
-export function CommunityHome({ member, navigate, onProfile, onTopic, onCategory, shortcuts, campaigns }) {
+export function CommunityHome({ member, navigate, onProfile, onTopic, onCategory, categories: visibleCategories = categories, shortcuts, campaigns }) {
+  const homeCategories = visibleCategories.filter(({ key }) => !promotedCategories.has(key));
   const [content, setContent] = useState(null);
 
   useEffect(() => {

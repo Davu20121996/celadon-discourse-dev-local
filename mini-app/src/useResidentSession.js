@@ -43,6 +43,7 @@ export function useResidentSession() {
           ...current,
           status: 'verified',
           forumProfileAvailable: current.forumProfileAvailable ?? profile.forumProfileAvailable,
+          reviewCategoryEnabled: profile.reviewCategoryEnabled,
           forumEnrollment: current.forumEnrollment ?? profile.forumEnrollment,
           member: current.member ? { ...profile.member, ...current.member } : profile.member,
         }));

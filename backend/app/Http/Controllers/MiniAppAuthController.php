@@ -57,7 +57,9 @@ class MiniAppAuthController extends Controller
         $state = ['verified' => true];
         if ($request->boolean('include_forum_profile')) {
             $apiMode = config('bridge.discourse.provision_via_api');
-            $forum = DiscourseMiniAppSettings::current()['base_url'];
+            $settings = DiscourseMiniAppSettings::current();
+            $forum = $settings['base_url'];
+            $state['review_category_enabled'] = isset($settings['categories']['review']);
             $state['forum_profile_available'] = $apiMode || config('bridge.discourse.use_miniapp_zalo_session');
             $hasForumProfile = ($apiMode || $result->identity->forum_profile_synced_at !== null) && DiscourseUserContact::query()
                 ->where('forum_key', hash('sha256', $forum))
