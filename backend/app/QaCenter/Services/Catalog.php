@@ -6,7 +6,10 @@ final class Catalog
 {
     public static function all(): array
     {
-        return json_decode(file_get_contents(__DIR__.'/../Data/cases.json'), true, 512, JSON_THROW_ON_ERROR);
+        return array_merge(
+            json_decode(file_get_contents(__DIR__.'/../Data/cases.json'), true, 512, JSON_THROW_ON_ERROR),
+            json_decode(file_get_contents(__DIR__.'/../Data/release.json'), true, 512, JSON_THROW_ON_ERROR)
+        );
     }
 
     public static function screens(): array
@@ -29,8 +32,24 @@ final class Catalog
     public static function selected(string $scope, array $modules = []): array
     {
         return array_values(array_filter(self::all(), fn (array $case) =>
-            ($scope === 'all' || ($scope === 'legacy' ? $case['legacy'] : ($scope === 'ui' ? str_starts_with($case['key'], 'UI-') : ! $case['legacy'])))
+            (match ($scope) {
+                'all' => true,
+                'legacy' => $case['legacy'],
+                'ui' => str_starts_with($case['key'], 'UI-'),
+                'release-miniapp' => str_starts_with($case['key'], 'REL-M-'),
+                'release-admin' => str_starts_with($case['key'], 'REL-A-'),
+                'current' => !$case['legacy'],
+                default => false,
+            })
             && (! $modules || in_array($case['module'], $modules, true))));
+    }
+
+    public static function releasePlans(): array
+    {
+        return array_map(function ($scope) {
+            $cases = self::selected($scope);
+            return ['scope'=>$scope,'count'=>count($cases),'minutes'=>array_sum(array_column($cases,'minutes')),'cases'=>$cases];
+        }, ['release-admin','release-miniapp']);
     }
 
     public static function steps(array $definition): array
@@ -45,6 +64,9 @@ final class Catalog
         $target = $definition['target'];
         $url = $links[$target] ?? null;
         if ($target !== 'admin' || !$url) return $url;
+        if (in_array($definition['admin_route'] ?? '', ['dashboard','users','apartments','groups','tickets','helpdesk-categories','cards','voting','audit-logs'], true)) {
+            return $url.'#/'.$definition['admin_route'];
+        }
         $screen = mb_strtolower($definition['screen']);
         foreach (['audit'=>'audit-logs','người dùng'=>'users','nhóm'=>'groups','xác minh'=>'verifications','biểu quyết'=>'voting','căn hộ'=>'apartments','thẻ'=>'cards','ô xe'=>'cards'] as $label=>$hash) {
             if (str_contains($screen,$label)) return $url.'#/'.$hash;

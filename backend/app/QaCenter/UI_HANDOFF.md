@@ -1,5 +1,13 @@
 # QA Center — Manual test trên giao diện thật
 
+## Kế hoạch bàn giao UI (ưu tiên P0)
+
+- Dashboard hiển thị tổng hợp Admin, Mini App và hệ thống tích hợp theo 55 màn hình/nhóm UI. Kho ca gồm 282 ca: 260 ca trước đó (đã cập nhật một số bước không còn đúng) và 22 ca P0 mới trong `Data/release.json`. Các run cũ giữ nguyên snapshot; không chuyển kết quả cũ thành Pass cho bản mới.
+- Chọn **Test nhanh Admin + GLPI** (10 ca, dự kiến 99 phút) hoặc **Test nhanh Zalo thật** (12 ca, dự kiến 113 phút/thiết bị) trong form tạo đợt. Test Android và iOS bằng hai run riêng; thời gian không bao gồm setup/sửa lỗi/chờ đồng bộ. Nếu có ba tester chạy song song, dự kiến khoảng 2–3 giờ cho vòng đầu và ghi nhận lỗi, cộng thời gian retest/sửa lỗi. Nếu một tester chạy tuần tự, riêng các ca dự kiến 325 phút.
+- Chuẩn bị tài khoản QA chưa liên kết, chủ hộ, đồng sở hữu, khách thuê ủy quyền và cư dân. Có thể dùng tài khoản QA khác nhau cho các vai trò trên căn cô lập; không nâng quyền người dùng thật. Chuẩn bị căn/thẻ/ticket/bài viết QA và phân chia đối tượng riêng giữa các tester để tránh ghi đè.
+- Admin/GLPI: mở staging trên Edge/Chrome. Mini App: mở VS Code tại `mini-app`, dùng `npm run start` để xem UI trình duyệt; để kiểm tra Zalo SDK thật, dùng Zalo CLI với tài khoản có quyền deploy Testing và cấu hình staging, chạy `npm run deploy:testing` rồi quét QR bằng Zalo trên Android/iOS. Không dùng preview browser thay cho kết quả SDK, OTP/consent, nhận lời mời, camera hoặc FaceID. Không deploy production.
+- Ghi lại build/phiên bản, thiết bị, vai trò, mã dữ liệu QA, kết quả Pass/Fail/Blocked/N/A và ảnh đã ẩn dữ liệu nhạy cảm. Cần đối chiếu ticket ID, status, asset và quyền đọc/bình luận ở hệ thống đích. Không đánh Pass nếu lỗi đồng bộ hay API không hỗ trợ route cần thiết. Sau khi sửa, retest luồng lỗi và luồng phụ thuộc trên build mới. Mọi P0 bắt buộc phải Pass, trường hợp N/A cần thống nhất phạm vi. Các ca còn lại vẫn cần regression theo rủi ro.
+
 ## Phạm vi hiện tại
 
 - URL `/admin/qa-center` trong Admin Laravel, dùng session `backend_admin` và CSRF. Có feature flag mặc định tắt, không cấp quyền QA cho tài khoản cư dân. Người vận hành sử dụng tài khoản backend admin đang được phép; chưa có role Tester/QA Leader riêng.

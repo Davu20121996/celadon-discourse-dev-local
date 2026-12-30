@@ -5,7 +5,9 @@
     "cases": [
       "UI-004",
       "UI-005",
-      "UI-013"
+      "UI-013",
+      "REL-M-02",
+      "REL-M-11"
     ]
   },
   {
@@ -16,7 +18,8 @@
       "UI-002",
       "CRM-001",
       "CRM-002",
-      "CRM-003"
+      "CRM-003",
+      "REL-M-01"
     ]
   },
   {
@@ -25,14 +28,17 @@
     "cases": [
       "UI-002",
       "UI-006",
-      "UI-050"
+      "UI-050",
+      "REL-M-01",
+      "REL-M-03"
     ]
   },
   {
     "label": "QR",
     "route": "miniapp/#qr",
     "cases": [
-      "UI-042"
+      "UI-042",
+      "REL-M-12"
     ]
   },
   {
@@ -41,7 +47,8 @@
     "cases": [
       "UI-007",
       "UI-008",
-      "UI-009"
+      "UI-009",
+      "REL-M-10"
     ]
   },
   {
@@ -51,14 +58,16 @@
       "UI-008",
       "UI-009",
       "UI-010",
-      "UI-011"
+      "UI-011",
+      "REL-M-10"
     ]
   },
   {
     "label": "Thông báo",
     "route": "miniapp/#notifications",
     "cases": [
-      "UI-012"
+      "UI-012",
+      "REL-M-11"
     ]
   },
   {
@@ -66,7 +75,8 @@
     "route": "miniapp/#privacy",
     "cases": [
       "UI-025",
-      "UI-040"
+      "UI-040",
+      "REL-M-12"
     ]
   },
   {
@@ -74,7 +84,9 @@
     "route": "miniapp/#service-requests",
     "cases": [
       "UI-014",
-      "UI-015"
+      "UI-015",
+      "REL-M-07",
+      "REL-M-05"
     ]
   },
   {
@@ -82,7 +94,9 @@
     "route": "miniapp/#requests",
     "cases": [
       "UI-016",
-      "UI-017"
+      "UI-017",
+      "REL-M-08",
+      "REL-M-09"
     ]
   },
   {
@@ -93,7 +107,9 @@
       "CRM-005",
       "CRM-007",
       "CRM-010",
-      "CRM-059"
+      "CRM-059",
+      "REL-M-03",
+      "REL-A-02"
     ]
   },
   {
@@ -116,7 +132,8 @@
       "CRM-021",
       "CRM-022",
       "CRM-027",
-      "CRM-031"
+      "CRM-031",
+      "REL-M-03"
     ]
   },
   {
@@ -130,7 +147,8 @@
       "CRM-026",
       "CRM-028",
       "CRM-029",
-      "CRM-030"
+      "CRM-030",
+      "REL-M-03"
     ]
   },
   {
@@ -143,7 +161,9 @@
       "CRM-035",
       "CRM-036",
       "CRM-037",
-      "CRM-039"
+      "CRM-039",
+      "REL-M-03",
+      "REL-A-04"
     ]
   },
   {
@@ -161,19 +181,24 @@
       "NEW-026",
       "NEW-029",
       "NEW-033",
-      "NEW-034"
+      "NEW-034",
+      "REL-M-04",
+      "REL-M-05",
+      "REL-M-06"
     ]
   },
   {
     "label": "Ô xe ô tô",
-    "route": "miniapp/#minicrm/members (tab ô xe)",
+    "route": "miniapp/#minicrm/cards",
     "cases": [
       "CRM-042",
       "NEW-016",
       "NEW-017",
       "NEW-018",
       "NEW-019",
-      "NEW-020"
+      "NEW-020",
+      "REL-M-04",
+      "REL-M-07"
     ]
   },
   {
@@ -188,7 +213,8 @@
       "CRM-054",
       "CRM-055",
       "CRM-056",
-      "CRM-057"
+      "CRM-057",
+      "REL-M-12"
     ]
   },
   {
@@ -201,7 +227,8 @@
       "NEW-044",
       "NEW-045",
       "NEW-046",
-      "NEW-051"
+      "NEW-051",
+      "REL-M-03"
     ]
   },
   {
@@ -213,7 +240,8 @@
       "NEW-057",
       "NEW-058",
       "NEW-059",
-      "NEW-060"
+      "NEW-060",
+      "REL-M-11"
     ]
   },
   {
@@ -256,7 +284,8 @@
     "route": "miniapp/#category/maintenance",
     "cases": [
       "UI-031",
-      "UI-041"
+      "UI-041",
+      "REL-M-10"
     ]
   },
   {
@@ -327,14 +356,16 @@
     "route": "/admin",
     "cases": [
       "UI-023",
-      "CRM-063"
+      "CRM-063",
+      "REL-A-09"
     ]
   },
   {
     "label": "Chỉnh UI Mini App",
     "route": "/admin/miniapp-content",
     "cases": [
-      "UI-024"
+      "UI-024",
+      "REL-A-08"
     ]
   },
   {
@@ -350,35 +381,40 @@
       "NEW-057",
       "NEW-058",
       "NEW-059",
-      "NEW-060"
+      "NEW-060",
+      "REL-A-08"
     ]
   },
   {
     "label": "Tài liệu HTML",
     "route": "/admin/documents",
     "cases": [
-      "UI-047"
+      "UI-047",
+      "REL-A-09"
     ]
   },
   {
     "label": "Quản trị Discourse",
     "route": "/admin/discourse-admins",
     "cases": [
-      "UI-048"
+      "UI-048",
+      "REL-A-09"
     ]
   },
   {
     "label": "Nhật ký diễn đàn",
     "route": "/admin/forum-interactions",
     "cases": [
-      "UI-049"
+      "UI-049",
+      "REL-A-09"
     ]
   },
   {
     "label": "MiniCRM Dashboard / activation",
     "route": "/admin/minicrm",
     "cases": [
-      "CRM-006"
+      "CRM-006",
+      "REL-A-01"
     ]
   },
   {
@@ -386,7 +422,8 @@
     "route": "/admin/minicrm#/users",
     "cases": [
       "UI-044",
-      "CRM-008"
+      "CRM-008",
+      "REL-A-01"
     ]
   },
   {
@@ -399,24 +436,28 @@
       "CRM-059",
       "CRM-060",
       "CRM-062",
-      "CRM-072"
+      "CRM-072",
+      "REL-A-02",
+      "REL-A-03"
     ]
   },
   {
     "label": "Nhóm Admin",
     "route": "/admin/minicrm#/groups",
     "cases": [
-      "UI-043"
+      "UI-043",
+      "REL-A-01"
     ]
   },
   {
     "label": "Xác minh Admin",
-    "route": "/admin/minicrm#/verifications",
+    "route": "/admin/minicrm#/tickets?kind=verification",
     "cases": [
       "UI-045",
       "CRM-037",
       "CRM-038",
-      "CRM-039"
+      "CRM-039",
+      "REL-A-04"
     ]
   },
   {
@@ -434,7 +475,8 @@
       "NEW-027",
       "NEW-028",
       "NEW-029",
-      "NEW-030"
+      "NEW-030",
+      "REL-A-06"
     ]
   },
   {
@@ -444,7 +486,8 @@
       "CRM-050",
       "CRM-051",
       "CRM-057",
-      "CRM-058"
+      "CRM-058",
+      "REL-A-07"
     ]
   },
   {
@@ -453,7 +496,8 @@
     "cases": [
       "UI-046",
       "CRM-060",
-      "CRM-072"
+      "CRM-072",
+      "REL-A-07"
     ]
   },
   {
@@ -468,14 +512,56 @@
       "CRM-064",
       "CRM-065",
       "CRM-066",
-      "CRM-067"
+      "CRM-067",
+      "REL-A-10"
     ]
   },
   {
     "label": "Discourse Login",
     "route": "Discourse / Login",
     "cases": [
-      "UI-003"
+      "UI-003",
+      "REL-M-01"
+    ]
+  },
+  {
+    "label": "Quản lý ticket Admin",
+    "route": "/admin/minicrm#/tickets",
+    "cases": [
+      "REL-A-04",
+      "REL-A-10",
+      "REL-M-09"
+    ]
+  },
+  {
+    "label": "Danh mục ticket / Service Catalog Admin",
+    "route": "/admin/minicrm#/helpdesk-categories",
+    "cases": [
+      "REL-A-05",
+      "REL-M-07"
+    ]
+  },
+  {
+    "label": "Dev / MiniApp Review",
+    "route": "miniapp/#category/review",
+    "cases": [
+      "REL-M-10"
+    ]
+  },
+  {
+    "label": "Chi tiết thẻ / FaceID / báo mất",
+    "route": "miniapp/#minicrm/cards",
+    "cases": [
+      "REL-M-04",
+      "REL-M-05",
+      "REL-M-06"
+    ]
+  },
+  {
+    "label": "Chi tiết ticket / phản hồi / đóng",
+    "route": "miniapp/#requests/*",
+    "cases": [
+      "REL-M-09"
     ]
   }
 ]

@@ -31,12 +31,12 @@ final class QaCenterTest extends TestCase
     public function test_catalog_import_and_authorization(): void
     {
         $catalog = Catalog::all();
-        $this->assertCount(260,$catalog);
-        $this->assertCount(260,array_unique(array_column($catalog,'key')));
-        $this->assertCount(182,Catalog::selected('current'));
+        $this->assertCount(282,$catalog);
+        $this->assertCount(282,array_unique(array_column($catalog,'key')));
+        $this->assertCount(204,Catalog::selected('current'));
         $this->assertCount(50,Catalog::selected('ui'));
         $this->assertCount(78,Catalog::selected('legacy'));
-        $this->assertCount(50,Catalog::screens());
+        $this->assertCount(55,Catalog::screens());
         $keys = array_column($catalog,'key');
         foreach (Catalog::screens() as $screen) $this->assertEmpty(array_diff($screen['cases'],$keys));
         $this->assertNotSame(collect($catalog)->firstWhere('key','CRM-003')['steps'],collect($catalog)->firstWhere('key','OLD-CRM-003')['steps']);
@@ -49,7 +49,7 @@ final class QaCenterTest extends TestCase
         config(['qa.enabled'=>false]);
         $this->get('/admin/qa-center')->assertNotFound();
         config(['qa.enabled'=>true]);
-        $this->get('/admin/qa-center')->assertOk()->assertSee('QA Center')->assertSee('260');
+        $this->get('/admin/qa-center')->assertOk()->assertSee('QA Center')->assertSee('282');
         $this->get('/admin/qa-center/catalog?q=UI-006')->assertOk()->assertSee('UI-006')->assertSee('1503');
         $this->get('/admin/qa-center/styles')->assertOk();
     }
@@ -82,6 +82,24 @@ final class QaCenterTest extends TestCase
         $other = $this->create();
         $this->get('/admin/qa-center/runs/'.$other.'/cases/'.$case->id)->assertNotFound();
         $this->post('/admin/qa-center/runs/'.$other.'/cases/'.$case->id,$payload+['actual_ui'=>'1','steps'=>array_keys(Catalog::steps(json_decode($case->definition,true)))])->assertNotFound();
+    }
+
+    public function test_release_plans_create_separate_ordered_real_ui_runs(): void
+    {
+        $this->admin();
+        $this->get('/admin/qa-center')->assertOk()->assertSee('Test nhanh Admin + GLPI')->assertSee('Test nhanh Zalo thật')->assertSee('REL-M-01');
+        foreach (['release-admin'=>['REL-A-',10], 'release-miniapp'=>['REL-M-',12]] as $scope=>[$prefix,$count]) {
+            $run = $this->create($scope);
+            $cases = DB::table('qa_run_cases')->where('run_id',$run)->orderBy('id')->get();
+            $this->assertCount($count,$cases);
+            $this->assertSame($prefix.'01',$cases->first()->case_key);
+            foreach ($cases as $case) {
+                $this->assertStringStartsWith($prefix,$case->case_key);
+                $this->assertSame('untested',$case->status);
+            }
+        }
+        $this->assertStringEndsWith('#/tickets', Catalog::targetLink(Catalog::selected('release-admin')[3], Catalog::links()));
+        $this->assertSame([99,113],array_column(Catalog::releasePlans(),'minutes'));
     }
 
     public function test_fixture_creation_is_opt_in_inactive_idempotent_and_does_not_grant_members(): void

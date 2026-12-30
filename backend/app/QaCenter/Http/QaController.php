@@ -17,7 +17,7 @@ final class QaController
         $catalog = collect(Catalog::all());
         $runs = DB::table('qa_runs')->orderByDesc('id')->paginate(20);
         $counts = DB::table('qa_run_cases')->whereIn('run_id', $runs->pluck('id'))->selectRaw('run_id, status, count(*) as total')->groupBy('run_id','status')->get()->groupBy('run_id');
-        return view('qa::index', ['runs'=>$runs,'counts'=>$counts,'modules'=>$catalog->groupBy('module')->sortKeys(), 'catalog'=>$catalog,'screenCount'=>count(Catalog::screens()),'links'=>Catalog::links(),'statuses'=>self::STATUSES]);
+        return view('qa::index', ['runs'=>$runs,'counts'=>$counts,'modules'=>$catalog->groupBy('module')->sortKeys(), 'catalog'=>$catalog,'screenCount'=>count(Catalog::screens()),'screens'=>Catalog::screens(),'plans'=>Catalog::releasePlans(),'links'=>Catalog::links(),'statuses'=>self::STATUSES]);
     }
 
     public function catalog(Request $request)
@@ -35,7 +35,7 @@ final class QaController
         $d = $r->validate([
             'name'=>'required|string|max:160','miniapp_build'=>'required|string|max:120','backend_build'=>'required|string|max:120',
             'device'=>'required|string|max:120','tester'=>'required|string|max:120','fixture_notes'=>'required|string|max:4000',
-            'scope'=>'required|in:current,all,legacy,ui','modules'=>'nullable|array','modules.*'=>'string|max:120','qa_only'=>'accepted',
+            'scope'=>'required|in:current,all,legacy,ui,release-miniapp,release-admin','modules'=>'nullable|array','modules.*'=>'string|max:120','qa_only'=>'accepted',
         ]);
         $cases = Catalog::selected($d['scope'], $d['modules'] ?? []);
         if (!$cases) throw ValidationException::withMessages(['modules'=>'Không có test case phù hợp.']);
