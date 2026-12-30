@@ -3,7 +3,6 @@
 use App\Http\Middleware\EnsureBackendAdminEnabled;
 use App\QaCenter\Http\EnsureQaEnabled;
 use App\QaCenter\Http\QaController;
-use App\QaCenter\Http\AutomationController;
 use Illuminate\Support\Facades\Route;
 
 Route::prefix('admin/qa-center')->name('admin.qa.')->middleware([
@@ -11,11 +10,6 @@ Route::prefix('admin/qa-center')->name('admin.qa.')->middleware([
 ])->group(function () {
     Route::get('/', [QaController::class,'index'])->name('index');
     Route::get('/catalog',[QaController::class,'catalog'])->name('catalog');
-    Route::get('/automation',[AutomationController::class,'index'])->name('automation');
-    Route::post('/automation',[AutomationController::class,'create'])->middleware('throttle:10,1,qa-automation-create')->name('automation.create');
-    Route::post('/automation/import-local',[AutomationController::class,'importLocal'])->middleware('throttle:10,1,qa-automation-import')->name('automation.import-local');
-    Route::get('/automation/{run}',[AutomationController::class,'show'])->whereNumber('run')->name('automation.run');
-    Route::post('/automation/{run}/checks/{check}',[AutomationController::class,'execute'])->whereNumber(['run','check'])->name('automation.execute');
     Route::post('/runs',[QaController::class,'create'])->name('create');
     Route::get('/runs/{run}',[QaController::class,'run'])->whereNumber('run')->name('run');
     Route::post('/runs/{run}/fixtures',[QaController::class,'fixtures'])->whereNumber('run')->name('fixtures');

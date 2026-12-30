@@ -1,11 +1,8 @@
 # QA Center — Manual test trên giao diện thật
 
-## QA Automation (2026-12-30)
+## Kiểm thử thủ công
 
-- `/admin/qa-center/automation`: chạy 16 kiểm tra tự động chỉ đọc bằng tài khoản backend admin hiện tại. 9 màn Admin render trong cửa sổ riêng cùng origin, 3 API kiểm tra JSON tối thiểu, 4 phép kiểm tra server (DB, xác thực GLPI, đọc một căn hộ, khả năng gắn asset theo API). Cho phép popup, giữ trang mở trong lúc chạy. Nếu ngắt, mở đợt cũ để tiếp tục các ca chưa chạy. Mỗi đợt mới có snapshot và kết quả riêng, không ghi vào bảng/manual cases. Không tự tạo ticket hoặc cập nhật dữ liệu thật. Pass của một check không đảm bảo toàn bộ nghiệp vụ qua màn hình đó.
-- `node qa-local.mjs` (từ root project): chạy bộ regression Laravel chọn lọc trên SQLite in-memory với HTTP ngoài giả lập bị chặn, các test Node Mini App; yêu cầu PHP CLI có PDO SQLite, Composer dependencies dev và Node. Tạo `qa-local-report.json` chỉ chứa số test/assertion/trạng thái, không chứa exception/log/token. Import JSON trên QA Automation để lưu kết quả local. Không chạy script này trong container production. Không gửi báo cáo local lên staging nếu build không tương ứng.
-- `node qa-android.mjs "Testing version"`: thử smoke điều hướng Diễn đàn, Quyền riêng tư, Yêu cầu của tôi trên một thiết bị Android QA thật. Cần Android platform tools (ADB), đúng một điện thoại được cấp quyền USB debugging, đã mở Zalo Mini App Testing, đã xử lý consent và popup; runner chỉ bấm khi thấy đủ thanh điều hướng và đúng một nút accessibility trong Zalo. Không lưu XML/raw ảnh, không nhập thông tin cư dân, không bấm theo tọa độ đoán. Nếu không có ADB, không có thiết bị hoặc WebView không expose accessibility, ghi Blocked. Import `qa-android-report.json`; chưa có kiểm thử iOS tự động. Không dùng smoke này thay cho test SDK/FaceID/GLPI nghiệp vụ.
-- Deploy source mới và chạy migration bình thường (không reset DB); `QA_CENTER_ENABLED=true` hiện có là đủ. Các kiểm tra tự động được gắn nhãn theo nguồn (UI thật, API, server, báo cáo local/Android); báo cáo nhập không được xác minh lại trên server. Không bật fixtures trên DB chung. Chỉ test ghi dữ liệu trên database/GLPI QA cô lập và xác nhận kết quả thủ công trong run P0.
+- QA Center chỉ dùng danh mục ca, checklist và ghi kết quả khi tester thao tác trên giao diện thật. Không cần ADB, USB debugging hay runner tự động. Migration automation cũ được giữ nguyên để bảo toàn lịch sử DB, nhưng không còn giao diện hoặc endpoint thực thi.
 
 ## Kế hoạch bàn giao UI (ưu tiên P0)
 
@@ -37,7 +34,7 @@ QA_CENTER_GLPI_URL=
 QA_CENTER_FORUM_URL=
 ```
 
-Điền link HTTPS bản Testing chính xác từ Zalo, GLPI và Discourse **testing** (không gán mặc định URL production). Nếu chưa có link thì mở app thật qua Zalo bằng thiết bị QA, màn hình runner vẫn dùng được. Chỉ bật `QA_CENTER_ISOLATED_FIXTURES=true` trên database cô lập, không phục vụ cư dân; mỗi lần tạo căn yêu cầu xác nhận điều kiện cô lập. Khi triển khai source, chạy migration như thông lệ và làm mới config cache nếu bật (không chạy `migrate:fresh`). Không cần chỉnh DB kết nối hiện tại.
+Điền link HTTPS bản Testing chính xác từ Zalo, GLPI và Discourse **testing** (không gán mặc định URL production). Nếu chưa có link thì mở app thật qua Zalo bằng thiết bị QA, checklist vẫn dùng được. Chỉ bật `QA_CENTER_ISOLATED_FIXTURES=true` trên database cô lập, không phục vụ cư dân; mỗi lần tạo căn yêu cầu xác nhận điều kiện cô lập. Khi triển khai source, chạy migration như thông lệ và làm mới config cache nếu bật (không chạy `migrate:fresh`). Không cần chỉnh DB kết nối hiện tại.
 
 ## HTTP routes
 
@@ -65,6 +62,6 @@ Tables: `qa_runs`, `qa_run_cases` (snapshot), `qa_results` (append-only), `qa_ev
 
 1. Bật staging, đăng nhập Admin, mở QA Center; tạo run theo build và thiết bị.
 2. Chọn scope UI (50 ca) hoặc danh mục chính; chuẩn bị tài khoản/căn QA thật. Ca cũ không còn phù hợp cần chọn Không áp dụng và giải thích.
-3. Mở runner và thao tác thực tế trên UI Admin hoặc điện thoại Zalo. Tích từng bước, ghi quan sát, chọn Pass/Fail/Blocked/Không áp dụng, lưu và test tiếp.
+3. Mở test case và thao tác thực tế trên UI Admin hoặc điện thoại Zalo. Tích từng bước, ghi quan sát, chọn Pass/Fail/Blocked/Không áp dụng, lưu và test tiếp.
 4. Lọc Fail/Blocked, developer đối chiếu lỗi và tester retest; kết quả cũ được giữ. Tạo run riêng cho build mới, iOS/Android hoặc Web.
 5. Xuất báo cáo, kiểm tra số lượng chưa test theo module. Chỉ nghiệm thu sau khi đủ thiết bị/vai trò và mọi ca bắt buộc được đối chiếu; tiến độ không đồng nghĩa độ bao phủ tuyệt đối.

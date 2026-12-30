@@ -3,3 +3,4 @@
 /.env.dockhand
 /qa-local-report.json
 /qa-android-report.json
+/.qa-tools/
