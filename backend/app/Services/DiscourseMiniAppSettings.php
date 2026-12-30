@@ -32,9 +32,10 @@ final class DiscourseMiniAppSettings
     {
         $ids = array_map('basename', array_intersect_key($settings['categories'], array_flip(self::MEMBER_CATEGORIES)));
         if (rtrim($settings['base_url'], '/') === 'https://forum.alnataplus.com') {
+            $ids[] = '54'; // Dev is never exposed in the ordinary guest feed.
             $ids[] = DiscourseReviewReader::CATEGORY_ID;
         }
-        return array_values(array_unique($ids));
+        return array_unique($ids);
     }
 
     public static function catalog(): array
@@ -68,9 +69,11 @@ final class DiscourseMiniAppSettings
     {
         unset($categories['review']);
         $configured = trim((string) config('services.discourse.review_category_path'));
-        // The old demo flag may enable only the deliberately shareable sample category.
-        if (DiscourseReviewReader::legacyEnabled($baseUrl) && ($configured === '' || $configured === '54'
-            || self::categoryPath($configured, $baseUrl) === '/c/dev/54')) {
+        // The original Dev demo uses the linked user's own Discourse ACL.
+        // Explicit ID 54 takes precedence over a stale Review path from older deployments.
+        if (rtrim($baseUrl, '/') === 'https://forum.alnataplus.com' && self::demoCategoryId() === '54') {
+            $configured = '/c/dev/54';
+        } elseif (DiscourseReviewReader::legacyEnabled($baseUrl) && $configured === '') {
             $configured = DiscourseReviewReader::CATEGORY_PATH;
         }
         // Numeric shorthand is specifically for the existing Dev category.

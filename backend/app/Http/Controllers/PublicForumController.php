@@ -56,6 +56,12 @@ final class PublicForumController extends Controller
             return $this->feed($request, $path.'/l/latest.json', categoryId: DiscourseReviewReader::CATEGORY_ID, fresh: true, review: true)
                 ->header('Cache-Control', 'private, no-store');
         }
+        if ($category === 'review' && $path === '/c/dev/54' && rtrim($settings['base_url'], '/') === 'https://forum.alnataplus.com') {
+            $this->reader->requireMember();
+            abort_if($request->has('subcategory'), 404);
+            return $this->feed($request, $path.'/l/latest.json', categoryId: '54', fresh: true)
+                ->header('Cache-Control', 'private, no-store');
+        }
         // Legacy public preview for other explicitly configured categories.
         // Only a category that Discourse itself exposes publicly can be read this way.
         if ($category === 'review' && ! $this->reader->isMember() && $request->boolean('review_preview')) {
@@ -212,10 +218,15 @@ final class PublicForumController extends Controller
                 : app(DiscourseReviewReader::class)->fetch($path.'.json');
             abort_unless($this->reader->canPreview($topic) && (string) $topic['id'] === $id
                 && DiscoursePublicReader::id($topic['category_id'] ?? null) === DiscourseReviewReader::CATEGORY_ID, 404);
-        } elseif (! $this->reader->isMember() && $request->boolean('review_preview')) {
+        } elseif ($request->boolean('review_preview')) {
             $review = $settings['categories']['review'] ?? null;
             abort_if($review === null, 404);
-            $topic = $this->reader->fetch($settings['base_url'], '/t/'.$id.'.json', fresh: true);
+            if ($review === '/c/dev/54' && rtrim($settings['base_url'], '/') === 'https://forum.alnataplus.com') {
+                $this->reader->requireMember();
+            }
+            $topic = $this->reader->isMember()
+                ? $this->reader->topic($settings['base_url'], $id, fresh: true)
+                : $this->reader->fetch($settings['base_url'], '/t/'.$id.'.json', fresh: true);
             abort_unless($this->reader->canPreview($topic) && (string) $topic['id'] === $id
                 && DiscoursePublicReader::id($topic['category_id'] ?? null) === basename($review), 404);
         } else {
@@ -235,6 +246,7 @@ final class PublicForumController extends Controller
             'replies' => max(0, (int) ($topic['posts_count'] ?? 1) - 1),
         ]];
         if ($dedicatedReview) {
+            $response['topic']['review_read_only'] = true;
             unset($response['topic']['replies']);
         } elseif ($this->reader->isMember() && $this->reader->replyPermission($topic) !== true) {
             unset($response['topic']['replies']);

@@ -851,7 +851,7 @@ final class MiniAppForumInteractionTest extends TestCase
 
     #[TestWith([false])]
     #[TestWith([true])]
-    public function test_visitor_can_read_and_send_comments_when_discourse_allows_it(bool $private): void
+    public function test_visitor_reads_but_only_resident_can_send_comments_when_discourse_allows_it(bool $private): void
     {
         config(['services.discourse.demo_category_id' => '54']);
         $account = ['id' => 92, 'username' => 'reviewer', 'groups' => [['name' => 'visitor']]];
@@ -889,6 +889,11 @@ final class MiniAppForumInteractionTest extends TestCase
         $form = $auth + ['kind' => 'comment', 'body' => 'Reply from the Zalo demo reviewer.'];
         $permission = self::API.'/account?topic_id=42';
         $comments = self::API.'/read/comments?topic_id=42'.($private ? '' : '&public=1');
+        $this->postJson(self::API.'/read/topic?topic_id=42', $auth)->assertOk()->assertJsonPath('topic.body', 'A demo topic');
+        $this->postJson($permission, $auth)->assertOk()->assertJsonPath('can_comment', false);
+        $this->postJson($comments, $auth)->assertForbidden();
+        $this->postJson(self::API.'/42/actions', $form + ['request_id' => (string) Str::uuid()])->assertForbidden();
+        $account['groups'] = [['name' => 'visitor'], ['name' => 'cu-dan']];
         $this->postJson($permission, $auth)->assertOk()->assertJsonPath('can_comment', true);
         $this->postJson($comments, $auth)->assertOk()->assertJsonPath('comments.0.id', '40');
         $this->postJson(self::API.'/42/actions', $form + ['request_id' => (string) Str::uuid()])->assertAccepted();
@@ -907,11 +912,11 @@ final class MiniAppForumInteractionTest extends TestCase
         $account['groups'] = [['name' => 'visitor-other']];
         $this->postJson($permission, $auth)->assertOk()->assertJsonPath('can_comment', false);
         unset($account['groups']);
-        $this->postJson($permission, $auth)->assertOk()->assertJsonPath('can_comment', true);
+        $this->postJson($permission, $auth)->assertOk()->assertJsonPath('can_comment', false);
         $account['groups'] = [['name' => 'cu-dan']];
         $this->postJson($permission, $auth)->assertOk()->assertJsonPath('can_comment', true);
-        $account['groups'] = [['name' => 'visitor']];
         $this->postJson(self::API.'/42/actions', $form + ['request_id' => (string) Str::uuid()])->assertAccepted();
+        $account['groups'] = [['name' => 'visitor']]; // permission revoked before delivery
         $topic['details']['can_create_post'] = false;
         $topic['category_id'] = 14;
         $this->work();
@@ -919,7 +924,7 @@ final class MiniAppForumInteractionTest extends TestCase
         $this->assertDatabaseHas('forum_interactions', ['status' => 'failed']);
     }
 
-    public function test_visitor_exception_is_limited_to_demo_and_privileged_groups_still_need_reply_permission(): void
+    public function test_only_resident_group_can_reply_even_in_demo_or_other_privileged_groups(): void
     {
         \App\Models\ServiceConnection::create([
             'service' => 'discourse_miniapp', 'base_url' => self::FORUM,
@@ -933,7 +938,7 @@ final class MiniAppForumInteractionTest extends TestCase
         ], app(\App\Services\DiscourseUserDirectory::class));
         $topic = ['details' => ['can_create_post' => true]];
         config(['services.discourse.demo_category_id' => '54']);
-        $this->assertTrue($reader->replyPermission(['category_id' => 54] + $topic));
+        $this->assertFalse($reader->replyPermission(['category_id' => 54] + $topic));
         $this->assertFalse($reader->replyPermission(['category_id' => 54, 'closed' => true] + $topic));
         foreach ([5, 46] as $protected) {
             config(['services.discourse.demo_category_id' => (string) $protected]);
@@ -947,7 +952,7 @@ final class MiniAppForumInteractionTest extends TestCase
             $actor = app(\App\Services\DiscoursePublicReader::class)->forMember(self::FORUM, [
                 'id' => 92, 'username' => 'reviewer', 'groups' => [['name' => $group]],
             ], app(\App\Services\DiscourseUserDirectory::class));
-            $this->assertSame(in_array($group, ['cu-dan', 'ban-quan-tri', 'chuyen-gia'], true),
+            $this->assertSame($group === 'cu-dan',
                 $actor->replyPermission(['category_id' => 14] + $topic));
             $this->assertFalse($actor->replyPermission(['details' => ['can_create_post' => false]]));
             $this->assertNull($actor->replyPermission([]));
@@ -970,7 +975,7 @@ final class MiniAppForumInteractionTest extends TestCase
         $denied = false;
         Http::fake([
             'https://graph.zalo.me/v2.0/me?fields=id' => Http::response(['id' => 'expert-zalo']),
-            $internal.'/u/by-external/*' => Http::response(['user' => ['id' => 92, 'groups' => [['name' => 'chuyen-gia']], 'username' => 'expert']]),
+            $internal.'/u/by-external/*' => Http::response(['user' => ['id' => 92, 'groups' => [['name' => 'chuyen-gia'], ['name' => 'cu-dan']], 'username' => 'expert']]),
             $internal.'/c/experts/14/l/latest.json*' => function (Request $request) use ($topic) {
                 return $request->hasHeader('Api-Username', 'expert')
                     ? Http::response(['topic_list' => ['topics' => [$topic, ['id' => 99, 'category_id' => 5] + $topic]]])
@@ -1367,62 +1372,50 @@ final class MiniAppForumInteractionTest extends TestCase
         Http::assertNotSent(fn (Request $request) => $request->method() !== 'GET');
     }
 
-    public function test_legacy_demo_env_enables_only_sample_category_for_guests_and_linked_visitors(): void
+    public function test_legacy_demo_env_reads_actual_dev_only_as_linked_actor(): void
     {
         $forum = 'https://forum.alnataplus.com';
         config(['services.discourse.base_url' => $forum,
-            'services.discourse.review_category_path' => '',
+            'services.discourse.review_category_path' => '/c/miniapp-review/60',
             'services.discourse.review_api_key' => '',
             'services.discourse.demo_category_id' => '54']);
-        $public = true;
-        $topics = ['topic_list'=>['topics'=>[
-            ['id'=>162,'title'=>'Demo','category_id'=>60],
-            ['id'=>130,'title'=>'Internal Dev','category_id'=>54],
-        ]]];
+        $allowed = true;
         Http::fake([
             'https://graph.zalo.me/v2.0/me?fields=id' => Http::response(['id'=>'demo-guest']),
             $forum.'/u/by-external/*' => Http::response(['user'=>['id'=>92,'username'=>'demo-visitor','active'=>true,'groups'=>[['name'=>'visitor']]]]),
-            $forum.'/c/miniapp-review/60/l/latest.json*' => function (Request $request) use (&$public, $topics) {
-                if ($request->hasHeader('Api-Key')) {
-                    $this->assertTrue($request->hasHeader('Api-Key', 'writer-key'));
-                    $this->assertTrue($request->hasHeader('Api-Username', 'demo-visitor'));
-                    return Http::response($topics);
-                }
-                $this->assertFalse($request->hasHeader('Api-Username'));
-                return $public ? Http::response($topics) : Http::response([],403);
+            $forum.'/c/dev/54/l/latest.json*' => function (Request $request) use (&$allowed) {
+                $this->assertTrue($request->hasHeader('Api-Key', 'writer-key'));
+                $this->assertTrue($request->hasHeader('Api-Username', 'demo-visitor'));
+                return $allowed ? Http::response(['topic_list'=>['topics'=>[
+                    ['id'=>130,'title'=>'Dev demo','category_id'=>54], ['id'=>162,'title'=>'Outside','category_id'=>60],
+                ]]]) : Http::response([],403);
             },
-            $forum.'/t/162.json' => function (Request $request) use (&$public) {
-                if ($request->hasHeader('Api-Key')) {
-                    $this->assertTrue($request->hasHeader('Api-Username', 'demo-visitor'));
-                } elseif (! $public) {
-                    return Http::response([],404);
-                }
-                return Http::response(['id'=>162,'category_id'=>60,'title'=>'Demo',
-                    'post_stream'=>['stream'=>[15],'posts'=>[['id'=>15,'post_number'=>1,'cooked'=>'<p>Demo</p>']]]]);
+            $forum.'/t/130.json' => function (Request $request) use (&$allowed) {
+                if (! $request->hasHeader('Api-Key')) return Http::response([],404);
+                $this->assertTrue($request->hasHeader('Api-Username', 'demo-visitor'));
+                return $allowed ? Http::response(['id'=>130,'category_id'=>54,'title'=>'Dev demo','details'=>['can_create_post'=>true],
+                    'post_stream'=>['stream'=>[15],'posts'=>[['id'=>15,'post_number'=>1,'cooked'=>'<p>Demo</p>']]]]) : Http::response([],403);
             },
-            $forum.'/t/130.json' => Http::response(['id'=>130,'category_id'=>54,'title'=>'Internal Dev']),
+            $forum.'/t/162.json' => Http::response(['id'=>162,'category_id'=>60,'title'=>'Outside']),
         ]);
         $list = '/api/v1/forum/categories/review/topics?review_preview=1';
-        $topic = '/api/v1/forum/topics/162?review_preview=1';
+        $topic = '/api/v1/forum/topics/130?review_preview=1';
         $this->getJson('/api/v1/miniapp/features')->assertJsonPath('review_category_enabled', true);
-        $this->getJson($list)->assertOk()->assertJsonCount(1,'topics')->assertJsonPath('topics.0.id','162');
-        $this->getJson($topic)->assertOk()->assertJsonPath('topic.id','162');
-        $this->getJson('/api/v1/forum/topics/130?review_preview=1')->assertNotFound();
-        Http::assertNotSent(fn (Request $r) => $r->hasHeader('Api-Key'));
-        $public = false;
-        $this->getJson($list)->assertNotFound();
-        $this->getJson($topic)->assertNotFound();
+        $this->getJson($list)->assertForbidden();
+        $this->getJson($topic)->assertForbidden();
+        Http::assertNothingSent();
         $auth = ['access_token'=>'visitor-token'];
-        $this->postJson(self::API.'/read/category?category=review', $auth)->assertOk()->assertJsonCount(1,'topics');
-        $this->postJson(self::API.'/read/topic?topic_id=162&review_preview=1', $auth)->assertOk()->assertJsonPath('topic.id','162');
+        $this->postJson(self::API.'/read/category?category=review', $auth)->assertOk()->assertJsonCount(1,'topics')->assertJsonPath('topics.0.id','130');
+        $this->postJson(self::API.'/read/topic?topic_id=130&review_preview=1', $auth)->assertOk()->assertJsonPath('topic.id','130')->assertJsonMissingPath('topic.replies');
+        $this->postJson(self::API.'/account?topic_id=130', $auth)->assertOk()->assertJsonPath('can_comment', false);
+        $this->postJson(self::API.'/read/topic?topic_id=162&review_preview=1', $auth)->assertNotFound();
+        $allowed = false;
+        $this->postJson(self::API.'/read/category?category=review', $auth)->assertNotFound();
         $this->postJson(self::API.'/read/topic?topic_id=130&review_preview=1', $auth)->assertNotFound();
-        config(['services.discourse.demo_category_id'=>'60']);
-        $this->getJson('/api/v1/miniapp/features')->assertJsonPath('review_category_enabled', true);
-        config(['services.discourse.demo_category_id'=>'0']);
+        config(['services.discourse.demo_category_id'=>'0','services.discourse.review_category_path'=>'']);
         $this->getJson('/api/v1/miniapp/features')->assertJsonPath('review_category_enabled', false);
         $this->getJson($list)->assertNotFound();
         $this->getJson($topic)->assertNotFound();
-        Http::assertNotSent(fn (Request $r) => str_contains($r->url(), '/c/dev/54'));
     }
 
     private function topic(array $postIds = [15]): array

@@ -9,7 +9,7 @@ import { Icon } from './icons';
 
 const accessMessages = {
   forum_review_not_configured: 'Chuyên mục Dev chưa được cấu hình trên backend. Vui lòng báo quản trị viên kiểm tra đường dẫn chuyên mục.',
-  forum_review_access_denied: 'Chưa đọc được bài mẫu. Vui lòng báo Ban Quản trị kiểm tra quyền xem chuyên mục MiniApp Review và kết nối API.',
+  forum_review_access_denied: 'Chưa đọc được bài trong Dev. Vui lòng báo Ban Quản trị kiểm tra nhóm visitor và quyền Xem chuyên mục.',
   forum_api_denied: 'Diễn đàn từ chối yêu cầu xác minh tài khoản. Vui lòng báo Ban Quản trị kiểm tra kết nối.',
   forum_actor_denied: 'Diễn đàn từ chối yêu cầu xem nội dung. Nếu bạn đã được cấp quyền, vui lòng báo Ban Quản trị kiểm tra kết nối.',
   forum_account_required: 'Tài khoản Zalo chưa liên kết với tài khoản diễn đàn đang hoạt động. Hãy kiểm tra mục Cá nhân.',
@@ -227,9 +227,9 @@ export function ForumTopic({ selector, fallbackId, onEnrollmentChanged, member, 
             : topic.body
               ? <p className="forum-copy">{topic.body}</p>
               : <p>Bài viết này chưa có nội dung văn bản.</p>}
-          {!reviewPreview && <ForumDiscussion key={topic.id} topicId={topic.id} topicAuthor={topic.author} topicAuthorUsername={topic.author_username}
+          {!topic.review_read_only && <ForumDiscussion key={topic.id} topicId={topic.id} topicAuthor={topic.author} topicAuthorUsername={topic.author_username}
             onEnrollmentChanged={onEnrollmentChanged} onReplyCount={setReplies}
-            member={member} memberOnly={result.memberOnly} onAccessLost={result.retry} />}
+            member={member} memberOnly={result.memberOnly || reviewPreview} onAccessLost={result.retry} />}
         </>
       ) : (
         <ForumStatus result={result} message="Bài viết này chưa có bản đọc trong Mini App." />

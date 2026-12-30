@@ -14,7 +14,7 @@ final class DiscourseReviewReader
     public static function legacyEnabled(string $forum): bool
     {
         return rtrim($forum, '/') === self::FORUM
-            && in_array((string) config('services.discourse.demo_category_id'), ['54', self::CATEGORY_ID], true);
+            && (string) config('services.discourse.demo_category_id') === self::CATEGORY_ID;
     }
 
     public static function configured(string $forum, string $path): bool

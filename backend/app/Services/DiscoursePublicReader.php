@@ -22,16 +22,10 @@ final class DiscoursePublicReader
 
         $reader = new self();
         $reader->actor = $username;
-        $reader->commentGroup = static function (bool $demo) use ($directory, $id, $username, $account): bool {
-            $groups = [trim((string) config('services.discourse.resident_group'))];
-            if ($demo) {
-                $groups[] = 'visitor';
-            }
-            $groups[] = 'ban-quan-tri';
-            $groups[] = 'chuyen-gia';
-
-            return $directory->isMemberOfAny($id, $username,
-                is_array($account['groups'] ?? null) ? $account['groups'] : null, $groups);
+        $reader->commentGroup = static function () use ($directory, $id, $username, $account): bool {
+            $group = trim((string) config('services.discourse.resident_group'));
+            return $group !== '' && $directory->isMemberOfAny($id, $username,
+                is_array($account['groups'] ?? null) ? $account['groups'] : null, [$group]);
         };
 
         return $reader;
@@ -255,12 +249,8 @@ final class DiscoursePublicReader
             return $allowed === false ? false : null;
         }
 
-        // Only the actor's Discourse response determines the category and reply permission.
-        $category = self::id($topic['category_id'] ?? null);
-        $demo = $category !== null && $category === DiscourseMiniAppSettings::demoCategoryId()
-            && ! in_array($category, DiscourseMiniAppSettings::memberCategoryIds(DiscourseMiniAppSettings::current()), true);
-
-        return $this->commentGroup !== null && ($this->commentGroup)($demo);
+        // The actor needs Discourse reply permission AND membership of the configured resident group.
+        return $this->commentGroup !== null && ($this->commentGroup)();
     }
 
     public static function postIdsQuery(array $ids): string
