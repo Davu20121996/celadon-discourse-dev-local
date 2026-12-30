@@ -1,5 +1,12 @@
 # QA Center — Manual test trên giao diện thật
 
+## QA Automation (2026-12-30)
+
+- `/admin/qa-center/automation`: chạy 16 kiểm tra tự động chỉ đọc bằng tài khoản backend admin hiện tại. 9 màn Admin render trong cửa sổ riêng cùng origin, 3 API kiểm tra JSON tối thiểu, 4 phép kiểm tra server (DB, xác thực GLPI, đọc một căn hộ, khả năng gắn asset theo API). Cho phép popup, giữ trang mở trong lúc chạy. Nếu ngắt, mở đợt cũ để tiếp tục các ca chưa chạy. Mỗi đợt mới có snapshot và kết quả riêng, không ghi vào bảng/manual cases. Không tự tạo ticket hoặc cập nhật dữ liệu thật. Pass của một check không đảm bảo toàn bộ nghiệp vụ qua màn hình đó.
+- `node qa-local.mjs` (từ root project): chạy bộ regression Laravel chọn lọc trên SQLite in-memory với HTTP ngoài giả lập bị chặn, các test Node Mini App; yêu cầu PHP CLI có PDO SQLite, Composer dependencies dev và Node. Tạo `qa-local-report.json` chỉ chứa số test/assertion/trạng thái, không chứa exception/log/token. Import JSON trên QA Automation để lưu kết quả local. Không chạy script này trong container production. Không gửi báo cáo local lên staging nếu build không tương ứng.
+- `node qa-android.mjs "Testing version"`: thử smoke điều hướng Diễn đàn, Quyền riêng tư, Yêu cầu của tôi trên một thiết bị Android QA thật. Cần Android platform tools (ADB), đúng một điện thoại được cấp quyền USB debugging, đã mở Zalo Mini App Testing, đã xử lý consent và popup; runner chỉ bấm khi thấy đủ thanh điều hướng và đúng một nút accessibility trong Zalo. Không lưu XML/raw ảnh, không nhập thông tin cư dân, không bấm theo tọa độ đoán. Nếu không có ADB, không có thiết bị hoặc WebView không expose accessibility, ghi Blocked. Import `qa-android-report.json`; chưa có kiểm thử iOS tự động. Không dùng smoke này thay cho test SDK/FaceID/GLPI nghiệp vụ.
+- Deploy source mới và chạy migration bình thường (không reset DB); `QA_CENTER_ENABLED=true` hiện có là đủ. Các kiểm tra tự động được gắn nhãn theo nguồn (UI thật, API, server, báo cáo local/Android); báo cáo nhập không được xác minh lại trên server. Không bật fixtures trên DB chung. Chỉ test ghi dữ liệu trên database/GLPI QA cô lập và xác nhận kết quả thủ công trong run P0.
+
 ## Kế hoạch bàn giao UI (ưu tiên P0)
 
 - Dashboard hiển thị tổng hợp Admin, Mini App và hệ thống tích hợp theo 55 màn hình/nhóm UI. Kho ca gồm 282 ca: 260 ca trước đó (đã cập nhật một số bước không còn đúng) và 22 ca P0 mới trong `Data/release.json`. Các run cũ giữ nguyên snapshot; không chuyển kết quả cũ thành Pass cho bản mới.

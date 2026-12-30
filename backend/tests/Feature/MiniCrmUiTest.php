@@ -85,7 +85,10 @@ final class MiniCrmUiTest extends TestCase
         $this->getJson(self::ADMIN.'/apartments/options')
             ->assertOk()
             ->assertExactJson(['data' => [['id' => $aptId, 'code' => 'A6-1501']]]);
-        $this->getJson(self::ADMIN.'/groups/options')->assertOk()->assertJsonPath('data', []);
+        // The GLPI resident-group migration seeds both options on a fresh DB.
+        $this->getJson(self::ADMIN.'/groups/options')->assertOk()->assertJsonCount(2,'data')
+            ->assertJsonFragment(['slug'=>'glpi-chu-so-huu','name'=>'Chủ sở hữu'])
+            ->assertJsonFragment(['slug'=>'glpi-cu-dan','name'=>'Cư dân']);
         $this->getJson(self::ADMIN."/apartments/$aptId")
             ->assertOk()
             ->assertJsonPath('data.members.0.name', 'Nguyen Van A')

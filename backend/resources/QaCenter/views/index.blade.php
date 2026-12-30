@@ -1,6 +1,7 @@
 @extends('qa::layout')
 @section('title','QA Center')
 @section('content')
+<section class="qa-card"><div class="qa-actions qa-between"><div><h2>QA Automation</h2><p>Tự động kiểm tra UI Admin thật, API Mini App và kết nối GLPI. Kết quả tách riêng khỏi đợt test nghiệp vụ trên Zalo.</p></div><a class="qa-primary" href="{{ route('admin.qa.automation') }}">▶ Kiểm thử tự động</a></div></section>
 @include('qa::release-plan')
 <div class="qa-metrics"><div><small>Kho test case</small><strong>{{ $catalog->count() }}</strong></div><div><small>Ca UI bổ sung</small><strong>{{ $catalog->filter(fn($c)=>str_starts_with($c['key'],'UI-'))->count() }}</strong></div><div><small>Ca cũ đối chiếu</small><strong>{{ $catalog->where('legacy',true)->count() }}</strong></div><div><small>Màn hình / nhóm giao diện</small><strong>{{ $screenCount }}</strong></div></div>
 <section class="qa-card" id="qa-create"><h2>Tạo đợt kiểm thử</h2><p>Chọn build thực tế, thiết bị và dữ liệu QA. Kết quả mỗi đợt được lưu riêng, không lấy Pass từ tài liệu cũ. Mỗi thiết bị hoặc build mới nên tạo đợt riêng.</p>

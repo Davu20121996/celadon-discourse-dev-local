@@ -102,6 +102,44 @@ final class QaCenterTest extends TestCase
         $this->assertSame([99,113],array_column(Catalog::releasePlans(),'minutes'));
     }
 
+    public function test_automation_runs_are_separate_read_only_and_record_fixed_results(): void
+    {
+        $this->get('/admin/qa-center/automation')->assertRedirect();
+        $this->admin();
+        $this->get('/admin/qa-center/automation')->assertOk()->assertSee('Tạo đợt tự động');
+        $this->post('/admin/qa-center/automation',['build'=>'qa-1'])->assertSessionHasErrors('qa_only');
+        $this->post('/admin/qa-center/automation',['build'=>'qa-1','qa_only'=>'1'])->assertRedirect();
+        $run=DB::table('qa_automation_runs')->first();
+        $this->assertSame(16,DB::table('qa_automation_checks')->where('run_id',$run->id)->count());
+        $this->get('/admin/qa-center/automation/'.$run->id)->assertOk()->assertSee('qa-automation.js');
+        $ui=DB::table('qa_automation_checks')->where('check_key','AUTO-UI-dashboard')->first();
+        $url='/admin/qa-center/automation/'.$run->id.'/checks/'.$ui->id;
+        $this->postJson($url,['code'=>'json','duration_ms'=>42])->assertUnprocessable();
+        $this->postJson($url,['code'=>'rendered','duration_ms'=>42])->assertOk()->assertJsonPath('status','pass');
+        $this->postJson($url,['code'=>'timeout','duration_ms'=>42])->assertOk()->assertJsonPath('status','pass');
+        $db=DB::table('qa_automation_checks')->where('check_key','AUTO-SERVER-database')->first();
+        $this->postJson('/admin/qa-center/automation/'.$run->id.'/checks/'.$db->id,['code'=>'rendered'])->assertOk()->assertJsonPath('status','pass');
+        $this->assertDatabaseCount('qa_runs',0);
+        $this->assertDatabaseCount('qa_results',0);
+        $this->assertDatabaseCount('minicrm_apartments',0);
+        $file=UploadedFile::fake()->createWithContent('qa-local-report.json',json_encode(['format'=>'qa-local-v1','build'=>'dev-test','checks'=>[
+            ['id'=>'backend-regression','status'=>'pass','tests'=>3,'assertions'=>7,'failed'=>0,'duration_ms'=>100],
+            ['id'=>'miniapp-regression','status'=>'fail','tests'=>2,'assertions'=>0,'failed'=>1,'duration_ms'=>200],
+        ]]));
+        $this->post('/admin/qa-center/automation/import-local',['report'=>$file])->assertRedirect();
+        $imported=DB::table('qa_automation_runs')->where('build','dev-test')->first();
+        $this->assertNotNull($imported);
+        $this->get('/admin/qa-center/automation/'.$imported->id)->assertOk()->assertSee('Báo cáo runner local');
+        $this->assertDatabaseHas('qa_automation_checks',['run_id'=>$imported->id,'check_key'=>'LOCAL-miniapp-regression','status'=>'fail']);
+        $android=UploadedFile::fake()->createWithContent('qa-android-report.json',json_encode(['format'=>'qa-android-v1','build'=>'Android QA','checks'=>array_map(fn($id)=>['id'=>$id,'status'=>'blocked','reason'=>'device','duration_ms'=>0],['forum','privacy','requests'])]));
+        $this->post('/admin/qa-center/automation/import-local',['report'=>$android])->assertRedirect();
+        $deviceRun=DB::table('qa_automation_runs')->where('build','Android QA')->first();
+        $this->assertSame(3,DB::table('qa_automation_checks')->where('run_id',$deviceRun->id)->where('status','blocked')->count());
+        $this->get('/admin/qa-center/automation/'.$deviceRun->id)->assertOk()->assertSee('Báo cáo Android thật');
+        config(['qa.enabled'=>false]);
+        $this->get('/admin/qa-center/automation')->assertNotFound();
+    }
+
     public function test_fixture_creation_is_opt_in_inactive_idempotent_and_does_not_grant_members(): void
     {
         $this->admin();
