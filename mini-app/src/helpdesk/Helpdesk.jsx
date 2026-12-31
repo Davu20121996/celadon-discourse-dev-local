@@ -133,7 +133,7 @@ function Catalog({navigate,refreshSummary,apartmentId,serviceKey,initialTab}) {
         </div>
         <input className="hd-search" type="search" aria-label="Tìm dịch vụ" placeholder="Tìm dịch vụ" value={query} onChange={e=>setQuery(e.target.value)}/>
         {serviceKey&&<p className="hd-error" role="alert">Dịch vụ không còn khả dụng hoặc bạn chưa được cấp quyền.</p>}
-        <div className="hd-service-grid">{visible.map(s=><button type="button" className="hd-service-tile" key={s.key} onClick={()=>navigate(catalogServiceRoute(s.key,apartmentId,s.kind))}><span className="hd-tile-icon"><Icon name={categoryIcons[s.asset_kind]??'serviceRequest'}/></span><strong>{s.label}</strong></button>)}</div>
+        <div className="hd-service-grid">{visible.map(s=><button type="button" className="hd-service-tile" aria-label={s.label} title={s.label} key={s.key} onClick={()=>navigate(catalogServiceRoute(s.key,apartmentId,s.kind))}><span className="hd-tile-content"><span className="hd-tile-icon"><Icon name={categoryIcons[s.asset_kind]??'serviceRequest'}/></span><strong>{s.label}</strong></span></button>)}</div>
         {!visible.length&&<p className="hd-empty">{query?'Không tìm thấy dịch vụ phù hợp.':'Chưa có dịch vụ được cấp quyền trong nhóm này.'}</p>}
         <button className="secondary-button" onClick={()=>navigate('requests')}>Yêu cầu của tôi</button>
       </section>
