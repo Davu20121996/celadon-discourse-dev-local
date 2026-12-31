@@ -84,7 +84,7 @@
     "module": "Admin",
     "role": "BQL QA",
     "screen": "Thẻ & phương tiện / FaceID",
-    "steps": "Lọc thẻ của căn QA; duyệt yêu cầu cấp thẻ QA và đối chiếu danh sách Mini App; xem trạng thái ảnh; xử lý báo mất/cấp lại QA",
+    "steps": "Lọc thẻ của căn QA; duyệt yêu cầu cấp thẻ QA; lọc FaceID chờ duyệt; xem ảnh QA trực tiếp trong popup, từ chối, tải ảnh thay thế có đồng ý và duyệt ảnh mới; đối chiếu Mini App; xử lý báo mất/cấp lại QA",
     "expected": "Thẻ nằm đúng căn và người nhận; quản lý ảnh theo quyền; thẻ cũ mất, thẻ mới cấp lại; không để dữ liệu thật vào bằng chứng",
     "priority": "P0",
     "source": "Kế hoạch kiểm thử bàn giao UI hiện tại",

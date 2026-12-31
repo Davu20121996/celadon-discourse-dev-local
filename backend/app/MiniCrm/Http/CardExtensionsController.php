@@ -30,7 +30,7 @@ final class CardExtensionsController
     public function staffUpload(Request $r,int $card) { return $this->uploadFace($r,$card,true); }
     private function uploadFace(Request $r,int $card,bool $staff)
     {
-        $d=$r->validate(['photo'=>'required|file|image|mimes:jpg,jpeg,png,webp|max:2048|dimensions:max_width=4000,max_height=4000','consent'=>'required|accepted'],[
+        $d=$r->validate(['photo'=>'required|file|image|mimes:jpg,jpeg,png,webp|max:2048|dimensions:max_width=4000,max_height=4000','consent'=>'required|accepted',...($staff?['revision'=>'nullable|uuid']:[])],[
             'photo.required'=>'Vui lòng chọn ảnh FaceID.',
             'photo.uploaded'=>'Không tải được ảnh lên máy chủ. Vui lòng chọn ảnh nhỏ hơn.',
             'photo.file'=>'Tệp ảnh không hợp lệ.',
@@ -48,9 +48,14 @@ final class CardExtensionsController
         // Keep encrypted bytes only in a private table, never return image data
         // on any resident endpoint. No biometric template or recognition.
         $encrypted=Crypt::encryptString(base64_encode($bytes));
-        return DB::transaction(function()use($r,$card,$staff,$mime,$encrypted){
+        return DB::transaction(function()use($r,$card,$staff,$mime,$encrypted,$d){
             $row=$this->ownCard($r,$card,$staff,true);
             $this->ownCard($r,$card,$staff);
+            // Staff must replace the exact image they reviewed, not a newly uploaded one.
+            if ($staff) {
+                $current=Crm::table('card_faces')->where('card_id',$card)->lockForUpdate()->first();
+                abort_unless(($current->revision??null)===($d['revision']??null),409,'face_changed');
+            }
             $revision=(string)Str::uuid();
             Crm::table('card_faces')->updateOrInsert(['card_id'=>$card],[
                 'revision'=>$revision,'mime'=>$mime,'image_encrypted'=>$encrypted,'status'=>'pending',
@@ -65,6 +70,8 @@ final class CardExtensionsController
         $row=$this->ownCard($r,$card,true);
         $face=Crm::table('card_faces')->where('card_id',$card)->first();
         abort_unless($face,404);
+        $d=$r->validate(['revision'=>'sometimes|required|uuid']);
+        if (isset($d['revision'])) abort_unless($face->revision===$d['revision'],409,'face_changed');
         Crm::audit($r,'face.viewed','card',$card,['apartment_id'=>$row->apartment_id]);
         return response(base64_decode(Crypt::decryptString($face->image_encrypted),true),200,[
             'Content-Type'=>$face->mime,'Cache-Control'=>'private, no-store','X-Content-Type-Options'=>'nosniff','Content-Disposition'=>'inline',

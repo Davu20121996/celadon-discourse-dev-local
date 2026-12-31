@@ -650,6 +650,12 @@ final class AdminController
             Crm::filterCardStatus($q, $s);
         }
 
+        if ($face = $r->query('face_status')) {
+            abort_unless(in_array($face,['pending','approved','rejected','missing'],true),422);
+            $q->where('minicrm_cards.type','resident');
+            $face==='missing' ? $q->whereNull('face.status') : $q->where('face.status',$face);
+        }
+
         return $this->page($r, $q)->through([Crm::class, 'cardView']);
     }
 

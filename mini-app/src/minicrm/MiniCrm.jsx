@@ -339,8 +339,8 @@ const FaceUploadContext = createContext(null);
 function FaceUpload({card}) {
   const open=useContext(FaceUploadContext);
   return <>
-    <p className="mc-muted">FaceID: {card.has_face_image?({pending:'Đã có ảnh · Chờ BQL duyệt',approved:'Đã có ảnh · Đã duyệt',rejected:'Đã có ảnh · BQL từ chối'}[card.face_status]??'Đã có ảnh'):'Chưa có ảnh'}</p>
-    {['pending','active','locked'].includes(card.status)&&open&&<Button secondary onClick={()=>open(card)}>{card.has_face_image?'Thay ảnh FaceID':'Tải ảnh FaceID'}</Button>}
+    <p className="mc-muted">FaceID: {card.has_face_image?({pending:'Đã có ảnh · Chờ BQL duyệt',approved:'Đã có ảnh · Đã duyệt',rejected:'BQL chưa chấp nhận ảnh · Vui lòng tải ảnh khác'}[card.face_status]??'Đã có ảnh'):'Chưa có ảnh'}</p>
+    {['pending','active','locked'].includes(card.status)&&open&&<Button secondary onClick={()=>open(card)}>{card.face_status==='rejected'?'Tải ảnh FaceID mới':card.has_face_image?'Thay ảnh FaceID':'Tải ảnh FaceID'}</Button>}
   </>;
 }
 

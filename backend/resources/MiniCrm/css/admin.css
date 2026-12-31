@@ -258,3 +258,10 @@ pre.audit-context { white-space: pre-wrap; font: .8rem ui-monospace, Consolas, m
 }
 
 .glpi-field-list{font-size:.82rem;display:grid;gap:.35rem;margin:.55rem 0 0}.glpi-field-list div{display:flex;gap:.5rem;justify-content:space-between;flex-wrap:wrap}.glpi-field-list dt{color:var(--muted,#64748b)}.glpi-field-list dd{margin:0;font-weight:600;overflow-wrap:anywhere}
+
+/* Private, revision-bound FaceID review; no image on the card list. */
+.face-status{margin-bottom:6px}
+.face-review-preview{display:grid;gap:8px;justify-items:center;padding:12px;background:var(--surface-muted);border:1px solid var(--line);border-radius:12px}
+.face-review-preview p{margin:0;text-align:center}
+.face-review-preview img,.face-new-preview{display:block;max-width:100%;max-height:300px;object-fit:contain;border-radius:8px;margin:0 auto}
+.face-review-preview img[hidden],.face-new-preview[hidden]{display:none}

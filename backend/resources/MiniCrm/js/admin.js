@@ -312,7 +312,7 @@ function cardGlpiModeNote(row) {
 }
 
 function cardStatusHtml(card) {
-  const face=card.type==='resident' ? `<div class="small muted">FaceID: ${esc(({pending:'Chờ duyệt',approved:'Đã duyệt',rejected:'Từ chối'})[card.face_status]??'Chưa có ảnh')}</div>` : '';
+  const face=card.type==='resident' ? '<div class="face-status"><span class="badge badge--'+(({pending:'pending',approved:'approved',rejected:'rejected'})[card.face_status]??'neutral')+'">FaceID: '+esc(({pending:'Chờ duyệt ảnh',approved:'Đã duyệt ảnh',rejected:'Cần ảnh mới'})[card.face_status]??'Chưa có ảnh')+'</span></div>' : '';
   const status = card.effective_status ?? card.status;
   const label = CARD_STATUS_LABELS[status] ?? status;
   return `${face}<span class="${CARD_STATUS_BADGE[status] ?? 'badge badge--neutral'}">${esc(label)}</span>${cardReplacementLabel(card)?` <span class="badge badge--neutral">${esc(cardReplacementLabel(card))}</span>`:''}<div class="small muted">Tiến độ: ${esc(TICKET_PROGRESS_LABELS[cardProgress(card)])}</div>${card.glpi_ticket_id ? `<div class="small muted">GLPI #${esc(card.glpi_ticket_id)}${card.glpi_approval_id?` · Approval #${esc(card.glpi_approval_id)}`:''}</div>` : card.glpi_required ? '<div class="small muted">Chờ Ticket GLPI</div>' : ''}${card.glpi_sync_status ? `<div class="small muted">${esc(glpiSyncLabel(card.glpi_sync_status))}</div>`:''}${cardGlpiModeNote(card)}${card.glpi_sync_error?`<div class="small muted">${esc(card.glpi_sync_error)}</div>`:''}`;
@@ -338,7 +338,7 @@ function cardActionsHtml(card, opts = {}) {
   const base=basicCardActionsHtml(card,opts);
   if (!isBql() || opts.allowManage===false || !['pending','active','locked'].includes(card.status)) return base;
   const btn=(kind,label)=>`<button type="button" class="btn btn--secondary btn--sm" data-action="card-action" data-kind="${kind}" data-card-id="${card.id}">${label}</button>`;
-  return base+(card.type==='resident' ? btn('face-upload','Tải ảnh FaceID')+(card.has_face_image?btn('face-review','Xem / duyệt ảnh'):'') : card.type==='car' && !card.parking_space_id ? btn('parking-assign','Gán ô xe'):'');
+  return base+(card.type==='resident' ? (card.has_face_image?btn('face-review',card.face_status==='pending'?'Xem / duyệt ảnh':'Xem / thay ảnh'):btn('face-upload','Tải ảnh FaceID')) : card.type==='car' && !card.parking_space_id ? btn('parking-assign','Gán ô xe'):'');
 }
 
 function capacityHtml(apartment) {
@@ -1085,6 +1085,75 @@ async function createCard(apartment, members = null) {
   }
 }
 
+async function faceDialog(card) {
+  const cardId=card.id;
+  const existing=card.has_face_image===true;
+  const status=({pending:'Chờ duyệt',approved:'Đã duyệt',rejected:'Cần ảnh mới'})[card.face_status]??'Chưa có ảnh';
+  let currentReady=false, currentImage=null, replacementImage=null, replacementUrl=null, input=null;
+  const choices=[
+    ...(existing&&card.face_status==='pending'?[{value:'approved',label:'Duyệt ảnh'},{value:'rejected',label:'Từ chối — cần ảnh mới'}]:[]),
+    {value:'replace',label:existing?'Tải ảnh khác':'Tải ảnh lên'},
+    ...(existing?[{value:'delete',label:'Xóa ảnh hiện tại'}]:[]),
+  ];
+  try {
+    const result=await formDialog({
+      title:existing?'Xem và duyệt ảnh FaceID':'Tải ảnh FaceID',
+      submitLabel:'Xác nhận',
+      fields:[
+        {name:'decision',label:'Thao tác',type:'select',required:true,value:existing?'':'replace',options:[{value:'',label:'Chọn thao tác'},...choices]},
+        {name:'photo',label:'Ảnh mới (JPG, PNG, WebP; tối đa 2 MB)',type:'file',accept:'image/jpeg,image/png,image/webp',required:true,showIf:v=>v.decision==='replace'},
+        {name:'consent',label:'Đã có sự đồng ý của cư dân',type:'select',required:true,showIf:v=>v.decision==='replace',options:[{value:'',label:'Xác nhận'},{value:'1',label:'Đã đồng ý'}]},
+      ],
+      renderExtra:(host,form)=>{
+        const preview=document.createElement('div');preview.className='face-review-preview';
+        const info=document.createElement('p');info.className='small muted';
+        info.textContent=[card.user_name??'Cư dân',card.apartment_code??'',status].filter(Boolean).join(' · ');
+        preview.append(info);
+        if(existing){
+          const message=document.createElement('p');message.className='small';message.setAttribute('role','status');message.textContent='Đang tải ảnh hiện tại…';
+          currentImage=document.createElement('img');currentImage.alt='Ảnh FaceID hiện tại';currentImage.hidden=true;
+          currentImage.onload=()=>{currentReady=true;currentImage.hidden=false;message.textContent='Đối chiếu ảnh trước khi duyệt.';};
+          currentImage.onerror=()=>{currentReady=false;currentImage.hidden=true;message.textContent='Không đọc được ảnh hoặc ảnh đã thay đổi. Hãy đóng và làm mới danh sách.';};
+          preview.append(message,currentImage);
+          if(card.face_revision)currentImage.src='/api/v1/minicrm/admin/cards/'+cardId+'/face/image?revision='+encodeURIComponent(card.face_revision);
+          else message.textContent='Không xác định được phiên bản ảnh. Hãy làm mới danh sách.';
+        }
+        host.prepend(preview);
+        const field=host.querySelector('[data-field="photo"]');
+        input=field?.querySelector('input[type=file]');
+        replacementImage=document.createElement('img');replacementImage.alt='Xem trước ảnh thay thế';replacementImage.className='face-new-preview';replacementImage.hidden=true;field?.append(replacementImage);
+        input?.addEventListener('change',()=>{
+          if(replacementUrl)URL.revokeObjectURL(replacementUrl);
+          replacementImage.removeAttribute('src');replacementImage.hidden=true;
+          const file=input.files?.[0];replacementUrl=null;
+          if(file&&['image/jpeg','image/png','image/webp'].includes(file.type)&&file.size<=2*1024*1024){
+            replacementUrl=URL.createObjectURL(file);replacementImage.src=replacementUrl;replacementImage.hidden=false;
+          }
+        });
+      },
+      onSubmit:async v=>{
+        if(!choices.some(c=>c.value===v.decision))throw new Error('Vui lòng chọn thao tác.');
+        if(existing&&!card.face_revision)throw new Error('Hãy làm mới danh sách để lấy đúng phiên bản ảnh.');
+        if(v.decision==='replace'){
+          if(!v.photo||v.consent!=='1')throw new Error('Chọn ảnh mới và xác nhận sự đồng ý của cư dân.');
+          const body=new FormData();body.append('photo',v.photo);body.append('consent',v.consent);
+          if(card.face_revision)body.append('revision',card.face_revision);
+          await api.post('/cards/'+cardId+'/face',body);
+        }else{
+          if(['approved','rejected'].includes(v.decision)&&!currentReady)throw new Error('Cần xem được ảnh hiện tại trước khi duyệt hoặc từ chối.');
+          await api.patch('/cards/'+cardId+'/face',{revision:card.face_revision,decision:v.decision});
+        }
+      },
+    });
+    if(result)toast(({replace:'Đã tải ảnh mới. Ảnh đang chờ duyệt.',approved:'Đã duyệt ảnh FaceID.',rejected:'Đã từ chối ảnh. Cư dân có thể tải ảnh khác.',delete:'Đã xóa ảnh.'})[result.decision]);
+    return result;
+  } finally {
+    if(currentImage){currentImage.onload=null;currentImage.onerror=null;currentImage.removeAttribute('src');currentImage.remove();}
+    if(replacementImage){replacementImage.removeAttribute('src');replacementImage.remove();}
+    if(replacementUrl)URL.revokeObjectURL(replacementUrl);
+    if(input)input.value='';
+  }
+}
 async function cardAction(kind, cardId, rerender) {
   const card = cardById.get(cardId);
   if (!card) return;
@@ -1100,15 +1169,8 @@ async function cardAction(kind, cardId, rerender) {
       const detail=dataOf(await api.get('/apartments/'+card.apartment_id));
       const result=await formDialog({title:'Gán ô xe',submitLabel:'Lưu',fields:[{name:'parking_space_id',label:'Ô xe',type:'select',required:true,options:[{value:'',label:'Chọn ô xe'},...(detail.parking_spaces??[]).filter(x=>x.available>0).map(x=>({value:String(x.id),label:x.code}))]}],onSubmit:v=>api.patch('/cards/'+cardId+'/parking-space',{parking_space_id:Number(v.parking_space_id)})});
       if(result)rerender?.();return;
-    } else if(kind==='face-upload') {
-      const result=await formDialog({title:'Tải ảnh FaceID',submitLabel:'Tải lên',fields:[{name:'photo',label:'Ảnh JPG, PNG hoặc WebP (tối đa 2 MB)',type:'file',accept:'image/jpeg,image/png,image/webp',required:true},{name:'consent',label:'Đã có sự đồng ý của cư dân',type:'select',required:true,options:[{value:'',label:'Xác nhận'},{value:'1',label:'Đã đồng ý'}]}],onSubmit:v=>{const body=new FormData();body.append('photo',v.photo);body.append('consent',v.consent);return api.post('/cards/'+cardId+'/face',body);}});
-      if(result)rerender?.();return;
-    } else if(kind==='face-review') {
-      const imageUrl='/api/v1/minicrm/admin/cards/'+cardId+'/face/image';
-      const imageLink=document.createElement('a');imageLink.href=imageUrl;imageLink.target='_blank';imageLink.rel='noopener';imageLink.click();
-      const choices=card.face_status==='pending'?[{value:'approved',label:'Duyệt'},{value:'rejected',label:'Từ chối'}]:[];
-      const result=await formDialog({title:'Quyết định ảnh FaceID',submitLabel:'Xác nhận',fields:[{name:'decision',label:'Quyết định',type:'select',required:true,options:[{value:'',label:'Chọn'},...choices,{value:'delete',label:'Xóa ảnh'}]}],onSubmit:v=>api.patch('/cards/'+cardId+'/face',{revision:card.face_revision,decision:v.decision})});
-      if(result)rerender?.();return;
+    } else if(['face-upload','face-review'].includes(kind)) {
+      if(await faceDialog(card))rerender?.();return;
     } else if (kind === 'glpi') {
       const result=dataOf(await api.post(`/cards/${cardId}/glpi-ticket`,{}));
       toast(result.approval_mode==='local_status'?'Đã đồng bộ Ticket GLPI. Duyệt cấp thẻ tại Admin.':'Đã đồng bộ Ticket và Approval GLPI.');
@@ -1157,7 +1219,7 @@ async function cardAction(kind, cardId, rerender) {
   }
 }
 
-const cardsState = { page: 1, type: '', status: '', apartment_id: '' };
+const cardsState = { page: 1, type: '', status: '', apartment_id: '', face_status: '' };
 
 async function renderCards() {
   setTitle('Thẻ & phương tiện');
@@ -1179,6 +1241,9 @@ async function renderCards() {
             ${Object.entries(CARD_STATUS_LABELS)
               .map(([value, label]) => `<option value="${value}" ${cardsState.status === value ? 'selected' : ''}>${label}</option>`).join('')}
           </select></div>
+        <div class="field"><label for="cf-face">Ảnh FaceID</label><select id="cf-face">
+          ${[['','Tất cả'],['pending','Chờ duyệt ảnh'],['approved','Đã duyệt ảnh'],['rejected','Cần ảnh mới'],['missing','Chưa có ảnh']].map(([v,l])=>`<option value="${v}" ${cardsState.face_status===v?'selected':''}>${l}</option>`).join('')}
+        </select></div>
         <button type="submit" class="btn">Lọc</button>
       </form>
       <div class="table-wrap" data-cards-table></div>
@@ -2040,6 +2105,7 @@ contentEl.addEventListener('submit', async (event) => {
       cardsState.search = form.querySelector('#cf-search').value.trim();
       cardsState.apartment_id = form.querySelector('#cf-apartment').value;
       cardsState.status = form.querySelector('#cf-status').value;
+      cardsState.face_status = form.querySelector('#cf-face').value;
       cardsState.page = 1;
       await loadCards();
     } else if (kind === 'staff') {
