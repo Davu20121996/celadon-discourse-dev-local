@@ -708,18 +708,18 @@ function ApartmentCardsTab({profile,id,navigate}) {
 }
 
 // The issuance form belongs to Yêu cầu dịch vụ, not apartment management.
-export function CardServiceRequest({id,type,navigate,refreshSummary}) {
+export function CardServiceRequest({id,type,navigate,refreshSummary,onBack}) {
   const resource=useCrmResource('apartments/'+id, /^[1-9]\d*$/.test(String(id??'')));
   const services='service-requests?new=1&apartment_id='+encodeURIComponent(id??'');
   if(!/^[1-9]\d*$/.test(String(id??'')))return <div className="mc"><Panel><p>Vui lòng chọn căn hộ trước khi yêu cầu cấp thẻ.</p><Button onClick={()=>navigate('service-requests?new=1')}>Chọn dịch vụ</Button></Panel></div>;
   return <div className="mc"><State resource={resource}>{a=>{
     const manager=a.can_manage_cards===true&&['owner','co_owner','tenant_representative'].includes(a.membership.role);
-    if(!manager&&a.membership.role!=='resident')return <Panel><p>Bạn chưa được cấp quyền sử dụng dịch vụ cấp thẻ của căn hộ này.</p><Button secondary onClick={()=>navigate(services)}>Quay lại dịch vụ</Button></Panel>;
+    if(!manager&&a.membership.role!=='resident')return <Panel><p>Bạn chưa được cấp quyền sử dụng dịch vụ cấp thẻ của căn hộ này.</p><Button secondary onClick={onBack??(()=>navigate(services))}>Quay lại dịch vụ</Button></Panel>;
     return <Panel title={type==='resident'?'Yêu cầu cấp thẻ cư dân':type==='car'?'Yêu cầu cấp thẻ ô tô':'Yêu cầu cấp thẻ'}>
       <div className="mc-tags"><ApartmentCode code={a.code}/><Role value={a.membership.role}/></div>
       {manager&&type!=='car'&&<CardQuotaBar quota={a.card_quota}/>}
       <RequestCard apartment={id} membership={a.membership} members={manager?a.members:a.members.filter(m=>String(m.id)===String(a.membership.id))} householdMembers={manager?(a.household_members??[]):[]} parkingSpaces={a.parking_spaces??[]} allowedTypes={['resident','car'].includes(type)?[type]:['resident','car']} onDone={()=>{refreshSummary?.();navigate('requests?apartment_id='+id);}}/>
-      <Button secondary onClick={()=>navigate(services)}>Quay lại dịch vụ</Button>
+      <Button secondary onClick={onBack??(()=>navigate(services))}>Quay lại dịch vụ</Button>
     </Panel>;
   }}</State></div>;
 }

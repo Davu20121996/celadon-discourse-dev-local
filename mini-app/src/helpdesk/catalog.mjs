@@ -60,3 +60,24 @@ export function ticketCatalogForms(catalog,apartment) {
     description:type.id==='incident'?'Báo hỏng hoặc sự cố cần xử lý':'Đăng ký, thay đổi hoặc yêu cầu hỗ trợ',
   }));
 }
+
+// The API is authoritative about service visibility and eligible apartments.
+export function catalogServiceItems(catalog) {
+  return catalog?.can_create_ticket===true&&Array.isArray(catalog.services)?catalog.services.filter(s=>['incident','request'].includes(s.kind)&&['ticket','card'].includes(s.workflow)&&Array.isArray(s.apartment_ids)&&s.apartment_ids.length):[];
+}
+export function serviceApartments(catalog,service) {
+  const ids=new Set((service?.apartment_ids??[]).map(String));
+  return (catalog?.apartments??[]).filter(a=>ids.has(String(a.id)));
+}
+export function serviceApartmentValue(apartments,contextId,chosen) {
+  if (chosen!==null&&chosen!==undefined) return chosen;
+  if (/^[1-9]\d*$/.test(String(contextId??''))) return apartments.some(a=>String(a.id)===String(contextId))?String(contextId):'';
+  return apartments.length===1?String(apartments[0].id):'';
+}
+export function catalogServiceRoute(serviceKey,apartmentId,tab) {
+  const params=new URLSearchParams({new:'1'});
+  if (serviceKey) params.set('service',serviceKey);
+  if (tab==='request') params.set('tab','request');
+  if (/^[1-9]\d*$/.test(String(apartmentId??''))) params.set('apartment_id',String(apartmentId));
+  return 'service-requests?'+params.toString();
+}

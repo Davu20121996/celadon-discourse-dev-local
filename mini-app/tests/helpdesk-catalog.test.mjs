@@ -60,3 +60,18 @@ test('catalog exposes the two actual form types only for authorized memberships'
   assert.deepEqual(ticketCatalogForms(catalog,{role:'owner',can_request_services:false}).map(f=>f.id),['incident']);
   assert.deepEqual(ticketCatalogForms(null),[]);
 });
+
+test('service-first API catalog scopes eligible apartments without selecting one first', async()=>{
+  const {catalogServiceItems,serviceApartments,serviceApartmentValue,catalogServiceRoute}=await import('../src/helpdesk/catalog.mjs');
+  const apartments=[{id:1,role:'resident'},{id:2,role:'owner'}];
+  const services=[{key:'request:9',kind:'request',workflow:'ticket',apartment_ids:[2],label:'Support'},{key:'card:resident',kind:'request',workflow:'card',apartment_ids:[1,2],label:'Card'}];
+  const catalog={can_create_ticket:true,apartments,services};
+  assert.deepEqual(catalogServiceItems(catalog),services);
+  assert.deepEqual(serviceApartments(catalog,services[0]),[apartments[1]]);
+  assert.equal(serviceApartmentValue(apartments,null,null),'');
+  assert.equal(serviceApartmentValue([apartments[1]],'1',null),'');
+  assert.equal(serviceApartmentValue([apartments[1]],null,null),'2');
+  assert.equal(serviceApartmentValue(apartments,'2',null),'2');
+  assert.equal(catalogServiceItems({...catalog,can_create_ticket:false}).length,0);
+  assert.equal(catalogServiceRoute('request:9',null,'request'),'service-requests?new=1&service=request%3A9&tab=request');
+});

@@ -78,11 +78,13 @@ final class Controller
             $apt->tower=self::tower($apt);
             unset($apt->membership_id,$apt->building,$apt->building_defaulted);
         }
-        return response()->json(['data'=>[
-            'types'=>[
+        $types=[
                 ['id'=>'incident','label'=>'Báo sự cố','categories'=>$this->categories('incident')],
                 ...($canRequest ? [['id'=>'request','label'=>'Yêu cầu dịch vụ','categories'=>$this->categories('request')]] : []),
-            ],
+        ];
+        return response()->json(['data'=>[
+            'types'=>$types,
+            'services'=>ServiceCatalog::items($types,$apartments),
             'apartments'=>$apartments,'resident_roles'=>$this->roles($apartments),'requester_name'=>$this->user($r)->name,
             'urgencies'=>[1,2,3,4,5],'impacts'=>[1,2,3,4,5],
             'can_create_ticket'=>$this->canCreateTicket($uid),
@@ -195,7 +197,24 @@ final class Controller
             'apartment_id'=>'nullable|integer|min:1',
             'asset_kind'=>'nullable|required_with:asset_local_id|in:parking,resident_card,car_card',
             'asset_local_id'=>'nullable|required_with:asset_kind|integer|min:1',
+            'service_fields'=>'sometimes|array',
         ]);
+        if (!empty($d['service_fields'])) {
+            $serviceCategory=Categories::find($d['kind'],(int)$d['category_id']);
+            abort_unless($serviceCategory,422,'helpdesk_category_invalid');
+            $fields=collect(ServiceCatalog::extraFields($d['kind'],$serviceCategory['asset_kind']??null))->keyBy('key');
+            $lines=[];
+            foreach ($d['service_fields'] as $field=>$value) {
+                abort_unless($fields->has($field)&&is_string($value)&&mb_strlen($value)<=$fields[$field]['max_length'],422,'helpdesk_service_field_invalid');
+            }
+            // Stable order preserves the request-key fingerprint across retries.
+            foreach ($fields as $field=>$definition) {
+                $value=trim($d['service_fields'][$field]??'');
+                if ($value!=='') $lines[]=$definition['label'].': '.$value;
+            }
+            if ($lines) $d['description'] .= "\n\n".implode("\n",$lines);
+            abort_unless(mb_strlen($d['description'])<=5000,422,'helpdesk_service_description_too_long');
+        }
         $uid = $this->user($r)->id;
         $key = strtolower($d['request_key']);
         $fingerprint=[$d['kind'],(int)$d['category_id'],(int)$d['urgency'],$d['title'],$d['description'],(int)($d['apartment_id'] ?? 0)];

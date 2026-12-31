@@ -238,6 +238,30 @@ final class HelpdeskTest extends TestCase
         Http::assertNothingSent();
     }
 
+    public function test_service_items_scope_apartments_and_validate_form_fields(): void
+    {
+        $user=$this->resident();
+        $this->getJson(self::API.'/catalog')->assertOk()->assertJsonCount(0,'data.services');
+        $resident=$this->linkRole($user,'resident');
+        $manager=$this->linkRole($user,'co_owner');
+        $catalog=$this->getJson(self::API.'/catalog')->assertOk()->json('data.services');
+        $byKey=collect($catalog)->keyBy('key');
+        $this->assertEqualsCanonicalizing([$resident,$manager],$byKey['incident:7']['apartment_ids']);
+        $this->assertSame([$manager],$byKey['request:8']['apartment_ids']);
+        $this->assertEqualsCanonicalizing([$resident,$manager],$byKey['card:resident']['apartment_ids']);
+        $this->assertSame('card',$byKey['card:lost']['workflow']);
+        $parking=collect($catalog)->first(fn($s)=>$s['kind']==='request'&&$s['asset_kind']==='parking');
+        $this->assertSame('license_plate',$parking['form']['extra_fields'][0]['key']);
+        DB::table('minicrm_settings')->where('id',1)->update(['helpdesk_demo_enabled'=>true]);
+        $payload=array_replace($this->payload(),['kind'=>'request','category_id'=>$parking['category_id'],'apartment_id'=>$manager]);
+        $this->postJson(self::API.'/tickets',$payload+['service_fields'=>['area'=>'invalid']])->assertUnprocessable();
+        $this->postJson(self::API.'/tickets',$payload+['service_fields'=>['license_plate'=>str_repeat('x',201)]])->assertUnprocessable();
+        $this->postJson(self::API.'/tickets',$payload+['service_fields'=>['license_plate'=>'QA-123']])->assertCreated();
+        $this->assertStringContainsString('QA-123',DB::table('helpdesk_tickets')->first()->description);
+        $this->postJson(self::API.'/tickets',$payload+['service_fields'=>['license_plate'=>'QA-123']])->assertOk();
+        $this->assertDatabaseCount('helpdesk_tickets',1);
+        Http::assertNothingSent();
+    }
     public function test_each_authorized_manager_can_access_and_create_service_requests(): void
     {
         foreach (['owner','co_owner','tenant_representative'] as $role) {

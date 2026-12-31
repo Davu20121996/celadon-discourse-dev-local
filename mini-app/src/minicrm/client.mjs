@@ -29,6 +29,8 @@ const codes = {
   glpi_workflow_disabled: 'Chức năng gửi yêu cầu đang tạm ngưng. Vui lòng liên hệ BQL.',
   helpdesk_category_asset_mismatch: 'Vui lòng chọn tài sản đúng loại danh mục.',
   helpdesk_asset_requires_apartment: 'Vui lòng chọn căn hộ trước khi gửi yêu cầu.',
+  helpdesk_service_field_invalid: 'Thông tin dịch vụ không hợp lệ. Vui lòng kiểm tra lại.',
+  helpdesk_service_description_too_long: 'Nội dung yêu cầu quá dài. Vui lòng rút gọn.',
   helpdesk_category_invalid: 'Danh mục chưa được cấp. Vui lòng làm mới.',
   helpdesk_service_forbidden: 'Chỉ chủ hộ, đồng sở hữu hoặc khách thuê ủy quyền của căn hộ được gửi yêu cầu dịch vụ.',
   helpdesk_apartment_forbidden: 'Bạn không có quyền gửi yêu cầu cho căn hộ này.',
